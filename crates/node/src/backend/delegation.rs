@@ -111,23 +111,14 @@ fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
 
 // ── Member ───────────────────────────────────────────────────────────
 
-/// Whether this node hands its own generation requests to an entry node: a
-/// visitor always (phase A) - a node that announces itself as a visitor is
-/// one, whatever else its chain says -; then an admin never, because it is
-/// itself an entry node of the hub, and what names an admin is the chain, not
-/// the announced profile (`webui::is_admin`); then a worker, unless the
-/// network opened the escape hatch `worker_delegation = false`
-/// (refinement 8.4).
+/// Whether this node hands its own generation requests to an entry node:
+/// every member that is not an admin. An admin is itself an entry node of the
+/// hub, and what names an admin is the chain, not the announced profile
+/// (`webui::is_admin`). A worker never plans for itself: it holds no map of
+/// the network (need-to-know workers spec, 3.3), so the escape hatch
+/// `worker_delegation = false` of the admin-hub refinement 8.4 is gone.
 pub(crate) async fn delegates_own_requests(state: &GatewayState) -> bool {
-    if state.local_profile_is_visitor() {
-        return true;
-    }
-    if crate::webui::is_admin(state) {
-        return false;
-    }
-    crate::payments::runtime::settings(state)
-        .await
-        .worker_delegation
+    state.local_profile_is_visitor() || !crate::webui::is_admin(state)
 }
 
 /// Entry nodes for this member: the admins the chain proves, announcing
@@ -596,6 +587,19 @@ pub(crate) async fn delegate_route(
             "only a visitor or an attested worker delegates",
         );
     }
+    // Serving and consuming are separate rights: a worker membership alone
+    // lends hardware and uses none of the models (need-to-know workers spec,
+    // 3.3). The worker asks to be a visitor too, and pays like one.
+    let consumes = crate::gateway::peer_may_consume(&state, &peer).await;
+    if !consumes {
+        return speak(
+            &ask.route,
+            StatusCode::FORBIDDEN,
+            "inference_needs_visitor",
+            "this machine is a worker of the network: it serves, it does not use the models. Ask the network to admit it as a visitor too.",
+            json!({}),
+        );
+    }
     if !ROUTES.contains(&ask.route.as_str()) && !DECISION_ROUTES.contains(&ask.route.as_str()) {
         return refuse(
             StatusCode::BAD_REQUEST,
@@ -607,10 +611,9 @@ pub(crate) async fn delegate_route(
     let home = ask.home.as_deref().and_then(|token| {
         crate::home_statement::verify(token, &caller_node, chrono::Utc::now().timestamp()).ok()
     });
-    // The fee falls on visitors. A worker is a member: phase B makes it
-    // delegate too, and it is not charged here - the network charges only
-    // visitors, exactly as when the worker planned its own requests.
-    let charge = if settings.payments.enabled && caller_is_visitor {
+    // The fee falls on whoever consumes: a visitor, and a worker through its
+    // visitor half - past the gate above every caller here consumes.
+    let charge = if settings.payments.enabled && consumes {
         let model = ask
             .body
             .get("model")
@@ -649,7 +652,7 @@ pub(crate) async fn delegate_route(
     let role = if caller_is_visitor {
         "visitor"
     } else {
-        "member"
+        "worker-visitor"
     };
     let caller = crate::reqlog::Caller {
         key_id: format!("{role}:{caller_node}"),
@@ -906,70 +909,92 @@ mod tests {
         assert_eq!(body["error"]["code"], "plan_locally");
     }
 
-    /// Phase B of the admin-hub routing: an attested worker delegates too.
-    /// The roster is what attests it, and acceptance past the role gate is
-    /// proved by the next gate the call reaches (`not_ready`: this test
-    /// installs no router).
+    /// A worker membership only serves (need-to-know workers spec, 3.3): an
+    /// approved worker is refused `inference_needs_visitor`, and one admitted
+    /// with its visitor half passes the role gate - proved by the next gate
+    /// the call reaches (`not_ready`: this test installs no router).
     #[tokio::test]
-    async fn an_attested_worker_delegates_to_the_entry_node() {
-        let worker = key(45);
-        let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
-        peer.profile = crate::profile::NodeProfile::Worker;
-        let state = testkit::state_with("entry", vec![peer]).await;
-        state
-            .network_chat
-            .request_admission(
+    async fn a_worker_consumes_only_with_its_visitor_half() {
+        for (seed, also_visitor) in [(45u8, false), (48u8, true)] {
+            let worker = key(seed);
+            let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
+            peer.profile = crate::profile::NodeProfile::Worker;
+            let state = testkit::state_with("entry", vec![peer]).await;
+            state
+                .network_chat
+                .request_admission(
+                    &id_of(&worker),
+                    Default::default(),
+                    crate::config::EnrollmentRole::Worker,
+                )
+                .unwrap();
+            state
+                .network_chat
+                .set_admission_also_visitor(&id_of(&worker), also_visitor);
+            assert!(state.network_chat.decide_admission(
                 &id_of(&worker),
-                Default::default(),
-                crate::config::EnrollmentRole::Worker,
-            )
-            .unwrap();
-        assert!(state.network_chat.decide_admission(
-            &id_of(&worker),
-            Some(crate::network_lobby::AdmissionStatus::Approved)
-        ));
-        state
-            .database
-            .save_network_settings(&crate::config::NetworkSettings::default())
-            .unwrap();
-        let (status, body) =
-            code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
-                .await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-        assert_eq!(body["error"]["code"], "not_ready");
+                Some(crate::network_lobby::AdmissionStatus::Approved)
+            ));
+            // Once decided, asking again cannot widen the grant.
+            state
+                .network_chat
+                .set_admission_also_visitor(&id_of(&worker), true);
+            state
+                .database
+                .save_network_settings(&crate::config::NetworkSettings::default())
+                .unwrap();
+            let (status, body) =
+                code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
+                    .await;
+            if also_visitor {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+                assert_eq!(body["error"]["code"], "not_ready");
+            } else {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+                assert_eq!(body["error"]["code"], "inference_needs_visitor");
+            }
+        }
     }
 
-    /// Phase C of the admin-hub routing: the entry node attests a delegation
-    /// caller its own admission list has never seen - the vouch the keepers
-    /// carried is enough, with no token and no local record. Acceptance past
-    /// the role gate is again proved by `not_ready`.
+    /// Phase C of the admin-hub routing with the consume right: the entry
+    /// node reads a caller its own list has never seen from the vouch the
+    /// keepers carried. A worker vouch alone is refused; one signed with its
+    /// visitor half passes (`not_ready` again).
     #[tokio::test]
-    async fn a_vouched_worker_delegates_without_local_admission() {
-        let worker = key(47);
-        let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
-        peer.profile = crate::profile::NodeProfile::Worker;
-        let state = testkit::state_with("entry", vec![peer]).await;
-        let now = chrono::Utc::now().timestamp();
-        let vouch = crate::membership::sign_vouch(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            &id_of(&worker),
-            crate::config::EnrollmentRole::Worker,
-            now - 5,
-            now,
-        )
-        .unwrap();
-        state.admin_trust.merge_vouches(vec![vouch]);
-        state
-            .database
-            .save_network_settings(&crate::config::NetworkSettings::default())
+    async fn a_vouched_worker_consumes_only_with_its_visitor_half() {
+        for (seed, also_visitor) in [(47u8, false), (49u8, true)] {
+            let worker = key(seed);
+            let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
+            peer.profile = crate::profile::NodeProfile::Worker;
+            let state = testkit::state_with("entry", vec![peer]).await;
+            let now = chrono::Utc::now().timestamp();
+            let vouch = crate::membership::sign_vouch_as(
+                &state.authority_signing_key,
+                &state.authority_principal,
+                &state.admin_trust.document(),
+                &id_of(&worker),
+                crate::config::EnrollmentRole::Worker,
+                also_visitor,
+                now - 5,
+                now,
+            )
             .unwrap();
-        let (status, body) =
-            code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
-                .await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
-        assert_eq!(body["error"]["code"], "not_ready");
+            state.admin_trust.merge_vouches(vec![vouch]);
+            state
+                .database
+                .save_network_settings(&crate::config::NetworkSettings::default())
+                .unwrap();
+            let (status, body) =
+                code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
+                    .await;
+            if also_visitor {
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+                assert_eq!(body["error"]["code"], "not_ready");
+            } else {
+                assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+                assert_eq!(body["error"]["code"], "inference_needs_visitor");
+            }
+        }
     }
 
     /// An admin never delegates in either direction of the hub: a call
@@ -991,14 +1016,14 @@ mod tests {
     /// Phase B of the admin-hub routing on the member's side: a worker hands
     /// its own request to an admin entry node; with only a worker announcing
     /// delegation in sight it ends as `503 no_entry_node`, never at the local
-    /// planning route. The escape hatch (`worker_delegation = false`) puts
-    /// the request back on the local route.
+    /// planning route. There is no escape hatch any more: a worker holds no
+    /// map of the network, so it never plans for itself.
     ///
     /// The fixture is a **plain worker**: the testkit node is otherwise the
     /// primary of its own chain (an admin, which never delegates), so the
     /// chain is anchored on an external principal instead.
     #[tokio::test]
-    async fn a_worker_delegates_unless_the_network_opens_the_escape_hatch() {
+    async fn a_worker_always_delegates_and_never_plans_itself() {
         let mut entry = testkit::peer("worker-entry", "worker", 9);
         entry
             .inference_frame_capabilities
@@ -1062,21 +1087,12 @@ mod tests {
                 .unwrap()
         };
 
-        // Default: the worker delegates; the only delegating peer is another
-        // worker, not an admin entry, so the request ends without planning.
-        let mut settings = crate::config::NetworkSettings::default();
-        settings.worker_delegation = true;
-        state.database.save_network_settings(&settings).unwrap();
-        let (status, body) = code_of(app(state.clone()).oneshot(call()).await.unwrap()).await;
+        // The worker delegates; the only delegating peer is another worker,
+        // not an admin entry, so the request ends without planning. There is
+        // no escape hatch: a worker never plans for itself.
+        let (status, body) = code_of(app(state).oneshot(call()).await.unwrap()).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(body["error"]["code"], "no_entry_node");
-
-        // Escape hatch (refinement 8.4): the worker keeps planning directly.
-        let mut escaped = settings.clone();
-        escaped.worker_delegation = false;
-        state.database.save_network_settings(&escaped).unwrap();
-        let status = app(state).oneshot(call()).await.unwrap().status();
-        assert_eq!(status, StatusCode::IM_USED);
     }
 
     /// Phase A of the admin-hub routing: a visitor of the old `direct` mode

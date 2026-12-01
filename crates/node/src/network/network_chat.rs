@@ -732,6 +732,17 @@ impl NetworkChat {
         node_id: &str,
         revoked_at: Option<i64>,
     ) -> Option<crate::config::EnrollmentRole> {
+        self.admitted_record(node_id, revoked_at)
+            .map(|record| record.role)
+    }
+
+    /// The approved record behind [`Self::admitted_role`]: this node's own
+    /// list first, then the mirror of the principal's, cut by the last ban.
+    pub fn admitted_record(
+        &self,
+        node_id: &str,
+        revoked_at: Option<i64>,
+    ) -> Option<crate::network_lobby::AdmissionRecord> {
         let approved = |record: &crate::network_lobby::AdmissionRecord| {
             record.node_id == node_id
                 && record.status == crate::network_lobby::AdmissionStatus::Approved
@@ -744,12 +755,9 @@ impl NetworkChat {
                 })
         };
         if let Some(record) = self.admissions().into_iter().find(approved) {
-            return Some(record.role);
+            return Some(record);
         }
-        self.roster_mirror()
-            .into_iter()
-            .find(approved)
-            .map(|record| record.role)
+        self.roster_mirror().into_iter().find(approved)
     }
 
     /// Records a candidate's request (`network_lobby::apply_admission_request`).
@@ -788,6 +796,21 @@ impl NetworkChat {
         if let Some(record) = records.iter_mut().find(|r| r.node_id == node_id) {
             if record.admin_delegated != admin_delegated {
                 record.admin_delegated = admin_delegated;
+                self.store_admissions(&records);
+            }
+        }
+    }
+
+    /// Marks a pending worker request as asking to consume too. Only while the
+    /// request waits for an admin: once decided, the grant is the admin's, and
+    /// a member cannot widen it by asking again.
+    pub fn set_admission_also_visitor(&self, node_id: &str, also_visitor: bool) {
+        let mut records = self.admissions.lock().expect("admissions lock");
+        if let Some(record) = records.iter_mut().find(|r| r.node_id == node_id) {
+            if record.status == crate::network_lobby::AdmissionStatus::Pending
+                && record.also_visitor != also_visitor
+            {
+                record.also_visitor = also_visitor;
                 self.store_admissions(&records);
             }
         }
@@ -834,6 +857,7 @@ impl NetworkChat {
             account: None,
             validator: false,
             admin_delegated: false,
+            also_visitor: false,
             last_seen_at: None,
             node_id: node_id.to_string(),
             card: crate::network_lobby::LobbyCard {

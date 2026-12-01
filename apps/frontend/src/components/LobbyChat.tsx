@@ -91,6 +91,8 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
   // A worker may let the admins manage it on its behalf (download models,
   // send files, manage plugins). Off unless the operator checks it.
   const [delegated, setDelegated] = useState<boolean | null>(null);
+  // A worker membership only serves: using the models is the visitor half, asked here.
+  const [alsoVisitor, setAlsoVisitor] = useState<boolean | null>(null);
   const [asking, setAsking] = useState(false);
   const [joinConfirm, setJoinConfirm] = useState(false);
   const [unloadAsk, setUnloadAsk] = useState(false);
@@ -201,6 +203,7 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
           ...(role === "worker" && asValidator ? { validator: true } : {}),
           // Asking again keeps what the pending request already said.
           ...(role === "worker" ? { admin_delegated: delegated ?? admission?.admin_delegated === true } : {}),
+          ...(role === "worker" ? { also_visitor: alsoVisitor ?? admission?.also_visitor === true } : {}),
         }),
       );
     } catch {
@@ -298,6 +301,15 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
                       <span>
                         <span className="block text-fg">{t("lobby.asValidator")}</span>
                         <span className="block text-[0.68rem] text-faint">{t("lobby.asValidatorHint")}</span>
+                      </span>
+                    </label>
+                  )}
+                  {askRole === "worker" && (
+                    <label className="flex items-start gap-2 text-xs text-muted">
+                      <input type="checkbox" className="mt-0.5" data-testid="lobby-also-visitor" checked={alsoVisitor === true} onChange={(event) => setAlsoVisitor(event.target.checked)} />
+                      <span>
+                        <span className="block text-fg">{t("lobby.alsoVisitor")}</span>
+                        <span className="block text-[0.68rem] text-faint">{t("lobby.alsoVisitorHint")}</span>
                       </span>
                     </label>
                   )}

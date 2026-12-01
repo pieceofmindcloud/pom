@@ -16,12 +16,6 @@ Code: `crates/node/src/payments/` (the x402 prepaid credit core and
   keys the node no longer has) and a new node never writes them; the deletion
   carries no compatibility bridge, by decision 5 of
   `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`.
-- `worker_delegation` (default true): whether a **worker** hands its own
-  generation requests to an admin entry node, like a visitor does (phase B of
-  `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`). Set false
-  (the escape hatch of its refinement 8.4) for a network whose workers
-  measurably need to keep planning directly; visitors still always delegate.
-  Absent (an older principal) reads as the default.
 - `payments`: `{enabled, prices: {<model>: {in_micro_per_1k, out_micro_per_1k}}}`.
   A model without a price is free. Amounts are micro-credits (`1 = 1e-6`).
 
@@ -42,20 +36,21 @@ reads, can also be edited on the Payments screen.
 Every member that is not an admin hands `/v1/chat/completions`,
 `/v1/completions`, `/v1/messages` and `/api/generate` (after its own API key
 check, `member_layer`) to an admin entry node with `POST /v1/gateway/delegate`,
-a signed peer call: a visitor always; a worker unless the network opened the
-escape hatch `worker_delegation = false`. An admin never delegates - it is
-itself an entry
-node. Entry nodes are the admins the trust chain proves that announce
+a signed peer call: a visitor and a worker alike (the `worker_delegation`
+escape hatch is gone: a worker never plans for itself). An admin never
+delegates - it is itself an entry node. Entry nodes are the admins the trust chain proves that announce
 `gateway/delegate-v1`, nearest by measured RTT; with none in sight the caller
-gets `503 no_entry_node`, it does not plan for itself (except a worker under
-the escape hatch). The entry node accepts only a signed caller the roster or
-its vouch (`AdminTrust::vouched_role`)
+gets `503 no_entry_node`, it does not plan for itself. The entry node accepts
+only a signed caller the roster or its vouch (`AdminTrust::vouched_role`)
 attests - a visitor or a worker; an admin caller is refused
-`409 plan_locally` - runs the request through its own router marked
-`Delegated`, and streams the answer back. The caller's identity in the audit
-is `visitor:<node>` or `member:<node>`; the fee of a charging network falls on
-visitors only - a worker delegates as a member and is not charged, exactly as
-when it planned its own requests.
+`409 plan_locally`. **A worker membership only serves**
+(`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 3.3):
+a caller that may not consume (`gateway::peer_may_consume`: a visitor, or a
+worker admitted with `also_visitor`, or any member of an open network) is
+refused `403 inference_needs_visitor`. The rest runs through the entry node's
+own router marked `Delegated` and streams back. The caller's identity in the
+audit is `visitor:<node>` or `worker-visitor:<node>`; the fee of a charging
+network falls on whoever consumes, worker-visitors included.
 The inference port refuses a visitor
 (`403 visitor_must_use_gateway`), and visitors learn only the admin entry
 nodes (`Network::set_visitor_view`, the default shape `payments::runtime::install`
@@ -90,9 +85,10 @@ records.
 ## The gate
 
 Before generation the entry node holds the worst case (prompt plus the
-request's output limit at the model's price) - only when the caller's roster
-says **visitor**: a worker delegates as a member and keeps being charged at
-home, never through this gate. Refusals answer in the vocabulary
+request's output limit at the model's price) - for every caller that consumes:
+a visitor, and a worker through its visitor half (`also_visitor`). A worker
+without it never reaches the gate: it is refused before
+(`inference_needs_visitor`). Refusals answer in the vocabulary
 of the route the client called (`delegation::speak`: OpenAI `error{message,type,code}`,
 Anthropic `{type:"error",error:{type,message}}`, `/api/generate` `{error,code}`),
 with the x402 `accepts` envelope (scheme `pom-credit`, `payTo` the principal)
@@ -164,12 +160,12 @@ The admin screen is `/config/payments` (`apps/frontend/src/routes/Payments.tsx`)
   (`docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`, section 9):
   the old `direct`-mode visitor-to-worker path is gone, so an older visitor
   that cannot delegate no longer gets remote inference on a newer network.
-- Phase B of the same design: **workers delegate to an admin entry node by
-  default** (`worker_delegation`, absent reads as the default). A worker of an
-  older release does not delegate and keeps planning locally, which still
-  works beside delegating members; a network that needs the old shape sets
-  `worker_delegation = false` (refinement 8.4). The charging gate is unchanged:
-  it only ever held visitors.
+- Phase B of the same design: **workers delegate to an admin entry node**.
+  The `worker_delegation` escape hatch (refinement 8.4) was removed with the
+  need-to-know workers line, which also made consuming a right of its own: a
+  worker uses the models only when admitted with `also_visitor`, and then the
+  charging gate holds it like a visitor. No compatibility with earlier builds
+  (that line's section 6).
 
 ## Income beside payouts
 

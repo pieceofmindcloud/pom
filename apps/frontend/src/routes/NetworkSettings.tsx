@@ -43,7 +43,7 @@ import { useAdminNodes, useCluster, useInvalidate, useNetworkInfo, useNode, useW
 import { LocationEditor } from "../components/LocationEditor";
 import { NETWORK_GEO, placeLabel } from "../lib/geo";
 import { networkStats } from "../lib/networkStats";
-import { delegationLabel } from "../lib/adminDelegation";
+import { consumeLabel, delegationLabel } from "../lib/adminDelegation";
 import { admissionsApi, useAdmissions } from "../lib/admissions";
 import { useToast } from "../lib/toast";
 import type { AdminNode, ClusterView, EnrollmentRole, IncompatiblePeer, NetworkInfoView, NetworkSettings as NetworkSettingsData, PeerRoute, TraversalView, WindowsFirewallStatus } from "../lib/types";
@@ -592,7 +592,7 @@ export function AdmittedMachines({ t }: { t: (key: string, values?: Record<strin
             <li key={record.node_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">
                 <p className="truncate text-sm text-fg">{name}</p>
-                <p className="truncate font-mono text-[0.68rem] text-faint">{record.node_id.slice(0, 12)} · {record.validator ? t("lobby.validatorRole") : t(`network.enrollment.${record.role}`)}{delegationLabel(record, t) ? ` · ${delegationLabel(record, t)}` : ""}</p>
+                <p className="truncate font-mono text-[0.68rem] text-faint">{record.node_id.slice(0, 12)} · {record.validator ? t("lobby.validatorRole") : t(`network.enrollment.${record.role}`)}{delegationLabel(record, t) ? ` · ${delegationLabel(record, t)}` : ""}{consumeLabel(record, t) ? ` · ${consumeLabel(record, t)}` : ""}</p>
               </div>
               <Button size="sm" variant="danger" loading={revoking === record.node_id} onClick={() => setTarget({ node_id: record.node_id, name })}>
                 {t("network.admittedRevoke")}

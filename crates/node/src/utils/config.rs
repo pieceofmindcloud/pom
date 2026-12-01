@@ -275,15 +275,6 @@ pub struct NetworkSettings {
     /// block; a missing block is metering off.
     #[serde(default)]
     pub metering: MeteringSettings,
-    /// Whether a **worker** hands its own generation requests to an admin
-    /// entry node, like a visitor does. Default true: the hub shape of
-    /// `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`,
-    /// phase B. Set false (the escape hatch of its refinement 8.4) for a
-    /// network whose workers measurably need to keep planning directly;
-    /// visitors still always delegate. Absent (an older principal) reads as
-    /// the default.
-    #[serde(default = "default_worker_delegation")]
-    pub worker_delegation: bool,
     /// Charging visitors from prepaid credit (`crate::payments`).
     #[serde(default)]
     pub payments: PaymentsSettings,
@@ -318,14 +309,9 @@ impl Default for NetworkSettings {
             location_precision: LocationPrecision::default(),
             location: None,
             metering: MeteringSettings::default(),
-            worker_delegation: default_worker_delegation(),
             payments: PaymentsSettings::default(),
         }
     }
-}
-
-fn default_worker_delegation() -> bool {
-    true
 }
 
 /// Charging visitors (`docs/superpowers/specs/2026-11-09-visitor-charging-design.md`).
@@ -2031,7 +2017,6 @@ mod tests {
         // The constructed default is the parsed default: what a network built
         // in code writes must equal what an absent field reads as.
         assert_eq!(fresh, NetworkSettings::default());
-        assert!(fresh.worker_delegation);
         // Charging stands on the shape of the network - every visitor enters
         // through an admin - not on a retired knob: a fresh network may charge.
         let mut settings = NetworkSettings::default();

@@ -55,13 +55,18 @@ are either workers or visitors.
   its admins, never on the gossip topic or the LAN broadcast
   (`p2p-network.md`, "Admission before the `peers` table").
 - Since phase B of the admin-hub routing a **worker** delegates its generation
-  requests to an admin entry node too - by default, with the network's
-  `worker_delegation = false` as the escape hatch for networks whose workers
-  measurably need to keep planning directly. The entry node accepts the call
-  only from a caller the roster or its vouches attest as visitor or
-  worker (`gateway::peer_role_is_attested`); an announced profile alone never
-  opens it, and an admin caller is refused `409 plan_locally` - an admin is
-  itself an entry node (`payments.md`, "The member gateway").
+  requests to an admin entry node too, always (no escape hatch). The entry
+  node accepts the call only from a caller the roster or its vouches attest as
+  visitor or worker (`gateway::peer_role_is_attested`); an announced profile
+  alone never opens it, and an admin caller is refused `409 plan_locally` - an
+  admin is itself an entry node (`payments.md`, "The member gateway").
+- **Serving and consuming are separate rights**
+  (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`). A
+  worker membership grants serving only; the entry node refuses its requests
+  with `403 inference_needs_visitor` unless the admission granted its visitor
+  half (`AdmissionRecord.also_visitor`, asked with the worker join and set
+  only while the request is pending, then signed into the roster vouch,
+  `Vouch.also_visitor`). Admins consume without limit.
 - The principal decides which iroh relays the network uses
   (`NetworkSettings.relay_policy`: `all`, `members` for only the network's own
   dedicated and member relays, `none` for direct connections only). A relay
@@ -376,7 +381,8 @@ the product has (the `inference_access` knob that once named alternatives was
 deleted 2026-11-15, C3): a visitor never reaches a worker's inference port
 (`visitor_must_use_gateway`) and learns only the entry nodes
 the policy allows, so it cannot skip the entry node that charges it. The gate
-holds visitors only: a delegating worker is a member and is not charged. The
+holds every caller that consumes: a visitor, and a worker through its visitor
+half; a worker without one is refused before it. The
 account is named by a home statement signed by the visitor's home principal
 and checked against the key the transport proved (`crate::home_statement`); no
 address or name enters it. Only the principal writes the authoritative book;

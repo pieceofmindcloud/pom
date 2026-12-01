@@ -45,3 +45,13 @@ export function delegationLabel(record: Pick<AdmissionRecord, "role" | "admin_de
   if (record.role !== "worker") return null;
   return t(record.admin_delegated ? "lobby.delegation.delegatedShort" : "lobby.delegation.selfShort");
 }
+
+/**
+ * Whether a worker's request also uses the models ("Also uses the models" /
+ * "Serves only"), so an admin sees it before deciding. `null` for a visitor,
+ * which uses them by its role.
+ */
+export function consumeLabel(record: Pick<AdmissionRecord, "role" | "also_visitor">, t: (key: string) => string): string | null {
+  if (record.role !== "worker") return null;
+  return t(record.also_visitor ? "lobby.alsoVisitorShort" : "lobby.servesOnlyShort");
+}

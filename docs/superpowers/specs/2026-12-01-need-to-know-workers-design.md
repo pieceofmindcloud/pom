@@ -364,20 +364,25 @@ release.
 - **A base for stronger privacy later.** Successor-only routing and sealed
   telemetry are the steps an onion or mixnet design would need anyway.
 
-## 9. Decisions needed
+## 9. Decisions (taken with the operator, 2026-12-01)
 
-1. **Route state:** installed routes (5.1, recommended) or onion-sealed
-   `next_hops` (5.2).
-2. **Existing workers on upgrade:** lose inference until approved as visitors,
-   or migrated with `also_visitor: true`.
-3. **Telemetry:** sealed entries (5.3, recommended) or a direct report per hop.
-4. **Network Chat:** workers visible to each other, or hidden (7.6).
-5. **Earn-to-consume:** should worker payouts fund the same machine's visitor
-   account automatically?
-6. **Phasing:** decided - one release, with no backward compatibility; the
-   protocol bump to 3 lands only in the release commit (section 6).
-7. **Admin worker scope:** confirm that a secondary admin keeps full view
-   (recommended), or limit it to the networks it deploys.
+1. **Route state: onion-sealed route (5.2).** The admin seals each hop's layer
+   to that hop's key; hops keep no route state. Installed routes (5.1) stay
+   the documented alternative.
+2. **Existing workers on upgrade: they lose inference.** Migrated as
+   `also_visitor: false`; the worker's screen offers the request and an
+   admin approves it.
+3. **Telemetry: sealed entries (5.3).** Each hop seals its trace entry to the
+   gateway's key.
+4. **Network Chat: everyone stays visible.** The room is social and opt-in;
+   it shows names, never addresses, ranges or hardware (7.6).
+5. **Earn-to-consume: not now.** Serving and spending stay separate ledgers;
+   a transfer is a later feature.
+6. **Phasing: one release, no backward compatibility;** the protocol bump to
+   3 lands only in the release commit (section 6). Work order on the branch:
+   roles and the inference gate first, then worker visibility, then the
+   onion route and sealed telemetry.
+7. **Secondary admins keep full view and unlimited inference.**
 
 ## 10. Out of scope
 

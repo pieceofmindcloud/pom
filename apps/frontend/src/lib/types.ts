@@ -726,6 +726,8 @@ export interface LobbyExchange {
     retry_at?: number | null;
     /** This machine asked to join with its management delegated to the admins. */
     admin_delegated?: boolean;
+    /** This machine asked, as a worker, to use the network's models too. */
+    also_visitor?: boolean;
   } | null;
 }
 

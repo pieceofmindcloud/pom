@@ -173,6 +173,28 @@ describe("LobbyChat", () => {
     expect(screen.getByText(/Você já pode pedir de novo/)).toBeTruthy();
   });
 
+  it("asks as a worker that only serves unless the visitor box is checked", async () => {
+    mount();
+    const ask = await screen.findByRole("button", { name: "Pedir admissão" });
+    const box = screen.getByTestId("lobby-also-visitor") as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(ask);
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/api/ui/network-chat/lobby/admission",
+        expect.objectContaining({ role: "worker", also_visitor: false }),
+      ),
+    );
+    fireEvent.click(box);
+    fireEvent.click(ask);
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenLastCalledWith(
+        "/api/ui/network-chat/lobby/admission",
+        expect.objectContaining({ role: "worker", also_visitor: true }),
+      ),
+    );
+  });
+
   it("asks as a non-delegated worker unless the box is checked", async () => {
     mount();
     const ask = await screen.findByRole("button", { name: "Pedir admissão" });

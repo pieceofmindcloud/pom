@@ -245,6 +245,10 @@ pub(crate) struct Vouch {
     pub(crate) net: String,
     pub(crate) sub: String,
     pub(crate) role: EnrollmentRole,
+    /// A worker admitted to consume as well (need-to-know workers spec, 3.2).
+    /// Always signed: this line keeps no compatibility with older vouches.
+    #[serde(default)]
+    pub(crate) also_visitor: bool,
     pub(crate) admitted_at: i64,
     pub(crate) issued_at: i64,
     pub(crate) iss: String,
@@ -259,6 +263,7 @@ fn vouch_bytes(vouch: &Vouch) -> Vec<u8> {
             &vouch.net,
             &vouch.sub,
             &vouch.role,
+            vouch.also_visitor,
             vouch.admitted_at,
             vouch.issued_at,
             &vouch.iss,
@@ -278,6 +283,22 @@ pub(crate) fn sign_vouch(
     document: &AdminTrustDocument,
     subject_node_id: &str,
     role: EnrollmentRole,
+    admitted_at: i64,
+    now: i64,
+) -> Result<Vouch> {
+    sign_vouch_as(signing_key, issuer, document, subject_node_id, role, false, admitted_at, now)
+}
+
+/// [`sign_vouch`] with the consume right of a worker: `also_visitor` is
+/// signed for a worker only, since a visitor consumes by its role.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn sign_vouch_as(
+    signing_key: &SigningKey,
+    issuer: &AuthorityPrincipal,
+    document: &AdminTrustDocument,
+    subject_node_id: &str,
+    role: EnrollmentRole,
+    also_visitor: bool,
     admitted_at: i64,
     now: i64,
 ) -> Result<Vouch> {
@@ -303,6 +324,7 @@ pub(crate) fn sign_vouch(
         net: document.anchor.cluster_id.clone(),
         sub: subject_node_id.to_string(),
         role,
+        also_visitor: also_visitor && role == EnrollmentRole::Worker,
         admitted_at,
         issued_at: now,
         iss: issuer.node_id.clone(),

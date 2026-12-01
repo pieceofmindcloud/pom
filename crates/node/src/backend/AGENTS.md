@@ -848,17 +848,20 @@ boundary.
   them on `/v1/gateway/delegate`)
   (`POST /v1/gateway/delegate`, `member_layer`): every member that is not an
   admin delegates - the one shape the product has, since decision 5 of
-  2026-11-15 deleted the access-mode knobs: a visitor always (phase A), a
-  worker unless the network's `worker_delegation` is false (phase B,
-  refinement 8.4)
+  2026-11-15 deleted the access-mode knobs: a visitor (phase A) and a worker
+  (phase B) alike; the `worker_delegation` escape hatch was removed by the
+  need-to-know workers line
   - and the entry is always an admin the chain proves
   (`entry_nodes`, phase A of
   `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`); with no
   admin entry node in sight the caller gets `503 no_entry_node`, there is no
-  self-planning fallback (except a worker under the escape hatch). The entry
+  self-planning fallback. The entry
   node accepts a signed call from a visitor named by the roster or an attested
   worker (`peer_role_is_attested`), refuses an admin caller with `409
-  plan_locally`, holds the request's worst case - charging only the visitor -
+  plan_locally`, refuses a caller that may not consume with `403
+  inference_needs_visitor` (`gateway::peer_may_consume`: a visitor, a worker
+  admitted with `also_visitor`, any member of an open network), holds the
+  request's worst case - charging whoever consumes -
   refuses in the route's vocabulary (`speak`), and settles at the summary with
   the metering bundle (`GenSummary.metering_bundle`,
   also held back on the plugin engine path until the stages' receipts are in);

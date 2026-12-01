@@ -246,3 +246,40 @@ fn an_expiry_signs_its_reason() {
     let json = serde_json::to_value(&ban).unwrap();
     assert!(json.get("reason").is_none(), "a ban serializes as it did");
 }
+
+/// The consume right of a worker is part of what the admin signs
+/// (need-to-know workers spec, 3.2): flipping it breaks the signature, and a
+/// visitor never carries it - its role already consumes.
+#[test]
+fn a_vouch_signs_the_visitor_half_of_a_worker() {
+    let chain = chain();
+    let document = chain.trust.document();
+    let mut vouch = sign_vouch_as(
+        &chain.primary_key,
+        &chain.primary,
+        &document,
+        "worker",
+        EnrollmentRole::Worker,
+        true,
+        NOW - 10,
+        NOW,
+    )
+    .unwrap();
+    assert!(vouch.also_visitor);
+    verify_vouch(&vouch, &document, NOW).unwrap();
+    vouch.also_visitor = false;
+    assert!(verify_vouch(&vouch, &document, NOW).is_err());
+
+    let visitor = sign_vouch_as(
+        &chain.primary_key,
+        &chain.primary,
+        &document,
+        "visitor",
+        EnrollmentRole::Visitor,
+        true,
+        NOW - 10,
+        NOW,
+    )
+    .unwrap();
+    assert!(!visitor.also_visitor);
+}

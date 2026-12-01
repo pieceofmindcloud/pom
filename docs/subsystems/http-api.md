@@ -2511,6 +2511,16 @@ from their own dashboard.
   so the admission lists show it before an admin decides. Joining writes this
   machine's own choice to its config, never what the grant says. Older nodes
   send none: not delegated.
+- **Consuming as a worker.** The same request takes `also_visitor` (ignored
+  for a visitor): a worker membership only serves, and this asks to use the
+  network's models too
+  (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 3.2).
+  `LobbyRequest::Admission` and `AdmissionRecord.also_visitor` carry it; the
+  principal sets it only while the request is pending, so a member cannot
+  widen its grant by asking again. It is signed into the roster vouch
+  (`Vouch.also_visitor`) and the candidate's `admission` view echoes what it
+  asked. A worker's request without it is refused by the entry node with
+  `403 inference_needs_visitor` (`payments.md`, "The member gateway").
 - **Plugin calls to another machine.** Any `/api/ui/plugins*` or
   `/api/ui/plugin-catalog*` call with `?node_id=<another member>` is forwarded
   by this node to that machine, signed by itself, after this node's own gate

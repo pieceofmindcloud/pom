@@ -225,6 +225,10 @@ pub enum LobbyRequest {
         /// Older nodes send none: not delegated.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         admin_delegated: bool,
+        /// A worker asking to use the network's models too: a worker
+        /// membership only serves (need-to-know workers spec, 3.2).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        also_visitor: bool,
     },
     /// A member asks the principal for the network's current connection key,
     /// because the one it holds stopped being accepted - it missed a
@@ -372,6 +376,11 @@ pub struct AdmissionRecord {
     /// change it, and its announce (`admin/delegated-v1`) is the live state.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin_delegated: bool,
+    /// A worker admitted to consume as well: the visitor half of a worker
+    /// membership (need-to-know workers spec, 3.2). A worker without it only
+    /// serves; the entry node refuses its requests.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub also_visitor: bool,
     /// When an approved visitor was last seen live (Unix seconds); the
     /// principal expires one unseen for `membership::VISITOR_EXPIRY_SECS`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -450,6 +459,7 @@ pub fn apply_admission_request(
         account: None,
         validator: false,
         admin_delegated: false,
+        also_visitor: false,
         last_seen_at: None,
         node_id: node_id.to_string(),
         card,

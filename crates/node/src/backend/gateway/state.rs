@@ -1145,6 +1145,28 @@ pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo)
         || state.auth.read().await.network.open_admission()
 }
 
+/// Whether `peer` may consume this network's models: a visitor, or a worker
+/// admitted with its visitor half (need-to-know workers spec, 3.3). A worker
+/// membership alone only serves. Read from the same three places as the role:
+/// this node's own list, the mirror of the principal's, then the vouches; a
+/// network open to anyone with the anchor lets every member consume.
+pub(crate) async fn peer_may_consume(state: &GatewayState, peer: &PeerInfo) -> bool {
+    use crate::config::EnrollmentRole;
+    if peer_is_visitor(state, peer) {
+        return true;
+    }
+    if let Some(record) = state.network_chat.admitted_record(
+        &peer.node_id,
+        state.admin_trust.revoked_node_at(&peer.node_id),
+    ) {
+        return record.role == EnrollmentRole::Visitor || record.also_visitor;
+    }
+    state
+        .admin_trust
+        .vouched_consumer(&peer.node_id, chrono::Utc::now().timestamp())
+        || state.auth.read().await.network.open_admission()
+}
+
 /// Whether `issuer` is the principal of this node's trust chain.
 pub(crate) fn issuer_is_principal(
     state: &GatewayState,

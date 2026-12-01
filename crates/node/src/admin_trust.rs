@@ -778,6 +778,19 @@ impl AdminTrust {
         node_id: &str,
         now: i64,
     ) -> Option<crate::config::EnrollmentRole> {
+        self.vouched(node_id, now).map(|vouch| vouch.role)
+    }
+
+    /// Whether the roster vouches give `node_id` the right to consume: a
+    /// visitor, or a worker admitted with its visitor half (need-to-know
+    /// workers spec, 3.2). The same checks as [`Self::vouched_role`].
+    pub(crate) fn vouched_consumer(&self, node_id: &str, now: i64) -> bool {
+        self.vouched(node_id, now).is_some_and(|vouch| {
+            vouch.role == crate::config::EnrollmentRole::Visitor || vouch.also_visitor
+        })
+    }
+
+    fn vouched(&self, node_id: &str, now: i64) -> Option<crate::membership::Vouch> {
         let document = self.document();
         let ledger = self.vouches.lock().expect("vouch lock poisoned");
         let vouch = ledger.entries.iter().find(|entry| entry.sub == node_id)?;
@@ -795,7 +808,7 @@ impl AdminTrust {
         {
             return None;
         }
-        Some(vouch.role)
+        Some(vouch.clone())
     }
 
     /// Whether any member still holds a vouch of this chain: signed by its

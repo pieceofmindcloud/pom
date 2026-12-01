@@ -346,7 +346,8 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   delegated worker), `withholdsManagement` (a worker known not to delegate:
   DeployModel hides "Download here" there), `delegatedWorkers` (the Plugins
   screen's targets) and `delegationLabel` (the "Delegated" / "Not delegated"
-  tag on admission records). The worker enforces it; these only avoid
+  tag on admission records) and `consumeLabel` ("Also uses the models" /
+  "Serves only", a worker's `also_visitor`). The worker enforces it; these only avoid
   offering what it would refuse.
 - `pluginTarget.ts` - `withPluginTarget(path, nodeId)` adds `?node_id=` to a
   plugin management call (never a plugin's screens, assets, events, RPC or

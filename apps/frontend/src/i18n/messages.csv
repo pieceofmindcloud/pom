@@ -1947,6 +1947,9 @@ lobby.admissionRejectedMayAsk,An admin declined the earlier request. You can ask
 lobby.admissionRejectedWait,"An admin declined this request. You can ask again in {minutes, plural, =1 {1 minute} other {# minutes}}.","Um administrador recusou este pedido. Você pode pedir de novo em {minutes, plural, =1 {1 minuto} other {# minutos}}."
 lobby.admissionRole,Join as,Entrar como
 lobby.admissionStanding,This machine was already admitted to this network as {role} and still holds its credentials. You can switch to it now.,Esta máquina já foi admitida nesta rede como {role} e ainda tem as credenciais. Você pode trocar para ela agora.
+"lobby.alsoVisitor","Also use this network's models","Também usar os modelos desta rede"
+"lobby.alsoVisitorHint","A worker only lends its hardware. Tick this to also send prompts to the network's models, as a visitor: your requests then follow the network's visitor rules, credit and limits.","Um worker só empresta o hardware. Marque para também enviar prompts aos modelos da rede, como visitante: seus pedidos seguem então as regras, o crédito e os limites de visitante da rede."
+"lobby.alsoVisitorShort","Also uses the models","Também usa os modelos"
 "lobby.asValidator","Join as a validator","Entrar como validador"
 "lobby.asValidatorHint","A validator re-runs sampled work to check the network's machines and is paid a small share; it needs the model on its disk, a GPU is optional, and it never serves inference. It reads the prompts and answers of the requests it checks.","Um validador reexecuta trabalho amostrado para conferir as máquinas da rede e recebe uma pequena parte; precisa do modelo no disco, GPU é opcional, e nunca serve inferência. Ele lê os prompts e respostas dos pedidos que confere."
 lobby.candidate,candidate,candidato
@@ -1996,6 +1999,7 @@ lobby.ramTotal,{value} RAM,{value} de RAM
 lobby.roomLobby,Lobby,Lobby
 lobby.roomNetwork,Network,Rede
 lobby.rooms,Rooms,Salas
+"lobby.servesOnlyShort","Serves only","Só serve"
 lobby.switchNow,Join this network,Entrar nesta rede
 lobby.threadAsks,Asks to join,Pede para entrar
 lobby.threadNoRequest,no admission request yet,ainda sem pedido de admissão

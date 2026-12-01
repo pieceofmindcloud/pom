@@ -256,22 +256,29 @@ the two halves apart, the way visitors are already kept apart (`lib/visitors.ts`
 
 ## 6. Protocol and compatibility
 
-- **What breaks:** this is a contract change between machines: the frame
-  without `next_hops`, the assignment, announces leaving the topic, and the
-  gate. Under the compatibility policy it ships as a dated decision with
-  **`NETWORK_PROTOCOL` = 3**. A protocol-2 node cannot follow a protocol-3
-  route (it would expect `next_hops`), so mixed networks refuse each other,
-  as the 1 -> 2 break did.
-- **Additive pieces** that could ship earlier, without the bump:
-  - `also_visitor` on the admission and the vouch;
-  - the inference gate (`inference_needs_visitor`);
-  - the worker-scoped UI and routes, which are local reads.
+Operator ruling (2026-12-01): **no backward compatibility** for this line, and
+**`NETWORK_PROTOCOL` is not bumped during the work**; it is raised once, at
+release.
+
+- **What breaks:** a contract change between machines (the frame without
+  `next_hops`, the assignment, announces leaving the topic, the inference
+  gate), shipped with no bridge. `next_hops` is replaced, not kept beside the
+  route id, and no code reads the old forms.
+- **During development:** the branch keeps `NETWORK_PROTOCOL` at 2. Machines
+  testing it all run the branch: an unmigrated node beside them simply fails
+  to serve, which is accepted for the duration of the work.
+- **At release:** `NETWORK_PROTOCOL` goes to 3 in the release commit, so
+  released protocol-2 nodes refuse the new ones cleanly instead of failing
+  halfway, as the 1 -> 2 break did. The release notes record the break as a
+  dated decision (compatibility policy, root `AGENTS.md`).
 - **Migration on upgrade:**
   - Existing worker admissions get `also_visitor: false`, so they lose
-    inference: a visible change, said in the release notes and on the worker's
-    screen with the one-click request.
+    inference: a visible change, said in the release notes and on the
+    worker's screen with the one-click request.
   - **Grandfathering option (decision 9.2):** admins may opt to migrate every
     current worker as `also_visitor: true` instead.
+  - Persisted files (the admission list, vouches) are migrated on load as
+    usual; only what travels between machines breaks.
 
 ## 7. Issues to evaluate
 
@@ -310,9 +317,8 @@ the two halves apart, the way visitors are already kept apart (`lib/visitors.ts`
 9. **Worker-only machines with a UI.** Their Chat must say "this machine only
    serves N; ask to use its models" instead of "no model".
 10. **Breaking change cost.** Every machine of a network moves together, for
-    the third time in a month (admin-hub C3, protocol 2, now 3). Bundling the
-    data-plane pieces (5) and the announce change (4.1) into one release
-    limits it to one break.
+    the third time in a month (admin-hub C3, protocol 2, now 3). Everything
+    ships in one release (decision 9.6), so it is one break.
 
 ## 8. Benefits
 
@@ -368,9 +374,8 @@ the two halves apart, the way visitors are already kept apart (`lib/visitors.ts`
 4. **Network Chat:** workers visible to each other, or hidden (7.6).
 5. **Earn-to-consume:** should worker payouts fund the same machine's visitor
    account automatically?
-6. **Phasing:** ship the additive pieces (role set, gate, worker-scoped UI)
-   first on protocol 2, then the data plane and announces as protocol 3; or
-   everything in one protocol-3 release.
+6. **Phasing:** decided - one release, with no backward compatibility; the
+   protocol bump to 3 lands only in the release commit (section 6).
 7. **Admin worker scope:** confirm that a secondary admin keeps full view
    (recommended), or limit it to the networks it deploys.
 

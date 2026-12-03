@@ -72,6 +72,14 @@ are either workers or visitors.
   The setting is not in the trust document: a member learns only what the
   admins send it, so claiming another value gains it nothing. Admins consume
   without limit.
+- **Routes split by role** (need-to-know workers spec, 12.4). Between nodes,
+  the inference routes (`webui::is_inference_route`: `/v1/chat/completions`,
+  `/v1/messages`, `/api/generate` and the rest of the list) answer only an
+  admin or a member that may consume (`gateway::caller_may_consume`), else
+  `403 inference_needs_visitor`; `/v1/gateway/delegate` gates itself the same
+  way. The deployment and coordination routes are `ServingMember`, which
+  refuses a visitor caller (`visitor_caller`) and admits an attested worker,
+  validators included.
 - The principal decides which iroh relays the network uses
   (`NetworkSettings.relay_policy`: `all`, `members` for only the network's own
   dedicated and member relays, `none` for direct connections only). A relay

@@ -677,7 +677,10 @@ other Chat test files mock `McpClient.connect` to fail at once.
   network's Dashboard reads its cluster, deployments, image deployments and
   RTTs through the network header (`lib/networkScope.tsx`), is read-only
   (no deploy controls, no Details) and describes this machine by that
-  network's view of it. Cluster overview: the admin sees cluster
+  network's view of it. A member that is not an admin sees no topology (its
+  node lists only itself): `NetworkDeployments` above the map shows that
+  network's deployments as its admin answers them (need-to-know workers spec,
+  12.2). Cluster overview: the admin sees cluster
   coverage/machines/model/in-flight stats (`ClusterStat`: two short lines, the
   label over the value with its detail beside it and a hairline bar, so the
   toolbar leaves the height to the map; one row that scrolls sideways, the

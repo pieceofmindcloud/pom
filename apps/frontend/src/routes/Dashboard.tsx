@@ -17,6 +17,7 @@ import { DeploymentLogDock } from "../components/DeploymentLogDock";
 import { UndeployPipeline } from "../components/UndeployPipeline";
 import { AddNodeDialog } from "../components/AddNodeDialog";
 import { ModelNetworkCanvas } from "../components/ModelNetworkCanvas";
+import { NetworkDeployments } from "../components/NetworkDeployments";
 import { ImageAddReplicaButton, ImagePipelineMap, ImageUndeploy } from "../components/ImagePipelineMap";
 import { AudioUndeployButton, useAudioDeployments } from "../components/AudioDeployStudio";
 import { AudioPipelineMap, audioModelId, deployIdOfAudioModel } from "../components/AudioPipelineMap";
@@ -184,14 +185,14 @@ export function Dashboard() {
       )}
       <div className="min-h-0 flex-1">
         <NetworkScopeProvider network={network}>
-          <DashboardView key={network ?? "own"} remote={network !== null} />
+          <DashboardView key={network ?? "own"} remote={network !== null} network={network} />
         </NetworkScopeProvider>
       </div>
     </div>
   );
 }
 
-function DashboardView({ remote }: { remote: boolean }) {
+function DashboardView({ remote, network }: { remote: boolean; network: string | null }) {
   const { t } = useI18n();
   const [viewOverride, setViewOverride] = useState<View | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -437,6 +438,9 @@ function DashboardView({ remote }: { remote: boolean }) {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {!detailed || view === "minima" ? (
           <>
+            {/* A member that is not an admin sees no topology: the network's
+                deployments come from an admin, by its privacy settings. */}
+            {!isAdmin && <NetworkDeployments network={network} />}
             {mixedEngineModels.length > 0 && (
               <p role="status" className="mx-3 mt-2 rounded-md border border-amber/40 bg-amber/10 px-3 py-1.5 text-[0.7rem] text-amber">
                 {t("dashboard.mixedEngines", { models: mixedEngineModels.join(", ") })}

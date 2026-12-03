@@ -161,6 +161,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(crate::pom_core_update::pom_update_status),
         )
         .route("/api/ui/cluster", get(cluster))
+        .route(
+            "/api/ui/network-deployments",
+            get(crate::network_view::ui_network_deployments),
+        )
         .route("/api/ui/chat/capabilities", get(chat_capabilities))
         .route(
             "/api/ui/chat/image",

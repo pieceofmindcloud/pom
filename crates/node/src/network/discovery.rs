@@ -114,7 +114,8 @@ impl Codec for AnnounceCodec {
     }
 }
 
-/// Where a visitor sends its announce: the admins and workers it knows (its
+/// Where a direct-only admin sends its announce: the members it knows (a
+/// visitor's
 /// `alive_peers` never holds a visitor), and the endpoints it dialed through
 /// pkarr before it knew any, which is how it reaches the principal first.
 pub(crate) async fn direct_announce_targets(
@@ -124,6 +125,27 @@ pub(crate) async fn direct_announce_targets(
 ) -> Vec<(EndpointId, Vec<String>)> {
     let mut targets: std::collections::HashMap<EndpointId, Vec<String>> = dialed.clone();
     for peer in network.alive_peers().await {
+        if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
+            targets.insert(id, peer.endpoint_dialable_addrs());
+        }
+    }
+    targets.remove(&own);
+    targets.into_iter().collect()
+}
+
+/// Where a member that is not an admin sends its announce: the admins it
+/// knows, and the endpoints it dialed through pkarr before it knew any, which
+/// is how it reaches the principal first (need-to-know workers spec, 12.1).
+pub(crate) async fn admin_announce_targets(
+    network: &Network,
+    own: EndpointId,
+    dialed: &std::collections::HashMap<EndpointId, Vec<String>>,
+) -> Vec<(EndpointId, Vec<String>)> {
+    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> = dialed.clone();
+    for peer in network.alive_peers().await {
+        if !network.peer_is_admin(&peer) {
+            continue;
+        }
         if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
             targets.insert(id, peer.endpoint_dialable_addrs());
         }
@@ -928,11 +950,29 @@ impl Discovery {
                             });
                         }
                     }
-                    if network.is_visitor() || network.is_direct_only() {
-                        // The topic is shared by every network: a visitor's
-                        // announce goes only to its admins and workers. A
-                        // direct-only node has no topic either: the same
-                        // sealed direct announce, to every peer it dialed
+                    if !network.self_is_admin() {
+                        // Need to know (spec 12.1): the topic is shared by
+                        // every network, and only admins publish there. Any
+                        // other member's announce goes to its admins alone.
+                        for (peer_id, addrs) in
+                            admin_announce_targets(&network, endpoint.id(), &policy.dialed).await
+                        {
+                            if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
+                                continue;
+                            }
+                            let transport = ctx.p2p.clone();
+                            let sealed = sealed.clone();
+                            tokio::spawn(async move {
+                                if let Err(error) =
+                                    transport.call(AnnounceCodec, peer_id, &addrs, sealed).await
+                                {
+                                    debug!("announce to {}: {error}", peer_id.fmt_short());
+                                }
+                            });
+                        }
+                    } else if network.is_direct_only() {
+                        // A direct-only admin has no topic: the same sealed
+                        // direct announce, to every peer it dialed
                         // (`--no-iroh`).
                         for (peer_id, addrs) in
                             direct_announce_targets(&network, endpoint.id(), &policy.dialed).await

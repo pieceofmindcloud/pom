@@ -150,19 +150,32 @@ through `insert_peer`; policies, tunnels, routes, UI and pipeline only consume
 the table after that point. On a visitor, another visitor is never admitted and
 is left out of `alive_peers`; in the default visitor view (`Network::hides`,
 `payments.md`, "The visitor view") no member that is not an admin entry node is
-admitted either. A `PeerList` names visitors only to a requester
-known as an admin or a worker (`security-model.md`, roles).
+admitted either.
 
-A visitor's own `Announce` never travels where another visitor could read it.
-The gossip topic is shared by every network, so a visitor does not publish on
-it: each announce round it sends the sealed announce straight to every admin
-in its `alive_peers` (the default view holds only admins) and to the endpoints
-it dialed through pkarr
-(`discovery::direct_announce_targets`), over the `pom/announce-direct/1` ALPN
-(`AnnounceCodec`), and the receiver handles it exactly like a gossip announce.
-Over UDP it skips the LAN broadcast and announces only to the peers it keeps.
-It stays subscribed to the topic, which is how it hears the admins; a worker's
-announce that arrives there finds admission closed.
+**Need to know** (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`,
+12.1): everything a member that is not an admin learns of the network comes
+from an admin, and only what it needs.
+
+- **`PeerList`** (`Network::peer_list_for`): an admin lists everyone to
+  another admin; to a worker, only the admins, the peers serving the layers
+  right after the worker's in the same deployment (its successors) and the
+  other nodes of its own machine (`instances`, which share its GPUs)
+  (`Network::needs_to_know`); to a visitor, the admin entry nodes. A requester
+  the admin does not know gets an empty list, and a member that is not an
+  admin lists nobody to anybody.
+- **`PeerRequest`**: a member that is not an admin answers its admins only.
+- **Announces:** only admins publish on the gossip topic, which every network
+  shares, and only admins broadcast on the LAN. Every other member, worker or
+  visitor, sends its sealed announce each round straight to the admins in its
+  `alive_peers` and to the endpoints it dialed through pkarr
+  (`discovery::admin_announce_targets`), over the `pom/announce-direct/1` ALPN
+  (`AnnounceCodec`); the receiver handles it exactly like a gossip announce.
+  Over UDP it announces only to the admins it keeps. It stays subscribed to the
+  topic, which is how it hears the admins. A direct-only admin (`--no-iroh`)
+  sends the same direct announce to every peer it dialed
+  (`discovery::direct_announce_targets`).
+- **What still crosses:** the planner's worker-to-worker RTT is measured only
+  between a worker and the peers it knows, so between neighbours.
 
 A remote membership's `Announce` (a context of `network/registry.rs`, built in
 `main.rs` beside the own one and claiming that network's cluster) is broadcast

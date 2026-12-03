@@ -795,7 +795,13 @@ admitting a worker or another visitor (`insert_admitted_peer` refuses, the
 announce loop, `PeerRequest` targets and `alive_peers` never name one), so a
 visitor's table holds only admins; and a node kept from visitors
 (`self_withheld_from_visitors`) neither announces to them nor answers their
-`PeerRequest`. See `docs/subsystems/payments.md`.
+`PeerRequest`. See `docs/subsystems/payments.md`. Need to know for workers
+(`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 12.1):
+`peer_list_for` a worker lists only the admins, its successors in its
+deployment and its own machine's nodes (`needs_to_know`); a node that is not
+an admin (`self_is_admin`) lists nobody, answers only its admins'
+`PeerRequest`, announces only to admins (`discovery::admin_announce_targets`)
+and never broadcasts on the LAN or publishes on the gossip topic.
 
 ## Maintaining this file
 

@@ -427,7 +427,10 @@ pub(crate) fn spawn_visitor_expiry(state: GatewayState) {
             state.network_chat.note_visitors_seen(&alive, now);
             for node_id in expired_visitors(&state.network_chat.admissions(), &alive, now) {
                 match expire_visitor(&state, &node_id).await {
-                    Ok(_) => info!("visitor {} not seen for a day: its approval expired", crate::network::short(&node_id)),
+                    Ok(_) => info!(
+                        "visitor {} not seen for a day: its approval expired",
+                        crate::network::short(&node_id)
+                    ),
                     Err(error) => warn!("could not expire visitor {node_id}: {error:#}"),
                 }
             }
@@ -610,7 +613,10 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
         if newest.contains_key(&peer.node_id)
             || !cert.verifies_for(&peer.node_id)
             || state.admin_trust.revoked_node_at(&peer.node_id).is_some()
-            || state.admin_trust.revoked_node_at(&cert.host_node_id).is_some()
+            || state
+                .admin_trust
+                .revoked_node_at(&cert.host_node_id)
+                .is_some()
         {
             continue;
         }
@@ -819,7 +825,11 @@ pub(crate) fn spawn_revocation_keeper(state: GatewayState) {
 /// (`joined_at`, Unix seconds) is the ban that approval already undid: on a
 /// fresh join every revocation of that network arrives as "added", and an
 /// old ban of this machine used to end the membership seconds after it began.
-pub(crate) fn bans_node(added: &[crate::membership::Revocation], node_id: &str, joined_at: i64) -> bool {
+pub(crate) fn bans_node(
+    added: &[crate::membership::Revocation],
+    node_id: &str,
+    joined_at: i64,
+) -> bool {
     ban_of(added, node_id, joined_at).is_some()
 }
 

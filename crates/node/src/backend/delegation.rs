@@ -909,13 +909,14 @@ mod tests {
         assert_eq!(body["error"]["code"], "plan_locally");
     }
 
-    /// A worker membership only serves (need-to-know workers spec, 3.3): an
-    /// approved worker is refused `inference_needs_visitor`, and one admitted
-    /// with its visitor half passes the role gate - proved by the next gate
-    /// the call reaches (`not_ready`: this test installs no router).
+    /// A worker membership only serves (need-to-know workers spec, 12.3): an
+    /// approved worker is refused `inference_needs_visitor` while the network
+    /// keeps the models to visitors, and passes the role gate once the network
+    /// lets workers use them (`workers_consume`) - proved by the next gate the
+    /// call reaches (`not_ready`: this test installs no router).
     #[tokio::test]
-    async fn a_worker_consumes_only_with_its_visitor_half() {
-        for (seed, also_visitor) in [(45u8, false), (48u8, true)] {
+    async fn a_worker_consumes_only_while_the_network_lets_workers() {
+        for (seed, workers_consume) in [(45u8, false), (48u8, true)] {
             let worker = key(seed);
             let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
             peer.profile = crate::profile::NodeProfile::Worker;
@@ -928,25 +929,20 @@ mod tests {
                     crate::config::EnrollmentRole::Worker,
                 )
                 .unwrap();
-            state
-                .network_chat
-                .set_admission_also_visitor(&id_of(&worker), also_visitor);
             assert!(state.network_chat.decide_admission(
                 &id_of(&worker),
                 Some(crate::network_lobby::AdmissionStatus::Approved)
             ));
-            // Once decided, asking again cannot widen the grant.
-            state
-                .network_chat
-                .set_admission_also_visitor(&id_of(&worker), true);
-            state
-                .database
-                .save_network_settings(&crate::config::NetworkSettings::default())
-                .unwrap();
+            let settings = crate::config::NetworkSettings {
+                workers_consume,
+                ..Default::default()
+            };
+            state.database.save_network_settings(&settings).unwrap();
+            state.auth.write().await.network = settings;
             let (status, body) =
                 code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
                     .await;
-            if also_visitor {
+            if workers_consume {
                 assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
                 assert_eq!(body["error"]["code"], "not_ready");
             } else {

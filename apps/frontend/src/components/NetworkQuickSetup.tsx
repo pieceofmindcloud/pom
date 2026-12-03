@@ -291,6 +291,38 @@ export function AccessFields({ draft, update, t, full = false }: { draft: Networ
           <span className="block text-xs text-faint">{t("network.chatVisitorsHint")}</span>
         </span>
       </label>
+      <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+        <input type="checkbox" className="mt-1" data-testid="workers-consume" checked={Boolean(draft.workers_consume)} onChange={(event) => update({ workers_consume: event.target.checked })} />
+        <span>
+          <span className="block text-sm text-fg">{t("network.workersConsume")}</span>
+          <span className="block text-xs text-faint">{t("network.workersConsumeHint")}</span>
+        </span>
+      </label>
+      <div className="rounded-lg border border-line px-3 py-2.5">
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="mt-1" data-testid="network-privacy" checked={draft.privacy !== false} onChange={(event) => update({ privacy: event.target.checked })} />
+          <span>
+            <span className="block text-sm text-fg">{t("network.privacy")}</span>
+            <span className="block text-xs text-faint">{t("network.privacyHint")}</span>
+          </span>
+        </label>
+        {draft.privacy === false && (
+          <fieldset className="mt-2.5 border-t border-line pt-2.5">
+            <legend className="mb-1.5 text-xs text-faint">{t("network.deploymentsVisibleTo")}</legend>
+            <div className="flex flex-wrap gap-4">
+              {ENROLLMENT_ROLES.map((role) => {
+                const visible = draft.deployments_visible_to ?? [];
+                return (
+                  <label key={role} className="flex items-center gap-2 text-sm text-fg">
+                    <input type="checkbox" data-testid={`deployments-visible-${role}`} checked={visible.includes(role)} onChange={(event) => update({ deployments_visible_to: ENROLLMENT_ROLES.filter((item) => item === role ? event.target.checked : visible.includes(item)) })} />
+                    {t(`network.enrollment.${role}`)}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
+        )}
+      </div>
       {publicNetwork && (
         <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
           <input type="checkbox" className="mt-1" checked={Boolean(draft.public_stats)} onChange={(event) => update({ public_stats: event.target.checked })} />

@@ -569,6 +569,12 @@ export interface NetworkSettings {
   public_stats: boolean;
   /** Opens the network Chat to visitors; off, it is the admins' and workers' only. */
   chat_visitors?: boolean;
+  /** Every worker is also a visitor and may use the models; off, a worker only serves. */
+  workers_consume?: boolean;
+  /** Need-to-know privacy; absent reads as on. On, members see only their own node's deployments. */
+  privacy?: boolean;
+  /** Roles that see the full deployed model list while `privacy` is off. */
+  deployments_visible_to?: EnrollmentRole[];
   /** Which relays the machines may use; absent reads as `all`. */
   relay_policy?: RelayPolicy;
   location: NetworkLocation | null;
@@ -726,8 +732,8 @@ export interface LobbyExchange {
     retry_at?: number | null;
     /** This machine asked to join with its management delegated to the admins. */
     admin_delegated?: boolean;
-    /** This machine asked, as a worker, to use the network's models too. */
-    also_visitor?: boolean;
+    /** The grant lets this machine use the network's models: a visitor, or a worker of a network that lets workers. */
+    may_consume?: boolean;
   } | null;
 }
 

@@ -860,7 +860,7 @@ boundary.
   worker (`peer_role_is_attested`), refuses an admin caller with `409
   plan_locally`, refuses a caller that may not consume with `403
   inference_needs_visitor` (`gateway::peer_may_consume`: a visitor, a worker
-  admitted with `also_visitor`, any member of an open network), holds the
+  while `NetworkSettings.workers_consume` is on, any member of an open network), holds the
   request's worst case - charging whoever consumes -
   refuses in the route's vocabulary (`speak`), and settles at the summary with
   the metering bundle (`GenSummary.metering_bundle`,

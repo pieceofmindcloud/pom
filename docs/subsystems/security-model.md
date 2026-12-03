@@ -63,10 +63,15 @@ are either workers or visitors.
 - **Serving and consuming are separate rights**
   (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`). A
   worker membership grants serving only; the entry node refuses its requests
-  with `403 inference_needs_visitor` unless the admission granted its visitor
-  half (`AdmissionRecord.also_visitor`, asked with the worker join and set
-  only while the request is pending, then signed into the roster vouch,
-  `Vouch.also_visitor`). Admins consume without limit.
+  with `403 inference_needs_visitor` unless the network lets workers use the
+  models (`NetworkSettings.workers_consume`, an admin setting, off by
+  default). The admins sign that grant into every worker's roster vouch
+  (`Vouch.also_visitor`); changing the setting re-signs every worker at once
+  (`webui::network::apply_network_settings_with_key` calls
+  `membership::publish_vouches`) and the newer vouch supersedes the older one.
+  The setting is not in the trust document: a member learns only what the
+  admins send it, so claiming another value gains it nothing. Admins consume
+  without limit.
 - The principal decides which iroh relays the network uses
   (`NetworkSettings.relay_policy`: `all`, `members` for only the network's own
   dedicated and member relays, `none` for direct connections only). A relay

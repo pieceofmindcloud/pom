@@ -528,6 +528,10 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
     }
     let document = state.admin_trust.document();
     let now = chrono::Utc::now().timestamp();
+    // The network's "workers may use the models" (`workers_consume`): signed
+    // into every worker's vouch, so turning it on or off re-signs them all and
+    // the newer vouch supersedes the older one wherever it lands.
+    let workers_consume = state.auth.read().await.network.workers_consume;
     let mut newest: std::collections::HashMap<String, (i64, crate::config::EnrollmentRole, bool)> =
         std::collections::HashMap::new();
     for record in state
@@ -559,7 +563,11 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
             _ => {
                 newest.insert(
                     record.node_id.clone(),
-                    (admitted_at, record.role, record.also_visitor),
+                    (
+                        admitted_at,
+                        record.role,
+                        workers_consume && record.role == crate::config::EnrollmentRole::Worker,
+                    ),
                 );
             }
         }
@@ -1513,7 +1521,6 @@ mod roster_mirror_tests {
             account: None,
             validator: false,
             admin_delegated: false,
-            also_visitor: false,
             last_seen_at: None,
         }];
         persist_roster_mirror(&state, &records);
@@ -1611,6 +1618,46 @@ mod vouch_tests {
         .unwrap();
         state.admin_trust.merge_revocations(vec![revocation]);
         assert!(sign_vouches(&state).await.iter().all(|v| v.sub != "member"));
+    }
+
+    /// "Workers may use the models" (`workers_consume`, need-to-know workers
+    /// spec 12.3) is signed into every worker's vouch and never a visitor's:
+    /// turning it on re-signs the existing worker with the visitor half, the
+    /// newer vouch supersedes the older one, and turning it off takes it away.
+    #[tokio::test]
+    async fn the_workers_consume_setting_re_signs_every_worker() {
+        let state = testkit::state_with("principal", vec![]).await;
+        for (node, role) in [
+            ("worker", crate::config::EnrollmentRole::Worker),
+            ("visitor", crate::config::EnrollmentRole::Visitor),
+        ] {
+            state
+                .network_chat
+                .request_admission(node, Default::default(), role)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(node, Some(AdmissionStatus::Approved)));
+        }
+        let now = chrono::Utc::now().timestamp();
+        let consumes = |state: &GatewayState| state.admin_trust.vouched_consumer("worker", now);
+        publish_vouches(&state).await;
+        assert!(!consumes(&state));
+        assert!(state.admin_trust.vouched_consumer("visitor", now));
+
+        state.auth.write().await.network.workers_consume = true;
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        publish_vouches(&state).await;
+        assert!(consumes(&state));
+        assert!(sign_vouches(&state)
+            .await
+            .iter()
+            .all(|v| v.sub != "visitor" || !v.also_visitor));
+
+        state.auth.write().await.network.workers_consume = false;
+        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+        publish_vouches(&state).await;
+        assert!(!consumes(&state));
     }
 
     /// The exchange merges by signature, never by sender: what no admin

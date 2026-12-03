@@ -1947,9 +1947,6 @@ lobby.admissionRejectedMayAsk,An admin declined the earlier request. You can ask
 lobby.admissionRejectedWait,"An admin declined this request. You can ask again in {minutes, plural, =1 {1 minute} other {# minutes}}.","Um administrador recusou este pedido. Você pode pedir de novo em {minutes, plural, =1 {1 minuto} other {# minutos}}."
 lobby.admissionRole,Join as,Entrar como
 lobby.admissionStanding,This machine was already admitted to this network as {role} and still holds its credentials. You can switch to it now.,Esta máquina já foi admitida nesta rede como {role} e ainda tem as credenciais. Você pode trocar para ela agora.
-"lobby.alsoVisitor","Also use this network's models","Também usar os modelos desta rede"
-"lobby.alsoVisitorHint","A worker only lends its hardware. Tick this to also send prompts to the network's models, as a visitor: your requests then follow the network's visitor rules, credit and limits.","Um worker só empresta o hardware. Marque para também enviar prompts aos modelos da rede, como visitante: seus pedidos seguem então as regras, o crédito e os limites de visitante da rede."
-"lobby.alsoVisitorShort","Also uses the models","Também usa os modelos"
 "lobby.asValidator","Join as a validator","Entrar como validador"
 "lobby.asValidatorHint","A validator re-runs sampled work to check the network's machines and is paid a small share; it needs the model on its disk, a GPU is optional, and it never serves inference. It reads the prompts and answers of the requests it checks.","Um validador reexecuta trabalho amostrado para conferir as máquinas da rede e recebe uma pequena parte; precisa do modelo no disco, GPU é opcional, e nunca serve inferência. Ele lê os prompts e respostas dos pedidos que confere."
 lobby.candidate,candidate,candidato
@@ -1999,7 +1996,6 @@ lobby.ramTotal,{value} RAM,{value} de RAM
 lobby.roomLobby,Lobby,Lobby
 lobby.roomNetwork,Network,Rede
 lobby.rooms,Rooms,Salas
-"lobby.servesOnlyShort","Serves only","Só serve"
 lobby.switchNow,Join this network,Entrar nesta rede
 lobby.threadAsks,Asks to join,Pede para entrar
 lobby.threadNoRequest,no admission request yet,ainda sem pedido de admissão
@@ -2012,6 +2008,8 @@ lobby.unloadOwnConfirm,Unload and join,Descarregar e entrar
 lobby.unloadOwnDetail,Your own network is serving a model on this machine. Working for {name} unloads it: your network stays on but serves no model until you leave {name}.,"A sua rede está servindo um modelo nesta máquina. Trabalhar para {name} o descarrega: a sua rede continua ligada, mas não serve modelo até você sair de {name}."
 lobby.unloadOwnTitle,Stop serving your own network?,Parar de servir a sua rede?
 "lobby.validatorRole","validator","validador"
+"lobby.workerConsumes","This network also lets its workers use its models, under the visitor rules and limits.","Esta rede também deixa seus trabalhadores usarem os modelos, sob as regras e limites de visitante."
+"lobby.workerServesOnly","As a worker you lend this machine's hardware; this network keeps its models to visitors.","Como trabalhador você empresta o hardware desta máquina; esta rede reserva os modelos aos visitantes."
 lobby.you,(you),(você)
 lobby.yourCard,What the network sees,O que a rede vê
 location.attribution,"City data: Countries States Cities Database, under the Open Database License.","Dados de cidades: Countries States Cities Database, sob a Open Database License."
@@ -2420,6 +2418,7 @@ network.country,Country,País
 network.countryCode,Country code,Código do país
 network.countryCodeHint,Use the two-letter country code,Use o código de duas letras do país
 network.countryRequired,Required for a public network,Obrigatório para uma rede pública
+"network.deploymentsVisibleTo","Who sees the deployed models","Quem vê os modelos implantados"
 network.description,Description,Descrição
 network.detached,Disconnected from network,Fora da rede
 network.download,Download,Baixar
@@ -2517,6 +2516,8 @@ network.pomVersionSame,Same POM version as this node,Mesma versão do POM deste 
 network.pomVersionUnknown,version unknown,versão desconhecida
 network.portValues,P2P {p2p} · gateway {gateway} · inference {inference},P2P {p2p} · gateway {gateway} · inferência {inference}
 network.ports,Ports,Portas
+"network.privacy","Privacy mode","Modo de privacidade"
+"network.privacyHint","On, workers and visitors see only what runs on their own machine, and no machine learns the others. Off, the roles you pick below see the full list of deployed models, never addresses or hardware.","Ligado, trabalhadores e visitantes veem só o que roda na própria máquina, e nenhuma máquina conhece as outras. Desligado, os papéis escolhidos abaixo veem a lista completa de modelos implantados, nunca endereços ou hardware."
 network.profile,Profile,Perfil
 network.promoteAdmin,Promote to administrator,Promover a administrador
 network.promoteAdminDescription,The administrator command will change this node into the cluster administrator.,O comando do administrador vai transformar este nó no administrador do cluster.
@@ -2664,6 +2665,8 @@ network.visibilityPrivate,Hidden - not listed; joined by importing its trust doc
 network.visibilityPublic,On - other machines can find it and ask to join,Ligada - outras máquinas a encontram e pedem para entrar
 network.visitorsCount,"{count, plural, one {# visitor} other {# visitors}}","{count, plural, one {# visitante} other {# visitantes}}"
 network.visitorsDetail,"Machines that use this network's models through an admin. They serve nothing and are not part of the cluster, so no count, total or map of the network includes them.","Máquinas que usam os modelos desta rede por meio de um admin. Elas não servem nada e não fazem parte do cluster, então nenhuma contagem, total ou mapa da rede as inclui."
+"network.workersConsume","Workers can use the network's models","Trabalhadores podem usar os modelos da rede"
+"network.workersConsumeHint","Off, a worker only lends its hardware. On, every worker is also a visitor: it may send prompts to the network's models under the visitor rules, credit and limits. Changing it applies to every worker at once.","Desligado, um trabalhador só empresta o hardware. Ligado, todo trabalhador também é visitante: pode enviar prompts aos modelos da rede sob as regras, o crédito e os limites de visitante. A mudança vale para todos os trabalhadores na hora."
 networkChat.attach,Attach a file,Anexar arquivo
 networkChat.disabledDetail,The main node has disabled this channel for the whole network.,O nó principal desativou este canal para toda a rede.
 networkChat.disabledTitle,Network chat is disabled,Chat da rede está desligado

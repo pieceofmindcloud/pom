@@ -1146,25 +1146,32 @@ pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo)
 }
 
 /// Whether `peer` may consume this network's models: a visitor, or a worker
-/// admitted with its visitor half (need-to-know workers spec, 3.3). A worker
-/// membership alone only serves. Read from the same three places as the role:
-/// this node's own list, the mirror of the principal's, then the vouches; a
-/// network open to anyone with the anchor lets every member consume.
+/// while the network lets workers use the models (`workers_consume`,
+/// need-to-know workers spec, 12.3). A worker membership alone only serves.
+/// The entry node reads the setting it holds (the principal's, synced to the
+/// network); the newest roster vouch carries the same grant, re-signed when the
+/// setting changes. A network open to anyone with the anchor lets every member
+/// consume.
 pub(crate) async fn peer_may_consume(state: &GatewayState, peer: &PeerInfo) -> bool {
-    use crate::config::EnrollmentRole;
     if peer_is_visitor(state, peer) {
         return true;
     }
-    if let Some(record) = state.network_chat.admitted_record(
+    let (open, workers_consume) = {
+        let auth = state.auth.read().await;
+        (auth.network.open_admission(), auth.network.workers_consume)
+    };
+    if open {
+        return true;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let roster_worker = state.network_chat.admitted_role(
         &peer.node_id,
         state.admin_trust.revoked_node_at(&peer.node_id),
-    ) {
-        return record.role == EnrollmentRole::Visitor || record.also_visitor;
+    ) == Some(crate::config::EnrollmentRole::Worker);
+    if roster_worker {
+        return workers_consume;
     }
-    state
-        .admin_trust
-        .vouched_consumer(&peer.node_id, chrono::Utc::now().timestamp())
-        || state.auth.read().await.network.open_admission()
+    state.admin_trust.vouched_consumer(&peer.node_id, now)
 }
 
 /// Whether `issuer` is the principal of this node's trust chain.

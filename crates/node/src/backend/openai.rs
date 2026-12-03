@@ -719,7 +719,7 @@ fn covers_whole_model(p: &crate::network::PeerInfo) -> bool {
 /// Whether a group of peers that serve one model can answer: each of them is ready (a pipeline needs all of its
 /// stages), or one of them is ready and serves the whole model alone (replicas do not wait for each other: a machine
 /// that is loading must not hide the one that serves).
-fn group_ready(group: &[&crate::network::PeerInfo]) -> bool {
+pub(crate) fn group_ready(group: &[&crate::network::PeerInfo]) -> bool {
     let ready = |p: &crate::network::PeerInfo| p.runtime_capacity.is_some() || p.idle;
     group.iter().all(|p| ready(p)) || group.iter().any(|p| ready(p) && covers_whole_model(p))
 }

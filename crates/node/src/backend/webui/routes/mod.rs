@@ -219,6 +219,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::HandlerAuth,
     },
+    // What this machine may see of a network's deployments, asked of that
+    // network's admin (`crate::network_view`): its own operator's read.
+    RouteRule {
+        prefix: "/api/ui/network-deployments",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     RouteRule {
         prefix: "/api/ui/peer/",
         method: None,

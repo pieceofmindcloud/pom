@@ -934,7 +934,15 @@ Per-file list:
   principal only refreshes a pending record, so the candidate is never stuck
   waiting on an admin who missed it.
   Test: `LobbyChat.test.tsx`.
-- `NetworkQuickSetup.tsx` - step-by-step window that publishes this
+- `NetworkDeployments.tsx` - a member's list of a network's deployments
+  (`GET /api/ui/network-deployments?network=`), as that network's admin
+  answers by its privacy settings: those this machine serves a part of, with
+  its layers, or every one when the admin opened the list to its role. Never
+  where they run. Drawn on the Dashboard for non-admins.
+- `NetworkQuickSetup.tsx` - also edits `workers_consume` ("Workers can use
+  the network's models"), `privacy` and, with privacy off,
+  `deployments_visible_to` (need-to-know workers spec, 12.2-12.3). A
+  step-by-step window that publishes this
   machine's own network from the Networks screen: discovery (public, hidden,
   off; public suggested), name/organization/description/rules/channels, who
   can join and the accepted roles, the location (`LocationEditor`, public

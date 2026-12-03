@@ -2694,6 +2694,14 @@ networkChat.subtitle,Conversation between the nodes,Conversa entre os nós
 networkChat.title,Network chat,Chat da rede
 networkChat.typing,{node} is typing…,{node} está digitando…
 networkChat.unread,{count} unread network chat messages,{count} mensagens não lidas no Chat da rede
+"networkDeployments.all","Deployments in this network","Implantações nesta rede"
+"networkDeployments.mine","Deployments this machine serves","Implantações que esta máquina serve"
+"networkDeployments.noneHere","This machine serves no part of a deployment yet.","Esta máquina ainda não serve parte de nenhuma implantação."
+"networkDeployments.noneInNetwork","Nothing is deployed in this network yet.","Nada está implantado nesta rede ainda."
+"networkDeployments.notReady","Not ready","Não está pronta"
+"networkDeployments.ready","Ready","Pronta"
+"networkDeployments.unavailable","No admin of this network answered, so its deployments are unknown for now.","Nenhum administrador desta rede respondeu, então as implantações estão desconhecidas por enquanto."
+"networkDeployments.yourLayers","Your layers {ranges} of {total}","Suas camadas {ranges} de {total}"
 notFound.back,Back to dashboard,Voltar ao painel
 notFound.detail,The address does not match any screen in this app.,O endereço digitado não corresponde a nenhuma tela deste aplicativo.
 notFound.title,This page does not exist,Esta tela não existe

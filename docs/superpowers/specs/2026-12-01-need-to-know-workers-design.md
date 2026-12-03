@@ -1,6 +1,7 @@
 # Spec: Workers serve, visitors consume - need-to-know membership
 
-Status: proposed (2026-12-01), no decision taken. Builds on
+Status: decided (2026-12-01), revised 2026-12-02 (section 12 supersedes the
+parts it names). Builds on
 `2026-11-14-admin-hub-routing-design.md` (the admin plans every request),
 `2026-11-28-multi-network-membership-design.md` and
 `2026-11-29-single-network-workers-design.md` (a machine serves one network,
@@ -18,6 +19,11 @@ with full view and unlimited inference.
 
 In pipeline mode the admin hands each hop **only its successor** (and, for the
 tail, the gateway's reply address), never the route.
+
+**Revision 2 (section 12):** need-to-know becomes the default of a network
+**privacy mode** the admin can turn off for visibility; consuming is granted
+to workers by a **network setting**, not asked per worker; nodes other than
+admins never publish on the gossip; API routes are split by role.
 
 ## 1. Today's baseline (verified in the code, 2026-12-01)
 
@@ -116,6 +122,9 @@ tail, the gateway's reply address), never the route.
 Two separate admissions of one machine would fight over the newest-vouch-wins
 rule (`vouched_role` keeps the newest vouch per member). So the role becomes a
 set:
+
+> Superseded in part by 12.3: the per-worker checkbox goes; a network setting
+> grants the visitor half to every worker.
 
 - **Admission record:** `AdmissionRecord` gains `also_visitor: bool` (serde
   default `false`). The lobby request carries it, as a checkbox on the worker
@@ -275,8 +284,9 @@ release.
   - Existing worker admissions get `also_visitor: false`, so they lose
     inference: a visible change, said in the release notes and on the
     worker's screen with the one-click request.
-  - **Grandfathering option (decision 9.2):** admins may opt to migrate every
-    current worker as `also_visitor: true` instead.
+  - **Grandfathering (12.3):** an admin who turns on "workers may use the
+    models" re-signs every current worker with the visitor half, so the
+    setting itself is the opt-in.
   - Persisted files (the admission list, vouches) are migrated on load as
     usual; only what travels between machines breaks.
 
@@ -383,6 +393,13 @@ release.
    roles and the inference gate first, then worker visibility, then the
    onion route and sealed telemetry.
 7. **Secondary admins keep full view and unlimited inference.**
+8. **(2026-12-02) The onion route is always on,** whatever the privacy mode.
+9. **(2026-12-02) Turning on "workers may use the models" re-signs every
+   existing worker** with the visitor half; turning it off re-signs them
+   without it.
+10. **(2026-12-02) No trust document change.** The privacy mode, the
+    per-role visibility and the worker consume setting are admin settings
+    (12.5).
 
 ## 10. Out of scope
 
@@ -406,3 +423,95 @@ release.
 - **Root `AGENTS.md`:** the role invariant ("A node's role is enforced by the
   nodes") and the compatibility policy (the protocol 3 decision).
 - **Guides:** the joining guide and the My Machine guide.
+
+## 12. Revision 2 (2026-12-02)
+
+A second requirement set from the operator. What it changes, and what it
+leaves as decided above.
+
+### 12.1 Gossip: admins only
+
+- **Rule:** no node publishes on the shared gossip topic except admins, which
+  publish their own network as today. Workers, visitors and validators
+  announce directly to their admins (4.1 already did this for workers).
+- **Learning:** everything a non-admin knows about the network comes from an
+  admin.
+
+### 12.2 Privacy mode
+
+- **Setting:** `privacy` per network, **on by default** for new and existing
+  networks.
+- **On:** workers, visitors and validators see only what is deployed on their
+  own node (4.3 as written). A visitor's model list names the models it may
+  call, never where they run.
+- **Off:** the admin picks which roles (worker, visitor, validator) see the
+  full deployed model list on their dashboard, as the admin does. Topology
+  (addresses, hardware, routes) is never shown to non-admins in either mode.
+- **The data plane does not depend on it:** the onion route (decision 1) is
+  on in both modes, so turning privacy off widens what the screens show, not
+  what hops learn.
+
+### 12.3 Consuming: a network setting
+
+- **Setting:** `workers_consume`, off by default. Replaces the per-worker
+  "Also use this network's models" checkbox and the lobby request flag.
+- **On admission:** with the setting on, a worker is admitted as worker and
+  visitor, held as **two linked memberships** in the model and the UI.
+- **On the wire:** still one signed vouch with `also_visitor` (3.2), so the
+  two memberships cannot drift apart or fight over newest-vouch-wins.
+- **Leaving or a ban:** ends both memberships together.
+- **The worker learns it:** the admission reply and the node's membership
+  view carry `also_visitor`, so the worker knows it may list and call the
+  models.
+- **Changing it (decision 9.9):** turning the setting on or off makes the
+  admins re-sign every current worker's vouch. The newer vouch supersedes the
+  older one, so the change reaches every node with the roster sync.
+
+### 12.4 API routes split by role
+
+- **Inference routes** (`/v1/*`, `/api/generate`): visitors only, admins
+  included as unlimited consumers. A worker without the visitor half gets
+  `403 inference_needs_visitor`.
+- **Deployment and cluster coordination routes** (deploy, assignment, slice
+  lifecycle, telemetry, validation samples): workers and validators only.
+- **Implementation:** a role guard per route group in the router, in place of
+  the checks spread inside handlers, so the split is read in one place.
+
+### 12.5 Where the settings live, and changing them at runtime
+
+- **Not in the trust document.** With the onion route always on, a member
+  learns only what an admin chooses to send, so it gains nothing by claiming
+  another mode. The settings are ordinary network settings owned by the
+  principal and synced to the secondary admins.
+- **Runtime changes, no redeploy and no rejoin:**
+  - `privacy` and the per-role visibility are a filter the admins apply when
+    answering members. A change applies to the next answer; member screens
+    pick it up on their next poll. Turning privacy on cannot make a member
+    forget what it already saw.
+  - `workers_consume` re-signs vouches (12.3); the inference gate reads the
+    newest vouch on each request, so it takes effect when the roster sync
+    lands, seconds, with no restart.
+  - Routes and deployments are untouched by either.
+- **Optional, later:** the public listing may advertise `workers_consume` so
+  candidates see it before joining. That is a listing field, not a trust
+  change.
+
+### 12.6 Screens
+
+- **Network picker on the dashboard:** a machine that may see deployments in
+  more than one network (several visitor memberships, privacy off for its
+  role) picks which network the dashboard shows.
+- **Top bar network icon:** shows when the machine is a worker in a remote
+  network, delegated or not, and names the network on hover.
+- **PoM Cloud:** the machine's own network is never offered for joining. This
+  already holds (`known_networks.rs` leaves the own fingerprint out of the
+  page, and the own row has no Join action); a test pins it.
+
+### 12.7 Effect on the phases
+
+- **Phase 1 rework:** drop the checkbox and the lobby `also_visitor` flag; add
+  `workers_consume`, the re-signing and the admission reply field. The
+  inference gate, the signed visitor half and `worker-visitor` charging stay.
+- **Phase 2 grows:** gossip for admins only, the privacy mode and per-role
+  visibility, the route split, the dashboard picker and the top bar icon.
+- **Phase 3 unchanged:** onion route and sealed telemetry.

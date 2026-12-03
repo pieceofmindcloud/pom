@@ -301,7 +301,9 @@ Per-file list:
   drawn only with at least one membership: the own network and each joined
   network with role, link state and peers (`useMemberships`), and Leave with
   a confirmation. Chat and Credit per membership are not in it yet. Tests in
-  `pieces/NetworksMenu.test.tsx`.
+  `pieces/NetworksMenu.test.tsx`. When this machine works for another network
+  (a remote `worker` membership, delegated or not) the icon carries a server
+  mark and its title names that network (need-to-know workers spec, 12.6).
 - `pieces/WallpaperView.tsx` - the chosen wallpaper drawn to fill its parent (the animations follow the theme: `light` on `PuzzleBackdrop`/`NetworkBackdrop` and a pale gradient in the light theme, the night sky in the dark one)
   (Pieces' desk, with the Unsplash credit) and `ShellWallpaper`, the shell's
   copy behind every other screen in full screen mode, where `App.tsx` tints

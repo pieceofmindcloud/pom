@@ -2124,6 +2124,8 @@ memberships.state.connected,connected,conectada
 memberships.state.connecting,connecting,conectando
 memberships.state.unreachable,unreachable,inacessível
 memberships.title,Networks,Redes
+"memberships.workerIn","Networks - this machine works for {name}","Redes - esta máquina trabalha para {name}"
+"memberships.workerInDelegated","Networks - this machine works for {name}, managed by its admins","Redes - esta máquina trabalha para {name}, gerida pelos administradores dela"
 "metering.challenges","Challenges per machine","Desafios por máquina"
 "metering.challengesHint","Random proof checks per machine during the cycle.","Verificações aleatórias de prova por máquina durante o ciclo."
 "metering.cycle","Payout cycle","Ciclo de pagamento"

@@ -572,6 +572,8 @@ pub(super) async fn run_ring(
                 .unwrap_or_else(|| RequestTrace::from_plan(model, plan))
         });
     trace.prefill_overlap_enabled = ring_overlap;
+    // Sealed once for every chunk of this prefill (`onion.rs`).
+    let route = crate::onion::seal_route(&plan.steps)?;
     // One chunk in compute and one in forwarding per hop: the effective depth.
     trace.prefill_max_inflight_chunks = if ring_overlap { 2 } else { 1 };
 
@@ -591,7 +593,7 @@ pub(super) async fn run_ring(
         );
         head_meta = add_images_to_head_meta(head_meta, (chunk_index == 0).then_some(images));
         head_meta = add_probe_to_head_meta(head_meta, probe);
-        head_meta["next_hops"] = json!(next_hops);
+        crate::onion::put_sealed(&mut head_meta, &route, plan.steps.len());
         head_meta["exec_start"] = json!(head.exec_start);
         head_meta["exec_end"] = json!(head.exec_end);
         if ring_overlap {
@@ -1143,7 +1145,7 @@ pub(super) async fn dispatch_direct_prefill(
     );
     head_meta = add_images_to_head_meta(head_meta, (chunk_index == 0).then_some(images));
     head_meta = add_probe_to_head_meta(head_meta, probe);
-    head_meta["next_hops"] = json!(next_hops);
+    crate::onion::put_route(&mut head_meta, &plan.steps)?;
     head_meta["reply_to"] = direct.reply_to(ticket);
     head_meta["prefill_sequence_id"] = json!(prefill_sequence_id);
     head_meta["exec_start"] = json!(head.exec_start);

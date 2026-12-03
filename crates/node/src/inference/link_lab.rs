@@ -266,6 +266,9 @@ fn step_for(node_id: &str, url: &str, layer: u32, link: bool) -> PipelineStep {
         inference_frame_capabilities: caps,
         endpoint_id: None,
         endpoint_addr_candidates: Vec::new(),
+        pubkey: Default::default(),
+        route: None,
+        route_remaining: 0,
     }
 }
 

@@ -452,6 +452,16 @@ mod tests {
         };
         let admin = state.authority_principal.clone();
 
+        // Inference from another node is for consumers (need-to-know workers
+        // spec, 12.4): the admin and a visitor, never a worker while the
+        // network keeps the models to visitors.
+        assert!(caller_may_consume(&state, &admin).await);
+        assert!(caller_may_consume(&state, &principal_of("infer")).await);
+        assert!(!caller_may_consume(&state, &principal_of("worker")).await);
+        assert!(!caller_may_consume(&state, &principal_of("stranger")).await);
+        assert!(crate::webui::is_inference_route("/v1/chat/completions"));
+        assert!(!crate::webui::is_inference_route("/v1/gateway/delegate"));
+
         // Routes that govern the network: the principal's signature, nothing less.
         assert_eq!(
             caller_may_ask(&state, PrincipalOnly, None).await,

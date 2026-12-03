@@ -1121,6 +1121,24 @@ pub(crate) async fn caller_may_ask(
     }
 }
 
+/// Whether the node that signed `issuer` may run inference here: this node,
+/// an admin of the chain, or a member `peer_may_consume` lets through.
+pub(crate) async fn caller_may_consume(
+    state: &GatewayState,
+    issuer: &crate::admin_trust::AuthorityPrincipal,
+) -> bool {
+    if issuer == &state.authority_principal
+        || crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer)
+    {
+        return true;
+    }
+    let peers = state.network.alive_peers().await;
+    match peers.iter().find(|peer| peer.node_id == issuer.node_id) {
+        Some(peer) => peer_may_consume(state, peer).await,
+        None => false,
+    }
+}
+
 /// Whether an admin vouched that `peer` was admitted as a worker, rather
 /// than taking the peer's word for it. Since phase B the **roster** decides
 /// when it names the member: an approval on the admission list - the
@@ -1398,6 +1416,14 @@ pub(crate) async fn require_admin_for_surface(
                 } else {
                     Ok(())
                 }
+            }
+            // Inference is for consumers (spec 12.4): from another node, only
+            // an admin or a member that may use the models calls it.
+            Some(issuer)
+                if crate::webui::is_inference_route(&path)
+                    && !caller_may_consume(&state, issuer).await =>
+            {
+                Err("inference_needs_visitor")
             }
             issuer => {
                 caller_may_ask(

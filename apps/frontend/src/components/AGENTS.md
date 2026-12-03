@@ -908,10 +908,8 @@ Per-file list:
   hardware card the network sees. On a configured node its side panel also
   requests admission (`POST <endpoint>/admission` with the role, limited to
   the network's `accepted_enrollments`; a worker may check "Let the network's
-  admins manage this machine", off by default, sent as `admin_delegated`, and
-  "Also use this network's models", off by default, sent as `also_visitor` (a
-  worker membership alone only serves); asking again keeps what the pending
-  request said), shows the request's state and, once
+  admins manage this machine", off by default, sent as `admin_delegated`, and asking again keeps what the
+  pending request said), shows the request's state and, once
   approved, joins behind a confirmation (`admissionsApi.join`). A `standing`
   approval - the machine was admitted to that network before - is not an
   answer to anything: the panel says it already holds the credentials and its

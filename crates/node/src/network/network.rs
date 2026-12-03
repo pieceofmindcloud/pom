@@ -3512,6 +3512,49 @@ impl Network {
         !entry || (view == 2 && !self.peer_is_admin(peer))
     }
 
+    /// Whether this node is an admin the chain proves. Without admission (a
+    /// test bench), its profile decides.
+    pub(crate) fn self_is_admin(&self) -> bool {
+        match self.admission.as_ref() {
+            Some(admission) => crate::admin_trust::is_admin_key(
+                &admission.trust.document(),
+                &self.node_id,
+                &self.pubkey,
+            ),
+            None => self
+                .profile
+                .read()
+                .is_ok_and(|p| *p == crate::profile::NodeProfile::Admin),
+        }
+    }
+
+    /// What an admin tells a member that is not an admin about the others
+    /// (need-to-know workers spec, 4.1 and 12.1): the admins, the peers that
+    /// serve the layers right after the member's in the same deployment (its
+    /// successors, and so its tensor-parallel group's), and the other nodes of
+    /// its own machine (`instances`), which share its GPUs. Nothing else: no
+    /// other worker's address, range, hardware or load.
+    fn needs_to_know(&self, requester: &PeerInfo, peer: &PeerInfo) -> bool {
+        if self.peer_is_admin(peer) {
+            return true;
+        }
+        let same_machine = |a: &PeerInfo, b: &PeerInfo| {
+            let host = |p: &PeerInfo| {
+                p.instance
+                    .as_ref()
+                    .map(|cert| cert.host_node_id.clone())
+                    .unwrap_or_else(|| p.node_id.clone())
+            };
+            host(a) == host(b)
+        };
+        if same_machine(requester, peer) {
+            return true;
+        }
+        !requester.deploy_id.is_empty()
+            && peer.deploy_id == requester.deploy_id
+            && peer.start_layer == requester.end_layer.saturating_add(1)
+    }
+
     /// Whether this node is kept from visitors (see `withheld_from_visitors`).
     fn self_withheld_from_visitors(&self) -> bool {
         if !self.self_view_is_admins_only() || self.is_visitor() {
@@ -3546,6 +3589,30 @@ impl Network {
     /// visitor, or a node not in the table, never learns of one from here.
     async fn peer_list_for(&self, from: &str) -> Vec<PeerInfo> {
         let peers = self.peers.read().await;
+        // Need to know (spec 12.1): everything a member that is not an admin
+        // learns of the network comes from an admin, and only what it needs.
+        // A member that is not an admin lists nobody to anybody.
+        let requester_is_admin = peers.get(from).is_some_and(|p| self.peer_is_admin(p));
+        if !requester_is_admin {
+            if !self.self_is_admin() {
+                return Vec::new();
+            }
+            let Some(requester) = peers.get(from) else {
+                return Vec::new();
+            };
+            if !self.peer_is_visitor(requester) {
+                return peers
+                    .values()
+                    .filter(|p| p.is_alive() && p.node_id != from)
+                    .filter(|p| !self.peer_is_visitor(p) && self.needs_to_know(requester, p))
+                    .cloned()
+                    .map(|mut p| {
+                        p.anon_tunnel = None;
+                        p
+                    })
+                    .collect();
+            }
+        }
         let lists_visitors = peers
             .get(from)
             .is_some_and(|requester| !self.peer_is_visitor(requester));
@@ -3702,8 +3769,15 @@ impl Network {
         // Announce to known peers
         let peers = self.peers.read().await;
         let withheld = self.self_withheld_from_visitors();
+        // Need to know (spec 12.1): a member that is not an admin announces
+        // to its admins only, and never on the LAN.
+        let admin = self.self_is_admin();
         for peer in peers.values() {
-            if peer.is_alive() && !self.hides(peer) && !(withheld && self.peer_is_visitor(peer)) {
+            if peer.is_alive()
+                && !self.hides(peer)
+                && !(withheld && self.peer_is_visitor(peer))
+                && (admin || self.peer_is_admin(peer))
+            {
                 let addresses = peer.dialable_addrs();
                 self.send_to_candidates(&msg, &addresses).await?;
             }
@@ -3711,7 +3785,7 @@ impl Network {
 
         // Broadcast locally, except on a visitor: the LAN may hold other
         // visitors, and they never learn of each other.
-        if !self.is_visitor() {
+        if admin {
             self.broadcast_local(&msg).await?;
         }
 
@@ -4346,6 +4420,18 @@ impl Network {
                         .await
                         .get(&from)
                         .is_some_and(|p| self.peer_is_visitor(p))
+                {
+                    return;
+                }
+                // A member that is not an admin answers its admins only: the
+                // others learn of it through an admin, if they need to.
+                if !self.self_is_admin()
+                    && !self
+                        .peers
+                        .read()
+                        .await
+                        .get(&from)
+                        .is_some_and(|p| self.peer_is_admin(p))
                 {
                     return;
                 }
@@ -5487,6 +5573,8 @@ mod tests {
             SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::BROADCAST), DISCOVERY_PORT)
         );
 
+        // Only an admin broadcasts on the LAN (need-to-know workers, 12.1).
+        *net.profile.write().unwrap() = crate::profile::NodeProfile::Admin;
         net.announce(None).await.unwrap();
         assert!(recv_msg(&probe, 500).await.is_some());
     }
@@ -7479,7 +7567,8 @@ mod tests {
         }
         let ids = |peers: Vec<PeerInfo>| peers.into_iter().map(|p| p.node_id).collect::<Vec<_>>();
         assert_eq!(ids(visitor.alive_peers().await), vec!["worker"]);
-        assert_eq!(ids(visitor.peer_list_for("worker").await), vec!["worker"]);
+        // A member that is not an admin lists nobody (need-to-know, 12.1).
+        assert!(visitor.peer_list_for("worker").await.is_empty());
 
         let admin = Network::testkit("admin".into(), String::new(), vec![], None, None)
             .await
@@ -7497,10 +7586,10 @@ mod tests {
         seen.sort();
         assert_eq!(seen, vec!["visitor-a", "visitor-b", "worker"]);
         assert_eq!(ids(admin.peer_list_for("visitor-a").await), vec!["worker"]);
-        assert_eq!(ids(admin.peer_list_for("stranger").await), vec!["worker"]);
-        let mut to_worker = ids(admin.peer_list_for("worker").await);
-        to_worker.sort();
-        assert_eq!(to_worker, vec!["visitor-a", "visitor-b", "worker"]);
+        // A node the admin does not know learns nothing, and a worker learns
+        // only the admins (need-to-know workers spec, 12.1): none here.
+        assert!(admin.peer_list_for("stranger").await.is_empty());
+        assert!(admin.peer_list_for("worker").await.is_empty());
     }
 
     /// In the default shape (`payments::runtime::install` sets it) a visitor is
@@ -7552,8 +7641,11 @@ mod tests {
         );
         admin.set_visitor_view(Some(true));
         assert_eq!(ids(admin.peer_list_for("visitor").await), vec!["admin-b"]);
-        // A member still learns everyone.
-        assert_eq!(ids(admin.peer_list_for("worker-entry").await).len(), 4);
+        // A worker learns the admins and what it needs to serve, never the
+        // other workers (need-to-know workers spec, 12.1).
+        assert_eq!(ids(admin.peer_list_for("worker-entry").await), vec!["admin-b"]);
+        // Another admin still learns everyone.
+        assert_eq!(ids(admin.peer_list_for("admin-b").await).len(), 4);
         assert!(!admin.self_withheld_from_visitors());
 
         let worker = Network::testkit("worker".into(), String::new(), vec![], None, None)
@@ -7684,6 +7776,57 @@ mod tests {
         assert_eq!(gate.offer(), None);
     }
 
+    /// Need to know (spec 12.1): an admin tells a worker about the admins,
+    /// the peers serving the layers right after its own in the same
+    /// deployment, and the other nodes of its own machine - never another
+    /// worker of the network.
+    #[tokio::test]
+    async fn a_worker_learns_its_admins_successors_and_own_machine_only() {
+        use crate::profile::NodeProfile;
+        let admin = Network::testkit("admin".into(), String::new(), vec![], None, None)
+            .await
+            .unwrap();
+        *admin.profile.write().unwrap() = NodeProfile::Admin;
+        let serving = |id: &str, deploy: &str, start: u32, end: u32| {
+            let mut peer = dummy_peer(id, "127.0.0.1:9");
+            peer.deploy_id = deploy.into();
+            peer.start_layer = start;
+            peer.end_layer = end;
+            peer
+        };
+        let mut admin_b = dummy_peer("admin-b", "127.0.0.1:9");
+        admin_b.profile = NodeProfile::Admin;
+        let head = serving("head", "d1", 0, 9);
+        let next = serving("next", "d1", 10, 19);
+        let tail = serving("tail", "d1", 20, 29);
+        let elsewhere = serving("elsewhere", "d2", 10, 19);
+        for peer in [&admin_b, &head, &next, &tail, &elsewhere] {
+            admin
+                .peers
+                .write()
+                .await
+                .insert(peer.node_id.clone(), peer.clone());
+        }
+        let ids = |peers: Vec<PeerInfo>| {
+            let mut ids: Vec<_> = peers.into_iter().map(|p| p.node_id).collect();
+            ids.sort();
+            ids
+        };
+        assert_eq!(ids(admin.peer_list_for("head").await), vec!["admin-b", "next"]);
+        assert_eq!(ids(admin.peer_list_for("next").await), vec!["admin-b", "tail"]);
+        assert_eq!(ids(admin.peer_list_for("tail").await), vec!["admin-b"]);
+        // A worker lists nobody.
+        let worker = Network::testkit("worker".into(), String::new(), vec![], None, None)
+            .await
+            .unwrap();
+        worker
+            .peers
+            .write()
+            .await
+            .insert(head.node_id.clone(), head.clone());
+        assert!(worker.peer_list_for("head").await.is_empty());
+    }
+
     /// Where a peer answers anonymous tunnels is never handed to a visitor
     /// in a `PeerList`, and never believed from one.
     #[tokio::test]
@@ -7701,7 +7844,9 @@ mod tests {
         worker.anon_tunnel = Some(addr.clone());
         let mut visitor = dummy_peer("visitor", "127.0.0.1:9");
         visitor.profile = NodeProfile::Visitor;
-        for peer in [&worker, &visitor] {
+        let mut admin_b = dummy_peer("admin-b", "127.0.0.1:9");
+        admin_b.profile = NodeProfile::Admin;
+        for peer in [&worker, &visitor, &admin_b] {
             admin
                 .peers
                 .write()
@@ -7709,10 +7854,10 @@ mod tests {
                 .insert(peer.node_id.clone(), peer.clone());
         }
         let to_visitor = admin.peer_list_for("visitor").await;
-        assert_eq!(to_visitor.len(), 1);
-        assert_eq!(to_visitor[0].anon_tunnel, None);
-        let to_worker = admin.peer_list_for("worker").await;
-        assert!(to_worker
+        assert!(to_visitor.iter().all(|p| p.anon_tunnel.is_none()));
+        // Only another admin is told where a worker answers anonymous tunnels.
+        let to_admin = admin.peer_list_for("admin-b").await;
+        assert!(to_admin
             .iter()
             .any(|p| p.anon_tunnel == Some(addr.clone())));
 

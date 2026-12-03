@@ -94,9 +94,12 @@ pub(crate) async fn handle_step(
     // (`PipelinePlan::supports_relay_chain`) — the ordered chain from *our*
     // next hop through the tail. An empty list still parses as `Some(vec![])`
     // and behaves exactly like `None`: this hop is the tail either way.
-    let next_hops: Option<Vec<PipelineStep>> = meta
-        .get("next_hops")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    // The sealed route (`onion.rs`): this hop's layer names only the hop
+    // after it. `Some(vec![])` at the tail, `None` without a route (hub).
+    let next_hops: Option<Vec<PipelineStep>> = match crate::onion::hops_of(&meta) {
+        Ok(hops) => hops,
+        Err(error) => return err400(error),
+    };
     let is_last = next_hops
         .as_ref()
         .map(|hops| hops.is_empty())
@@ -966,6 +969,16 @@ fn aggregate_remote_hop_timings(items: &[RemoteStreamItem]) -> Value {
             continue;
         };
         for (index, hop) in hops.iter().enumerate() {
+            // A sealed entry is the gateway's to read: kept apart, never summed.
+            if let Some(blob) = hop.get("sealed").and_then(Value::as_str) {
+                while merged.len() <= index {
+                    merged.push(json!({ "sealed_parts": [] }));
+                }
+                if let Some(parts) = merged[index].get_mut("sealed_parts").and_then(Value::as_array_mut) {
+                    parts.push(json!(blob));
+                }
+                continue;
+            }
             if let Some(current) = merged.get_mut(index) {
                 add_remote_timing_value(current, hop);
             } else {
@@ -1631,6 +1644,7 @@ pub(super) fn step_forward_meta(
         "pipeline_id",
         "telemetry_token_index",
         "telemetry_source_peer_id",
+        crate::onion::TELEMETRY_KEY,
     ] {
         if let Some(value) = local_meta.get(field).or_else(|| request_meta.get(field)) {
             meta[field] = value.clone();
@@ -1672,10 +1686,9 @@ pub(super) async fn relay_and_bubble(
     local_node_timings: Value,
 ) -> std::result::Result<Value, Response> {
     let next = &hops[0];
-    let remaining = &hops[1..];
-    base_meta["is_last"] = json!(remaining.is_empty());
     base_meta["scale"] = json!(1.0);
-    base_meta["next_hops"] = json!(remaining);
+    base_meta["is_last"] = json!(hops.len() == 1);
+    crate::onion::advance_to(&mut base_meta, next);
     base_meta["exec_start"] = json!(next.exec_start);
     base_meta["exec_end"] = json!(next.exec_end);
 
@@ -1708,7 +1721,10 @@ pub(super) async fn relay_and_bubble(
                     next.node_id
                 );
             }
-            let hop_timings = crate::relay::bubble_hop_timings(&sent);
+            let mut hop_timings = crate::relay::bubble_hop_timings(&sent);
+            if let Some(first) = hop_timings.first_mut() {
+                *first = crate::onion::seal_entry_for(&base_meta, first.take());
+            }
             let mut bubbled = sent.meta.clone();
             bubbled["hop_timings"] = json!(hop_timings);
             // Ours, not the next hop's: our caller needs these to build our

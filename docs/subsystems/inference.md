@@ -797,10 +797,34 @@ traditional modes:
    hung.
 3. **Bubbled ring** (`relay/v1-chain`, `run_ring`/`step_ring`) - when
    `supports_relay_chain()`: the gateway makes **one** call (to the head) and
-   each hop forwards to its next one through `next_hops`; the result bubbles back
-   up the nested call stack.
+   each hop forwards to its next one through the sealed `route` (below); the
+   result bubbles back up the nested call stack.
 4. **Hub** - the rest: the gateway calls each hop in sequence, gets the tensor
    back and resends it to the next.
+
+**The sealed route** (`inference/onion.rs`, need-to-know workers spec
+`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 5.2-5.3).
+In the ring and direct modes a hop learns only the hop right after it:
+
+- **Route:** the gateway seals one layer per hop to that hop's node key
+  (X25519 derived from its Ed25519 key, `PipelineStep.pubkey`; ephemeral key,
+  SHA-256 key derivation, ChaCha20-Poly1305), innermost first, and puts the
+  head's layer on the frame as `route`. A hop opens its layer and finds its
+  successor (`next`, none at the tail), how many hops follow it and the
+  successor's still-sealed layer, which it hands on (`onion::hops_of`,
+  `advance_to`). A hop without a key refuses the plan; nothing falls back to
+  the clear. `next_hops` is gone from the wire.
+- **Cost:** sealed once per plan (once per prefill for all its chunks); a hop
+  opens a blob once and keeps it by its SHA-256, so later frames cost a hash
+  and a lookup. The frame grows by a few hundred bytes per hop.
+- **What else the frame says:** `hops_left` (a count, for the frame deadline),
+  an opaque `pipeline_id` (a digest of the chain, `onion::opaque_pipeline_id`)
+  and the gateway's `telemetry_key`.
+- **Telemetry:** each hop seals its `hop_timings` entry to `telemetry_key`
+  (`onion::seal_entry_for`, in `direct::accumulate` and the bubbled relay), so
+  the hops after it carry entries they cannot read; a remote stream's head
+  keeps sealed entries apart (`sealed_parts`) instead of summing them; the
+  gateway opens them where it records them (`RequestTrace::record_hop_from_json`).
 
 The gateway log marks which mode was used
 (`resposta=remote-stream|direta|anel|hub` - "reply=remote-stream|direct|ring|
@@ -1132,10 +1156,11 @@ of the 11,302 bytes per token, **10,240 are the hidden state** - 90.6%. The
 network cost per token on the internal hop is the tensor, and the tensor does
 not change size because of the transport; what reduces it is the wire's `dtype`
 (section 2). Of the remaining ~1,060 bytes, the largest share is the JSON
-header, and within it the `next_hops` repeated on every token (about 275 bytes
-per remaining hop, visible in the 1st hop column: 11,302 with one hop against
-11,920 with three). That is the next lever, and it requires the peer to keep the
-route per session - it is not pure transport, and was not done here.
+header, and within it the route repeated on every token (measured then as the
+clear `next_hops`, about 275 bytes per remaining hop: 11,302 with one hop against
+11,920 with three; the sealed `route` that replaced it is of the same order).
+That is the next lever, and it requires the peer to keep the route per session -
+it is not pure transport, and was not done here.
 
 The channel is also what guarantees that **one** connection serves many tokens
 and many sessions: the bench asserts zero new connections after warm-up, and six

@@ -127,6 +127,17 @@ pub struct PipelineStep {
     /// not have received the same announce in its own discovery table.
     #[serde(default)]
     pub endpoint_addr_candidates: Vec<String>,
+    /// The hop's node public key (Ed25519, hex): what the gateway seals the
+    /// hop's layer of the onion route to (`inference/onion.rs`).
+    #[serde(default)]
+    pub pubkey: String,
+    /// On a forwarding hop only: this step's still-sealed layer of the route,
+    /// found in the forwarding hop's own layer (`onion::hops_of`), and how
+    /// many hops follow it. Never sealed into a layer itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<String>,
+    #[serde(skip)]
+    pub route_remaining: usize,
 }
 
 /// Advertised when a node can continue a relay itself — see the `next_hops`
@@ -697,6 +708,9 @@ pub(crate) fn step_for(peer: &PeerInfo, pos: u32) -> Option<PipelineStep> {
         inference_frame_capabilities: peer.inference_frame_capabilities.clone(),
         endpoint_id: peer.endpoint_id.clone(),
         endpoint_addr_candidates: peer.endpoint_dialable_addrs(),
+        pubkey: peer.pubkey.clone(),
+        route: None,
+        route_remaining: 0,
     })
 }
 
@@ -1114,6 +1128,9 @@ mod ipv6_tests {
             inference_frame_capabilities: Vec::new(),
             endpoint_id: None,
             endpoint_addr_candidates: Vec::new(),
+            pubkey: Default::default(),
+            route: None,
+            route_remaining: 0,
         };
         assert_eq!(step.frame_encoding(), crate::wire::FrameEncoding::F16);
     }
@@ -1183,6 +1200,9 @@ mod ipv6_tests {
                     inference_frame_capabilities: Vec::new(),
                     endpoint_id: None,
                     endpoint_addr_candidates: Vec::new(),
+                    pubkey: Default::default(),
+                    route: None,
+                    route_remaining: 0,
                 },
                 PipelineStep {
                     node_id: "replica-b".into(),
@@ -1196,6 +1216,9 @@ mod ipv6_tests {
                     inference_frame_capabilities: Vec::new(),
                     endpoint_id: None,
                     endpoint_addr_candidates: Vec::new(),
+                    pubkey: Default::default(),
+                    route: None,
+                    route_remaining: 0,
                 },
             ],
             edges: Vec::new(),
@@ -1222,6 +1245,9 @@ mod ipv6_tests {
             inference_frame_capabilities: Vec::new(),
             endpoint_id: None,
             endpoint_addr_candidates: Vec::new(),
+            pubkey: Default::default(),
+            route: None,
+            route_remaining: 0,
         }
     }
 
@@ -1326,6 +1352,9 @@ mod ipv6_tests {
             inference_frame_capabilities: caps.iter().map(|c| c.to_string()).collect(),
             endpoint_id: None,
             endpoint_addr_candidates: Vec::new(),
+            pubkey: Default::default(),
+            route: None,
+            route_remaining: 0,
         }
     }
 

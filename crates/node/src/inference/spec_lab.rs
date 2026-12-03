@@ -123,9 +123,7 @@ struct Incoming {
 
 fn read(body: &Bytes) -> Incoming {
     let (meta, _tensor) = wire::decode(body).expect("valid frame");
-    let declared: Option<Vec<crate::pipeline::PipelineStep>> = meta
-        .get("next_hops")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let declared = crate::onion::hops_of(&meta).expect("route opens");
     let is_last = declared.as_ref().map(|h| h.is_empty()).unwrap_or_else(|| {
         meta.get("is_last")
             .and_then(|v| v.as_bool())
@@ -152,7 +150,7 @@ async fn bubble(
     let remaining = &hops[1..];
     base_meta["is_last"] = json!(remaining.is_empty());
     base_meta["scale"] = json!(1.0);
-    base_meta["next_hops"] = json!(remaining);
+    crate::onion::advance_to(&mut base_meta, next);
 
     // The deadline production's `send_frame_or_tunnel` gives a frame (see the same
     // helper in `prefix_reuse_lab.rs`): without it the call falls back to the 250 ms

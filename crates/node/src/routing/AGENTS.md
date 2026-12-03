@@ -56,6 +56,9 @@ level entry consumed by `backend/gateway/` (`generate_stream_with_stops`).
   start at L0, for the limited view of the infer profile. A mixed deployment can
   therefore expose the head of the whole GGUF and the head of slices at the same
   time. Neither one publishes the full topology.
+- `PipelineStep::pubkey` - the hop's node key, what the gateway seals its
+  route layer to (`inference/onion.rs`); `route`/`route_remaining` are set
+  only on a forwarding hop, from its own layer, and never sealed.
 - `PipelineStep::exec_start`/`exec_end` - the range the hop executes, distinct
   from the range it loaded; a `PipelineEdge` exists only when those sub-ranges
   are contiguous.
@@ -134,7 +137,7 @@ level entry consumed by `backend/gateway/` (`generate_stream_with_stops`).
 - **Consumed by**: `inference/relay.rs` and `inference/infer_server/` (the
   capabilities `CAP_REMOTE_TOKEN_STREAM`/`CAP_RELAY_CHAIN`/`CAP_RELAY_DIRECT`/
   `CAP_SPECULATE_LOOKUP`/
-  `CAP_SPECULATE_MTP`/`CAP_SPECULATE_MTP_SLICED` travel in `next_hops` and in the
+  `CAP_SPECULATE_MTP`/`CAP_SPECULATE_MTP_SLICED` travel in each step of the sealed `route` and in the
   wire format); `inference/direct.rs` (the direct mode depends on
   `supports_direct_reply`); the engine's `wire` module (tensor dtype/encoding).
 - `network.rs::self_announce` asks for sync with the capability constants here.

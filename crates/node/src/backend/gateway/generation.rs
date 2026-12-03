@@ -327,6 +327,9 @@ mod reload_tests {
                     inference_frame_capabilities: Vec::new(),
                     endpoint_id: None,
                     endpoint_addr_candidates: Vec::new(),
+                    pubkey: Default::default(),
+                    route: None,
+                    route_remaining: 0,
                 })
                 .collect(),
             edges: Vec::new(),

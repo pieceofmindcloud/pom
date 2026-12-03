@@ -7,8 +7,8 @@ mod tests {
 
     #[test]
     fn a_remote_round_may_wait_behind_one_prompt_chunk_per_hop() {
-        let one_hop = serde_json::json!({"speculate": {"k": 4}, "next_hops": []});
-        let two_hops = serde_json::json!({"speculate": {"k": 4}, "next_hops": [null]});
+        let one_hop = serde_json::json!({"speculate": {"k": 4}, "hops_left": 1});
+        let two_hops = serde_json::json!({"speculate": {"k": 4}, "hops_left": 2});
         let chunk = |hops| crate::relay::frame_deadline(DEFAULT_CHUNK_TOKENS as usize, 0, hops);
         // the round's own work (1 + k tokens) plus a chunk queued ahead on each hop
         assert_eq!(

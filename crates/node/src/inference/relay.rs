@@ -172,7 +172,7 @@ fn retry_backoff(attempt: u32) -> Duration {
 //
 // A frame has **one** deadline, proportional to the work it asks for: a fixed
 // base plus a cost per token (and per image), multiplied by the hops that
-// will still process it (this one and those in `next_hops`, which answer inside
+// will still process it (this one and those after it on the sealed `route`, which answer inside
 // the same call). Decode of one token over 2 hops = (1 s + 50 ms) x 2 = 2.1 s;
 // a 512-token prefill chunk over 2 hops = 53 s. The deadline is fixed in
 // `send_frame_or_tunnel` and holds for every transport of the attempt - QUIC,
@@ -313,12 +313,7 @@ pub(crate) fn frame_deadline_for_path(
     tensor_rows: Option<usize>,
 ) -> Duration {
     if path == PREFILL_PATH {
-        let hops = 1 + meta
-            .get("next_hops")
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or(0);
-        prefill_frame_deadline(hops)
+        prefill_frame_deadline(crate::onion::hops_left(meta))
     } else {
         frame_deadline_for(meta, tensor_rows)
     }
@@ -355,7 +350,7 @@ pub(crate) fn frame_deadline_for(meta: &Value, tensor_rows: Option<usize>) -> Du
             1 + draft.max(speculated)
         });
     let images = as_len("images").unwrap_or(0);
-    let hops = 1 + as_len("next_hops").unwrap_or(0);
+    let hops = crate::onion::hops_left(meta);
     let fixed = frame_deadline(tokens, images, hops);
     let declared = meta
         .get(STEP_BUDGET_KEY)
@@ -606,7 +601,7 @@ impl BatchCoordinator {
         dtype: WireDtype,
     ) -> BatchKey {
         let route = meta
-            .get("next_hops")
+            .get(crate::onion::ROUTE_KEY)
             .map(|value| serde_json::to_string(value).unwrap_or_default())
             .unwrap_or_default();
         let contract = serde_json::to_string(&json!({
@@ -1090,10 +1085,7 @@ fn can_coalesce_frame(path: &str, meta: &Value, tensor: Option<(&[f32], TensorSh
     let hidden_response = tensor.is_none()
         && matches!(path, "/v1/prefill" | "/v1/step")
         && meta.get("is_last").and_then(Value::as_bool) == Some(false)
-        && !meta
-            .get("next_hops")
-            .and_then(Value::as_array)
-            .is_some_and(|hops| !hops.is_empty());
+        && meta.get(crate::onion::ROUTE_KEY).is_none();
     !hidden_response
 }
 
@@ -3436,7 +3428,7 @@ mod tests {
 
     #[test]
     fn the_frame_deadline_reads_the_work_from_its_own_meta() {
-        let decode = json!({"token_id": 7, "next_hops": [{}]});
+        let decode = json!({"token_id": 7, "hops_left": 2});
         assert_eq!(frame_deadline_for(&decode, None), frame_deadline(1, 0, 2));
 
         let draft = json!({"token_id": 7, "draft": [1, 2, 3]});
@@ -3448,7 +3440,7 @@ mod tests {
             frame_deadline(5, 0, 1)
         );
 
-        let head_chunk = json!({"chunk_size": 512, "images": ["a"], "next_hops": [{}]});
+        let head_chunk = json!({"chunk_size": 512, "images": ["a"], "hops_left": 2});
         assert_eq!(
             frame_deadline_for(&head_chunk, None),
             frame_deadline(512, 1, 2)
@@ -3466,7 +3458,7 @@ mod tests {
     /// stays tight.
     #[test]
     fn prefill_frames_get_a_liveness_deadline_and_decode_keeps_the_work_one() {
-        let chunk = json!({"chunk_size": 48, "next_hops": [null]});
+        let chunk = json!({"chunk_size": 48, "hops_left": 2});
         assert_eq!(
             frame_deadline_for_path(PREFILL_PATH, &chunk, None),
             prefill_frame_deadline(2)
@@ -3476,7 +3468,7 @@ mod tests {
             frame_deadline_for_path(PREFILL_PATH, &json!({}), Some(48)),
             PREFILL_FRAME_DEADLINE_PER_HOP
         );
-        let decode = json!({"next_hops": [null]});
+        let decode = json!({"hops_left": 2});
         assert_eq!(
             frame_deadline_for_path("/v1/step", &decode, None),
             frame_deadline_for(&decode, None)
@@ -3506,7 +3498,7 @@ mod tests {
         ));
         assert!(can_coalesce_frame(
             "/v1/prefill",
-            &json!({"is_last": false, "next_hops": ["tail"]}),
+            &json!({"is_last": false, "route": "sealed-for-the-next-hop"}),
             None,
         ));
     }
@@ -4307,6 +4299,9 @@ mod tests {
             },
             endpoint_id: peer_id,
             endpoint_addr_candidates: Vec::new(),
+            pubkey: Default::default(),
+            route: None,
+            route_remaining: 0,
             quic_addr_candidates: Vec::new(),
         }
     }

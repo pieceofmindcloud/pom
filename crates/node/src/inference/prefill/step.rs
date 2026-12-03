@@ -147,10 +147,10 @@ pub(super) async fn step_ring(
         "pipeline_session": true,
         "is_last": next_hops.is_empty(),
         "token_id": token_id,
-        "next_hops": next_hops,
         "exec_start": head.exec_start,
         "exec_end": head.exec_end,
     });
+    crate::onion::put_route(&mut body_meta, &plan.steps)?;
     if let Some(spec) = &speculate {
         body_meta["speculate"] = spec.to_meta();
     }
@@ -222,11 +222,11 @@ pub(super) async fn step_direct(
         "pipeline_session": true,
         "is_last": next_hops.is_empty(),
         "token_id": token_id,
-        "next_hops": next_hops,
         "reply_to": direct.reply_to(ticket.id()),
         "exec_start": head.exec_start,
         "exec_end": head.exec_end,
     });
+    crate::onion::put_route(&mut body_meta, &plan.steps)?;
     if let Some(spec) = &speculate {
         body_meta["speculate"] = spec.to_meta();
     }
@@ -352,8 +352,8 @@ pub(crate) struct RemoteDecodeStream {
     pub(super) plan: PipelinePlan,
     pub(crate) initial_trace: RequestTrace,
     pub(super) last_callback_at: Option<Instant>,
-    /// What a round asks of the chain (`speculate`, one `next_hops` entry per
-    /// hop past the head), from which each callback's deadline is read
+    /// What a round asks of the chain (`speculate`, and `hops_left` counting
+    /// the head), from which each callback's deadline is read
     /// (`callback_deadline`).
     pub(super) round_meta: serde_json::Value,
 }
@@ -368,10 +368,7 @@ pub(crate) struct RemoteDecodeStream {
 /// down is caught by the connection's end (`ticket.recv` yields `None`), not
 /// by this deadline; it only bounds a live head that stopped making progress.
 pub(crate) fn callback_deadline(round_meta: &serde_json::Value) -> std::time::Duration {
-    let hops = 1 + round_meta
-        .get("next_hops")
-        .and_then(serde_json::Value::as_array)
-        .map_or(0, Vec::len);
+    let hops = crate::onion::hops_left(round_meta);
     let queued_chunk = crate::relay::frame_deadline(DEFAULT_CHUNK_TOKENS as usize, 0, hops);
     crate::relay::frame_deadline_for(round_meta, None).saturating_add(queued_chunk)
 }
@@ -517,16 +514,17 @@ pub(crate) async fn step_stream(
         "session_id": session_id,
         "trace_id": request_trace_id,
         "request_id": session_id,
-        "pipeline_id": plan.hop_chain(),
+        // Opaque: the hops never read the chain (`onion.rs`).
+        "pipeline_id": crate::onion::opaque_pipeline_id(&plan.hop_chain()),
         "is_last": next_hops.is_empty(),
         "remote_stream": true,
         "token_id": token_id,
         "telemetry_token_index": token_index,
-        "next_hops": next_hops,
         "reply_to": direct.stream_reply_to(ticket.id()),
         "exec_start": head.exec_start,
         "exec_end": head.exec_end,
     });
+    crate::onion::put_route(&mut meta, &plan.steps)?;
     if let Some(speculate) = speculate {
         meta["speculate"] = speculate.to_meta();
     }
@@ -576,7 +574,7 @@ pub(crate) async fn step_stream(
     initial_trace.record_transport_fallback_from_sent(&ack);
     let round_meta = json!({
         "speculate": meta.get("speculate").cloned().unwrap_or(serde_json::Value::Null),
-        "next_hops": vec![serde_json::Value::Null; plan.steps.len().saturating_sub(1)],
+        crate::onion::HOPS_LEFT_KEY: plan.steps.len(),
     });
     Ok(RemoteDecodeStream {
         ticket,
@@ -763,13 +761,13 @@ pub(super) async fn step_speculative_ring(
         "is_last": next_hops.is_empty(),
         "token_id": token_id,
         "speculate": {"k": k, "m": m, "source": source.wire()},
-        "next_hops": next_hops,
         "exec_start": head.exec_start,
         "exec_end": head.exec_end,
     });
     if let Some(trace_id) = trace_id {
         head_meta["trace_id"] = json!(trace_id);
     }
+    crate::onion::put_route(&mut head_meta, &plan.steps)?;
 
     let sent = crate::relay::send_frame_or_tunnel(
         http,

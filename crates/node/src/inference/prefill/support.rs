@@ -3234,6 +3234,13 @@ impl RequestTrace {
     /// chain (`relay::bubble_hop_timings`) instead of from calls this
     /// process made itself.
     pub fn record_hop_from_json(&mut self, hop: usize, phase: Phase, entry: &serde_json::Value) {
+        // Sealed by the hop to this gateway (`onion::seal_entry`).
+        if entry.get("sealed").is_some() || entry.get("sealed_parts").is_some() {
+            for opened in crate::onion::open_entry(entry) {
+                self.record_hop_from_json(hop, phase, &opened);
+            }
+            return;
+        }
         let get = |key: &str| entry.get(key).and_then(|v| v.as_u64()).unwrap_or(0);
         let mut node_timings = entry
             .get("node_timings")

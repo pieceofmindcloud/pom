@@ -67,7 +67,8 @@ without it, the persistent link publishes `https-link` or `http-link` according
 to the address actually used. Prefill and decode use this same ladder, and a
 fall to the p2p tunnel or to direct HTTP stays recorded with the fallback reason.
 The model is loaded **in-process** by `llm.rs`; there is no Python process. The
-normal paths receive a ready `next_hops` from `routing/pipeline.rs`; TP is the
+normal paths receive a ready sealed `route` built from the plan of
+`routing/pipeline.rs` (`onion.rs`: each hop opens only its layer); TP is the
 controlled exception, since it coordinates its ranks and its transport tunnel in
 this directory.
 llama.cpp runs every model this server loads (`executor::LLAMA_CPP_PATH`,
@@ -719,7 +720,8 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   and the last batch counters.
 - direct reply block (in both handlers, when `direct_reply_to(&meta)`
   exists) - accumulates `hop_timings` on the way (`direct::accumulate` +
-  `direct::hop_entry`); tail (`next_hops` empty): spawns `direct::deliver_result`
+  `direct::hop_entry`, each entry sealed to the gateway's `telemetry_key`);
+  tail (its route layer names no next hop): spawns `direct::deliver_result`
   to the `reply_to` and returns `direct_ack()`; the head includes the prefill progression in
   `prompt_progress` in the ACK, so the gateway dispatches the next chunk with an absolute
   `next_pos` during the overlap; middle: spawns
@@ -727,7 +729,8 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   `deliver_failure` with "intermediate hop produced no hidden state".
 - `forward_direct` - asynchronous forwarding in its own task (whoever called was already
   accepted and waits for nothing more); forwards `reply_to` intact; rebuilds `scale=1.0`,
-  `is_last` and the remaining `next_hops`. If the forwarding failed, it delivers
+  `is_last` and puts the next hop's sealed layer on the frame
+  (`onion::advance_to`). If the forwarding failed, it delivers
   `direct::deliver_failure` naming the node that actually died.
 - `direct_ack`/`direct_ack_with_progress` - ACK wire-encoded with
   `{"accepted": true}`; on the prefill, the head attaches `prompt_progress` with the
@@ -743,7 +746,12 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   an end-to-end scenario with two chunks, a nested progress ACK and a remote head; the fake
   hops refuse a continuation without a position and check the absolute values both on a cold
   session and with a reused prefix.
-- relay branch (`should_relay`) - in the ring, when `next_hops` is not empty and there is
+- `onion.rs` - the sealed route and sealed telemetry (`inference.md`, "The
+  sealed route"): `seal_route`/`put_route` on the gateway, `hops_of` and
+  `advance_to` on a hop, `seal_entry_for`/`open_entry` for `hop_timings`.
+  The node key is installed once at startup (`install_node_key`); a test
+  build seals to a fixed test key so the in-process benches run real sealing.
+- relay branch (`should_relay`) - in the ring, when the route names a next hop and there is
   local hidden state, it forwards to the tail instead of returning to the caller; it patches
   its own `processing_ms`/`node_timings` before encoding the return.
 - `owns_tokens`/`is_final_chunk_for_forward` - only the head has authoritative

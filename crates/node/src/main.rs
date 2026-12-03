@@ -93,6 +93,8 @@ mod db;
 mod decisions;
 #[path = "backend/delegation.rs"]
 mod delegation;
+#[path = "backend/network_view.rs"]
+mod network_view;
 #[path = "backend/deploy/mod.rs"]
 mod deploy;
 #[path = "models/deployment.rs"]

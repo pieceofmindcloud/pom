@@ -34,6 +34,10 @@ pub(crate) fn build_app(state: GatewayState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(32 << 20)),
         )
         .route(
+            crate::network_view::PATH,
+            post(crate::network_view::network_deployments_route),
+        )
+        .route(
             "/v1/gateway/balance",
             post(crate::payments::runtime::visitor_balance),
         )

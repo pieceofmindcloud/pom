@@ -375,8 +375,12 @@ pub(super) async fn cluster(headers: HeaderMap, State(state): State<GatewayState
         .all_peers()
         .await
         .into_iter()
+        // Need to know (spec 12.2): topology reaches no member that is not
+        // an admin; the network's deployments come from an admin by the
+        // privacy settings (`crate::network_view`).
         .filter(|peer| {
-            profile.allows(crate::profile::ProfileAction::ViewNetworkPeers)
+            (crate::webui::is_admin(&state)
+                && profile.allows(crate::profile::ProfileAction::ViewNetworkPeers))
                 || peer.node_id == self_id
         })
         .collect::<Vec<_>>();
@@ -1170,8 +1174,12 @@ pub(super) async fn cluster_models(State(state): State<GatewayState>) -> impl In
         .all_peers()
         .await
         .into_iter()
+        // Need to know (spec 12.2): topology reaches no member that is not
+        // an admin; the network's deployments come from an admin by the
+        // privacy settings (`crate::network_view`).
         .filter(|peer| {
-            profile.allows(crate::profile::ProfileAction::ViewNetworkPeers)
+            (crate::webui::is_admin(&state)
+                && profile.allows(crate::profile::ProfileAction::ViewNetworkPeers))
                 || peer.node_id == self_id
         })
         .collect::<Vec<_>>();

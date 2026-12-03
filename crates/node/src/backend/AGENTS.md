@@ -867,6 +867,12 @@ boundary.
   also held back on the plugin engine path until the stages' receipts are in);
   the caller relays the answer and records `x_pom.payment`
   (`tap_payment`). See `docs/subsystems/payments.md`.
+- `network_view.rs` - what a member sees of a network's deployments (need-to-know
+  workers spec 12.2): an admin answers `POST /api/internal/network-deployments`
+  by `NetworkSettings.privacy` / `deployments_visible_to`, and the operator's
+  `GET /api/ui/network-deployments?network=` asks the own network's or a
+  membership's admins. On a node that is not an admin `webui/cluster.rs` lists
+  only itself. See `http-api.md`.
 - `remote_management.rs` - admin delegation, admin side: `forward_layer`
   re-sends a `/api/ui/plugins*` or `/api/ui/plugin-catalog*` call that names
   another machine (`?node_id=`) to it, signed by this node

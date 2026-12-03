@@ -277,6 +277,7 @@ fn vouch_bytes(vouch: &Vouch) -> Vec<u8> {
 /// Signs the vouch of `subject` with `role`, admitted at `admitted_at`. Only
 /// an admin of `document` signs one, with its own key, and never for a
 /// member of the chain's own list: an admin's role is the chain's.
+#[cfg(test)]
 pub(crate) fn sign_vouch(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,

@@ -2336,6 +2336,27 @@ encrypted with X25519 and ChaCha20-Poly1305 containing the document and the
 never returns the key and drops the in-memory material when it receives
 `enabled: false`.
 
+### What a member sees of the network's deployments
+
+Need to know (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`,
+12.2; `crate::network_view`). A member that is not an admin holds no map of
+the network: `/api/ui/cluster` on it lists only its own node, and so do the
+other cluster reads. Its deployments come from an admin:
+
+- `POST /api/internal/network-deployments` (signed member call, answered only
+  by an admin): `{full, deployments: [{model, deployment_name, deploy_id,
+  total_layers, ready, own_parts}]}`. `full` and the list follow
+  `NetworkSettings.privacy` and `deployments_visible_to`: with privacy on, or
+  for a role the admin did not open, only the deployments the caller serves a
+  part of (none for a visitor); else every one. No node, address or route
+  crosses. The admin decides at each answer, so a settings change applies to
+  the next read.
+- `GET /api/ui/network-deployments?network=<id>` (`LocalOnly`): this machine's
+  operator asks for the own network (no `network`) or a remote membership; an
+  admin answers its own network locally, any other node asks that network's
+  admin entry nodes. `503 no_admin` when none answers, `404 network_unknown`
+  for a network this machine is not in.
+
 ### Charging visitors
 
 The member gateway (`POST /v1/gateway/delegate` - since phase B of the

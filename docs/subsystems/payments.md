@@ -45,8 +45,9 @@ only a signed caller the roster or its vouch (`AdminTrust::vouched_role`)
 attests - a visitor or a worker; an admin caller is refused
 `409 plan_locally`. **A worker membership only serves**
 (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 3.3):
-a caller that may not consume (`gateway::peer_may_consume`: a visitor, or a
-worker admitted with `also_visitor`, or any member of an open network) is
+a caller that may not consume (`gateway::peer_may_consume`: a visitor, a
+worker while the network lets workers use the models
+(`NetworkSettings.workers_consume`), or any member of an open network) is
 refused `403 inference_needs_visitor`. The rest runs through the entry node's
 own router marked `Delegated` and streams back. The caller's identity in the
 audit is `visitor:<node>` or `worker-visitor:<node>`; the fee of a charging
@@ -86,8 +87,8 @@ records.
 
 Before generation the entry node holds the worst case (prompt plus the
 request's output limit at the model's price) - for every caller that consumes:
-a visitor, and a worker through its visitor half (`also_visitor`). A worker
-without it never reaches the gate: it is refused before
+a visitor, and a worker while the network lets workers use the models
+(`workers_consume`). Any other worker never reaches the gate: it is refused before
 (`inference_needs_visitor`). Refusals answer in the vocabulary
 of the route the client called (`delegation::speak`: OpenAI `error{message,type,code}`,
 Anthropic `{type:"error",error:{type,message}}`, `/api/generate` `{error,code}`),
@@ -163,7 +164,8 @@ The admin screen is `/config/payments` (`apps/frontend/src/routes/Payments.tsx`)
 - Phase B of the same design: **workers delegate to an admin entry node**.
   The `worker_delegation` escape hatch (refinement 8.4) was removed with the
   need-to-know workers line, which also made consuming a right of its own: a
-  worker uses the models only when admitted with `also_visitor`, and then the
+  worker uses the models only while the network turns on `workers_consume`,
+  and then the
   charging gate holds it like a visitor. No compatibility with earlier builds
   (that line's section 6).
 

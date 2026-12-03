@@ -252,6 +252,24 @@ pub struct NetworkSettings {
     /// other. The principal enforces it, as the hub every message crosses.
     #[serde(default)]
     pub chat_visitors: bool,
+    /// Every worker is also a visitor: it may use the network's models,
+    /// through the same gate, budget and charging as any visitor. Off, a
+    /// worker membership only serves (need-to-know workers spec, 12.3). The
+    /// admins sign it into each worker's roster vouch, so a change re-signs
+    /// every worker and reaches the network with the roster sync.
+    #[serde(default)]
+    pub workers_consume: bool,
+    /// Need-to-know privacy, on by default: workers, visitors and validators
+    /// see only what is deployed on their own node. Off, the roles in
+    /// `deployments_visible_to` see the full deployed model list. Addresses,
+    /// hardware and routes reach no non-admin either way (spec 12.2). Applied
+    /// by the admins when they answer members, so it changes at runtime.
+    #[serde(default = "default_true")]
+    pub privacy: bool,
+    /// The roles that see the full deployed model list while `privacy` is
+    /// off. Ignored while it is on.
+    #[serde(default)]
+    pub deployments_visible_to: Vec<EnrollmentRole>,
     /// Whether the network lets a member run as a demonstration
     /// (`DEMO_MODE`). Set only by the principal, from its own
     /// `DEMO_MODE_ACTIVE` environment variable, in what it sends the members
@@ -304,6 +322,9 @@ impl Default for NetworkSettings {
             accepted_enrollments: AcceptedEnrollments::default(),
             public_stats: false,
             chat_visitors: false,
+            workers_consume: false,
+            privacy: true,
+            deployments_visible_to: Vec::new(),
             demo_mode_active: false,
             relay_policy: RelayPolicy::default(),
             location_precision: LocationPrecision::default(),

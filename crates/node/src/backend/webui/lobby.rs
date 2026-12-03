@@ -56,7 +56,6 @@ enum Ask {
         home: Option<String>,
         validator: bool,
         admin_delegated: bool,
-        also_visitor: bool,
     },
 }
 
@@ -82,10 +81,6 @@ struct CandidateRequest {
     /// to the admins. It is this node's own consent, kept here and never
     /// taken from the grant: joining writes it to `Config.admin_delegated`.
     admin_delegated: bool,
-    /// This machine's operator asked, as a worker, to use the network's
-    /// models too (need-to-know workers spec, 3.2). What it asked; the grant
-    /// is the admin's.
-    also_visitor: bool,
 }
 
 impl CandidateRequest {
@@ -104,7 +99,15 @@ impl CandidateRequest {
             "standing": self.standing(),
             "retry_at": self.retry_at,
             "admin_delegated": self.admin_delegated,
-            "also_visitor": self.also_visitor,
+            // What the grant says this machine may do besides its role: a
+            // visitor uses the models, a worker only while the network lets
+            // workers (`workers_consume`, need-to-know workers spec 12.3).
+            "may_consume": self.role == crate::config::EnrollmentRole::Visitor
+                || self
+                    .grant
+                    .as_ref()
+                    .and_then(|grant| grant.network.as_ref())
+                    .is_some_and(|network| network.workers_consume),
         })
     }
 }
@@ -149,7 +152,6 @@ fn sync_requests(database: &crate::db::PomDb, changed: bool) {
                     asked: value["asked"].as_bool().unwrap_or(true),
                     retry_at: value["retry_at"].as_i64(),
                     admin_delegated: value["admin_delegated"].as_bool().unwrap_or(false),
-                    also_visitor: value["also_visitor"].as_bool().unwrap_or(false),
                 });
         }
     }
@@ -205,12 +207,6 @@ async fn exchange(
         } => Some(*admin_delegated && *role == crate::config::EnrollmentRole::Worker),
         _ => None,
     };
-    let asked_consume = match &ask {
-        Ask::Admission {
-            role, also_visitor, ..
-        } => Some(*also_visitor && *role == crate::config::EnrollmentRole::Worker),
-        _ => None,
-    };
     let request = match ask {
         Ask::Post { message_id, text } => LobbyRequest::Post {
             identity,
@@ -227,7 +223,6 @@ async fn exchange(
             home,
             validator,
             admin_delegated,
-            also_visitor,
         } => LobbyRequest::Admission {
             identity,
             card: card.clone(),
@@ -235,7 +230,6 @@ async fn exchange(
             home,
             validator,
             admin_delegated,
-            also_visitor,
         },
     };
     let started = Instant::now();
@@ -261,7 +255,6 @@ async fn exchange(
                                         asked: asking,
                                         retry_at: None,
                                         admin_delegated: false,
-                                        also_visitor: false,
                                     }
                                 });
                             if asking {
@@ -269,9 +262,6 @@ async fn exchange(
                             }
                             if let Some(admin_delegated) = asked_delegation {
                                 entry.admin_delegated = admin_delegated;
-                            }
-                            if let Some(also_visitor) = asked_consume {
-                                entry.also_visitor = also_visitor;
                             }
                             if let Some(name) = name.filter(|name| !name.trim().is_empty()) {
                                 entry.name = name.trim().to_string();
@@ -363,10 +353,6 @@ pub struct AdmissionAsk {
     /// (`Config.admin_delegated`). Ignored for a visitor.
     #[serde(default)]
     pub admin_delegated: bool,
-    /// Ask to use the network's models as well, as a worker: a worker
-    /// membership alone only serves. Ignored for a visitor.
-    #[serde(default)]
-    pub also_visitor: bool,
 }
 
 /// `POST /api/ui/network-chat/lobby/admission` - ask the network under `key`
@@ -384,7 +370,6 @@ pub(super) async fn lobby_admission(
             home: crate::home_statement::own(&state),
             validator: ask.validator,
             admin_delegated: ask.admin_delegated,
-            also_visitor: ask.also_visitor,
         },
         Some(&ask.name),
         Some(&state.database),
@@ -1080,7 +1065,6 @@ mod tests {
             asked,
             retry_at: None,
             admin_delegated: false,
-            also_visitor: false,
         };
         use network_lobby::AdmissionStatus::{Approved, Pending, Rejected};
         // Admitted before, left, came back: the approval is still there.

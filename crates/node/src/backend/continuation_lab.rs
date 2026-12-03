@@ -218,9 +218,7 @@ struct Incoming {
 
 fn read(body: &Bytes) -> Incoming {
     let (meta, _tensor) = wire::decode(body).expect("valid frame");
-    let declared: Option<Vec<crate::pipeline::PipelineStep>> = meta
-        .get("next_hops")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    let declared = crate::onion::hops_of(&meta).expect("route opens");
     let is_last = declared.as_ref().map(|h| h.is_empty()).unwrap_or_else(|| {
         meta.get("is_last")
             .and_then(|v| v.as_bool())
@@ -246,7 +244,7 @@ async fn bubble(
     let remaining = &hops[1..];
     base_meta["is_last"] = json!(remaining.is_empty());
     base_meta["scale"] = json!(1.0);
-    base_meta["next_hops"] = json!(remaining);
+    crate::onion::advance_to(&mut base_meta, next);
 
     let sent = crate::relay::send_frame(
         http,

@@ -266,6 +266,8 @@ mod rag;
 mod registry;
 #[path = "inference/relay.rs"]
 mod relay;
+#[path = "inference/onion.rs"]
+mod onion;
 mod relay_pass;
 #[path = "backend/remote_management.rs"]
 mod remote_management;
@@ -2007,6 +2009,8 @@ async fn start_node(
 ) -> Result<()> {
     use crate::gateway::GatewayState;
     let identity = identity::Identity::load_or_create(&identity::key_path());
+    // The key a gateway seals this hop's layer of a route to (`onion.rs`).
+    crate::onion::install_node_key(&identity.signing_key);
     let node_id = identity.node_id.0.clone();
     let pubkey = identity.public_key_hex();
     // Internal keys a node swapped before the principal knew to retire them

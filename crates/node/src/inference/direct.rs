@@ -1508,7 +1508,7 @@ pub fn accumulate(inbound_meta: &Value, entry: Value) -> Vec<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    hops.push(entry);
+    hops.push(crate::onion::seal_entry_for(inbound_meta, entry));
     hops
 }
 

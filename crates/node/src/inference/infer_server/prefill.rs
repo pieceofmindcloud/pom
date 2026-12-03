@@ -230,9 +230,12 @@ pub(super) async fn handle_prefill(
         .and_then(|v| v.as_u64())
         .and_then(|value| u32::try_from(value).ok());
     // Same next_hops-derives-is_last rule as handle_step — see its comment.
-    let next_hops: Option<Vec<PipelineStep>> = meta
-        .get("next_hops")
-        .and_then(|v| serde_json::from_value(v.clone()).ok());
+    // The sealed route (`onion.rs`): this hop's layer names only the hop
+    // after it. `Some(vec![])` at the tail, `None` without a route (hub).
+    let next_hops: Option<Vec<PipelineStep>> = match crate::onion::hops_of(&meta) {
+        Ok(hops) => hops,
+        Err(error) => return err400(error),
+    };
     let is_last = next_hops
         .as_ref()
         .map(|hops| hops.is_empty())
@@ -514,6 +517,7 @@ pub(super) async fn handle_prefill(
             }
         }
         preserve_batch_identity(&meta, &mut forward);
+        crate::onion::carry_telemetry_key(&meta, &mut forward);
         if let Some(tokens) = local_meta.get("tokens") {
             forward["tokens"] = tokens.clone();
         }
@@ -650,6 +654,7 @@ pub(super) async fn handle_prefill(
             relay_meta["ring_overlap"] = json!(true);
         }
         preserve_batch_identity(&meta, &mut relay_meta);
+        crate::onion::carry_telemetry_key(&meta, &mut relay_meta);
         relay_meta
     };
 

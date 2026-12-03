@@ -98,7 +98,8 @@ pub(crate) async fn forward_direct_ordered(
         .map_or(0, Vec::len);
     base_meta["is_last"] = json!(remaining.is_empty());
     base_meta["scale"] = json!(1.0);
-    base_meta["next_hops"] = json!(remaining);
+    // This hop's layer of the sealed route becomes the next hop's (`onion.rs`).
+    crate::onion::advance_to(&mut base_meta, &next);
     base_meta["exec_start"] = json!(next.exec_start);
     base_meta["exec_end"] = json!(next.exec_end);
     base_meta["reply_to"] = reply_to.clone();

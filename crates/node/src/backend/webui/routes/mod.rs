@@ -914,6 +914,28 @@ const VISITOR_REFUSES: &[&str] = &[
     "/api/transfer",
 ];
 
+/// The routes that run inference on the answering node's network: only a
+/// member that may consume calls them from another node (need-to-know workers
+/// spec, 12.4). `/v1/gateway/delegate` gates itself, with a typed refusal.
+const INFERENCE_ROUTES: &[&str] = &[
+    "/api/generate",
+    "/generate",
+    "/v1/chat/completions",
+    "/v1/completions",
+    "/v1/messages",
+    "/v1/responses",
+    "/v1/embeddings",
+    "/v1/systemone",
+    "/v1/decisions",
+    "/v1/images",
+    "/v1/pom/tools",
+];
+
+/// Whether `path` runs inference (`INFERENCE_ROUTES`).
+pub(crate) fn is_inference_route(path: &str) -> bool {
+    INFERENCE_ROUTES.iter().any(|prefix| is_under(path, prefix))
+}
+
 pub(crate) fn visitor_refuses(path: &str) -> bool {
     VISITOR_REFUSES.iter().any(|prefix| is_under(path, prefix))
 }

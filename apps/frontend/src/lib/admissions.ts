@@ -24,11 +24,6 @@ export interface AdmissionRecord {
    * asked; a member's live state is its `admin/delegated-v1` announce.
    */
   admin_delegated?: boolean;
-  /**
-   * A worker that asked, or was admitted, to use the network's models too. A
-   * worker membership alone only serves (need-to-know workers spec, 3.2).
-   */
-  also_visitor?: boolean;
 }
 
 /** An admission request this node made to another network. Never the grant. */

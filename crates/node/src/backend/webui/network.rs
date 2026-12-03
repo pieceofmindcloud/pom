@@ -239,6 +239,7 @@ async fn apply_network_settings_with_key(
     crate::geo::apply_location(&mut settings)?;
     settings.accepted_enrollments = settings.accepted_enrollments.normalized();
     let discovery_before = state.auth.read().await.network.visibility != NetworkVisibility::Local;
+    let workers_consume_before = state.auth.read().await.network.workers_consume;
     let discovery_after = settings.visibility != NetworkVisibility::Local;
     if settings.visibility == NetworkVisibility::Public {
         settings.geo_label = config::geo_network_label(
@@ -285,6 +286,13 @@ async fn apply_network_settings_with_key(
         .map_err(|error| format!("save network details: {error:#}"))?;
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.relay_policy);
+    // "Workers may use the models" lives in every worker's vouch: an admin
+    // re-signs them now (the principal on its edit, a secondary admin when the
+    // edit reaches it), instead of waiting for the next vouch round.
+    if settings.workers_consume != workers_consume_before && super::membership::is_admin(state) {
+        let state = state.clone();
+        tokio::spawn(async move { super::membership::publish_vouches(&state).await });
+    }
 
     // Discovery is the difference between `local` and the other two: off, the
     // node announces nothing and no key lookup finds it; on, it goes looking

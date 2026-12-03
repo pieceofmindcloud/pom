@@ -42,6 +42,18 @@ describe("NetworksMenu", () => {
     expect(screen.queryByTestId("topbar-networks")).toBeNull();
   });
 
+  it("marks the icon when this machine works for another network, delegated or not", () => {
+    const visited = { ...remote("lab", "connected"), role: "visitor", peers: null };
+    view = { own, remote: [visited], worker_network_id: null };
+    mount();
+    expect(screen.queryByTestId("topbar-networks-worker")).toBeNull();
+    cleanup();
+    view = { own, remote: [visited, { ...remote("work", "connected"), delegated: true }], worker_network_id: "work" };
+    mount();
+    expect(screen.getByTestId("topbar-networks-worker")).toBeTruthy();
+    expect(screen.getByTestId("topbar-networks").getAttribute("title")).toMatch(/work/);
+  });
+
   it("lists the own network and each membership with its state", () => {
     view = { own, remote: [remote("lab", "connected"), remote("far", "unreachable")], worker_network_id: null };
     mount();

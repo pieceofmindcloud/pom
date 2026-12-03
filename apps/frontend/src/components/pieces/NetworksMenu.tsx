@@ -8,7 +8,7 @@
  */
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
-import { LogOut, Wifi, WifiOff } from "lucide-react";
+import { LogOut, Server, Wifi, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../../i18n/provider";
@@ -49,6 +49,12 @@ export function NetworksMenu() {
   const data = memberships.data;
   if (!data || data.remote.length === 0) return null;
   const troubled = data.remote.some((m) => m.state !== "connected");
+  // The network this machine works for, delegated or not: the icon says so
+  // without opening it (need-to-know workers spec, 12.6).
+  const working = data.remote.find((m) => m.role === "worker" || m.serving) ?? null;
+  const title = working
+    ? t(working.delegated ? "memberships.workerInDelegated" : "memberships.workerIn", { name: working.label || working.name })
+    : t("memberships.title");
 
   const leave = async () => {
     if (!leaving) return;
@@ -85,8 +91,8 @@ export function NetworksMenu() {
       <button
         onClick={() => setOpen((o) => !o)}
         data-testid="topbar-networks"
-        title={t("memberships.title")}
-        aria-label={t("memberships.title")}
+        title={title}
+        aria-label={title}
         aria-expanded={open}
         className={clsx(
           "relative flex h-6 w-7 items-center justify-center rounded-md transition-colors duration-150",
@@ -95,6 +101,7 @@ export function NetworksMenu() {
       >
         {troubled ? <WifiOff className="h-4 w-4" /> : <Wifi className="h-4 w-4" />}
         {troubled && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber" />}
+        {working && <Server data-testid="topbar-networks-worker" aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-sm bg-surface text-lime" />}
       </button>
       <AnimatePresence>
         {open && (

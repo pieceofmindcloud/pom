@@ -1561,3 +1561,59 @@
         let values: Vec<_> = p.route_options.iter().map(|route| route.rtt_ms).collect();
         assert_eq!(values, vec![Some(11.5), Some(22.5), Some(33.5)]);
     }
+
+    /// Workers measure only their admins and successors, so the admin fills
+    /// the missing worker-to-worker pairs from its own readings: the loopback
+    /// between nodes of one machine, else the larger gateway time. A measured
+    /// pair is never overwritten and the screen is told which are estimates.
+    #[test]
+    fn missing_pairs_are_estimated_from_the_admins_readings() {
+        let mut ms = build(vec![
+            m("p0", 100_000, &[(0, 1)]),
+            m("p1", 100_000, &[(2, 4)]),
+            m("p2", 100_000, &[(5, 10)]),
+        ]);
+        for machine in &mut ms {
+            machine.inference_url = Some(format!("http://{}:8181", machine.node_id));
+        }
+        for machine in &mut ms {
+            machine.machine_id = machine.node_id.clone();
+        }
+        ms[2].machine_id = "p1".into();
+        let mut rtts = PairwiseRtt::default();
+        rtts.values.insert(("gw".into(), "p0".into()), 4.0);
+        rtts.values.insert(("gw".into(), "p1".into()), 30.0);
+        rtts.values.insert(("p1".into(), "p0".into()), 9.0);
+        rtts.estimate_missing("gw", &ms);
+
+        assert_eq!(rtts.get("p0", "p1"), Some(30.0));
+        assert!(rtts.is_estimated("p0", "p1"));
+        assert_eq!(rtts.get("p1", "p0"), Some(9.0));
+        assert!(!rtts.is_estimated("p1", "p0"));
+        assert_eq!(rtts.get("p1", "p2"), Some(LOOPBACK_ESTIMATE_MS));
+        // The admin never measured p2: no estimate across machines.
+        assert_eq!(rtts.get("p0", "p2"), None);
+
+        let selection = [pick(0, 1, "p0"), pick(2, 4, "p1"), pick(5, 10, "p2")];
+        let p = plan_with_rtt_options(
+            "qwen",
+            &ms,
+            Some(&selection),
+            &RuntimeParams::default(),
+            false,
+            DeployKind::Shards,
+            None,
+            DeployStrategy::Simple,
+            "qwen",
+            &[],
+            &rtts,
+            None,
+            None,
+        );
+        let first = &p.route_options[0];
+        assert_eq!((first.rtt_ms, first.estimated), (Some(30.0), true));
+
+        rtts.measured("p0", "p1", 12.0);
+        assert_eq!(rtts.get("p0", "p1"), Some(12.0));
+        assert!(!rtts.is_estimated("p0", "p1"));
+    }

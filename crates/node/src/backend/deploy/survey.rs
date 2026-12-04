@@ -154,9 +154,21 @@ pub(super) fn machine_gpus(node: Option<&serde_json::Value>) -> Vec<MachineGpu> 
         .unwrap_or_default()
 }
 
+/// What two nodes of one physical machine take to reach each other, for the
+/// estimate: the loopback, well under a millisecond.
+pub(super) const LOOPBACK_ESTIMATE_MS: f64 = 0.2;
+
 #[derive(Default, Clone)]
 pub(super) struct PairwiseRtt {
     pub(super) values: std::collections::HashMap<(String, String), f64>,
+    /// Pairs whose value is the admin's estimate, not a measurement.
+    ///
+    /// A worker measures only the machines it knows (its admins and
+    /// successors, need-to-know workers), so most worker-to-worker pairs have
+    /// no reading before a plan exists. `estimate_missing` fills them from
+    /// what the admin measures itself; `measure_chosen_hops` replaces the
+    /// chosen links' estimates with the source machine's own reading.
+    pub(super) estimated: std::collections::HashSet<(String, String)>,
 }
 
 impl PairwiseRtt {
@@ -169,6 +181,48 @@ impl PairwiseRtt {
             (from_node_id.to_string(), measurement.target_node_id.clone()),
             measurement.rtt_ms,
         );
+    }
+
+    /// A reading of one directional link, replacing any estimate of it.
+    pub(super) fn measured(&mut self, from_node_id: &str, to_node_id: &str, rtt_ms: f64) {
+        let key = (from_node_id.to_string(), to_node_id.to_string());
+        self.estimated.remove(&key);
+        self.values.insert(key, rtt_ms);
+    }
+
+    pub(super) fn is_estimated(&self, from_node_id: &str, to_node_id: &str) -> bool {
+        self.estimated
+            .contains(&(from_node_id.to_string(), to_node_id.to_string()))
+    }
+
+    /// Fills every pair of `machines` with no reading from the admin's own
+    /// view (`gateway`): nodes of one physical machine talk over the loopback
+    /// (`LOOPBACK_ESTIMATE_MS`); otherwise the larger of the two
+    /// gateway-to-node times. The triangle bounds the real value between their
+    /// difference and their sum; the larger one is exact when either node sits
+    /// beside the admin and a fair middle otherwise. A pair with a node the
+    /// admin never measured stays without a value.
+    pub(super) fn estimate_missing(&mut self, gateway: &str, machines: &[Machine]) {
+        for from in machines {
+            for to in machines {
+                if from.node_id == to.node_id || self.get(&from.node_id, &to.node_id).is_some() {
+                    continue;
+                }
+                let value = if from.machine_id == to.machine_id {
+                    Some(LOOPBACK_ESTIMATE_MS)
+                } else {
+                    match (self.get(gateway, &from.node_id), self.get(gateway, &to.node_id)) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        _ => None,
+                    }
+                };
+                if let Some(value) = value {
+                    let key = (from.node_id.clone(), to.node_id.clone());
+                    self.values.insert(key.clone(), value);
+                    self.estimated.insert(key);
+                }
+            }
+        }
     }
 
     pub(super) fn get(&self, from_node_id: &str, to_node_id: &str) -> Option<f64> {
@@ -949,6 +1003,7 @@ pub(super) async fn survey(
         selected_metadata_pending_reason_for(kind, group, selected, tp, &machines)
     });
 
+    pairwise_rtt.estimate_missing(&self_id, &machines);
     Survey {
         machines,
         pairwise_rtt,

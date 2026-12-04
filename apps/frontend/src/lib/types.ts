@@ -2494,6 +2494,8 @@ export interface DeployRouteOption {
   from_node_id: string;
   to_node_id: string;
   rtt_ms: number | null;
+  /** `rtt_ms` is the admin's estimate, not the source machine's reading. */
+  estimated?: boolean;
   selected: boolean;
   note: string;
 }

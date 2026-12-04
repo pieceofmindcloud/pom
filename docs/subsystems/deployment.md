@@ -800,8 +800,20 @@ merged unit with `parts`), `blocked`, `merge`, `available`, `machines`,
 gateway - `prompt_budget_of` and `prompt_chunk_of`), `deployment_name`,
 `strategy`, `route_options` and `load_distribution`. `route_options` only shows
 the bridge between machines selected in consecutive stages, with the known
-directional RTT to the next stage; it does not invent latency when the source
-has not published the route. Exact replicas do not create an extra hop: they
+directional RTT to the next stage. A worker measures only its admins and
+successors, so most worker-to-worker pairs have no reading before a plan
+exists: the survey fills them from the admin's own readings
+(`PairwiseRtt::estimate_missing`: the loopback, 0.2 ms, between two nodes of
+one machine, else the larger of the two admin-to-node times) and marks them
+`estimated: true`, shown as `~` on the deploy map. A pair the admin never
+measured stays `null`. After the planner chooses, the preview asks the source
+machine of every chosen link still estimated to measure the next machine
+(`deploy/hop_probe.rs`, `POST /api/internal/deploy/hop-rtt {endpoint_id}`,
+admins only, over the same endpoint path the frames use) and replaces the
+estimate with that reading; a link nobody answers for keeps its estimate. The
+worker learns only the endpoint of the successor the plan gives it. The
+reading does not re-plan: the planner's order does not depend on these
+values, and a reading far above its estimate is logged. Exact replicas do not create an extra hop: they
 belong to the same stage and the inference router picks the copy with the
 lowest measured RTT, also balancing the in-flight load. `load_distribution`
 separates current load from the load projected by the plan, without opening a

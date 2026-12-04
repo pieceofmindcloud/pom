@@ -154,6 +154,7 @@ pub(super) async fn plan_endpoint(
     // that does not change the result.
     if p.blocked.is_none() {
         enrich_capacity_previews(&state, &machines, &mut p).await;
+        measure_chosen_hops(&state, &machines, &mut p).await;
     }
     Json(p).into_response()
 }

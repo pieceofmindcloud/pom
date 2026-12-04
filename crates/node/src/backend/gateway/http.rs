@@ -34,6 +34,10 @@ pub(crate) fn build_app(state: GatewayState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(32 << 20)),
         )
         .route(
+            crate::deploy::HOP_RTT_PATH,
+            post(crate::deploy::hop_rtt_route),
+        )
+        .route(
             crate::network_view::PATH,
             post(crate::network_view::network_deployments_route),
         )

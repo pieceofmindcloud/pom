@@ -286,6 +286,7 @@ canvas.cardExpand,Expand card,Expandir card
 canvas.cardMinimize,Minimize card,Minimizar card
 canvas.cardsExpandAll,Expand all cards,Expandir todos os cards
 canvas.cardsMinimizeAll,Minimize all cards,Minimizar todos os cards
+canvas.estimatedRttHint,"Estimated from the admin's own readings: the source machine has not measured this link yet.","Estimado pelas medições do próprio admin: a máquina de origem ainda não mediu este link."
 canvas.fit,Fit to network,Ajustar à rede
 canvas.gateway,Gateway,Gateway
 canvas.gatewayCompute,compute,compute

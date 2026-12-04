@@ -439,6 +439,9 @@ pub struct RouteOption {
     pub(super) from_node_id: String,
     pub(super) to_node_id: String,
     pub(super) rtt_ms: Option<f64>,
+    /// `rtt_ms` is the admin's estimate (`PairwiseRtt::estimate_missing`),
+    /// not a reading from the source machine.
+    pub(super) estimated: bool,
     pub(super) selected: bool,
     pub(super) note: String,
 }
@@ -2172,13 +2175,17 @@ pub(super) fn plan_with_rtt_options(
                 }
                 let selected = selected_from == Some(from) && selected_to == Some(to);
                 let rtt_ms = pairwise_rtt.get(from, to);
+                let estimated = pairwise_rtt.is_estimated(from, to);
                 route_options.push(RouteOption {
                     from_node_id: from.clone(),
                     to_node_id: to.clone(),
                     rtt_ms,
+                    estimated,
                     selected,
                     note: if selected {
                         "chosen route".to_string()
+                    } else if estimated {
+                        "alternative route, RTT estimated from the admin's own readings".to_string()
                     } else if rtt_ms.is_some() {
                         "alternative route measured on the source peer".to_string()
                     } else {

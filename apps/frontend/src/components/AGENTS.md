@@ -767,6 +767,8 @@ Per-file list:
   Dashboard map and by the deployment map. On the Dashboard it also identifies the
   effective transport (`HTTP`, `HTTPS` or `QUIC`) observed in the execution; when
   the measurement does not exist yet, it keeps `RTT -` instead of using the tunnel probe.
+  `estimated` (a deploy route the admin estimated, `DeployRouteOption.estimated`)
+  prints `RTT ~x ms` with the explanation in the `title`.
 - `PeerDetailCard.tsx` - The card of one machine, in the same drawing for every
   machine. Each GPU is one tile (`gpu-telemetry-row`: name, VRAM, usage,
   temperature, power). `variant="dialog"` is the Flow window: no frame, larger

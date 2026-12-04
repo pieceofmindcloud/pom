@@ -174,8 +174,9 @@ from an admin, and only what it needs.
   topic, which is how it hears the admins. A direct-only admin (`--no-iroh`)
   sends the same direct announce to every peer it dialed
   (`discovery::direct_announce_targets`).
-- **What still crosses:** the planner's worker-to-worker RTT is measured only
-  between a worker and the peers it knows, so between neighbours.
+- **Worker-to-worker latency:** a worker measures only the peers it knows, so
+  the deploy survey estimates the other pairs from the admin's own readings and
+  measures the chosen links after planning (`deployment.md`, section 3).
 
 A remote membership's `Announce` (a context of `network/registry.rs`, built in
 `main.rs` beside the own one and claiming that network's cluster) is broadcast

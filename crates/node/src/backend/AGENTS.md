@@ -477,6 +477,10 @@ boundary.
   In whole-model mode, a plugin's full-range head may stand beside a complete
   split route; the route-option edges still connect its split stages even when
   the full head sorts between them. A partial overlap stays blocked.
+  The `route_options` RTT of a pair no worker measured is the admin's
+  estimate (`estimated: true`); `deploy/hop_probe.rs` replaces each chosen
+  link's estimate with the source machine's reading in the preview
+  (`deployment.md`, section 3).
   `undeploy` takes a whole pipeline off the air.
 - `webui/appearance.rs` - the Pieces wallpaper on the node (`LocalOnly`
   `/api/ui/appearance*`): the choice, the operator's Unsplash key and the

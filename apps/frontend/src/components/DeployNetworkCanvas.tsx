@@ -540,6 +540,7 @@ export function DeployNetworkCanvas({
       // Without an explicit option there is no directional measurement for this edge.
       // Never copy the destination's RTT, which would be the measurement from another origin.
       rtt_ms: null,
+      estimated: false,
       selected: true,
       note: "pipeline",
     })),
@@ -619,7 +620,7 @@ export function DeployNetworkCanvas({
             const to = positionOf(route.to_node_id, toIndex);
             const geometry = routeGeometry(from, to, DEPLOY_CARD_SIZE, DEPLOY_CARD_SIZE);
             const local = sameMachine(route.from_node_id, route.to_node_id);
-            return <RouteRttLabel key={`rtt-${route.from_node_id}-${route.to_node_id}-${index}`} rttMs={local ? 0 : route.rtt_ms} transport={local ? "local" : undefined} left={geometry.labelX} top={geometry.labelY} />;
+            return <RouteRttLabel key={`rtt-${route.from_node_id}-${route.to_node_id}-${index}`} rttMs={local ? 0 : route.rtt_ms} estimated={!local && route.estimated === true} transport={local ? "local" : undefined} left={geometry.labelX} top={geometry.labelY} />;
           })}
           {gatewayPosition && terminalNodeIds.map((nodeId) => {
             const geometry = gatewayRouteGeometry(positionOf(nodeId, nodeIds.indexOf(nodeId)), gatewayPosition, DEPLOY_CARD_SIZE);
@@ -661,7 +662,7 @@ export function DeployNetworkCanvas({
             <ArrowRight className="h-3 w-3 text-faint" /><span>{t("deployStudio.legendAnswer")}</span>
           </div>
       )}
-      {visibleRouteOptions.length > 0 && <div className="absolute bottom-3 right-4 z-20 flex max-w-[48%] gap-1 overflow-x-auto">{visibleRouteOptions.slice(0, 6).map((route) => <span key={`${route.from_node_id}-${route.to_node_id}`} className={clsx("shrink-0 border px-1.5 py-0.5 font-mono text-[10px]", route.selected ? "border-aqua/30 bg-aqua/10 text-aqua" : "border-line text-faint")}>{labelOf(route.from_node_id)} → {labelOf(route.to_node_id)} · {route.rtt_ms == null ? "RTT -" : `${route.rtt_ms.toFixed(1)} ms`}</span>)}</div>}
+      {visibleRouteOptions.length > 0 && <div className="absolute bottom-3 right-4 z-20 flex max-w-[48%] gap-1 overflow-x-auto">{visibleRouteOptions.slice(0, 6).map((route) => <span key={`${route.from_node_id}-${route.to_node_id}`} className={clsx("shrink-0 border px-1.5 py-0.5 font-mono text-[10px]", route.selected ? "border-aqua/30 bg-aqua/10 text-aqua" : "border-line text-faint")}>{labelOf(route.from_node_id)} → {labelOf(route.to_node_id)} · {route.rtt_ms == null ? "RTT -" : `${route.estimated ? "~" : ""}${route.rtt_ms.toFixed(1)} ms`}</span>)}</div>}
     </section>
   );
 }

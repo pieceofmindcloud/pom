@@ -79,6 +79,7 @@ use crate::webui::{
 
 const MIB: u64 = 1024 * 1024;
 
+mod hop_probe;
 mod launch;
 mod lifecycle;
 mod node;
@@ -91,6 +92,8 @@ mod sidecars;
 mod survey;
 mod types;
 
+pub(crate) use hop_probe::{hop_rtt_route, HOP_RTT_PATH};
+use hop_probe::measure_chosen_hops;
 use launch::*;
 pub use lifecycle::*;
 pub use node::*;

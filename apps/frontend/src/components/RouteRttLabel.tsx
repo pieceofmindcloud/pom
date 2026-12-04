@@ -6,12 +6,14 @@ type RouteRttLabelProps = {
   transport?: string | null;
   /** The edge goes through a circuit on a relay: orange highlight and explanation. */
   relayed?: boolean;
+  /** The value is the admin's estimate, not the source machine's reading. */
+  estimated?: boolean;
   left: number;
   top: number;
 };
 
 /** The RTT badge shared by the deployment maps and the Dashboard's. */
-export function RouteRttLabel({ rttMs, transport, relayed = false, left, top }: RouteRttLabelProps) {
+export function RouteRttLabel({ rttMs, transport, relayed = false, estimated = false, left, top }: RouteRttLabelProps) {
   const { t } = useI18n();
   const transportLabel = relayed
     ? t("canvas.relayBadge")
@@ -26,7 +28,7 @@ export function RouteRttLabel({ rttMs, transport, relayed = false, left, top }: 
             ? "HTTP"
             : transport
       : null;
-  const rtt = rttMs == null ? "RTT -" : `RTT ${rttMs.toFixed(1)} ms`;
+  const rtt = rttMs == null ? "RTT -" : `RTT ${estimated ? "~" : ""}${rttMs.toFixed(1)} ms`;
   if (relayed) {
     return (
       <span
@@ -57,6 +59,8 @@ export function RouteRttLabel({ rttMs, transport, relayed = false, left, top }: 
   }
   return (
     <span
+      data-testid={estimated ? "route-estimated-label" : undefined}
+      title={estimated ? t("canvas.estimatedRttHint") : undefined}
       className="absolute z-10 -translate-x-1/2 rounded-md border border-aqua/25 bg-ink/95 px-1.5 py-0.5 font-mono text-[10px] text-aqua"
       style={{ left, top }}
     >

@@ -952,7 +952,12 @@ one record in the DHT, so the two would overwrite each other.
   to join the gossip topic. It replaces the IP the trust document used to
   carry: a node that only has the document finds the principal by its key.
   `Discovery` does not redial a target that is already connected or backing
-  off. A gossip join counts as done once it is queued, but its connection can
+  off. Its loop never waits on the gossip actor without a bound: the actor's
+  command channel is bounded and the actor can be waiting for this same loop
+  to read its events, so a broadcast runs in its own task and a join gives
+  up after `GOSSIP_SEND_TIMEOUT` (2 s, retried later). Awaited in place, an
+  admin's broadcast hung the loop for good, and mDNS logged "subscriber is
+  blocked" every second. A gossip join counts as done once it is queued, but its connection can
   still fail, for example when both machines start together and the record
   still carries the previous run's addresses. So when the dial finds a peer
   that was already asked but is not an active gossip neighbor, it asks again,

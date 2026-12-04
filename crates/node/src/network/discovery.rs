@@ -133,6 +133,11 @@ pub(crate) async fn direct_announce_targets(
     targets.into_iter().collect()
 }
 
+/// How long the discovery loop waits for the gossip actor to take a command
+/// (`join_peers`). The loop also drains the actor's events, so an unbounded
+/// wait there can deadlock the two.
+const GOSSIP_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Where a member that is not an admin sends its announce: the admins it
 /// knows, and the endpoints it dialed through pkarr before it knew any, which
 /// is how it reaches the principal first (need-to-know workers spec, 12.1).
@@ -991,9 +996,19 @@ impl Discovery {
                             });
                         }
                     } else if let Some(gossip_tx) = &gossip_tx {
-                        if let Err(error) = gossip_tx.broadcast(sealed.into()).await {
-                            debug!("gossip broadcast: {error}");
-                        }
+                        // Never awaited here: the gossip actor's command
+                        // channel is bounded, and the actor can be waiting
+                        // for this very loop to drain `gossip_events`; a
+                        // broadcast awaited in place hung the loop for good
+                        // (and mDNS reported its subscriber blocked).
+                        let gossip_tx = gossip_tx.clone();
+                        tokio::spawn(async move {
+                            match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip_tx.broadcast(sealed.into())).await {
+                                Ok(Err(error)) => debug!("gossip broadcast: {error}"),
+                                Err(_) => debug!("gossip broadcast: the gossip actor did not take it in time"),
+                                Ok(Ok(())) => {}
+                            }
+                        });
                     }
                 }
                 addr = dial_rx.recv() => {
@@ -1323,9 +1338,18 @@ async fn join_gossip(gossip: Option<&GossipSender>, policy: &mut PolicyState, pe
         return;
     };
     if policy.joined.insert(peer) {
-        if let Err(error) = gossip.join_peers(vec![peer]).await {
-            debug!("gossip: join {}: {error}", peer.fmt_short());
-            policy.joined.remove(&peer);
+        // Bounded, for the same reason as the broadcast: the loop that calls
+        // this also drains the gossip events the actor may be waiting on.
+        match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip.join_peers(vec![peer])).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                debug!("gossip: join {}: {error}", peer.fmt_short());
+                policy.joined.remove(&peer);
+            }
+            Err(_) => {
+                debug!("gossip: join {}: the gossip actor did not take it in time", peer.fmt_short());
+                policy.joined.remove(&peer);
+            }
         }
     }
 }
@@ -1463,8 +1487,10 @@ async fn apply_policy(
                 admitted.len()
             );
             if let Some(gossip) = gossip {
-                if let Err(error) = gossip.join_peers(admitted).await {
-                    debug!("gossip: rejoin: {error}");
+                match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip.join_peers(admitted)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => debug!("gossip: rejoin: {error}"),
+                    Err(_) => debug!("gossip: rejoin: the gossip actor did not take it in time"),
                 }
             }
         }

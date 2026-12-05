@@ -555,3 +555,150 @@ mod transport_tests {
         assert_eq!(body["restart_needed"], true);
     }
 }
+
+#[cfg(test)]
+mod leave_membership_tests {
+    use super::*;
+    use crate::gateway::testkit::{body_of, state_with};
+    use crate::memberships::{NetworkId, RemoteMembership, RemoteRole};
+
+    fn membership(id: &str, name: &str) -> RemoteMembership {
+        RemoteMembership {
+            network_id: NetworkId::new(id),
+            display_name: name.into(),
+            role: RemoteRole::Visitor,
+            connection_key: "k".into(),
+            network: Default::default(),
+            bootstrap_nodes: vec![],
+            relay_peers: vec![],
+            delegated: false,
+            quotas: Default::default(),
+            joined_at: 0,
+            inference_port: None,
+            validator: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn leaving_a_remote_membership_keeps_the_own_network_and_the_others() {
+        let state = state_with("me", vec![]).await;
+        {
+            let mut config = state.auth.write().await;
+            config.memberships.remote.push(membership("bbbb", "B"));
+            config.memberships.remote.push(membership("cccc", "C"));
+        }
+        let resp = leave_membership(&state, "B").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = body_of(resp).await;
+        assert_eq!(body["restart"], false);
+        assert_eq!(body["network_id"], "bbbb");
+        let config = state.auth.read().await.clone();
+        assert_eq!(config.memberships.remote.len(), 1);
+        assert_eq!(config.memberships.remote[0].network_id.as_str(), "cccc");
+        // Saved, not only in memory.
+        let saved: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(config.saved_at.as_ref().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["memberships"]["remote"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_own_network_and_a_stranger_cannot_be_left_as_memberships() {
+        let state = state_with("me", vec![]).await;
+        let own = NetworkId::of_document(&state.admin_trust.document());
+        let resp = leave_membership(&state, own.as_str()).await;
+        assert_eq!(resp.status(), StatusCode::CONFLICT);
+        assert_eq!(body_of(resp).await["reason"], "own_network");
+        let resp = leave_membership(&state, "nobody").await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_of(resp).await["reason"], "not_a_member");
+    }
+
+    #[tokio::test]
+    async fn a_ban_signed_in_b_lands_in_bs_chain_and_ends_only_b() {
+        let state = state_with("me", vec![]).await;
+        {
+            let mut config = state.auth.write().await;
+            config.memberships.remote.push(membership("bbbb", "B"));
+            config.memberships.remote.push(membership("cccc", "C"));
+        }
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
+        let b_trust =
+            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory("b-net", principal.clone(), &key)
+                .unwrap();
+        let ban = crate::membership::revoke(&key, &principal, &b_trust.document(), "me", 100).unwrap();
+        let added = b_trust.merge_revocations(vec![ban.clone()]);
+        // Revoked at 100: a ban for a membership joined before it...
+        assert!(bans_node(&added, "me", 50));
+        assert!(!bans_node(&added, "someone-else", 50));
+        // ...and the old ban an approval undid for one joined after it.
+        assert!(!bans_node(&added, "me", 150));
+        // B's admin signs nothing the own network accepts.
+        assert!(state.admin_trust.merge_revocations(vec![ban]).is_empty());
+
+        let resp = end_membership(&state, &NetworkId::new("bbbb"), false).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let config = state.auth.read().await;
+        assert_eq!(config.memberships.remote.len(), 1);
+        assert_eq!(config.memberships.remote[0].network_id.as_str(), "cccc");
+    }
+}
+
+#[cfg(test)]
+mod membership_chat_tests {
+    use super::*;
+    use crate::gateway::testkit::{body_of, state_with};
+
+    #[tokio::test]
+    async fn a_chat_of_a_network_this_node_is_not_in_is_refused() {
+        let state = state_with("me", vec![]).await;
+        let resp = network_chat_snapshot(
+            ConnectionAuth,
+            State(state),
+            Query(serde_json::from_value(json!({ "network_id": "nowhere" })).unwrap()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+        assert_eq!(body_of(resp).await["reason"], "not_a_member");
+    }
+
+    #[tokio::test]
+    async fn a_membership_chat_keeps_its_messages_apart_from_the_own_one() {
+        let state = state_with("me", vec![]).await;
+        let dir = std::env::temp_dir().join(format!("pom-membership-chat-{}", uuid::Uuid::new_v4().simple()));
+        let database = Arc::new(crate::db::PomDb::open(dir.join("chat.db")).unwrap());
+        let id = crate::memberships::NetworkId::new(format!("chat-test-{}", uuid::Uuid::new_v4().simple()));
+        let auth = Arc::new(tokio::sync::RwLock::new(state.auth.read().await.clone()));
+        let chat = crate::network_chat::insert_remote_chat_for_test(&id, database, auth);
+        let action = crate::network_chat::ChatAction::Text {
+            message_id: "m-b-1".into(),
+            room_id: crate::network_chat::NETWORK_CHAT_ROOM.into(),
+            sender_node_id: "someone-in-b".into(),
+            recipient_node_id: None,
+            text: "hello from B".into(),
+            sent_at: chrono::Utc::now(),
+        };
+        assert!(chat.accept(action).unwrap());
+        // The writer thread persists in the background.
+        let mut kept = Vec::new();
+        for _ in 0..50 {
+            kept = chat.history(crate::network_chat::NETWORK_CHAT_ROOM, 10).unwrap();
+            if !kept.is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert_eq!(kept.len(), 1);
+        let own = state
+            .network_chat
+            .history(crate::network_chat::NETWORK_CHAT_ROOM, 10)
+            .unwrap();
+        assert!(own.iter().all(|message| message.message_id != "m-b-1"));
+        assert!(crate::network_chat::remote_chat(&id).is_some());
+        crate::network_chat::stop_membership_chat(&id);
+        assert!(crate::network_chat::remote_chat(&id).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

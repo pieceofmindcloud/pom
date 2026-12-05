@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -125,9 +126,9 @@ function mountChat() {
       <ProfileProvider initialProfile="admin">
         <ThemeProvider>
           <ToastProvider>
-            <ChatSessionProvider>
+            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ChatSessionProvider>
               <Chat />
-            </ChatSessionProvider>
+            </ChatSessionProvider></MemoryRouter>
           </ToastProvider>
         </ThemeProvider>
       </ProfileProvider>
@@ -444,9 +445,9 @@ describe("Chat", () => {
         <ProfileProvider initialProfile="admin">
           <ThemeProvider>
             <ToastProvider>
-              <ChatSessionProvider>
+              <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ChatSessionProvider>
                 <Toggle />
-              </ChatSessionProvider>
+              </ChatSessionProvider></MemoryRouter>
             </ToastProvider>
           </ThemeProvider>
         </ProfileProvider>

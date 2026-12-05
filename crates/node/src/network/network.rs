@@ -892,6 +892,10 @@ pub enum P2PMessage {
         pom_version: String,
         #[serde(default)]
         pom_build: String,
+        /// The network protocol this node speaks (`NETWORK_PROTOCOL`).
+        /// Absent (0) is a build from before the field, protocol 1.
+        #[serde(default)]
+        protocol: u32,
         /// Present while this node relays for its cluster (or everyone).
         #[serde(default)]
         relay: Option<RelayOffer>,
@@ -926,6 +930,29 @@ pub enum P2PMessage {
     },
 }
 
+/// The network protocol this build speaks. It goes up only when nodes of the
+/// two sides of a change can no longer work together (the admin-hub line was
+/// one, multi-network membership another): additive changes keep it. A node
+/// admits no peer, and accepts no admission request, from another protocol.
+/// Builds from before the field announce none, which reads as 1.
+pub const NETWORK_PROTOCOL: u32 = 2;
+
+/// A peer that announced another network protocol: never admitted, listed
+/// for the admins (`Network::incompatible_peers`).
+#[derive(Debug, Clone, Serialize)]
+pub struct IncompatiblePeer {
+    pub node_id: String,
+    pub hostname: String,
+    pub pom_version: String,
+    pub protocol: u32,
+    pub last_seen: DateTime<Utc>,
+}
+
+/// The protocol a peer speaks, reading an absent field as protocol 1.
+pub fn protocol_of(announced: u32) -> u32 {
+    announced.max(1)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PeerInfo {
     pub node_id: String,
@@ -944,6 +971,9 @@ pub struct PeerInfo {
     pub pom_version: String,
     #[serde(default)]
     pub pom_build: String,
+    /// The network protocol the peer announces; 0 when it announced none.
+    #[serde(default)]
+    pub protocol: u32,
     /// What the peer offers as a relay, when it does.
     #[serde(default)]
     pub relay: Option<RelayOffer>,
@@ -1367,7 +1397,10 @@ impl PeerInfo {
         // Another process of this machine (`crate::instances`): the hidden
         // state crosses the loopback, never the network.
         if self.on_this_machine() {
-            urls.push(format!("{}://127.0.0.1:{port}", crate::peer_client::peer_scheme()));
+            urls.push(format!(
+                "{}://127.0.0.1:{port}",
+                crate::peer_client::peer_scheme()
+            ));
         }
         for address in base {
             if !is_peer_destination(&self.node_id, address) {
@@ -1408,9 +1441,7 @@ impl PeerInfo {
         let Some(port) = self.inference_quic_port else {
             return Vec::new();
         };
-        let local = self
-            .on_this_machine()
-            .then(|| format!("127.0.0.1:{port}"));
+        let local = self.on_this_machine().then(|| format!("127.0.0.1:{port}"));
         local
             .into_iter()
             .chain(
@@ -1573,6 +1604,9 @@ pub struct Network {
     /// second half it would be re-discovered on the next gossip tick and the
     /// button would look like it did nothing.
     detached: AtomicBool,
+    /// Set when a remote membership's context is ended (leave or ban): its
+    /// loops return at their next tick.
+    stopped: AtomicBool,
     /// How this node talks to each peer, as measured by this process.
     pub routes: Arc<crate::route::RouteTable>,
     /// Directional RTT from this node to each peer, measured over the
@@ -1611,6 +1645,9 @@ pub struct Network {
     /// Peers with an admission probe in progress outside the transport task (see
     /// `admit_in_background`), so an announce every 5 s does not pile up probes.
     pending_admissions: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Peers seen announcing another network protocol, by node id, so the
+    /// admins see an un-updated machine instead of a missing one.
+    incompatible: std::sync::Mutex<HashMap<String, IncompatiblePeer>>,
     /// Live endpoint connections per endpoint id, fed by the link tracker
     /// (`discovery.rs`). It is what says whether a peer is reached directly
     /// or only through a relay - see `peer_route`.
@@ -2057,7 +2094,65 @@ impl Network {
         socket: UdpSocket,
         init: NetworkInit,
     ) -> Self {
-        let socket = Arc::new(socket);
+        Self::from_shared_socket(
+            node_id,
+            pubkey,
+            bind_addr,
+            broadcast_addr,
+            Arc::new(socket),
+            init,
+        )
+    }
+
+    /// A remote membership's context (spec 2026-11-28, plan task 2.4): the
+    /// same machine - key, ports, UDP socket - with a peers table, an
+    /// admission and a profile of its own. The own network's receive loop
+    /// hands it the messages of its network (`registry::context_for_message`);
+    /// it runs the rest of the loops with [`Network::start_attached`]. The
+    /// caller sets its admission (`with_admission`) and identity.
+    #[cfg(test)]
+    pub(crate) fn attach(&self) -> Self {
+        self.attach_with_inference_port(self.inference_port)
+    }
+
+    /// [`Network::attach`] announcing another inference port: a worker
+    /// membership's own inference server (plan task 5.0).
+    pub(crate) fn attach_with_inference_port(&self, inference_port: Option<u16>) -> Self {
+        let mut attached = Self::from_shared_socket(
+            self.node_id.clone(),
+            self.pubkey.clone(),
+            self.bind_addr,
+            self.broadcast_addr,
+            self.socket.clone(),
+            NetworkInit {
+                bootstrap_nodes: Vec::new(),
+                inference_port,
+                // The membership's inference server speaks TCP only.
+                inference_quic_port: None,
+                gateway_port: self.gateway_port,
+                gateway_quic_port: self.gateway_quic_port,
+            },
+        );
+        attached.endpoint_id = self.endpoint_id.clone();
+        attached.set_tls(self.tls_enabled());
+        attached.set_direct_only(self.direct_only.load(Ordering::Relaxed));
+        if let Ok(name) = self.hostname.read() {
+            attached.hostname = std::sync::RwLock::new(name.clone());
+        }
+        if let Some(key) = self.announce_key.read().ok().and_then(|key| key.clone()) {
+            attached.set_announce_key(key);
+        }
+        attached
+    }
+
+    fn from_shared_socket(
+        node_id: String,
+        pubkey: String,
+        bind_addr: SocketAddr,
+        broadcast_addr: SocketAddr,
+        socket: Arc<UdpSocket>,
+        init: NetworkInit,
+    ) -> Self {
         let local_discovery =
             crate::local_discovery::LocalDiscoveryRuntime::new(socket.clone(), broadcast_addr);
         Self {
@@ -2090,6 +2185,7 @@ impl Network {
             #[cfg(test)]
             test_panic_on_next_message: AtomicBool::new(false),
             detached: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
             routes: Arc::new(crate::route::RouteTable::new()),
             rtts: Arc::new(crate::route::RttTable::new()),
             endpoint_id: None,
@@ -2099,6 +2195,7 @@ impl Network {
             admission: None,
             admission_cache: std::sync::RwLock::new(HashMap::new()),
             pending_admissions: std::sync::Mutex::new(std::collections::HashSet::new()),
+            incompatible: std::sync::Mutex::new(HashMap::new()),
             p2p_links: std::sync::RwLock::new(HashMap::new()),
             dedicated_relays: std::sync::RwLock::new(Default::default()),
             relay_gate: Arc::new(RelayGate::new(false, true, true)),
@@ -2170,6 +2267,16 @@ impl Network {
             .expect("admission cache lock")
             .clear();
         self
+    }
+
+    /// The trust chain and config this context admits peers with. A remote
+    /// membership's are that network's (`registry::attach_membership`).
+    pub(crate) fn admission_parts(
+        &self,
+    ) -> Option<(crate::auth::AuthState, Arc<crate::admin_trust::AdminTrust>)> {
+        self.admission
+            .as_ref()
+            .map(|admission| (admission.auth.clone(), admission.trust.clone()))
     }
 
     pub async fn set_local_auto_discovery(&self, enabled: bool) -> anyhow::Result<()> {
@@ -2763,7 +2870,14 @@ impl Network {
     /// announced fewer capabilities, with empty `role`/`hostname` and only when
     /// there was an assignment, so a peer that arrived over the internet through a
     /// different node saw something different from what the LAN saw.
-    fn self_announce(&self, assignment: Option<&LayerAssignment>) -> P2PMessage {
+    /// The own network's context when this one is a remote membership's
+    /// (`network/registry.rs`), whose addresses it announces; `None` on the own one.
+    fn address_source(&self) -> Option<Arc<Network>> {
+        let own = crate::registry::get()?.own().clone();
+        (!std::ptr::eq(Arc::as_ptr(&own), self)).then_some(own)
+    }
+
+    pub(crate) fn self_announce(&self, assignment: Option<&LayerAssignment>) -> P2PMessage {
         let mut announce = self.unsigned_announce(assignment);
         let key = self.announce_key.read().ok().and_then(|key| key.clone());
         if let Some(key) = key {
@@ -2779,14 +2893,23 @@ impl Network {
         // and `addr_candidates`, avoiding publishing two different photographs
         // if the temporary IPv6 rotates during assembly.
         let local = crate::addrs::local_addrs();
-        let pinned = self
+        // A remote membership is this same machine on the same socket and
+        // endpoint: it announces the own network's addresses, the pinned one,
+        // the one a peer observed and the endpoint's, which only the own
+        // context learns. With its own (empty) copies it announced only the
+        // container's interfaces, so the other network could not probe its
+        // admission and never admitted it.
+        let source = self.address_source();
+        let addresses: &Network = source.as_deref().unwrap_or(self);
+        let pinned = addresses
             .advertise_addr
             .read()
             .expect("advertise_addr lock")
             .clone();
-        let observed = self.observed_addr();
+        let observed = addresses.observed_addr();
         let (addr, addr_candidates) =
             announce_addresses(pinned, observed, local, self.bind_addr.port());
+        let endpoint_addrs = addresses.endpoint_addrs();
         P2PMessage::Announce {
             node_id: self.node_id.clone(),
             pubkey: self.pubkey.clone(),
@@ -2794,6 +2917,7 @@ impl Network {
             trust_version: self.trust_version(),
             pom_version: crate::pom_core_update::release_version().to_string(),
             pom_build: crate::build_commit(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: self.relay_gate.offer(),
             anon_tunnel: self.anon_tunnel(),
             addr,
@@ -2883,7 +3007,7 @@ impl Network {
             disk_total_mb: 0,
             disk_free_mb: 0,
             endpoint_id: self.endpoint_id.clone(),
-            endpoint_addrs: self.endpoint_addrs(),
+            endpoint_addrs,
             tp: self.tp.read().expect("tp lock").clone(),
             runtime_capacity: self
                 .runtime_capacity
@@ -3520,6 +3644,17 @@ impl Network {
         info!("🔌 Node outside the network — {forgotten} peers forgotten");
     }
 
+    /// Ends a remote membership's context for good: detached, and its loops
+    /// return at their next tick. The own network is never stopped.
+    pub(crate) async fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        self.detach().await;
+    }
+
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
     /// Rejoin: start announcing again and go looking for the bootstrap nodes.
     pub async fn rejoin(&self, assignment: Option<&LayerAssignment>) -> Result<()> {
         self.detached.store(false, Ordering::Relaxed);
@@ -3767,7 +3902,23 @@ impl Network {
         tokio::spawn(async move {
             net_recv.receive_loop(assignment_recv).await;
         });
+        self.start_loops(assignment).await
+    }
 
+    /// Starts a remote membership's context ([`Network::attach`]): every loop
+    /// of [`Network::start`] but the receive loop, which belongs to the own
+    /// network and hands this context the messages of its network.
+    pub(crate) async fn start_attached(
+        self: Arc<Self>,
+        assignment: Arc<RwLock<Option<LayerAssignment>>>,
+    ) -> Result<()> {
+        self.start_loops(assignment).await
+    }
+
+    async fn start_loops(
+        self: Arc<Self>,
+        assignment: Arc<RwLock<Option<LayerAssignment>>>,
+    ) -> Result<()> {
         // Gossip / heartbeat loop
         let net_gossip = self.clone();
         let assignment_gossip = assignment.clone();
@@ -3776,6 +3927,9 @@ impl Network {
             let mut tick: u64 = 0;
             loop {
                 ticker.tick().await;
+                if net_gossip.is_stopped() {
+                    return;
+                }
                 tick = tick.wrapping_add(1);
                 // Announce unconditionally: a node without a model still has to
                 // be discoverable, otherwise a freshly configured cluster is
@@ -3802,6 +3956,9 @@ impl Network {
             let mut ticker = interval(Duration::from_secs(30));
             loop {
                 ticker.tick().await;
+                if net_routes.is_stopped() {
+                    return;
+                }
                 if net_routes.is_detached() {
                     continue;
                 }
@@ -3913,13 +4070,28 @@ impl Network {
                             continue;
                         };
                         let context = message_context(&msg);
-                        let net = Arc::clone(self);
-                        let assignment = assignment.clone();
+                        // The message belongs to the own network or to one of
+                        // the remote memberships sharing this socket. Dispatch
+                        // its assignment with its context: a remote membership
+                        // must never announce the own network's slice (or lack
+                        // of one).
+                        let (net, message_assignment) = match crate::registry::get() {
+                            Some(registry) if Arc::ptr_eq(registry.own(), self) => {
+                                let context = registry
+                                    .context_for_message(&msg, src, Some(&assignment))
+                                    .await;
+                                let message_assignment = context
+                                    .assignment
+                                    .expect("receive loop supplies the own assignment");
+                                (context.network, message_assignment)
+                            }
+                            _ => (Arc::clone(self), assignment.clone()),
+                        };
                         let panic_log = panic_log.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
                             if let Err(payload) =
-                                AssertUnwindSafe(net.handle_message(msg, src, &assignment))
+                                AssertUnwindSafe(net.handle_message(msg, src, &message_assignment))
                                     .catch_unwind()
                                     .await
                             {
@@ -4004,6 +4176,7 @@ impl Network {
                 trust_version,
                 pom_version,
                 pom_build,
+                protocol,
                 relay,
                 anon_tunnel,
                 signature: _,
@@ -4031,6 +4204,7 @@ impl Network {
                     trust_version,
                     pom_version,
                     pom_build,
+                    protocol,
                     relay,
                     anon_tunnel,
                     addr: peer_addr.clone(),
@@ -4218,7 +4392,29 @@ impl Network {
                     // peer whose own announce reaches this node stay the ones
                     // it announced, or anyone could point it elsewhere with
                     // a forged list.
+                    // Nor what it serves: a peer heard first hand is described
+                    // by its own announce, which arrives every few seconds. A
+                    // snapshot's copy can be stale and still look newer, because
+                    // `Heartbeat` refreshes `last_seen` without touching the
+                    // layers - a machine in two networks announces `0-0` in
+                    // the one it serves nothing for, and a node that kept that
+                    // copy rolled the serving peer back to empty here every
+                    // PeerList, taking it out of the plan.
                     if self.heard_firsthand(&peer.node_id) {
+                        peer.model = previous.model.clone();
+                        peer.deploy_id = previous.deploy_id.clone();
+                        peer.deployment_name = previous.deployment_name.clone();
+                        peer.start_layer = previous.start_layer;
+                        peer.end_layer = previous.end_layer;
+                        peer.total_layers = previous.total_layers;
+                        peer.memory_mb = previous.memory_mb;
+                        peer.capabilities = previous.capabilities.clone();
+                        peer.inference_frame_capabilities =
+                            previous.inference_frame_capabilities.clone();
+                        peer.idle = previous.idle;
+                        peer.runtime_capacity = previous.runtime_capacity.clone();
+                        peer.tp = previous.tp.clone();
+                        peer.cluster_id = previous.cluster_id.clone();
                         peer.addr = previous.addr.clone();
                         peer.addr_candidates = previous.addr_candidates.clone();
                         peer.pubkey = previous.pubkey.clone();
@@ -4457,8 +4653,23 @@ impl Network {
                     },
                 )
         };
+        // The network asking, by its id: a peer that is a member of this
+        // network as a remote membership answers from that membership (its
+        // key), not from its own network, which a call naming nothing
+        // reaches whenever its own network also knows this node. A peer whose
+        // own network this is ignores the header (`membership_dispatch`).
+        let network_id = self.admission.as_ref().map(|admission| {
+            crate::memberships::NetworkId::of_document(&admission.trust.document())
+        });
+        let network_headers = crate::registry::headers_for(network_id.as_ref());
         for url in self.admission_urls(peer) {
-            let Ok(response) = client.post(&url).json(&body).send().await else {
+            let Ok(response) = client
+                .post(&url)
+                .headers(network_headers.clone())
+                .json(&body)
+                .send()
+                .await
+            else {
                 continue;
             };
             let status = response.status().as_u16();
@@ -4487,10 +4698,17 @@ impl Network {
             "POST",
             "/handshake",
             encoded,
-            vec![(
+            std::iter::once((
                 reqwest::header::CONTENT_TYPE.to_string(),
                 "application/json".to_string(),
-            )],
+            ))
+            .chain(network_headers.iter().filter_map(|(name, value)| {
+                value
+                    .to_str()
+                    .ok()
+                    .map(|value| (name.to_string(), value.to_string()))
+            }))
+            .collect(),
             ADMISSION_TUNNEL_TIMEOUT,
         )
         .await;
@@ -4666,6 +4884,33 @@ impl Network {
             .is_some_and(|offer| offer.transfers)
     }
 
+    /// Whether a connection on `path` may carry this network's traffic under
+    /// its relay policy. The endpoint's relay map is the union of every
+    /// network this machine serves (`RelayPolicy::most_permissive`), so a
+    /// network with a stricter policy is held to it here, per connection: a
+    /// direct path always, a relayed one only through a relay the policy
+    /// allows (`members`: a dedicated relay or the relay of a live member).
+    pub async fn path_allowed_by_relay_policy(&self, path: Option<&crate::p2p::LinkPath>) -> bool {
+        let Some(crate::p2p::LinkPath::Relay(url)) = path else {
+            return true;
+        };
+        match self.relay_gate().policy() {
+            crate::config::RelayPolicy::All => true,
+            crate::config::RelayPolicy::None => false,
+            crate::config::RelayPolicy::Members => {
+                self.dedicated_relays
+                    .read()
+                    .is_ok_and(|dedicated| dedicated.contains(url.as_str()))
+                    || self
+                        .alive_peers()
+                        .await
+                        .iter()
+                        .filter_map(|peer| peer.relay.as_ref())
+                        .any(|offer| offer.url.as_deref() == Some(url.as_str()))
+            }
+        }
+    }
+
     async fn link_carries_transfers(&self, link: &P2pLink) -> bool {
         if !link.relayed {
             return true;
@@ -4757,7 +5002,55 @@ impl Network {
     /// What `admit_peer` answers without opening a connection: the public network and the empty
     /// key are decided locally, and the private network from the cache. `None` when
     /// the answer depends on the `/handshake` probe.
+    /// Peers seen in the last ten minutes announcing another protocol.
+    pub fn incompatible_peers(&self) -> Vec<IncompatiblePeer> {
+        let cutoff = Utc::now() - chrono::Duration::minutes(10);
+        let mut peers: Vec<IncompatiblePeer> = self
+            .incompatible
+            .lock()
+            .map(|map| {
+                map.values()
+                    .filter(|p| p.last_seen > cutoff)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        peers.sort_by(|a, b| a.node_id.cmp(&b.node_id));
+        peers
+    }
+
+    /// Whether a peer speaks this build's protocol; one that does not is
+    /// remembered for the admins and logged once.
+    fn speaks_our_protocol(&self, peer: &PeerInfo) -> bool {
+        let theirs = protocol_of(peer.protocol);
+        if theirs == NETWORK_PROTOCOL {
+            return true;
+        }
+        if let Ok(mut map) = self.incompatible.lock() {
+            if !map.contains_key(&peer.node_id) {
+                info!(
+                    "{} speaks network protocol {theirs}, this node {NETWORK_PROTOCOL}: not admitted",
+                    short(&peer.node_id)
+                );
+            }
+            map.insert(
+                peer.node_id.clone(),
+                IncompatiblePeer {
+                    node_id: peer.node_id.clone(),
+                    hostname: peer.hostname.clone(),
+                    pom_version: peer.pom_version.clone(),
+                    protocol: theirs,
+                    last_seen: Utc::now(),
+                },
+            );
+        }
+        false
+    }
+
     pub(crate) async fn admission_without_probe(&self, peer: &PeerInfo) -> Option<bool> {
+        if !self.speaks_our_protocol(peer) {
+            return Some(false);
+        }
         let Some(admission) = self.admission.as_ref() else {
             return Some(true);
         };
@@ -4993,6 +5286,27 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peer on another network protocol is never admitted, and the admins
+    /// see it as incompatible instead of missing.
+    #[tokio::test]
+    async fn a_peer_on_another_protocol_is_refused_and_listed() {
+        let net = Network::testkit("me".into(), "me-pk".into(), vec![], None, None)
+            .await
+            .unwrap();
+        let mut old = crate::gateway::testkit::peer("old", "old", 1);
+        old.protocol = 0;
+        old.pom_version = "v1.0.3".into();
+        assert_eq!(net.admission_without_probe(&old).await, Some(false));
+        let listed = net.incompatible_peers();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].protocol, 1);
+        assert_eq!(listed[0].pom_version, "v1.0.3");
+
+        let current = crate::gateway::testkit::peer("new", "new", 2);
+        assert_ne!(net.admission_without_probe(&current).await, Some(false));
+        assert_eq!(protocol_of(0), 1);
+    }
 
     /// A short id on the network cannot bring down the `receive_loop`.
     ///
@@ -5773,6 +6087,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             addr: "[2804:d55:5579:1000:89f3:3f94:7c07:e183]:42777".into(),
@@ -5831,6 +6146,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             addr: "[2804:d55:5579:1000:89f3:3f94:7c07:e183]:42777".into(),
@@ -5918,6 +6234,53 @@ mod tests {
         assert_eq!(peer.total_layers, 44);
     }
 
+    /// A peer heard first hand keeps what its own announce says it serves: a
+    /// third node's snapshot, made newer by a `Heartbeat`, carried the empty
+    /// `0-0` a machine in two networks announces in the other one, and took
+    /// the serving peer out of the plan every PeerList.
+    #[tokio::test]
+    async fn a_peer_list_does_not_empty_a_peer_heard_first_hand() {
+        let net = Network::new("local".into(), "pubkey".into(), 0, vec![], None, None)
+            .await
+            .unwrap();
+        let assignment = Arc::new(RwLock::new(None));
+
+        let mut serving = peer_with_candidates(vec![]);
+        serving.node_id = "peer".into();
+        serving.model = "m.gguf".into();
+        serving.end_layer = 47;
+        serving.total_layers = 48;
+        serving.inference_frame_capabilities = vec!["transport/iroh-tunnel-v1".into()];
+        let seen = serving.last_seen;
+        net.insert_announced_peer(serving).await;
+
+        let mut stale = peer_with_candidates(vec![]);
+        stale.node_id = "peer".into();
+        stale.last_seen = seen + chrono::Duration::seconds(30);
+        net.handle_message(
+            P2PMessage::PeerList { peers: vec![stale] },
+            "127.0.0.1:42777".parse().unwrap(),
+            &assignment,
+        )
+        .await;
+
+        let peers = net.peers.read().await;
+        let peer = peers.get("peer").expect("the peer stays known");
+        assert_eq!(peer.model, "m.gguf");
+        assert_eq!(
+            (peer.start_layer, peer.end_layer, peer.total_layers),
+            (0, 47, 48)
+        );
+        assert_eq!(
+            peer.inference_frame_capabilities,
+            vec!["transport/iroh-tunnel-v1".to_string()]
+        );
+        assert!(
+            peer.last_seen > seen,
+            "the snapshot still counts as a sign of life"
+        );
+    }
+
     fn peer_with_candidates(candidates: Vec<&str>) -> PeerInfo {
         PeerInfo {
             deploy_id: String::new(),
@@ -5929,6 +6292,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             addr: "192.168.1.9:42777".into(),
@@ -6068,6 +6432,7 @@ mod tests {
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),
+                protocol: crate::network::NETWORK_PROTOCOL,
                 relay: None,
                 anon_tunnel: None,
                 signature: None,
@@ -6395,6 +6760,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             addr: addr.into(),
@@ -6436,6 +6802,9 @@ mod tests {
             no_iroh: false,
             validator: false,
             admin_delegated: false,
+            memberships: Default::default(),
+            serving_network: None,
+            serving_quotas: Default::default(),
             retired_tls_required: (),
             saved_at: None,
             profile: crate::profile::NodeProfile::Worker,
@@ -6509,6 +6878,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             addr: "127.0.0.1:42777".into(),
@@ -6844,6 +7214,7 @@ mod tests {
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),
+                protocol: crate::network::NETWORK_PROTOCOL,
                 relay: None,
                 anon_tunnel: None,
                 signature: None,
@@ -8073,6 +8444,7 @@ mod tests {
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
+            protocol: crate::network::NETWORK_PROTOCOL,
             relay: None,
             anon_tunnel: None,
             signature: None,
@@ -8220,8 +8592,8 @@ mod tests {
         assert_eq!(stored.addr, real);
         assert_eq!(stored.addr_candidates, vec![real.to_string()]);
         assert_eq!(
-            stored.end_layer, 9,
-            "the rest of the snapshot still applies"
+            stored.end_layer, 19,
+            "nor what it serves: its own announce describes it"
         );
     }
 

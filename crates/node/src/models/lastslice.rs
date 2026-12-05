@@ -67,7 +67,11 @@ pub const MAX_AUTOMATIC_ATTEMPTS: u32 = 3;
 /// first crash shows the failure instead of trying again. Elsewhere the
 /// relaunch is invisible and the full budget stays. The in-process retries
 /// (the engine returned an error) keep `MAX_AUTOMATIC_ATTEMPTS` everywhere.
-pub const MAX_PROCESS_RESUMES: u32 = if cfg!(windows) { 1 } else { MAX_AUTOMATIC_ATTEMPTS };
+pub const MAX_PROCESS_RESUMES: u32 = if cfg!(windows) {
+    1
+} else {
+    MAX_AUTOMATIC_ATTEMPTS
+};
 
 /// What startup found recorded.
 ///
@@ -96,6 +100,26 @@ pub fn path() -> PathBuf {
 fn path_for(config_path: &Path) -> PathBuf {
     let mut s = config_path.as_os_str().to_os_string();
     s.push(".last-slice.json");
+    PathBuf::from(s)
+}
+
+/// The journal of the slice a remote worker membership runs on this machine
+/// (spec 2026-11-28, section 7). `None` is the own network's journal, the
+/// file earlier releases wrote, so it keeps being read as it was.
+pub fn path_for_membership(
+    config_path: &Path,
+    network: Option<&crate::memberships::NetworkId>,
+) -> PathBuf {
+    let Some(network) = network else {
+        return path_for(config_path);
+    };
+    let safe: String = network
+        .as_str()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let mut s = config_path.as_os_str().to_os_string();
+    s.push(format!(".last-slice.{safe}.json"));
     PathBuf::from(s)
 }
 
@@ -169,6 +193,7 @@ fn force_disable_at(p: &Path) -> Result<()> {
         .with_context(|| format!("could not create the lock {}", disable_path(p).display()))
 }
 
+#[cfg(test)]
 pub fn auto_resume_disabled() -> bool {
     auto_resume_disabled_at(&path())
 }
@@ -191,6 +216,7 @@ pub(crate) fn begin_new_attempt_at(p: &Path, cfg: &NodeConfig) -> Result<u32> {
 }
 
 /// Records the resume of a deployment that survived a restart.
+#[cfg(test)]
 pub fn resume_attempt(cfg: &NodeConfig) -> Result<u32> {
     resume_attempt_at(&path(), cfg)
 }
@@ -217,11 +243,12 @@ pub const fn should_resume(attempts: u32) -> bool {
 }
 
 /// Reads the recorded slice without consuming the journal.
+#[cfg(test)]
 pub fn inspect() -> LastSlice {
     inspect_at(&path())
 }
 
-fn inspect_at(p: &Path) -> LastSlice {
+pub(crate) fn inspect_at(p: &Path) -> LastSlice {
     let Some(annotation) = read_annotation(p) else {
         return LastSlice::Nothing;
     };
@@ -244,6 +271,18 @@ fn read_annotation(p: &Path) -> Option<Annotation> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn each_membership_has_its_own_journal() {
+        let config = Path::new("/h/pom.json");
+        let own = path_for_membership(config, None);
+        assert_eq!(own, path_for(config));
+        let b = path_for_membership(config, Some(&crate::memberships::NetworkId::new("b/1")));
+        let c = path_for_membership(config, Some(&crate::memberships::NetworkId::new("c")));
+        assert_eq!(b, Path::new("/h/pom.json.last-slice.b_1.json"));
+        assert_ne!(b, c);
+        assert_ne!(b, own);
+    }
+
     use super::*;
 
     /// Two nodes on the same machine run with different POM_CONFIG. If the

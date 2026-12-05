@@ -205,19 +205,22 @@ async fn bubble(
     // test `DIRECT_FRAME_TIMEOUT` and the ring's result depends on the machine's speed.
     let deadline = std::time::Instant::now()
         + crate::relay::frame_deadline_for_path(path, &base_meta, tensor.1.first().copied());
-    let sent = crate::relay::with_frame_deadline(deadline, crate::relay::send_frame(
-        crate::infer_server::http_client(),
-        &next.node_id,
-        &next.inference_url,
-        path,
-        &base_meta,
-        Some(tensor),
-        WireDtype::F16,
-        next.frame_encoding(),
-        1,
-        &next.node_id,
-        |_| {},
-    ))
+    let sent = crate::relay::with_frame_deadline(
+        deadline,
+        crate::relay::send_frame(
+            crate::infer_server::http_client(),
+            &next.node_id,
+            &next.inference_url,
+            path,
+            &base_meta,
+            Some(tensor),
+            WireDtype::F16,
+            next.frame_encoding(),
+            1,
+            &next.node_id,
+            |_| {},
+        ),
+    )
     .await
     .map_err(|e| (StatusCode::BAD_GATEWAY, e.to_string()).into_response())?;
 

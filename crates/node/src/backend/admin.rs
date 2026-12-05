@@ -128,6 +128,57 @@ pub(crate) async fn post_internal_json<T: Serialize>(
     .await
 }
 
+/// [`post_internal_json`] for a remote membership's context: that network's
+/// addresses for the peer, its connection key and the network header, so
+/// the peer checks the call in that network (plan task 3.3).
+pub(crate) async fn post_internal_json_in<T: Serialize>(
+    state: &crate::gateway::GatewayState,
+    context: &crate::network::Network,
+    network_id: &crate::memberships::NetworkId,
+    peer: &crate::network::PeerInfo,
+    path: &str,
+    body: &T,
+    timeout: Duration,
+) -> anyhow::Result<reqwest::Response> {
+    let urls = gateway_urls(context, peer);
+    if urls.is_empty() && crate::peer_client::TunnelPeer::from_peer(peer).is_none() {
+        anyhow::bail!("the peer does not announce a gateway port");
+    }
+    let Some((auth, trust)) = context.admission_parts() else {
+        anyhow::bail!("the membership's context has no admission");
+    };
+    let client = state.peer_http.for_peer(&peer.node_id)?;
+    let body_bytes = serde_json::to_vec(body)?;
+    // Signed against that network's chain: the receiver checks the envelope
+    // against its own chain, and the own network's is not it.
+    let mut headers = crate::gateway::GatewayState::signed_control_headers_for(
+        &state.authority_signing_key,
+        state.authority_principal.clone(),
+        &trust,
+        "POST",
+        path,
+        &body_bytes,
+    )?;
+    headers.extend(crate::registry::headers_for(Some(network_id)));
+    let connection_key = {
+        let config = auth.read().await;
+        crate::auth::internal_node_token(&config)
+    };
+    crate::peer_client::send_to_gateway_over(peer, &urls, |base| {
+        let mut request = client
+            .post(format!("{base}{path}"))
+            .timeout(timeout)
+            .headers(headers.clone());
+        if let Some(connection_key) = &connection_key {
+            request = request.bearer_auth(connection_key);
+        }
+        request
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body_bytes.clone())
+    })
+    .await
+}
+
 /// Mint a key. The registry keeps the hash and the hint; the secret is
 /// returned to the caller and forgotten. A key belongs to this node only: it
 /// is never sent to another node, and no other node can validate it.
@@ -151,8 +202,9 @@ pub(crate) async fn create_key_for(
 }
 
 /// The one place a key is minted. `plugin_tools` lets the key open this
-/// machine's plugin tools at `/mcp` as well (`auth::PluginToolsAuth`); only
-/// the operator's `POST /admin/api-keys` sets it.
+/// machine's plugin tools at `/mcp` as well (`auth::PluginToolsAuth`).
+/// Operator-minted keys opt in through `POST /admin/api-keys`; the internal
+/// `plugin_mcp_key` provisions separate credentials for first-party agents.
 async fn mint_key(
     state: &crate::gateway::GatewayState,
     label: String,
@@ -669,7 +721,13 @@ async fn list_nodes(
                 // Through where this node actually talks to the peer; `addr` is only what
                 // it announces, and may be an address nobody can reach.
                 "route": (p.node_id != self_id).then(|| state.network.peer_route(p)),
-                "profile": p.profile,
+                // The vouched role, not the announce: a visitor that announces
+                // itself a worker is still listed apart as a visitor.
+                "profile": if p.node_id != self_id && state.network.peer_is_visitor(p) {
+                    crate::profile::NodeProfile::Visitor
+                } else {
+                    p.profile
+                },
                 "trust_version": p.trust_version,
                 "pom_version": p.pom_version,
                 "pom_build": p.pom_build,
@@ -1581,14 +1639,45 @@ pub(crate) async fn chat_key(
     }
 }
 
+/// A separate node-local `/mcp` key for one approved agent plugin. Each
+/// secret is stored in the local vault and its active row carries
+/// `plugin_tools`; the model/chat key is never upgraded for MCP.
+pub(crate) async fn plugin_mcp_key(
+    state: &crate::gateway::GatewayState,
+    plugin_code: &str,
+) -> anyhow::Result<Option<IssuedApiKey>> {
+    let node_id = state.network.node_id.clone();
+    let label = format!("pom-mcp-{plugin_code}");
+    if let Ok(Some((id, secret))) = state.database.plugin_mcp_api_key(plugin_code) {
+        if let Ok(Some(key)) = state.database.api_key_for_token(&secret) {
+            if key.id == id && key.node_id == node_id && key.label == label {
+                // Honor an admin disabling this internal client's permission.
+                return Ok(key.plugin_tools.then_some(IssuedApiKey { key, secret }));
+            }
+        }
+    }
+
+    let stale = state
+        .database
+        .api_keys()?
+        .into_iter()
+        .filter(|key| key.active && key.label == label && key.node_id == node_id)
+        .map(|key| key.id)
+        .collect::<Vec<_>>();
+    let issued = mint_key(state, label, node_id.clone(), String::new(), true).await?;
+    state
+        .database
+        .save_plugin_mcp_api_key(plugin_code, &issued.key.id, &issued.secret)?;
+    for id in stale {
+        let _ = state.database.revoke_api_key(&id, &node_id);
+    }
+    let _ = refresh_api_key_snapshot(state).await;
+    Ok(Some(issued))
+}
+
 /// The API key this node uses to call its own `/v1`: the interface's Chat one
-/// and the one handed to plugins (`host.configure`). Like every key it stays
-/// on this node. Returns the key and whether it was just created.
-///
-/// The secret stays in the node's local vault (`PomDb::node_api_key`); the record
-/// keeps only the hash. If the vault has no secret, or the secret no longer matches
-/// an active key (revoked, or a database migrated from before the hash, which
-/// lost the text), a new key is issued and the node's old ones are revoked.
+/// and the one handed to plugins as `host.configure.gateway.api_key`. The
+/// secret stays in the local vault and the registry stores only its hash.
 pub(crate) async fn node_chat_key(
     state: &crate::gateway::GatewayState,
 ) -> anyhow::Result<(IssuedApiKey, bool)> {
@@ -1645,6 +1734,9 @@ async fn revoke_api_key(
         }
     };
     let _ = refresh_api_key_snapshot(&state).await;
+    if let Err(error) = crate::plugins::refresh_host_context(&state).await {
+        tracing::warn!(%error, "plugin context did not refresh after API-key revocation");
+    }
     Json(json!({ "revoked": existed })).into_response()
 }
 
@@ -1664,6 +1756,9 @@ async fn set_plugin_tools(
     match state.database.set_api_key_plugin_tools(&id, req.enabled) {
         Ok(Some(mut key)) => {
             let _ = refresh_api_key_snapshot(&state).await;
+            if let Err(error) = crate::plugins::refresh_host_context(&state).await {
+                tracing::warn!(%error, "plugin context did not refresh after permission change");
+            }
             if key.id.is_empty() {
                 key.id = crate::auth::api_key_identity(&key);
             }
@@ -1739,7 +1834,9 @@ mod tests {
                     .unwrap(),
             )
         };
-        let response = mint(r#"{"label":"harness","plugin_tools":true}"#).await.unwrap();
+        let response = mint(r#"{"label":"harness","plugin_tools":true}"#)
+            .await
+            .unwrap();
         assert_eq!(response.status(), StatusCode::CREATED);
         let tools = crate::gateway::testkit::body_of(response).await;
         assert_eq!(tools["plugin_tools"], true);
@@ -1964,6 +2061,46 @@ mod tests {
         assert!(!created);
         assert_eq!(again.key.id, first.key.id);
         assert_eq!(again.secret, first.secret);
+    }
+
+    #[tokio::test]
+    async fn plugin_mcp_keys_are_dedicated_to_the_plugin_and_stay_local() {
+        let state = crate::gateway::testkit::state_with("eu", vec![]).await;
+        let (chat_key, _) = node_chat_key(&state).await.unwrap();
+        let harness = plugin_mcp_key(&state, "harness").await.unwrap().unwrap();
+        let again = plugin_mcp_key(&state, "harness").await.unwrap().unwrap();
+        let openmausbot = plugin_mcp_key(&state, "openmausbot")
+            .await
+            .unwrap()
+            .unwrap();
+
+        assert_ne!(harness.secret, chat_key.secret);
+        assert!(harness.key.plugin_tools);
+        assert!(!chat_key.key.plugin_tools);
+        assert_eq!(harness.secret, again.secret);
+        assert_ne!(harness.secret, openmausbot.secret);
+        assert_eq!(
+            state.database.plugin_mcp_api_key("harness").unwrap(),
+            Some((harness.key.id.clone(), harness.secret.clone()))
+        );
+        assert!(state.database.plugin_mcp_api_key("../harness").is_err());
+        state
+            .database
+            .set_api_key_plugin_tools(&harness.key.id, false)
+            .unwrap();
+        assert!(plugin_mcp_key(&state, "harness").await.unwrap().is_none());
+        state
+            .database
+            .set_api_key_plugin_tools(&harness.key.id, true)
+            .unwrap();
+        assert_eq!(
+            plugin_mcp_key(&state, "harness")
+                .await
+                .unwrap()
+                .unwrap()
+                .secret,
+            harness.secret
+        );
     }
 
     #[tokio::test]

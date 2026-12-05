@@ -23,6 +23,12 @@ pub const CLUSTER_LOGS_PROTOCOL: &str = "/pom/cluster-logs/1.0.0";
 /// Target of the process-log path's own messages. The capture skips it: a
 /// line about delivering the log must never become a line to deliver.
 const CLUSTER_LOGS_QUIET_TARGET: &str = "pom::cluster_logs";
+/// Target of the lines about remote memberships, and name of the span the
+/// per-membership router runs in (`gateway::membership_dispatch`). Neither is
+/// captured: memberships are the local operator's alone, never the own
+/// network's admins' (spec 2026-11-28, decision 10, plan task 5.5).
+pub(crate) const MEMBERSHIP_TARGET: &str = "pom::membership";
+pub(crate) const MEMBERSHIP_SPAN: &str = "membership";
 pub const LOG_CAPTURE_QUEUE_CAPACITY: usize = 1024;
 pub const LOG_TRANSPORT_QUEUE_CAPACITY: usize = 32;
 pub const LOG_BATCH_MAX_ENTRIES: usize = 64;
@@ -232,6 +238,7 @@ impl LogCapture {
         if !self.enabled()
             || !self.min_level().allows(event.metadata().level())
             || event.metadata().target() == CLUSTER_LOGS_QUIET_TARGET
+            || event.metadata().target() == MEMBERSHIP_TARGET
         {
             return;
         }
@@ -295,9 +302,15 @@ impl CaptureLayer {
 
 impl<S> Layer<S> for CaptureLayer
 where
-    S: Subscriber,
+    S: Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
 {
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+    fn on_event(&self, event: &Event<'_>, ctx: Context<'_, S>) {
+        let in_membership = ctx
+            .event_scope(event)
+            .is_some_and(|mut scope| scope.any(|span| span.name() == MEMBERSHIP_SPAN));
+        if in_membership {
+            return;
+        }
         self.capture.record(event);
     }
 }
@@ -791,6 +804,27 @@ mod tests {
         assert_eq!(receiver.try_recv().unwrap().message, "persistir");
         assert_eq!(receiver.try_recv().unwrap().message, "persistir warn");
         assert_eq!(receiver.try_recv().unwrap().message, "persistir error");
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn nothing_about_a_membership_is_captured_for_the_own_admins() {
+        use tracing_subscriber::prelude::*;
+
+        let (capture, mut receiver) = LogCapture::new(8);
+        capture.set_enabled(true);
+        let subscriber = tracing_subscriber::registry().with(CaptureLayer::new(capture));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: MEMBERSHIP_TARGET, network = "B", "joined B");
+            let span = tracing::info_span!("membership");
+            span.in_scope(|| {
+                tracing::info!(target: "cluster_logs_test", "a deploy for network B");
+                let inner = tracing::info_span!("apply");
+                inner.in_scope(|| tracing::warn!(target: "cluster_logs_test", "loading B's slice"));
+            });
+            tracing::info!(target: "cluster_logs_test", "own network line");
+        });
+        assert_eq!(receiver.try_recv().unwrap().message, "own network line");
         assert!(receiver.try_recv().is_err());
     }
 

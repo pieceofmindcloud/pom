@@ -287,9 +287,9 @@ An API key never leaves the node that minted it.
 
 A plugin tool runs on this machine with this machine's data, so `/mcp` does
 not open to every inference key: a key handed out to use the models runs no
-plugin tool. `auth::PluginToolsAuth` admits only a key minted with
-`plugin_tools` (off by default, set by the operator on the keys screen; keys
-from before the column stay off) and the operator's panel session
+plugin tool. `auth::PluginToolsAuth` admits only an active same-node key with
+`plugin_tools` (off by default for operator-minted keys; keys from before the
+column stay off) and the operator's panel session
 (a live session cookie naming the operator, or a loopback request in local
 mode, then `plugins::operator_panel_request`, shared with the notice answer
 route); the password header alone opens nothing there and mints no session. It
@@ -299,7 +299,13 @@ check guards answering a plugin's confirmation from the bell
 (`POST /api/ui/notifications/:id/answer`). Local mode with no panel password
 trusts the processes of the machine: a local process can forge the browser
 headers the panel check falls back to, so it can open `/mcp` and answer a
-confirmation; with a password, only the session cookie works.
+confirmation; with a password, only the session cookie works. Separately, POM
+provisions a dedicated `plugin_tools` key for the first-party Harness and
+OpenMausBot agent integrations, not the model/chat key. Each key is retained in
+the node's local secret vault and only supplied to its matching plugin host in
+`host.configure`; no plugin RPC returns it. An admin can disable or re-enable
+an integration by toggling that managed key's `plugin_tools` permission; revoking
+the key rotates its secret before redelivery.
 
 ## Logs, audit and plugins
 
@@ -382,6 +388,17 @@ plugin never sees a cookie. Design:
   token bound to it (`sk-pom-u-...`, eight hours) instead of the node key.
   `Caller::user_id` carries the person into the audit, the quota check and
   the logs plugin, which scopes every read by it (`profile: "user"`).
+- **Pieces on a demonstration.** A demo visitor also reads `GET
+  /api/ui/appearance` (redacted: `unsplash_key` is a secret key, so the random
+  Unsplash wallpaper falls back for them) and `GET
+  /api/ui/appearance/images/<id>`, so the desktop draws the operator's
+  wallpaper. Saving the appearance, uploading or deleting an image, and
+  opening, closing or changing a plugin's lifecycle stay refused (404).
+  A visitor's wallpaper switch is kept in their browser only. Their
+  `GET /api/ui/deployments` is cut to the deployment on screen (serving, else
+  last activated) with only its active version
+  (`user_session::keep_latest_deployment`); redeploy, activate and undeploy
+  stay refused.
 - **Own API keys** (`/api/ui/my-keys`) are stored with `api_keys.user_id`;
   refused in demo mode.
 - **Operator path.** While any provider is offered the password header opens
@@ -402,6 +419,26 @@ plugin never sees a cookie. Design:
   demonstration keeps fetching the principal's settings instead of stopping
   after the first sync, so a withdrawal reaches it. An older principal sends no
   field, which reads as false.
+- **A demonstration belongs to the network it serves.** On a node with a
+  worker membership (`Memberships::worker`, e.g. a demo node that keeps its
+  own network and works for another one), that network decides and shows the
+  demo: `user_session::demo_authorization` takes the authorization from that
+  network's principal (`webui::network::spawn_demo_membership_authorizer`
+  asks its `/api/cluster/network-settings` every 30 s and keeps the answer
+  in the membership's `network.demo_mode_active`, so a restart starts from
+  it); the own network, where the node is the principal, never overrides it.
+  `DEMO_MODE_ACTIVE=true` on the node itself still allows it. Leaving the
+  worker network hands the decision back to the own network's rule (the
+  principal's own variable, false on a plain member), and after
+  `DEMO_FAIL_CLOSED_AFTER` (10) consecutive ticks without an answer from that
+  principal (5 min) the demonstration stops unless `DEMO_MODE_ACTIVE` is set
+  on the node (`webui::network::DemoAuthorizer`). A person's
+  browser call (`SessionPrincipal::User`, no transport peer) is routed by
+  `gateway::http::membership_dispatch` (`demo_visitor_network_when`) to that
+  membership's router, so every screen reads the served network's cluster,
+  settings and Chat with the same allowlist and redaction; the operator's
+  own session and node-to-node calls keep their routing. Without a worker
+  membership nothing changes.
 - **Demo mode** (`DEMO_MODE=1`) removes own API keys and redacts from what a
   user session reads every address-shaped field and value and every node id
   (replaced by a stable per-process alias), on the dashboard reads, the

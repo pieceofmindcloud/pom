@@ -11,6 +11,7 @@
  * administrative surface; it is kept in memory for this browser tab.
  */
 
+import { NETWORK_HEADER } from "./networkScope";
 import { getActiveLocale } from "../i18n/locales";
 import { storageKey } from "./brand";
 import { modelSearchPath, type ModelSearchPathOptions } from "./modelProvider";
@@ -137,17 +138,20 @@ export async function ensureChatApiKey(force = false): Promise<string> {
 /** Every network-chat action carries the node-owned POM API key in its frame. */
 export async function postNetworkChat<T = { accepted: boolean }>(
   action: NetworkChatRequest,
+  networkId: string | null = null,
 ): Promise<T> {
-  return api.post<T>("/api/ui/network-chat", {
+  const path = networkId ? `/api/ui/network-chat?network_id=${encodeURIComponent(networkId)}` : "/api/ui/network-chat";
+  return api.post<T>(path, {
     ...action,
     api_key: await ensureChatApiKey(),
   });
 }
 
-export async function downloadNetworkChatFile(messageId: string): Promise<Blob> {
+export async function downloadNetworkChatFile(messageId: string, networkId: string | null = null): Promise<Blob> {
   const headers: Record<string, string> = {};
   if (connectionKey) headers.Authorization = `Bearer ${connectionKey}`;
-  const response = await fetch(`/api/ui/network-chat/file/${encodeURIComponent(messageId)}`, {
+  const query = networkId ? `?network_id=${encodeURIComponent(networkId)}` : "";
+  const response = await fetch(`/api/ui/network-chat/file/${encodeURIComponent(messageId)}${query}`, {
     headers,
     credentials: "same-origin",
   });
@@ -227,11 +231,13 @@ export interface RequestOptions {
   /** Send the connection key. On by default; the node's own reads don't need it. */
   auth?: boolean;
   signal?: AbortSignal;
+  /** Read another network this machine joined (`lib/networkScope.tsx`); none: the own one. */
+  network?: string | null;
 }
 
 export async function request<T>(
   path: string,
-  { method = "GET", body, auth = true, signal }: RequestOptions = {},
+  { method = "GET", body, auth = true, signal, network }: RequestOptions = {},
 ): Promise<T> {
   const inference = isInferencePath(path);
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -239,12 +245,15 @@ export async function request<T>(
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (inference) {
       headers["X-API-Key"] = await ensureChatApiKey(attempt > 0);
-    } else if (auth && connectionKey) {
+    } else if (auth && connectionKey && !network) {
+      // Another network's router knows its own connection key, not this
+      // one's: a scoped read goes on the operator's session alone.
       headers.Authorization = `Bearer ${connectionKey}`;
     }
     if (adminAccessToken && isAdminSurfacePath(path)) {
       headers[ADMIN_ACCESS_TOKEN_HEADER] = adminAccessToken;
     }
+    if (network) headers[NETWORK_HEADER] = network;
 
     const res = await fetch(path, {
       method,
@@ -315,17 +324,20 @@ export function clearConditionalCache() {
  */
 export async function requestConditional<T>(
   path: string,
-  { auth = true, signal }: Pick<RequestOptions, "auth" | "signal"> = {},
+  { auth = true, signal, network }: Pick<RequestOptions, "auth" | "signal" | "network"> = {},
 ): Promise<T> {
-  const cached = conditionalCache.get(path);
+  // Each network's answer has its own ETag.
+  const cacheKey = network ? `${network}|${path}` : path;
+  const cached = conditionalCache.get(cacheKey);
   const inference = isInferencePath(path);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const headers: Record<string, string> = {};
     if (inference) headers["X-API-Key"] = await ensureChatApiKey(attempt > 0);
-    else if (auth && connectionKey) headers.Authorization = `Bearer ${connectionKey}`;
+    else if (auth && connectionKey && !network) headers.Authorization = `Bearer ${connectionKey}`;
     if (adminAccessToken && isAdminSurfacePath(path)) {
       headers[ADMIN_ACCESS_TOKEN_HEADER] = adminAccessToken;
     }
+    if (network) headers[NETWORK_HEADER] = network;
     if (cached) headers["If-None-Match"] = cached.etag;
 
     let res = await fetch(path, { method: "GET", headers, credentials: "same-origin", signal });
@@ -348,8 +360,8 @@ export async function requestConditional<T>(
     const text = await res.text();
     const data = (text ? JSON.parse(text) : undefined) as T;
     const etag = res.headers.get("ETag");
-    if (etag) conditionalCache.set(path, { etag, data });
-    else conditionalCache.delete(path);
+    if (etag) conditionalCache.set(cacheKey, { etag, data });
+    else conditionalCache.delete(cacheKey);
     return data;
   }
   throw new ApiError(502, "inference authentication failed");
@@ -360,10 +372,12 @@ export const api = {
   getText: (path: string, opts?: Pick<RequestOptions, "auth" | "signal">) => requestText(path, opts),
   getConditional: <T>(
     path: string,
-    opts?: Pick<RequestOptions, "auth" | "signal">,
+    opts?: Pick<RequestOptions, "auth" | "signal" | "network">,
   ) => requestConditional<T>(path, opts),
   post: <T>(path: string, body?: unknown, opts?: RequestOptions) =>
     request<T>(path, { ...opts, method: "POST", body }),
+  put: <T>(path: string, body?: unknown, opts?: RequestOptions) =>
+    request<T>(path, { ...opts, method: "PUT", body }),
   del: <T>(path: string, opts?: RequestOptions) =>
     request<T>(path, { ...opts, method: "DELETE" }),
 };
@@ -621,9 +635,10 @@ export interface DeploymentRow {
  * Each one's record lives in one copy per participating node, so this node
  * asks the peers and merges - no single machine knows the whole list.
  */
-export function listDeployments() {
+export function listDeployments(network?: string | null) {
   return api.get<{ node_id: string; deployments: DeploymentRow[] }>(
     "/api/ui/deployments",
+    ...(network ? [{ network }] : []),
   );
 }
 

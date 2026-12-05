@@ -370,6 +370,96 @@ pub(crate) async fn ban(
     Ok(revocation)
 }
 
+/// Approved visitors unseen for `membership::VISITOR_EXPIRY_SECS`, by the last
+/// time they were live (or their approval, before the first sighting).
+/// Workers and validators never expire, and neither does anyone seen in this
+/// tick.
+pub(crate) fn expired_visitors(
+    records: &[AdmissionRecord],
+    alive: &std::collections::HashSet<String>,
+    now: i64,
+) -> Vec<String> {
+    records
+        .iter()
+        .filter(|record| {
+            record.status == AdmissionStatus::Approved
+                && record.role == crate::config::EnrollmentRole::Visitor
+                && !alive.contains(&record.node_id)
+        })
+        .filter(|record| {
+            let since = record.last_seen_at.or_else(|| {
+                record
+                    .decided_at
+                    .as_deref()
+                    .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                    .map(|at| at.timestamp())
+            });
+            since.is_some_and(|at| now - at > crate::membership::VISITOR_EXPIRY_SECS)
+        })
+        .map(|record| record.node_id.clone())
+        .collect()
+}
+
+/// How often the principal looks for visitors to expire.
+const EXPIRY_TICK: Duration = Duration::from_secs(5 * 60);
+
+/// The principal's visitor expiry: each tick it notes which approved
+/// visitors are live, and revokes, with the reason `expired`, every one
+/// unseen for a day. The revocation travels like a ban, so the visitor's
+/// node learns it and ends that membership; only a new approval by an
+/// admin lets it back. Workers are exempt.
+pub(crate) fn spawn_visitor_expiry(state: GatewayState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(EXPIRY_TICK);
+        loop {
+            ticker.tick().await;
+            if !is_principal(&state) {
+                continue;
+            }
+            let now = chrono::Utc::now().timestamp();
+            let alive: std::collections::HashSet<String> = state
+                .network
+                .alive_peers()
+                .await
+                .into_iter()
+                .map(|peer| peer.node_id)
+                .collect();
+            state.network_chat.note_visitors_seen(&alive, now);
+            for node_id in expired_visitors(&state.network_chat.admissions(), &alive, now) {
+                match expire_visitor(&state, &node_id).await {
+                    Ok(_) => info!(
+                        "visitor {} not seen for a day: its approval expired",
+                        crate::network::short(&node_id)
+                    ),
+                    Err(error) => warn!("could not expire visitor {node_id}: {error:#}"),
+                }
+            }
+        }
+    });
+}
+
+/// Revokes a visitor for inactivity: a ban with the reason `expired`.
+pub(crate) async fn expire_visitor(
+    state: &GatewayState,
+    node_id: &str,
+) -> anyhow::Result<crate::membership::Revocation> {
+    let revocation = crate::membership::revoke_for(
+        &state.authority_signing_key,
+        &state.authority_principal,
+        &state.admin_trust.document(),
+        node_id,
+        chrono::Utc::now().timestamp(),
+        Some(crate::membership::REASON_EXPIRED),
+    )?;
+    let added = state
+        .admin_trust
+        .merge_revocations(vec![revocation.clone()]);
+    on_revoked(state, &added).await;
+    let state = state.clone();
+    tokio::spawn(async move { push_revocations(&state, added).await });
+    Ok(revocation)
+}
+
 /// What a node does with revocations it just learned. Every node stops
 /// counting the member at once, since roles are checked against the list.
 /// The principal also takes the member off its admission list and rotates
@@ -510,15 +600,19 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
         if newest.contains_key(&peer.node_id)
             || !cert.verifies_for(&peer.node_id)
             || state.admin_trust.revoked_node_at(&peer.node_id).is_some()
-            || state.admin_trust.revoked_node_at(&cert.host_node_id).is_some()
+            || state
+                .admin_trust
+                .revoked_node_at(&cert.host_node_id)
+                .is_some()
         {
             continue;
         }
-        let host_role = if crate::admin_trust::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
-            Some(crate::config::EnrollmentRole::Worker)
-        } else {
-            newest.get(&cert.host_node_id).map(|(_, role)| *role)
-        };
+        let host_role =
+            if crate::admin_trust::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
+                Some(crate::config::EnrollmentRole::Worker)
+            } else {
+                newest.get(&cert.host_node_id).map(|(_, role)| *role)
+            };
         if let Some(role) = host_role {
             newest.insert(peer.node_id.clone(), (now, role));
         }
@@ -703,6 +797,154 @@ pub(crate) fn spawn_revocation_keeper(state: GatewayState) {
                     response.status()
                 ),
                 Err(error) => debug!("revocation exchange failed: {error:#}"),
+            }
+        }
+    });
+}
+
+/// Whether any of `added` bans this machine since it joined. A revocation
+/// lifts only through a later approval, so one older than the membership
+/// (`joined_at`, Unix seconds) is the ban that approval already undid: on a
+/// fresh join every revocation of that network arrives as "added", and an
+/// old ban of this machine used to end the membership seconds after it began.
+pub(crate) fn bans_node(
+    added: &[crate::membership::Revocation],
+    node_id: &str,
+    joined_at: i64,
+) -> bool {
+    ban_of(added, node_id, joined_at).is_some()
+}
+
+/// The revocation among `added` that ends this machine's membership, if any.
+pub(crate) fn ban_of<'a>(
+    added: &'a [crate::membership::Revocation],
+    node_id: &str,
+    joined_at: i64,
+) -> Option<&'a crate::membership::Revocation> {
+    added
+        .iter()
+        .find(|entry| entry.sub == node_id && entry.revoked_at > joined_at)
+}
+
+/// The revocation exchange of each remote membership (plan task 3.3): one
+/// admin of that network per tick, over its own key and network header,
+/// merged into that network's chain only. A ban naming this machine ends
+/// that membership alone, as a leave without the notice; the own network
+/// and the other memberships do not see it.
+pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(KEEPER_TICK);
+        let mut turn = 0usize;
+        loop {
+            ticker.tick().await;
+            let Some(registry) = crate::registry::get() else {
+                continue;
+            };
+            turn = turn.wrapping_add(1);
+            for id in registry.remote_ids() {
+                let Some(context) = registry.get(&id) else {
+                    continue;
+                };
+                if context.is_detached() {
+                    continue;
+                }
+                let Some((_, trust)) = context.admission_parts() else {
+                    continue;
+                };
+                let document = trust.document();
+                let admins: Vec<_> = context
+                    .alive_peers()
+                    .await
+                    .into_iter()
+                    .filter(|peer| {
+                        peer.node_id != context.node_id
+                            && peer.gateway_port.is_some()
+                            && crate::admin_trust::is_admin_key(
+                                &document,
+                                &peer.node_id,
+                                &peer.pubkey,
+                            )
+                    })
+                    .collect();
+                if admins.is_empty() {
+                    continue;
+                }
+                let peer = &admins[turn % admins.len()];
+                let sent = crate::admin::post_internal_json_in(
+                    &state,
+                    &context,
+                    &id,
+                    peer,
+                    REVOCATIONS_PATH,
+                    &trust.revocations(),
+                    MEMBERSHIP_TIMEOUT,
+                )
+                .await;
+                let entries = match sent {
+                    Ok(response) if response.status().is_success() => {
+                        match response.json::<Vec<crate::membership::Revocation>>().await {
+                            Ok(entries) => entries,
+                            Err(error) => {
+                                debug!("unreadable revocation list: {error:#}");
+                                continue;
+                            }
+                        }
+                    }
+                    Ok(response) => {
+                        debug!(
+                            "{} answered {} to the revocation exchange",
+                            peer.node_id,
+                            response.status()
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        debug!("revocation exchange failed: {error:#}");
+                        continue;
+                    }
+                };
+                let added = trust.merge_revocations(entries);
+                let joined_at = state
+                    .auth
+                    .read()
+                    .await
+                    .memberships
+                    .get(&id)
+                    .map(|m| m.joined_at)
+                    .unwrap_or(0);
+                if let Some(revocation) = ban_of(&added, &context.node_id, joined_at) {
+                    let reason = if revocation.reason.as_deref()
+                        == Some(crate::membership::REASON_EXPIRED)
+                    {
+                        crate::membership::REASON_EXPIRED
+                    } else {
+                        "banned"
+                    };
+                    warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), reason, "a remote network ended this membership");
+                    let name = state
+                        .auth
+                        .read()
+                        .await
+                        .memberships
+                        .get(&id)
+                        .map(|m| m.display_name.clone())
+                        .unwrap_or_else(|| id.short().to_string());
+                    let _ = super::lifecycle::end_membership(&state, &id, false).await;
+                    // Kept for the operator's notice until dismissed.
+                    let mut config = state.auth.write().await;
+                    let mut updated = config.clone();
+                    updated
+                        .memberships
+                        .note_ended(crate::memberships::EndedMembership {
+                            network_id: id.clone(),
+                            name,
+                            reason: reason.to_string(),
+                            at: chrono::Utc::now().timestamp(),
+                        });
+                    if updated.save().is_ok() {
+                        *config = updated;
+                    }
+                }
             }
         }
     });
@@ -991,18 +1233,26 @@ async fn refresh_connection_phase(state: &GatewayState) -> (ConnectionPhase, i64
 /// live peers and whether an admin is among them.
 pub(super) async fn connection_status(State(state): State<GatewayState>) -> Json<Value> {
     let (phase, since, last_error) = refresh_connection_phase(&state).await;
-    let peers = state
+    // The machines of the network a member sees; visitors are not part of
+    // it and are counted apart.
+    let others: Vec<_> = state
         .network
         .alive_peers()
         .await
-        .iter()
+        .into_iter()
         .filter(|peer| peer.node_id != state.network.node_id)
+        .collect();
+    let visitors = others
+        .iter()
+        .filter(|peer| state.network.peer_is_visitor(peer))
         .count();
+    let peers = others.len() - visitors;
     Json(json!({
         "phase": phase,
         "since": since,
         "last_error": last_error,
         "peers": peers,
+        "visitors": visitors,
         "admin_in_sight": admin_in_sight(&state).await,
     }))
 }
@@ -1107,7 +1357,58 @@ mod connection_tests {
         let Json(status) = connection_status(State(visitor.clone())).await;
         assert_eq!(status["phase"], "connected");
         assert_eq!(status["peers"], 1);
+        assert_eq!(status["visitors"], 0);
         assert_eq!(status["admin_in_sight"], true);
+
+        // Another visitor in sight is counted apart, never as a machine of
+        // the network.
+        let mut other = crate::gateway::testkit::peer("another-visitor", "phone", 8093);
+        other.profile = crate::profile::NodeProfile::Visitor;
+        visitor
+            .network
+            .peers
+            .write()
+            .await
+            .insert(other.node_id.clone(), other);
+        let Json(status) = connection_status(State(visitor.clone())).await;
+        assert_eq!(status["peers"], 1);
+        assert_eq!(status["visitors"], 1);
+    }
+}
+
+#[cfg(test)]
+mod visitor_expiry_tests {
+    use super::*;
+    use crate::config::EnrollmentRole;
+
+    fn record(id: &str, role: EnrollmentRole, last_seen_at: Option<i64>) -> AdmissionRecord {
+        let mut r: AdmissionRecord = serde_json::from_value(serde_json::json!({
+            "node_id": id, "card": {}, "role": role, "status": "approved",
+            "requested_at": "2026-11-01T00:00:00Z", "decided_at": "2026-11-01T00:00:00Z",
+        }))
+        .unwrap_or_else(|e| panic!("record: {e}"));
+        r.last_seen_at = last_seen_at;
+        r
+    }
+
+    /// Visitors unseen for a day expire; workers, live visitors and those
+    /// seen within the day do not.
+    #[test]
+    fn only_visitors_unseen_for_a_day_expire() {
+        let now = 1_900_000_000;
+        let day = crate::membership::VISITOR_EXPIRY_SECS;
+        let records = vec![
+            record("stale", EnrollmentRole::Visitor, Some(now - day - 1)),
+            record("fresh", EnrollmentRole::Visitor, Some(now - day + 60)),
+            record("live", EnrollmentRole::Visitor, Some(now - 10 * day)),
+            record("worker", EnrollmentRole::Worker, Some(now - 10 * day)),
+            record("never-seen", EnrollmentRole::Visitor, None),
+        ];
+        let alive = std::collections::HashSet::from(["live".to_string()]);
+        assert_eq!(
+            expired_visitors(&records, &alive, now),
+            vec!["stale", "never-seen"]
+        );
     }
 }
 
@@ -1242,6 +1543,7 @@ mod roster_mirror_tests {
             account: None,
             validator: false,
             admin_delegated: false,
+            last_seen_at: None,
         }];
         persist_roster_mirror(&state, &records);
 

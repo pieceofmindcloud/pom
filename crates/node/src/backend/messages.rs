@@ -35,7 +35,7 @@
 use crate::auth::ApiKeyAuth;
 use crate::gateway::{
     log_output_limit, GatewayState, GenEvent, GenSummary, GenerationInput, OutputTokenLimit,
-    DEFAULT_MAX_TOKENS,
+    UNBOUNDED_MAX_TOKENS,
 };
 use crate::openai::{approx_tokens, cors_headers, preflight};
 use crate::tool_call::{
@@ -371,7 +371,7 @@ pub fn task_budget_marker(budget: &TaskBudget) -> String {
 }
 
 fn default_max_tokens() -> u32 {
-    DEFAULT_MAX_TOKENS
+    UNBOUNDED_MAX_TOKENS
 }
 
 impl MessagesRequest {
@@ -602,10 +602,18 @@ async fn messages(
     let request_details = body;
 
     let (model, named_head) = match req.model.clone() {
-        Some(m) if !m.is_empty() => match crate::openai::resolve_model_and_head(&state, m).await {
-            Ok(resolved) => resolved,
-            Err(error) => return error_response(StatusCode::NOT_FOUND, "not_found_error", error),
-        },
+        Some(m) if !m.is_empty() => {
+            let hint = request_details
+                .pointer("/x_pom/network")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            match crate::openai::resolve_model_and_head(&state, m, hint.as_deref()).await {
+                Ok(resolved) => resolved,
+                Err(refusal) => {
+                    return error_response(refusal.status, "not_found_error", refusal.to_string())
+                }
+            }
+        }
         _ => (state.active_model().await, None),
     };
     let task_budget = req
@@ -1768,7 +1776,7 @@ mod tests {
             mk(r#"{"messages":[],"max_tokens":999999}"#).requested_max_tokens(),
             999999
         );
-        assert_eq!(mk(r#"{"messages":[]}"#).max_tokens, DEFAULT_MAX_TOKENS);
+        assert_eq!(mk(r#"{"messages":[]}"#).max_tokens, UNBOUNDED_MAX_TOKENS);
     }
 
     #[test]

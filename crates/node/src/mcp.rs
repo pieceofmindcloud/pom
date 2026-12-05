@@ -3,7 +3,8 @@
 //! (`rmcp`). A node-minted API key opens it, as `/v1`.
 //!
 //! The context rule: a new session sees only the built-in tools
-//! (`pom.plugins`, `pom.open_plugin`, `pom.close_plugin`). Opening a plugin
+//! (`pom.plugins`, `pom.open_plugin`, `pom.close_plugin`, `pom.plugin_tools`,
+//! `pom.call`, `pom.read_file`, `pom.edit_file`, `pom.list_models`). Opening a plugin
 //! (the tool, `?plugins=a,b` on the `initialize` request, or calling one of its
 //! tools) adds its tools to that session and sends
 //! `notifications/tools/list_changed`. Sessions expire after 30 minutes idle.
@@ -33,6 +34,11 @@ pub(crate) const MCP_PATH: &str = "/mcp";
 const PLUGINS_TOOL: &str = "pom.plugins";
 const OPEN_TOOL: &str = "pom.open_plugin";
 const CLOSE_TOOL: &str = "pom.close_plugin";
+const PLUGIN_TOOLS_TOOL: &str = "pom.plugin_tools";
+const CALL_TOOL: &str = "pom.call";
+const READ_FILE_TOOL: &str = "pom.read_file";
+const EDIT_FILE_TOOL: &str = "pom.edit_file";
+const LIST_MODELS_TOOL: &str = "pom.list_models";
 /// A session nobody used for this long is closed.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
@@ -56,6 +62,10 @@ struct Session {
     open: Mutex<BTreeSet<String>>,
     peer: Mutex<Option<Peer<RoleServer>>>,
     state: OnceLock<GatewayState>,
+    /// A request of a protocol revision without sessions (2026-07-28 and
+    /// later): no `initialize` came, so nothing opened here outlives the
+    /// request. Its plugins come from `?plugins=` on each request.
+    stateless: std::sync::atomic::AtomicBool,
 }
 
 impl Session {
@@ -101,7 +111,8 @@ impl McpSessions {
             .with_logger(plugin);
             tokio::spawn(async move {
                 #[allow(deprecated)]
-                let _ = tokio::time::timeout(SEND_TIMEOUT, peer.notify_logging_message(message)).await;
+                let _ =
+                    tokio::time::timeout(SEND_TIMEOUT, peer.notify_logging_message(message)).await;
             });
         }
     }
@@ -146,7 +157,9 @@ impl McpSessions {
                     Ok(()) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                let Some(sessions) = sessions.upgrade() else { break };
+                let Some(sessions) = sessions.upgrade() else {
+                    break;
+                };
                 for session in sessions.live() {
                     if !session.open.lock().expect("mcp open set").is_empty() {
                         session.list_changed();
@@ -183,17 +196,55 @@ fn code_schema() -> Value {
     })
 }
 
+/// `pom.list_models`: the node's `/v1/models` rows, one per line, with the
+/// providers of the node's own keys (an MCP key has no user of its own).
+async fn models_text(state: &GatewayState) -> String {
+    let rows = crate::openai::model_rows(state, Some(""), 0).await;
+    if rows.is_empty() {
+        return "This node serves no model right now.".to_owned();
+    }
+    rows.iter()
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            let mut parts = vec![id.to_owned()];
+            if let Some(kind) = row["pom"]["kind"].as_str() {
+                parts.push(kind.to_owned());
+            }
+            let context = row["context_length"]
+                .as_u64()
+                .or_else(|| row["max_input_tokens"].as_u64());
+            if let Some(context) = context {
+                parts.push(format!("context {context}"));
+            }
+            if let Some(output) = row["max_tokens"].as_u64() {
+                parts.push(format!("output {output}"));
+            }
+            if row["capabilities"]["vision"] == true {
+                parts.push("vision".to_owned());
+            }
+            Some(parts.join(" - "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn built_in_tools() -> Vec<Value> {
     vec![
         tool(
+            LIST_MODELS_TOOL,
+            "Lists the models this POM node serves at /v1: its network's deployments, models other networks share, and model@provider ids of the configured providers. Each line: id, context length, output limit, whether it reads images.",
+            json!({ "type": "object", "properties": {} }),
+            false,
+        ),
+        tool(
             PLUGINS_TOOL,
-            "Lists the plugins of this node that offer tools, one summary line each. Open one with pom.open_plugin to use its tools.",
+            "Lists the plugins of this node that offer tools. Then pom.open_plugin (clients that refresh tools) or pom.plugin_tools + pom.call (any client).",
             json!({ "type": "object", "properties": {} }),
             false,
         ),
         tool(
             OPEN_TOOL,
-            "Adds a plugin's tools to this session.",
+            "Adds a plugin's tools to this session; for clients that refresh tools on list_changed.",
             code_schema(),
             false,
         ),
@@ -202,6 +253,54 @@ fn built_in_tools() -> Vec<Value> {
             "Removes a plugin's tools from this session.",
             code_schema(),
             false,
+        ),
+        tool(
+            PLUGIN_TOOLS_TOOL,
+            "Describes a plugin's tools (name, description, input schema) without opening it. Call them with pom.call.",
+            code_schema(),
+            false,
+        ),
+        tool(
+            CALL_TOOL,
+            "Calls a plugin tool by its full name (<code>.<name>) with its arguments; needs no open plugin. Not for pom.* tools.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "tool": { "type": "string", "description": "The full tool name, from pom.plugin_tools" },
+                    "arguments": { "type": "object", "description": "The tool's arguments" },
+                },
+                "required": ["tool"],
+            }),
+            true,
+        ),
+        tool(
+            READ_FILE_TOOL,
+            "Reads a text file of this node's workspace, whole or a range of lines, each line numbered. The path is relative to the workspace (or absolute inside it); .. and secrets (.env, keys, certificates, credentials) are refused.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file, relative to the workspace" },
+                    "start_line": { "type": "integer", "minimum": 1, "description": "First line (1-based); the first line when left out" },
+                    "end_line": { "type": "integer", "minimum": 1, "description": "Last line, included; the last line when left out" },
+                },
+                "required": ["path"],
+            }),
+            false,
+        ),
+        tool(
+            EDIT_FILE_TOOL,
+            "Edits a text file of this node's workspace: replaces old_string by new_string. old_string must occur exactly once (include surrounding lines) unless replace_all is true; read the file first with pom.read_file and copy the text exactly, without the line numbers. Same path rules as pom.read_file.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file, relative to the workspace" },
+                    "old_string": { "type": "string", "description": "The exact text to replace" },
+                    "new_string": { "type": "string", "description": "The text in its place (empty deletes it)" },
+                    "replace_all": { "type": "boolean", "description": "Replace every occurrence; false when left out" },
+                },
+                "required": ["path", "old_string", "new_string"],
+            }),
+            true,
         ),
     ]
 }
@@ -223,12 +322,62 @@ fn tool_error_text(error: &ToolError) -> String {
     }
 }
 
+/// The node state the route put in the request, and the `?plugins=` it names.
+fn request_state(context: &RequestContext<RoleServer>) -> Option<(GatewayState, Vec<String>)> {
+    let parts = context.extensions.get::<axum::http::request::Parts>()?;
+    let state = parts.extensions.get::<GatewayState>()?.clone();
+    Some((state, wanted_plugins(parts)))
+}
+
+/// `?plugins=a,b` of a request.
+fn wanted_plugins(parts: &axum::http::request::Parts) -> Vec<String> {
+    parts
+        .uri
+        .query()
+        .into_iter()
+        .flat_map(|query| url::form_urlencoded::parse(query.as_bytes()))
+        .filter(|(key, _)| key == "plugins")
+        .flat_map(|(_, value)| {
+            value
+                .split(',')
+                .map(str::trim)
+                .filter(|code| !code.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 impl PomMcp {
-    fn state(&self) -> Result<&GatewayState, ErrorData> {
+    /// The session's node state. A request without a session (a client of
+    /// the sessionless revision, such as Goose) never sent `initialize`: its
+    /// state and `?plugins=` come from the request itself.
+    async fn state(&self, context: &RequestContext<RoleServer>) -> Result<GatewayState, ErrorData> {
+        if let Some(state) = self.session.state.get() {
+            return Ok(state.clone());
+        }
+        let (state, wanted) = request_state(context)
+            .ok_or_else(|| ErrorData::internal_error("the session has no node state", None))?;
+        let offered: BTreeSet<String> = plugin_tools::groups(&state.plugins)
+            .await
+            .into_iter()
+            .map(|group| group.code)
+            .collect();
         self.session
-            .state
-            .get()
-            .ok_or_else(|| ErrorData::internal_error("the session has no node state", None))
+            .open
+            .lock()
+            .expect("mcp open set")
+            .extend(wanted.into_iter().filter(|code| offered.contains(code)));
+        self.session
+            .stateless
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(state)
+    }
+
+    fn stateless(&self) -> bool {
+        self.session
+            .stateless
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Opens `code` when an active plugin offers tools under it. `Ok(true)`
@@ -239,7 +388,9 @@ impl PomMcp {
             .iter()
             .any(|group| group.code == code);
         if !known {
-            return Err(format!("no plugin with tools is called {code}; see pom.plugins"));
+            return Err(format!(
+                "no plugin with tools is called {code}; see pom.plugins"
+            ));
         }
         let added = self
             .session
@@ -253,7 +404,41 @@ impl PomMcp {
         Ok(added)
     }
 
-    async fn built_in(&self, state: &GatewayState, name: &str, arguments: &Value) -> CallToolResult {
+    /// One plugin tool call, as a direct call of it does (no open set change).
+    async fn run_plugin_tool(
+        &self,
+        state: &GatewayState,
+        name: &str,
+        arguments: Value,
+    ) -> CallToolResult {
+        let caller = plugin_tools::Caller {
+            profile: state.auth.read().await.profile.to_string(),
+            plugin: None,
+        };
+        match plugin_tools::call(state, name, arguments, caller).await {
+            Ok(output) => serde_json::from_value(json!({
+                "content": output.content,
+                "isError": output.is_error,
+            }))
+            .unwrap_or_else(|error| {
+                text_result(
+                    format!("the plugin returned invalid content: {error}"),
+                    true,
+                )
+            }),
+            Err(error) => text_result(tool_error_text(&error), true),
+        }
+    }
+
+    async fn built_in(
+        &self,
+        state: &GatewayState,
+        name: &str,
+        arguments: &Value,
+    ) -> CallToolResult {
+        if name == LIST_MODELS_TOOL {
+            return text_result(models_text(state).await, false);
+        }
         if name == PLUGINS_TOOL {
             let groups = plugin_tools::groups(&state.plugins).await;
             if groups.is_empty() {
@@ -262,7 +447,11 @@ impl PomMcp {
             let lines: Vec<String> = groups
                 .iter()
                 .map(|group| {
-                    let state = if self.session.is_open(&group.code) { ", open" } else { "" };
+                    let state = if self.session.is_open(&group.code) {
+                        ", open"
+                    } else {
+                        ""
+                    };
                     format!(
                         "{} - {} ({} tools{state})",
                         group.code,
@@ -273,9 +462,115 @@ impl PomMcp {
                 .collect();
             return text_result(lines.join("\n"), false);
         }
+        if name == READ_FILE_TOOL {
+            let Some(path) = arguments.get("path").and_then(Value::as_str) else {
+                return text_result("path is required", true);
+            };
+            let line = |key: &str| arguments.get(key).and_then(Value::as_u64);
+            let (path, start, end) = (path.to_owned(), line("start_line"), line("end_line"));
+            let root = state.auth.read().await.workspace_root_path();
+            let read = tokio::task::spawn_blocking(move || {
+                crate::workspace_files::read(&root, &path, start, end)
+            })
+            .await
+            .unwrap_or_else(|_| Err("the read failed".into()));
+            return match read {
+                Ok(text) => text_result(text, false),
+                Err(reason) => text_result(reason, true),
+            };
+        }
+        if name == EDIT_FILE_TOOL {
+            let text = |key: &str| {
+                arguments
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            let (Some(path), Some(old), Some(new)) =
+                (text("path"), text("old_string"), text("new_string"))
+            else {
+                return text_result("path, old_string and new_string are required", true);
+            };
+            let all = arguments
+                .get("replace_all")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let root = state.auth.read().await.workspace_root_path();
+            let edited = tokio::task::spawn_blocking(move || {
+                crate::workspace_files::edit(&root, &path, &old, &new, all)
+            })
+            .await
+            .unwrap_or_else(|_| Err("the edit failed".into()));
+            return match edited {
+                Ok(text) => text_result(text, false),
+                Err(reason) => text_result(reason, true),
+            };
+        }
+        if name == CALL_TOOL {
+            let Some(target) = arguments.get("tool").and_then(Value::as_str) else {
+                return text_result("tool is required", true);
+            };
+            if target.starts_with("pom.") {
+                return text_result("pom.call runs plugin tools only, not pom.* tools", true);
+            }
+            let inner = match arguments.get("arguments") {
+                None | Some(Value::Null) => json!({}),
+                Some(value @ Value::Object(_)) => value.clone(),
+                Some(_) => return text_result("arguments must be an object", true),
+            };
+            return self.run_plugin_tool(state, target, inner).await;
+        }
         let Some(code) = arguments.get("code").and_then(Value::as_str) else {
             return text_result("code is required", true);
         };
+        if name == PLUGIN_TOOLS_TOOL {
+            let groups = plugin_tools::groups(&state.plugins).await;
+            let Some(group) = groups.iter().find(|group| group.code == code) else {
+                return text_result(
+                    format!("no running plugin with tools is called {code}; see pom.plugins"),
+                    true,
+                );
+            };
+            let blocks: Vec<String> = group
+                .tools
+                .iter()
+                .map(|declared| {
+                    format!(
+                        "{}.{}{}\n{}\ninput schema:\n{}",
+                        group.code,
+                        declared.name,
+                        if declared.destructive {
+                            " (destructive)"
+                        } else {
+                            ""
+                        },
+                        declared.description,
+                        serde_json::to_string_pretty(&declared.input_schema).unwrap_or_default(),
+                    )
+                })
+                .collect();
+            return text_result(blocks.join("\n\n"), false);
+        }
+        if name == OPEN_TOOL && self.stateless() {
+            // Nothing opened here outlives this request: the tools are
+            // described instead, to be called through pom.call.
+            let described = Box::pin(self.built_in(state, PLUGIN_TOOLS_TOOL, arguments)).await;
+            if described.is_error == Some(true) {
+                return described;
+            }
+            let text = described
+                .content
+                .iter()
+                .filter_map(|block| block.as_text().map(|text| text.text.clone()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            return text_result(
+                format!(
+                    "This client has no MCP session, so {code} cannot stay open: call its tools with pom.call (tool = the full name below, arguments = its input).\n\n{text}"
+                ),
+                false,
+            );
+        }
         if name == OPEN_TOOL {
             return match self.open(state, code).await {
                 Ok(_) => text_result(format!("{code} is open: its tools are listed."), false),
@@ -303,14 +598,16 @@ impl ServerHandler for PomMcp {
         ))
     }
 
-    /// The open-plugin set lives in the session, so only the protocol versions
-    /// that have one (an `initialize` handshake) are offered.
+    /// The revisions with a session keep an open-plugin set; the sessionless
+    /// one (2026-07-28) opens per request (`?plugins=`) and reaches the rest
+    /// through `pom.plugin_tools` and `pom.call` (`PomMcp::state`).
     fn supported_protocol_versions(&self) -> std::borrow::Cow<'static, [ProtocolVersion]> {
         std::borrow::Cow::Owned(vec![
             ProtocolVersion::V_2024_11_05,
             ProtocolVersion::V_2025_03_26,
             ProtocolVersion::V_2025_06_18,
             ProtocolVersion::V_2025_11_25,
+            ProtocolVersion::V_2026_07_28,
         ])
     }
 
@@ -325,20 +622,7 @@ impl ServerHandler for PomMcp {
             .and_then(|parts| parts.extensions.get::<GatewayState>())
             .cloned()
             .ok_or_else(|| ErrorData::internal_error("the session has no node state", None))?;
-        let wanted: Vec<String> = parts
-            .and_then(|parts| parts.uri.query())
-            .into_iter()
-            .flat_map(|query| url::form_urlencoded::parse(query.as_bytes()))
-            .filter(|(key, _)| key == "plugins")
-            .flat_map(|(_, value)| {
-                value
-                    .split(',')
-                    .map(str::trim)
-                    .filter(|code| !code.is_empty())
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
+        let wanted: Vec<String> = parts.map(wanted_plugins).unwrap_or_default();
         let offered: BTreeSet<String> = plugin_tools::groups(&state.plugins)
             .await
             .into_iter()
@@ -363,9 +647,9 @@ impl ServerHandler for PomMcp {
     async fn list_tools(
         &self,
         _request: Option<PaginatedRequestParams>,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let state = self.state()?;
+        let state = self.state(&context).await?;
         let mut tools = built_in_tools();
         for group in plugin_tools::groups(&state.plugins).await {
             if !self.session.is_open(&group.code) {
@@ -387,12 +671,22 @@ impl ServerHandler for PomMcp {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let state = self.state()?.clone();
+        let state = self.state(&context).await?;
         let name = request.name.to_string();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        if matches!(name.as_str(), PLUGINS_TOOL | OPEN_TOOL | CLOSE_TOOL) {
+        if matches!(
+            name.as_str(),
+            PLUGINS_TOOL
+                | OPEN_TOOL
+                | CLOSE_TOOL
+                | PLUGIN_TOOLS_TOOL
+                | CALL_TOOL
+                | READ_FILE_TOOL
+                | EDIT_FILE_TOOL
+                | LIST_MODELS_TOOL
+        ) {
             return Ok(self.built_in(&state, &name, &arguments).await.into());
         }
         // Calling a closed plugin's tool opens the plugin.
@@ -401,20 +695,7 @@ impl ServerHandler for PomMcp {
                 let _ = self.open(&state, code).await;
             }
         }
-        let caller = plugin_tools::Caller {
-            profile: state.auth.read().await.profile.to_string(),
-            plugin: None,
-        };
-        let result = match plugin_tools::call(&state, &name, arguments, caller).await {
-            Ok(output) => serde_json::from_value(json!({
-                "content": output.content,
-                "isError": output.is_error,
-            }))
-            .unwrap_or_else(|error| {
-                text_result(format!("the plugin returned invalid content: {error}"), true)
-            }),
-            Err(error) => text_result(tool_error_text(&error), true),
-        };
+        let result = self.run_plugin_tool(&state, &name, arguments).await;
         Ok(result.into())
     }
 }
@@ -533,7 +814,12 @@ mod tests {
             ..api_key.clone()
         };
         state.database.insert_api_key(&inference_only).unwrap();
-        state.auth.write().await.api_keys.extend([api_key, inference_only]);
+        state
+            .auth
+            .write()
+            .await
+            .api_keys
+            .extend([api_key, inference_only]);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let mcp = state.mcp.clone();
@@ -596,7 +882,16 @@ mod tests {
             .to_owned()
     }
 
-    const BUILT_IN: [&str; 3] = [PLUGINS_TOOL, OPEN_TOOL, CLOSE_TOOL];
+    const BUILT_IN: [&str; 8] = [
+        LIST_MODELS_TOOL,
+        PLUGINS_TOOL,
+        OPEN_TOOL,
+        CLOSE_TOOL,
+        PLUGIN_TOOLS_TOOL,
+        CALL_TOOL,
+        READ_FILE_TOOL,
+        EDIT_FILE_TOOL,
+    ];
 
     #[tokio::test]
     async fn initialize_returns_a_session_with_tools_list_changed() {
@@ -614,6 +909,8 @@ mod tests {
         let fixture = fixture(true).await;
         let (client, _) = connect(&fixture, "").await;
         assert_eq!(names(&client).await, BUILT_IN);
+        let models = call(&client, LIST_MODELS_TOOL, json!({})).await;
+        assert_eq!(models.is_error, Some(false), "{}", text(&models));
         plugin_tools_uninstall(&fixture.chat).await;
     }
 
@@ -638,9 +935,14 @@ mod tests {
         assert_eq!(
             names(&client).await,
             [
+                LIST_MODELS_TOOL,
                 PLUGINS_TOOL,
                 OPEN_TOOL,
                 CLOSE_TOOL,
+                PLUGIN_TOOLS_TOOL,
+                CALL_TOOL,
+                READ_FILE_TOOL,
+                EDIT_FILE_TOOL,
                 "chat.send_message",
                 "chat.failing",
                 "chat.big_reply"
@@ -655,12 +957,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn plugin_tools_describes_a_plugin_without_opening_it() {
+        let _serial = REAL_HOST.lock().await;
+        let fixture = fixture(true).await;
+        let (client, _) = connect(&fixture, "").await;
+        let described = call(&client, PLUGIN_TOOLS_TOOL, json!({"code": "chat"})).await;
+        assert_eq!(described.is_error, Some(false), "{}", text(&described));
+        let body = text(&described);
+        assert!(body.contains("chat.send_message"), "{body}");
+        assert!(body.contains("input schema:"), "{body}");
+        assert!(body.contains("\"type\": \"object\""), "{body}");
+        let unknown = call(&client, PLUGIN_TOOLS_TOOL, json!({"code": "nope"})).await;
+        assert_eq!(unknown.is_error, Some(true));
+        assert_eq!(names(&client).await, BUILT_IN);
+        plugin_tools_uninstall(&fixture.chat).await;
+    }
+
+    #[tokio::test]
+    async fn pom_call_runs_a_plugin_tool_without_opening_it() {
+        let _serial = REAL_HOST.lock().await;
+        let fixture = fixture(true).await;
+        let (client, _) = connect(&fixture, "").await;
+        let sent = call(
+            &client,
+            CALL_TOOL,
+            json!({"tool": "chat.send_message", "arguments": {"to": "ana"}}),
+        )
+        .await;
+        assert_eq!(sent.is_error, Some(false), "{}", text(&sent));
+        assert!(text(&sent).contains("rpc.tools.call"), "{}", text(&sent));
+        let failing = call(&client, CALL_TOOL, json!({"tool": "chat.failing"})).await;
+        assert_eq!(failing.is_error, Some(true));
+        assert_eq!(text(&failing), "no such chat");
+        assert_eq!(names(&client).await, BUILT_IN);
+        plugin_tools_uninstall(&fixture.chat).await;
+    }
+
+    #[tokio::test]
+    async fn pom_call_refuses_built_ins_and_unknown_tools() {
+        let _serial = REAL_HOST.lock().await;
+        let fixture = fixture(true).await;
+        let (client, _) = connect(&fixture, "").await;
+        let built_in = call(&client, CALL_TOOL, json!({"tool": PLUGINS_TOOL})).await;
+        assert_eq!(built_in.is_error, Some(true));
+        let unknown = call(&client, CALL_TOOL, json!({"tool": "chat.nope"})).await;
+        assert_eq!(unknown.is_error, Some(true));
+        assert_eq!(text(&unknown), "no such tool");
+        let missing = call(&client, CALL_TOOL, json!({})).await;
+        assert_eq!(missing.is_error, Some(true));
+        plugin_tools_uninstall(&fixture.chat).await;
+    }
+
+    #[tokio::test]
     async fn the_plugins_query_opens_at_initialize() {
         let _serial = REAL_HOST.lock().await;
         let fixture = fixture(true).await;
         let (client, _) = connect(&fixture, "?plugins=chat,nope").await;
         let listed = names(&client).await;
-        assert_eq!(listed.len(), 6, "{listed:?}");
+        assert_eq!(listed.len(), 11, "{listed:?}");
         assert!(listed.contains(&"chat.send_message".to_owned()));
         plugin_tools_uninstall(&fixture.chat).await;
     }
@@ -674,7 +1028,9 @@ mod tests {
         assert_eq!(sent.is_error, Some(false), "{}", text(&sent));
         assert!(text(&sent).contains("rpc.tools.call"), "{}", text(&sent));
         recorder.wait_changed(1).await;
-        assert!(names(&client).await.contains(&"chat.send_message".to_owned()));
+        assert!(names(&client)
+            .await
+            .contains(&"chat.send_message".to_owned()));
         let failing = call(&client, "chat.failing", json!({})).await;
         assert_eq!(failing.is_error, Some(true));
         assert_eq!(text(&failing), "no such chat");
@@ -691,13 +1047,78 @@ mod tests {
         let response = reqwest::Client::new()
             .post(format!("{}/mcp", fixture.base))
             .header("accept", "application/json, text/event-stream")
-            .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            .json(
+                &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
                 "protocolVersion": "2025-06-18", "capabilities": {},
-                "clientInfo": {"name": "t", "version": "1"}}}))
+                "clientInfo": {"name": "t", "version": "1"}}}),
+            )
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 401);
+    }
+
+    /// One request of the sessionless revision (2026-07-28: no `initialize`,
+    /// no session id), as Goose 1.57 sends it.
+    async fn sessionless(fixture: &Fixture, query: &str, mut body: Value) -> String {
+        body["params"]["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+        });
+        let method = body["method"].as_str().unwrap_or_default().to_owned();
+        let mut request = reqwest::Client::new()
+            .post(format!("{}/mcp{query}", fixture.base))
+            .bearer_auth(API_KEY)
+            .header("accept", "application/json, text/event-stream")
+            .header("mcp-protocol-version", "2026-07-28")
+            .header("mcp-method", &method);
+        if let Some(name) = body["params"]["name"].as_str() {
+            request = request.header("mcp-name", name);
+        }
+        request
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_client_without_a_session_lists_and_calls_the_tools() {
+        let _serial = REAL_HOST.lock().await;
+        let fixture = fixture(true).await;
+        let listed = sessionless(
+            &fixture,
+            "",
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}),
+        )
+        .await;
+        assert!(!listed.contains("no node state"), "{listed}");
+        assert!(listed.contains(PLUGINS_TOOL), "{listed}");
+        assert!(!listed.contains("chat."), "no plugin is open: {listed}");
+        let opened = sessionless(
+            &fixture,
+            "?plugins=chat",
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
+        )
+        .await;
+        assert!(
+            opened.contains("chat."),
+            "?plugins= opens per request: {opened}"
+        );
+        let open = sessionless(
+            &fixture,
+            "",
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                "params": {"name": OPEN_TOOL, "arguments": {"code": "chat"}}}),
+        )
+        .await;
+        assert!(
+            open.contains("pom.call") && open.contains("chat."),
+            "{open}"
+        );
     }
 
     /// `POST /mcp initialize` straight through the routes, so a test can put
@@ -791,7 +1212,12 @@ mod tests {
             .admin_access_token
             .clone()
             .unwrap_or_default();
-        let session = fixture.state.admin_sessions.lock().await.issue(&password_hash);
+        let session = fixture
+            .state
+            .admin_sessions
+            .lock()
+            .await
+            .issue(&password_hash);
         let cookie_name =
             crate::auth::admin_session_cookie_name(&axum::http::HeaderMap::new(), false);
         let (status, body) = initialize_with(
@@ -849,7 +1275,9 @@ mod tests {
         let _serial = REAL_HOST.lock().await;
         let fixture = fixture(false).await;
         let other = crate::identity::Identity::generate();
-        let endpoint_id = crate::p2p::secret_key(&other.signing_key).public().to_string();
+        let endpoint_id = crate::p2p::secret_key(&other.signing_key)
+            .public()
+            .to_string();
         let caller = crate::serve::TransportPeer::from_endpoint_id(&endpoint_id)
             .expect("another node's transport identity");
         let (status, body) = initialize_with(
@@ -898,7 +1326,7 @@ mod tests {
         let _serial = REAL_HOST.lock().await;
         let fixture = fixture(true).await;
         let (client, recorder) = connect(&fixture, "?plugins=chat").await;
-        assert_eq!(names(&client).await.len(), 6);
+        assert_eq!(names(&client).await.len(), 11);
         plugin_tools_uninstall(&fixture.chat).await;
         recorder.wait_changed(1).await;
         assert_eq!(names(&client).await, BUILT_IN);
@@ -930,7 +1358,10 @@ mod tests {
         )
         .await
         .unwrap();
-        let session = init.headers()["mcp-session-id"].to_str().unwrap().to_owned();
+        let session = init.headers()["mcp-session-id"]
+            .to_str()
+            .unwrap()
+            .to_owned();
         init.text().await.unwrap();
         post(
             json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
@@ -940,7 +1371,9 @@ mod tests {
         .unwrap();
         // No GET stream is ever opened, so nobody reads these.
         for index in 0..100 {
-            fixture.mcp.publish("chat", "tick", json!({ "index": index }));
+            fixture
+                .mcp
+                .publish("chat", "tick", json!({ "index": index }));
         }
         let answer = tokio::time::timeout(Duration::from_secs(10), async {
             post(

@@ -1,3 +1,4 @@
+import { splitVisitors } from "../lib/visitors";
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
 import {
@@ -16,15 +17,15 @@ import { useProfile } from "../lib/profile";
 import { useI18n } from "../i18n/provider";
 import { ConnectionBadge } from "./ConnectionStatus";
 import { NatBadge } from "./NatBadge";
-import { Notifications } from "./Notifications";
-import { UsageButton } from "./UsageButton";
 import { useWindows } from "./pieces/windows";
-import { SystemAppIcon, useSettingsApp } from "./pieces/systemApps";
+import { SystemAppIcon, systemApps, useMenuSections } from "./pieces/systemApps";
 import { NotificationCenter } from "./pieces/NotificationCenter";
+import { NetworksMenu } from "./pieces/NetworksMenu";
 import { DemoClock } from "./DemoMode";
 import { SidebarContent } from "./Sidebar";
 import { Badge, Dot, Skeleton } from "./ui";
 import { PomMenu } from "./pieces/PomMenu";
+import { TopbarWindowControls } from "./pieces/TopbarWindowControls";
 import { DesktopModeButton } from "./pieces/DesktopModeButton";
 import { OpenNativeChatWindowButton, QuitNativeAppButton } from "./OpenNativeChatWindowButton";
 export { TlsChip } from "./TlsIndicator";
@@ -32,7 +33,8 @@ export { TlsChip } from "./TlsIndicator";
 /** What this node is and whether the pipeline is closed: a line of badges. */
 function NodeChipItems() {
   const windows = useWindows();
-  const settingsApp = useSettingsApp();
+  // The network name opens POM Cloud, the networks this machine is in and can join.
+  const cloudApp = systemApps(useMenuSections()).find((app) => app.key === "public-networks") ?? null;
   const { t } = useI18n();
   const node = useNode();
   const cluster = useCluster();
@@ -47,7 +49,9 @@ function NodeChipItems() {
     );
 
   const n = node.data!;
-  const c = cluster.data;
+  // The network's machines are its members; visitors are counted apart.
+  const c = cluster.data ? splitVisitors(cluster.data).members : undefined;
+  const visitors = cluster.data ? splitVisitors(cluster.data).visitors.length : 0;
   const serving = isServing(n.status.state);
   const complete = c?.complete ?? false;
   // A machine alone in the network named after it: the network badge already
@@ -64,12 +68,12 @@ function NodeChipItems() {
           else on the page says which one it is looking at. */}
       {n.network_name && (
         <Link
-          to="/config/network"
+          to="/public-networks"
           onClick={(event) => {
-            // Settings opens on Network information, in a window outside full screen mode.
-            if (!windows || windows.mode === "full" || !settingsApp) return;
+            // POM Cloud, in a window outside full screen mode.
+            if (!windows || windows.mode === "full" || !cloudApp) return;
             event.preventDefault();
-            windows.open({ key: `system:${settingsApp.key}`, title: t(settingsApp.labelKey), path: "/config/network", icon: <SystemAppIcon app={settingsApp} /> });
+            windows.open({ key: `system:${cloudApp.key}`, title: t(cloudApp.labelKey), path: cloudApp.to, icon: <SystemAppIcon app={cloudApp} /> });
           }}
           data-testid="topbar-network"
           title={t("topbar.network", { name: n.network_name })}
@@ -99,6 +103,11 @@ function NodeChipItems() {
       {profile !== "visitor" && !alone && c && c.peers.length > 0 && (
         <Badge tone={complete ? "aqua" : "amber"}>
           {t("topbar.nodeCount", { count: c.peers.length })}
+        </Badge>
+      )}
+      {profile !== "visitor" && visitors > 0 && (
+        <Badge tone="neutral" data-testid="topbar-visitors">
+          {t("topbar.visitorCount", { count: visitors })}
         </Badge>
       )}
     </>
@@ -232,6 +241,8 @@ export function Topbar() {
             Settings, Documentation and About now that it has no Sidebar. */}
         <span className="hidden lg:contents">
           <PomMenu />
+          {/* Full screen chosen from a window: its pieces, to go back to windows. */}
+          <TopbarWindowControls />
         </span>
         <NodeChipButton />
         <div className="min-w-0 flex-1 overflow-hidden">
@@ -248,15 +259,11 @@ export function Topbar() {
           <span className="hidden lg:contents">
             <DesktopModeButton />
           </span>
-          {/* A phone keeps the usage popover and the bell; a desktop has the
-              Notification Center, opened by the date and time. */}
-          <span className="contents lg:hidden">
-            <UsageButton />
-            <Notifications />
-          </span>
-          <span className="hidden lg:contents">
-            <NotificationCenter />
-          </span>
+          <NetworksMenu />
+          {/* The Notification Center, opened by the date and time (only the
+              time on a phone), on every screen size: it holds the usage and
+              the bell's activity that a phone used to show as two icons. */}
+          <NotificationCenter />
           <QuitNativeAppButton />
         </div>
       </header>

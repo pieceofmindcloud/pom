@@ -617,6 +617,17 @@ pub(super) async fn run(
     if !response.status().is_success() {
         return Err(refusal(response).await);
     }
+    // `launch` answers 200 with one result per target; a target that refused
+    // its apply (`serving_elsewhere`, a bad slice...) is a failed deploy, not
+    // a deployment "serving on the network".
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    if let Some(refused) = undispatched_targets(&body) {
+        return Err(refused);
+    }
 
     // Only after the launch succeeds: a deployment record that did not come up
     // would be a phantom deployment in the listing, and the undeploy screen
@@ -628,6 +639,23 @@ pub(super) async fn run(
 /// Builds the record from what the plan and the targets already say.
 ///
 /// Nothing here is recomputed: the ranges, the position in the pipeline and the per-machine
+/// The targets of a launch answer that were not dispatched, as one message.
+pub(super) fn undispatched_targets(body: &serde_json::Value) -> Option<String> {
+    let failed: Vec<String> = body["results"]
+        .as_array()?
+        .iter()
+        .filter(|result| result["dispatched"] == false)
+        .map(|result| {
+            format!(
+                "{}: {}",
+                result["node_id"].as_str().unwrap_or("?"),
+                result["error"].as_str().unwrap_or("not dispatched")
+            )
+        })
+        .collect();
+    (!failed.is_empty()).then(|| format!("the machine refused the slice - {}", failed.join("; ")))
+}
+
 /// adjustments are exactly the ones that went to `launch`. Storing the **result**
 /// is what makes "with what configuration did that machine come up?" a read
 /// instead of a reconstruction.
@@ -1524,5 +1552,25 @@ pub(super) async fn reconfigure_one(
             Some(format!("the machine refused: HTTP {status} {detail}"))
         }
         Err(e) => Some(format!("machine unreachable: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod launch_result_tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_target_that_refused_its_slice_fails_the_deploy() {
+        let ok = json!({ "results": [{ "node_id": "a", "dispatched": true }] });
+        assert!(super::undispatched_targets(&ok).is_none());
+        let refused = json!({ "results": [
+            { "node_id": "a", "dispatched": true },
+            { "node_id": "m", "dispatched": false, "error": "HTTP 409: serving_elsewhere" },
+        ] });
+        let message = super::undispatched_targets(&refused).unwrap();
+        assert!(
+            message.contains("m: HTTP 409: serving_elsewhere"),
+            "{message}"
+        );
     }
 }

@@ -144,3 +144,15 @@ describe("fileSourceOn", () => {
     expect(fileSourceOn(peers, "mac", "mmproj-q.gguf")).toBeNull();
   });
 });
+
+describe("networkCatalogOf", () => {
+  it("joins the network's files, one row per name, skipping failed peers", async () => {
+    const { networkCatalogOf } = await import("./wholeModels");
+    const model = (name: string) => ({ name, path: `/m/${name}` }) as unknown as DiscoveredModel;
+    const peer = (id: string, models: DiscoveredModel[], error?: string) =>
+      ({ node_id: id, hostname: id, is_self: false, models, shard_sets: [], error }) as PeerCatalog;
+    const catalog = networkCatalogOf([peer("a", [model("x"), model("y")]), peer("b", [model("x"), model("z")]), peer("c", [model("w")], "down")]);
+    expect(catalog.models.map((m) => m.name)).toEqual(["x", "y", "z"]);
+    expect(catalog.scanned).toEqual([]);
+  });
+});

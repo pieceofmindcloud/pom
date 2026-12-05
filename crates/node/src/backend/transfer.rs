@@ -1156,10 +1156,15 @@ async fn accepts_for_admin(
         let config = state.auth.read().await;
         (config.profile, config.admin_delegated)
     };
-    let from_admin = node.and_then(|auth| auth.principal()).is_some_and(|issuer| {
-        crate::gateway::issuer_is_principal(state, issuer)
-            || crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer)
-    });
+    let from_admin = node
+        .and_then(|auth| auth.principal())
+        .is_some_and(|issuer| {
+            crate::gateway::issuer_is_principal(state, issuer)
+                || crate::admin_trust::control_issuer_is_admin(
+                    &state.admin_trust.document(),
+                    issuer,
+                )
+        });
     delegated_accept(profile, admin_delegated, from_admin)
 }
 

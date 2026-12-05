@@ -14,7 +14,7 @@
 use crate::auth::ApiKeyAuth;
 use crate::gateway::{
     log_output_limit, GatewayState, GenEvent, GenerationInput, OutputTokenLimit, StopInput,
-    DEFAULT_MAX_TOKENS,
+    UNBOUNDED_MAX_TOKENS,
 };
 use crate::tool_call::{
     parse_output_truncated_with_tools, parse_output_with_tools, render_tool_call,
@@ -47,7 +47,7 @@ pub fn routes() -> Router<GatewayState> {
         .route("/v1/models/:id", get(get_model))
         .route(
             "/v1/chat/completions",
-            post(chat_completions).layer(DefaultBodyLimit::max(PROMPT_BODY_LIMIT)),
+            post(chat_completions_entry).layer(DefaultBodyLimit::max(PROMPT_BODY_LIMIT)),
         )
         .route(
             "/v1/completions",
@@ -229,6 +229,10 @@ impl ChatMessage {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ChatRequest {
+    /// POM extension: `network` picks the membership that serves the model
+    /// (plan task 4.1).
+    #[serde(default)]
+    pub x_pom: Option<serde_json::Value>,
     #[serde(default)]
     pub model: Option<String>,
     pub messages: Vec<ChatMessage>,
@@ -300,6 +304,10 @@ impl ChatToolDef {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CompletionRequest {
+    /// POM extension: `network` picks the membership that serves the model
+    /// (plan task 4.1).
+    #[serde(default)]
+    pub x_pom: Option<serde_json::Value>,
     #[serde(default)]
     pub model: Option<String>,
     pub prompt: String,
@@ -311,11 +319,21 @@ pub struct CompletionRequest {
     pub stop: Option<StopInput>,
 }
 
+impl CompletionRequest {
+    pub(crate) fn network_hint(&self) -> Option<&str> {
+        network_hint_of(&self.x_pom)
+    }
+}
+
 impl ChatRequest {
+    pub(crate) fn network_hint(&self) -> Option<&str> {
+        network_hint_of(&self.x_pom)
+    }
+
     fn max_tokens(&self) -> u32 {
         self.max_tokens
             .or(self.max_completion_tokens)
-            .unwrap_or(DEFAULT_MAX_TOKENS)
+            .unwrap_or(UNBOUNDED_MAX_TOKENS)
             .max(1)
     }
 }
@@ -484,6 +502,10 @@ struct ModelObject {
     /// per token in the network's credits. Absent: free.
     #[serde(skip_serializing_if = "Option::is_none")]
     pricing: Option<serde_json::Value>,
+    /// POM extension. For a remote membership's model: `network`,
+    /// `network_id` and `status` (`available`, `unreachable`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x_pom: Option<serde_json::Value>,
 }
 
 /// The `pricing` of `id` under `settings`, when the network charges for it.
@@ -538,7 +560,124 @@ fn model_object(
             max_completion_tokens,
         },
         pricing: None,
+        x_pom: None,
     }
+}
+
+/// One remote membership's model as `/v1/models` lists it (plan task 4.2).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RemoteListing {
+    /// `<model>@<network label>`, what a client sends back.
+    pub id: String,
+    pub model: String,
+    pub network: crate::memberships::NetworkId,
+    pub label: String,
+    pub available: bool,
+}
+
+/// The remote entries of `/v1/models`, without I/O. `live` is what each
+/// running context's peers offer now; a membership whose context offers
+/// nothing keeps the ids last seen (`last_seen`), marked unavailable, so a
+/// client sees the network is there but not answering.
+pub(crate) fn remote_listings(
+    memberships: &crate::memberships::Memberships,
+    live: &[RemoteModels],
+    last_seen: &std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>,
+) -> Vec<RemoteListing> {
+    let mut out = Vec::new();
+    for m in &memberships.remote {
+        let label = memberships_label(memberships, m);
+        let now = live
+            .iter()
+            .find(|r| r.network == m.network_id)
+            .map(|r| r.ids.clone())
+            .filter(|ids| !ids.is_empty());
+        let (ids, available) = match now {
+            Some(ids) => (ids, true),
+            None => (
+                last_seen.get(&m.network_id).cloned().unwrap_or_default(),
+                false,
+            ),
+        };
+        for model in ids {
+            out.push(RemoteListing {
+                id: format!("{model}@{label}"),
+                model,
+                network: m.network_id.clone(),
+                label: label.clone(),
+                available,
+            });
+        }
+    }
+    out
+}
+
+/// What each membership offered when last reachable.
+fn remote_last_seen(
+) -> &'static std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>>
+{
+    static SEEN: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>>,
+    > = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
+}
+
+/// The remote memberships' models as model objects, each with its
+/// network's context window read from that network's peers.
+async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelObject> {
+    let memberships = state.auth.read().await.memberships.clone();
+    if memberships.is_empty() {
+        return Vec::new();
+    }
+    let mut live = Vec::new();
+    let mut peers_of = std::collections::HashMap::new();
+    if let Some(registry) = crate::registry::get() {
+        for m in &memberships.remote {
+            if let Some(context) = registry.get(&m.network_id) {
+                let peers = context.alive_peers().await;
+                live.push(RemoteModels {
+                    network: m.network_id.clone(),
+                    label: memberships_label(&memberships, m),
+                    ids: model_ids_from_peers(&peers),
+                });
+                peers_of.insert(m.network_id.clone(), peers);
+            }
+        }
+    }
+    let listings = {
+        let mut seen = remote_last_seen().lock().unwrap_or_else(|e| e.into_inner());
+        for r in &live {
+            if !r.ids.is_empty() {
+                seen.insert(r.network.clone(), r.ids.clone());
+            }
+        }
+        seen.retain(|id, _| memberships.get(id).is_some());
+        remote_listings(&memberships, &live, &seen)
+    };
+    listings
+        .into_iter()
+        .map(|listing| {
+            let context_length = peers_of
+                .get(&listing.network)
+                .filter(|_| listing.available)
+                .and_then(|peers| {
+                    crate::gateway::context_length_from_peers(
+                        peers,
+                        &lookup_id(peers, &listing.model),
+                    )
+                });
+            let mut model =
+                model_object(listing.id, created, context_length, context_length, false);
+            // Vision and prices are that network's; this node does not know them yet.
+            model.capabilities = Some(json!({ "vision": null }));
+            model.x_pom = Some(json!({
+                "network": listing.label,
+                "network_id": listing.network.as_str(),
+                "status": if listing.available { "available" } else { "unreachable" },
+            }));
+            model
+        })
+        .collect()
 }
 
 /// Models this cluster can actually serve: whatever labels the peers advertise.
@@ -580,8 +719,19 @@ pub(crate) struct NamedDeployment {
 pub(crate) fn named_deployments(peers: &[crate::network::PeerInfo]) -> Vec<NamedDeployment> {
     let keys: std::collections::BTreeSet<(String, String, String)> = peers
         .iter()
-        .filter(|p| p.is_alive() && !p.model.is_empty() && !p.deploy_id.is_empty() && !p.deployment_name.is_empty())
-        .map(|p| (p.deployment_name.clone(), p.model.clone(), p.deploy_id.clone()))
+        .filter(|p| {
+            p.is_alive()
+                && !p.model.is_empty()
+                && !p.deploy_id.is_empty()
+                && !p.deployment_name.is_empty()
+        })
+        .map(|p| {
+            (
+                p.deployment_name.clone(),
+                p.model.clone(),
+                p.deploy_id.clone(),
+            )
+        })
         .collect();
     let mut named: Vec<NamedDeployment> = Vec::new();
     for (name, model, deploy_id) in keys {
@@ -599,7 +749,11 @@ pub(crate) fn named_deployments(peers: &[crate::network::PeerInfo]) -> Vec<Named
             .collect();
         heads.sort();
         heads.dedup();
-        named.push(NamedDeployment { name, selector: format!("{model}@{deploy_id}"), heads });
+        named.push(NamedDeployment {
+            name,
+            selector: format!("{model}@{deploy_id}"),
+            heads,
+        });
     }
     named
 }
@@ -620,12 +774,18 @@ pub(crate) fn model_ids_from_peers(peers: &[crate::network::PeerInfo]) -> Vec<St
         .collect();
     let mut ids: Vec<String> = Vec::new();
     for (model, deploy_id) in &deployments {
-        if !deploy_id.is_empty() && named_selectors.contains(format!("{model}@{deploy_id}").as_str()) {
+        if !deploy_id.is_empty()
+            && named_selectors.contains(format!("{model}@{deploy_id}").as_str())
+        {
             continue;
         }
         let group: Vec<&crate::network::PeerInfo> = peers
             .iter()
-            .filter(|p| p.is_alive() && p.model == *model && (deploy_id.is_empty() || p.deploy_id == *deploy_id))
+            .filter(|p| {
+                p.is_alive()
+                    && p.model == *model
+                    && (deploy_id.is_empty() || p.deploy_id == *deploy_id)
+            })
             .collect();
         if !group_ready(&group) {
             continue;
@@ -653,26 +813,22 @@ pub(crate) async fn model_ids(state: &GatewayState) -> Vec<String> {
     model_ids_from_peers(&peers)
 }
 
-async fn list_models(_auth: ApiKeyAuth, State(state): State<GatewayState>) -> impl IntoResponse {
+async fn list_models(
+    auth: ApiKeyAuth,
+    delegated: Option<axum::Extension<crate::delegation::Delegated>>,
+    State(state): State<GatewayState>,
+) -> impl IntoResponse {
     let created = chrono::Utc::now().timestamp();
-    let peers = state.all_peers().await;
-    let settings = crate::payments::runtime::settings(&state).await;
-    let mut data = Vec::new();
-    for id in model_ids_from_peers(&peers) {
-        // A deployment name stands for `<model>@<deploy_id>`, which the lookups read.
-        let target = lookup_id(&peers, &id);
-        let pricing = model_pricing(&settings, &model_label_of(&target));
-        let (context_length, max_completion_tokens) = state
-            .advertised_output_limits_from_peers(&peers, Some(&target))
-            .await;
-        let vision = crate::webui::model_vision_supported(&state, &target).await;
-        let mut model = model_object(id, created, context_length, max_completion_tokens, vision);
-        model.pricing = pricing;
-        data.push(model);
-    }
-
-    let first_id = data.first().map(|model| model.id.clone());
-    let last_id = data.last().map(|model| model.id.clone());
+    // The caller's own provider models (`crate::providers`); none for a
+    // request delegated by another node.
+    let owner = crate::providers::owner_of(auth.caller(), delegated.is_some());
+    let data = model_rows(&state, owner.as_deref(), created).await;
+    let first_id = data
+        .first()
+        .and_then(|model| model["id"].as_str().map(str::to_owned));
+    let last_id = data
+        .last()
+        .and_then(|model| model["id"].as_str().map(str::to_owned));
     (
         cors_headers(),
         Json(json!({
@@ -685,10 +841,60 @@ async fn list_models(_auth: ApiKeyAuth, State(state): State<GatewayState>) -> im
     )
 }
 
+/// The `/v1/models` rows: this network's deployments, the models other
+/// networks share, and `owner`'s provider models (`model@provider`).
+pub(crate) async fn model_rows(
+    state: &GatewayState,
+    owner: Option<&str>,
+    created: i64,
+) -> Vec<serde_json::Value> {
+    let peers = state.all_peers().await;
+    let settings = crate::payments::runtime::settings(state).await;
+    let mut data = Vec::new();
+    for id in model_ids_from_peers(&peers) {
+        // A deployment name stands for `<model>@<deploy_id>`, which the lookups read.
+        let target = lookup_id(&peers, &id);
+        let pricing = model_pricing(&settings, &model_label_of(&target));
+        let (context_length, max_completion_tokens) = state
+            .advertised_output_limits_from_peers(&peers, Some(&target))
+            .await;
+        let vision = crate::webui::model_vision_supported(state, &target).await;
+        let mut model = model_object(id, created, context_length, max_completion_tokens, vision);
+        model.pricing = pricing;
+        data.push(model);
+    }
+    data.extend(remote_model_objects(state, created).await);
+    let mut data: Vec<serde_json::Value> = data
+        .into_iter()
+        .filter_map(|model| serde_json::to_value(model).ok())
+        .collect();
+    if let Some(owner) = owner {
+        for id in state.providers.models(owner).await {
+            let code = id
+                .rsplit_once('@')
+                .map(|(_, code)| code)
+                .unwrap_or_default();
+            data.push(json!({
+                "id": id,
+                "object": "model",
+                "created": created,
+                "owned_by": code,
+                "display_name": id,
+                "type": "model",
+                "pom": {"kind": "provider", "provider": code},
+            }));
+        }
+    }
+
+    data
+}
+
 /// The id the capacity, vision and price lookups read: a deployment name (or
 /// `<name>@<node_id>`) becomes its `<model>@<deploy_id>`; anything else is itself.
 pub(crate) fn lookup_id(peers: &[crate::network::PeerInfo], id: &str) -> String {
-    resolve_named(peers, id).map(|(selector, _)| selector).unwrap_or_else(|| id.to_owned())
+    resolve_named(peers, id)
+        .map(|(selector, _)| selector)
+        .unwrap_or_else(|| id.to_owned())
 }
 
 /// The model label of an id, without a `@<deploy_id>` suffix (prices are per model).
@@ -721,6 +927,12 @@ async fn get_model(
         );
         model.pricing = pricing;
         (cors_headers(), Json(model)).into_response()
+    } else if let Some(model) = remote_model_objects(&state, chrono::Utc::now().timestamp())
+        .await
+        .into_iter()
+        .find(|model| model.id == id)
+    {
+        (cors_headers(), Json(model)).into_response()
     } else {
         error_response(
             StatusCode::NOT_FOUND,
@@ -730,6 +942,43 @@ async fn get_model(
 }
 
 // ── Chat completions ─────────────────────────────────────────────────────────
+
+/// `/v1/chat/completions`: a `<model>@<provider>` the caller's owner has a
+/// key for goes to that provider from this node (`crate::providers`), before
+/// anything is logged or planned; every other request is the POM pipeline's.
+async fn chat_completions_entry(
+    auth: ApiKeyAuth,
+    delegated: Option<axum::Extension<crate::delegation::Delegated>>,
+    State(state): State<GatewayState>,
+    Json(body): Json<serde_json::Value>,
+) -> Response {
+    if let Some(owner) = crate::providers::owner_of(auth.caller(), delegated.is_some()) {
+        if let Some((model, info)) = body["model"].as_str().and_then(crate::providers::split_id) {
+            if state.providers.store.key(&owner, info.code).is_some() {
+                let model = model.to_owned();
+                return state.providers.forward(&owner, info, &model, body).await;
+            }
+        } else if let Some((model, info)) = state.providers.fallback_for(&owner) {
+            // The fallback answers only while the POM network serves no
+            // model at all; a missing model beside served ones is still refused.
+            if pom_serves_nothing(&state).await {
+                let id = format!("{model}@{}", info.code);
+                let mut response = state.providers.forward(&owner, info, &model, body).await;
+                if let Ok(value) = axum::http::HeaderValue::from_str(&id) {
+                    response.headers_mut().insert("x-pom-fallback", value);
+                }
+                return response;
+            }
+        }
+    }
+    chat_completions(auth, State(state), Json(body)).await
+}
+
+/// No model of the own network or of a remote membership is listed.
+async fn pom_serves_nothing(state: &GatewayState) -> bool {
+    model_ids_from_peers(&state.all_peers().await).is_empty()
+        && remote_model_objects(state, 0).await.is_empty()
+}
 
 async fn chat_completions(
     auth: ApiKeyAuth,
@@ -754,10 +1003,12 @@ async fn chat_completions(
     let request_details = body;
 
     let (model, named_head) = match req.model.clone() {
-        Some(m) if !m.is_empty() => match resolve_model_and_head(&state, m).await {
-            Ok(resolved) => resolved,
-            Err(error) => return error_response(StatusCode::NOT_FOUND, error),
-        },
+        Some(m) if !m.is_empty() => {
+            match resolve_model_and_head(&state, m, req.network_hint()).await {
+                Ok(resolved) => resolved,
+                Err(refusal) => return refusal.response(),
+            }
+        }
         _ => (state.active_model().await, None),
     };
     let requested_max_tokens = req.max_tokens();
@@ -953,13 +1204,15 @@ async fn completions(
     Json(req): Json<CompletionRequest>,
 ) -> Response {
     let (model, named_head) = match req.model.clone() {
-        Some(m) if !m.is_empty() => match resolve_model_and_head(&state, m).await {
-            Ok(resolved) => resolved,
-            Err(error) => return error_response(StatusCode::NOT_FOUND, error),
-        },
+        Some(m) if !m.is_empty() => {
+            match resolve_model_and_head(&state, m, req.network_hint()).await {
+                Ok(resolved) => resolved,
+                Err(refusal) => return refusal.response(),
+            }
+        }
         _ => (state.active_model().await, None),
     };
-    let requested_max_tokens = req.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS).max(1);
+    let requested_max_tokens = req.max_tokens.unwrap_or(UNBOUNDED_MAX_TOKENS).max(1);
     let request_details = serde_json::to_value(&req).unwrap_or_else(|_| json!({}));
     let stops = req.stop.map(StopInput::into_vec).unwrap_or_default();
     let prompt_tokens = approx_tokens(&req.prompt);
@@ -1064,20 +1317,278 @@ async fn completions(
 pub(crate) async fn resolve_model(
     state: &GatewayState,
     requested: String,
-) -> Result<String, String> {
-    resolve_model_and_head(state, requested).await.map(|(model, _)| model)
+) -> Result<String, ModelRefusal> {
+    resolve_model_and_head(state, requested, None)
+        .await
+        .map(|(model, _)| model)
 }
 
 /// `resolve_model`, plus the head a `<deployment_name>@<node_id>` pins.
+/// `network` is the request's `x_pom.network`.
+///
+/// No transitive access (spec 2026-11-28, decision 6, plan task 4.4): a
+/// local client's request for a remote membership's model never gets here,
+/// `delegation::member_layer` hands it to that network first. What reaches a
+/// handler with a remote target came from another node - a request an entry
+/// node runs for a member (`delegation::Delegated`, which the layer passes
+/// through) - and may only use the own network.
 pub(crate) async fn resolve_model_and_head(
     state: &GatewayState,
     requested: String,
-) -> Result<(String, Option<String>), String> {
-    let peers = state.all_peers().await;
-    if let Some(resolved) = resolve_named(&peers, &requested) {
-        return Ok(resolved);
+    network: Option<&str>,
+) -> Result<(String, Option<String>), ModelRefusal> {
+    match resolve_target(state, &requested, network).await? {
+        ModelTarget::Own(requested) => {
+            let peers = state.all_peers().await;
+            if let Some(resolved) = resolve_named(&peers, &requested) {
+                return Ok(resolved);
+            }
+            resolve_label(state, requested)
+                .await
+                .map(|model| (model, None))
+                .map_err(ModelRefusal::not_found)
+        }
+        ModelTarget::Remote { label, model, .. } => Err(ModelRefusal {
+            status: StatusCode::FORBIDDEN,
+            code: "not_transitive",
+            message: format!(
+                "model '{model}' is served by network '{label}'; a request that reached this node from another node may only use this node's own network"
+            ),
+            choices: Vec::new(),
+        }),
     }
-    resolve_label(state, requested).await.map(|model| (model, None))
+}
+
+/// Where a requested model is served: the own network, or one remote
+/// membership with the model id inside it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ModelTarget {
+    Own(String),
+    Remote {
+        network: crate::memberships::NetworkId,
+        label: String,
+        model: String,
+    },
+}
+
+/// A model request this node refuses before planning anything.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ModelRefusal {
+    pub status: StatusCode,
+    pub code: &'static str,
+    pub message: String,
+    /// For an ambiguous name: the ids that would each be accepted.
+    pub choices: Vec<String>,
+}
+
+impl ModelRefusal {
+    fn not_found(message: String) -> Self {
+        Self {
+            status: StatusCode::NOT_FOUND,
+            code: "model_not_found",
+            message,
+            choices: Vec::new(),
+        }
+    }
+
+    pub(crate) fn response(&self) -> Response {
+        let mut body = json!({
+            "error": {
+                "message": self.message,
+                "type": "invalid_request_error",
+                "code": self.code,
+            }
+        });
+        if !self.choices.is_empty() {
+            body["error"]["choices"] = json!(self.choices);
+        }
+        (self.status, cors_headers(), Json(body)).into_response()
+    }
+}
+
+impl std::fmt::Display for ModelRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// The model ids one remote membership's context currently offers.
+#[derive(Debug, Clone)]
+pub(crate) struct RemoteModels {
+    pub network: crate::memberships::NetworkId,
+    pub label: String,
+    pub ids: Vec<String>,
+}
+
+/// Picks the network a model request goes to (plan task 4.1), without I/O.
+/// A name the own network serves stays there; `id@network` (a membership's
+/// name or id) or `x_pom.network` names a membership; a bare id the own
+/// network does not serve goes to the one membership that offers it, and is
+/// refused as ambiguous when several do. Anything else stays with the own
+/// network, which answers its own not-found.
+pub(crate) fn pick_network(
+    requested: &str,
+    hint: Option<&str>,
+    own_names: &[&str],
+    own_accepts: impl Fn(&str) -> bool,
+    memberships: &crate::memberships::Memberships,
+    remotes: &[RemoteModels],
+) -> Result<ModelTarget, ModelRefusal> {
+    let remote = |m: &crate::memberships::RemoteMembership, model: &str| {
+        let label = memberships_label(memberships, m);
+        if let Some(listed) = remotes.iter().find(|r| r.network == m.network_id) {
+            if !listed.ids.is_empty() && !listed.ids.iter().any(|id| id == model) {
+                return Err(ModelRefusal::not_found(format!(
+                    "model '{model}' is not served by network '{label}'; see GET /v1/models"
+                )));
+            }
+        }
+        Ok(ModelTarget::Remote {
+            network: m.network_id.clone(),
+            label,
+            model: model.to_string(),
+        })
+    };
+    let ambiguous_network = |choices: Vec<String>| ModelRefusal {
+        status: StatusCode::BAD_REQUEST,
+        code: "ambiguous_network",
+        message: "more than one network has that name; use its short id".into(),
+        choices,
+    };
+    if let Some(hint) = hint.map(str::trim).filter(|h| !h.is_empty()) {
+        if own_names.iter().any(|name| name.eq_ignore_ascii_case(hint)) {
+            return Ok(ModelTarget::Own(requested.to_string()));
+        }
+        return match memberships.find_by_label(hint) {
+            Ok(Some(m)) => remote(m, requested),
+            Ok(None) => Err(ModelRefusal {
+                status: StatusCode::BAD_REQUEST,
+                code: "unknown_network",
+                message: format!("this node is not a member of a network named '{hint}'"),
+                choices: Vec::new(),
+            }),
+            Err(choices) => Err(ambiguous_network(choices)),
+        };
+    }
+    if own_accepts(requested) {
+        return Ok(ModelTarget::Own(requested.to_string()));
+    }
+    if let Some((model, suffix)) = requested.rsplit_once('@') {
+        if !model.is_empty() {
+            match memberships.find_by_label(suffix) {
+                Ok(Some(m)) => return remote(m, model),
+                Ok(None) => {}
+                Err(choices) => return Err(ambiguous_network(choices)),
+            }
+            if own_names
+                .iter()
+                .any(|name| name.eq_ignore_ascii_case(suffix))
+            {
+                return Ok(ModelTarget::Own(model.to_string()));
+            }
+        }
+    }
+    let offering: Vec<&RemoteModels> = remotes
+        .iter()
+        .filter(|r| r.ids.iter().any(|id| id == requested))
+        .collect();
+    match offering.as_slice() {
+        [] => Ok(ModelTarget::Own(requested.to_string())),
+        [only] => Ok(ModelTarget::Remote {
+            network: only.network.clone(),
+            label: only.label.clone(),
+            model: requested.to_string(),
+        }),
+        several => Err(ModelRefusal {
+            status: StatusCode::BAD_REQUEST,
+            code: "ambiguous_model",
+            message: format!("model '{requested}' is served by more than one network; name one"),
+            choices: several
+                .iter()
+                .map(|r| format!("{requested}@{}", r.label))
+                .collect(),
+        }),
+    }
+}
+
+/// A membership's label: its name, or name and short id when two share it.
+pub(crate) fn memberships_label(
+    memberships: &crate::memberships::Memberships,
+    m: &crate::memberships::RemoteMembership,
+) -> String {
+    // A shared name would not resolve back: the short id does.
+    let shared = memberships
+        .remote
+        .iter()
+        .filter(|other| other.display_name.eq_ignore_ascii_case(&m.display_name))
+        .count()
+        > 1;
+    if shared || m.display_name.trim().is_empty() {
+        m.network_id.short().to_string()
+    } else {
+        m.display_name.clone()
+    }
+}
+
+/// The request's `x_pom.network`, when it names one.
+fn network_hint_of(x_pom: &Option<serde_json::Value>) -> Option<&str> {
+    x_pom.as_ref()?.get("network")?.as_str()
+}
+
+/// [`pick_network`] over this node's live state.
+pub(crate) async fn resolve_target(
+    state: &GatewayState,
+    requested: &str,
+    hint: Option<&str>,
+) -> Result<ModelTarget, ModelRefusal> {
+    let memberships = state.auth.read().await.memberships.clone();
+    if memberships.is_empty() && hint.is_none() {
+        return Ok(ModelTarget::Own(requested.to_string()));
+    }
+    let peers = state.all_peers().await;
+    let ids = model_ids_from_peers(&peers);
+    let labels: std::collections::BTreeSet<String> = peers
+        .iter()
+        .filter(|p| p.is_alive() && !p.model.is_empty())
+        .flat_map(|p| {
+            let mut ids = vec![p.model.clone()];
+            if !p.deploy_id.is_empty() {
+                ids.push(format!("{}@{}", p.model, p.deploy_id));
+            }
+            ids
+        })
+        .collect();
+    let own_accepts = |name: &str| {
+        resolve_named(&peers, name).is_some()
+            || ids.iter().any(|id| id == name)
+            || labels.contains(name)
+            || crate::deployment::split_selector(name).1.is_some()
+    };
+    let mut remotes = Vec::new();
+    if let Some(registry) = crate::registry::get() {
+        for m in &memberships.remote {
+            if let Some(context) = registry.get(&m.network_id) {
+                let peers = context.alive_peers().await;
+                remotes.push(RemoteModels {
+                    network: m.network_id.clone(),
+                    label: memberships_label(&memberships, m),
+                    ids: model_ids_from_peers(&peers),
+                });
+            }
+        }
+    }
+    let own_name = state.auth.read().await.network.public_name.clone();
+    let own_id = crate::memberships::NetworkId::of_document(&state.admin_trust.document());
+    let own_names = [own_name.as_str(), own_id.as_str(), own_id.short()];
+    let own_names: Vec<&str> = own_names.into_iter().filter(|n| !n.is_empty()).collect();
+    pick_network(
+        requested,
+        hint,
+        &own_names,
+        own_accepts,
+        &memberships,
+        &remotes,
+    )
 }
 
 /// A deployment name, or `<name>@<node_id>` of one of its heads, as the internal
@@ -2116,16 +2627,23 @@ mod tests {
             peer.total_layers = 48;
             peer
         };
-        let state = crate::gateway::testkit::state_with("eu", vec![replica("n1"), replica("n2")]).await;
+        let state =
+            crate::gateway::testkit::state_with("eu", vec![replica("n1"), replica("n2")]).await;
         let ids = model_ids(&state).await;
         assert_eq!(ids, vec!["qwen-flash", "qwen-flash@n1", "qwen-flash@n2"]);
         assert_eq!(
-            resolve_model_and_head(&state, "qwen-flash".into()).await,
-            Ok(("Qwen3.8-Flash-00001-of-00002.gguf@d-aaaaaaaa".to_string(), None))
+            resolve_model_and_head(&state, "qwen-flash".into(), None).await,
+            Ok((
+                "Qwen3.8-Flash-00001-of-00002.gguf@d-aaaaaaaa".to_string(),
+                None
+            ))
         );
         assert_eq!(
-            resolve_model_and_head(&state, "qwen-flash@n2".into()).await,
-            Ok(("Qwen3.8-Flash-00001-of-00002.gguf@d-aaaaaaaa".to_string(), Some("n2".to_string())))
+            resolve_model_and_head(&state, "qwen-flash@n2".into(), None).await,
+            Ok((
+                "Qwen3.8-Flash-00001-of-00002.gguf@d-aaaaaaaa".to_string(),
+                Some("n2".to_string())
+            ))
         );
         assert_eq!(
             resolve_model(&state, "Qwen3.8-Flash-00001-of-00002.gguf".into()).await,
@@ -2251,7 +2769,181 @@ mod tests {
         let error = resolve_model(&state, "modelo-que-nao-existe".into())
             .await
             .expect_err("unknown model must be refused");
-        assert!(error.contains("modelo-que-nao-existe"), "{error}");
+        assert!(error.message.contains("modelo-que-nao-existe"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn v1_models_includes_provider_models_for_local_callers_only() {
+        let state = crate::gateway::testkit::state_with("eu", vec![]).await;
+        let fake = crate::providers::models::tests::fake_models(&["gpt-5"]).await;
+        state.providers.override_base_url("openai", &fake.url);
+        state.providers.store.save("", "openai", "k").unwrap();
+
+        let local = list_models(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            None,
+            State(state.clone()),
+        )
+        .await
+        .into_response();
+        let body = crate::gateway::testkit::body_of(local).await;
+        let ids: Vec<&str> = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .collect();
+        assert!(ids.contains(&"gpt-5@openai"), "{ids:?}");
+        let entry = body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["id"] == "gpt-5@openai")
+            .unwrap();
+        assert_eq!(entry["owned_by"], "openai");
+        assert_eq!(entry["pom"]["kind"], "provider");
+
+        let delegated = list_models(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            Some(axum::Extension(crate::delegation::Delegated {
+                caller: crate::reqlog::Caller::operator(),
+            })),
+            State(state),
+        )
+        .await
+        .into_response();
+        let body = crate::gateway::testkit::body_of(delegated).await;
+        assert!(
+            !body.to_string().contains("@openai"),
+            "a delegated request sees no provider"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_model_goes_to_the_provider_and_is_not_logged() {
+        let state = crate::gateway::testkit::state_with("eu", vec![]).await;
+        let fake = crate::providers::proxy::tests::fake_chat(200).await;
+        state.providers.override_base_url("openai", &fake.url);
+        state.providers.store.save("", "openai", "k").unwrap();
+        let response = chat_completions_entry(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            None,
+            State(state.clone()),
+            Json(json!({"model": "gpt-5@openai", "messages": [{"role": "user", "content": "Oi"}]})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            fake.seen.lock().unwrap().as_ref().unwrap().0["model"],
+            "gpt-5"
+        );
+        let logged = state.audit.list(Default::default()).await.unwrap();
+        assert_eq!(logged.total, 0, "a provider request is never logged");
+    }
+
+    #[tokio::test]
+    async fn a_delegated_request_cannot_use_providers() {
+        let state = crate::gateway::testkit::state_with("eu", vec![]).await;
+        let fake = crate::providers::proxy::tests::fake_chat(200).await;
+        state.providers.override_base_url("openai", &fake.url);
+        state.providers.store.save("", "openai", "k").unwrap();
+        let response = chat_completions_entry(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            Some(axum::Extension(crate::delegation::Delegated {
+                caller: crate::reqlog::Caller::operator(),
+            })),
+            State(state),
+            Json(json!({"model": "gpt-5@openai", "messages": [{"role": "user", "content": "Oi"}]})),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(
+            fake.seen.lock().unwrap().is_none(),
+            "nothing reached the provider"
+        );
+    }
+
+    async fn fallback_state(
+        peers: Vec<crate::network::PeerInfo>,
+    ) -> (GatewayState, crate::providers::proxy::tests::FakeChat) {
+        let state = crate::gateway::testkit::state_with("eu", peers).await;
+        let fake = crate::providers::proxy::tests::fake_chat(200).await;
+        state.providers.override_base_url("openai", &fake.url);
+        state.providers.store.save("", "openai", "k").unwrap();
+        state
+            .providers
+            .store
+            .set_fallback("", Some("gpt-5@openai"))
+            .unwrap();
+        (state, fake)
+    }
+
+    async fn ask(state: &GatewayState, model: Option<&str>, delegated: bool) -> Response {
+        let mut body = json!({"messages": [{"role": "user", "content": "Oi"}]});
+        if let Some(model) = model {
+            body["model"] = json!(model);
+        }
+        chat_completions_entry(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            delegated.then(|| {
+                axum::Extension(crate::delegation::Delegated {
+                    caller: crate::reqlog::Caller::operator(),
+                })
+            }),
+            State(state.clone()),
+            Json(body),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn with_no_pom_model_a_request_goes_to_the_fallback() {
+        let (state, fake) = fallback_state(vec![]).await;
+        for model in [Some("qwen"), None] {
+            let response = ask(&state, model, false).await;
+            assert_eq!(response.status(), StatusCode::OK, "{model:?}");
+            assert_eq!(response.headers()["x-pom-fallback"], "gpt-5@openai");
+            assert_eq!(
+                fake.seen.lock().unwrap().take().unwrap().0["model"],
+                "gpt-5"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn with_a_pom_model_served_nothing_changes() {
+        let mut peer = crate::gateway::testkit::peer("head", "head", 8080);
+        peer.model = "lab".into();
+        peer.start_layer = 0;
+        peer.end_layer = 0;
+        peer.total_layers = 1;
+        let (state, fake) = fallback_state(vec![peer]).await;
+        assert!(
+            !model_ids_from_peers(&state.all_peers().await).is_empty(),
+            "the test needs a served model"
+        );
+        let response = ask(&state, Some("missing"), false).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(response.headers().get("x-pom-fallback").is_none());
+        assert!(fake.seen.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fallback_without_its_key_is_ignored() {
+        let (state, fake) = fallback_state(vec![]).await;
+        state.providers.store.remove("", "openai").unwrap();
+        let response = ask(&state, Some("qwen"), false).await;
+        assert!(response.headers().get("x-pom-fallback").is_none());
+        assert_ne!(response.status(), StatusCode::OK);
+        assert!(fake.seen.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn delegated_requests_never_fall_back() {
+        let (state, fake) = fallback_state(vec![]).await;
+        let response = ask(&state, Some("qwen"), true).await;
+        assert!(response.headers().get("x-pom-fallback").is_none());
+        assert!(fake.seen.lock().unwrap().is_none());
     }
 
     // ── render_prompt ────────────────────────────────────────────────────────
@@ -2329,6 +3021,7 @@ mod tests {
             ApiKeyAuth::for_test(crate::reqlog::Caller::anonymous()),
             State(state),
             body(ChatRequest {
+                x_pom: None,
                 session: None,
                 // Retrieval is not what this test is about.
                 rag: Some(false),
@@ -2469,6 +3162,7 @@ mod tests {
             ApiKeyAuth::for_test(crate::reqlog::Caller::anonymous()),
             State(state),
             body(ChatRequest {
+                x_pom: None,
                 session: None,
                 // Retrieval is not what this test is about.
                 rag: Some(false),
@@ -2625,6 +3319,7 @@ mod tests {
             ApiKeyAuth::for_test(crate::reqlog::Caller::anonymous()),
             State(state.clone()),
             body(ChatRequest {
+                x_pom: None,
                 session: None,
                 // Retrieval is not what this test is about.
                 rag: Some(false),
@@ -2650,6 +3345,7 @@ mod tests {
             ApiKeyAuth::for_test(crate::reqlog::Caller::anonymous()),
             State(state),
             body(ChatRequest {
+                x_pom: None,
                 session: None,
                 // Retrieval is not what this test is about.
                 rag: Some(false),
@@ -2702,6 +3398,7 @@ mod tests {
             ApiKeyAuth::for_test(crate::reqlog::Caller::anonymous()),
             State(state),
             body(ChatRequest {
+                x_pom: None,
                 session: None,
                 // Retrieval is not what this test is about.
                 rag: Some(false),
@@ -2974,7 +3671,7 @@ mod tests {
     #[test]
     fn max_tokens_is_defaulted_without_an_artificial_upper_bound() {
         let mk = |json: &str| -> ChatRequest { serde_json::from_str(json).unwrap() };
-        assert_eq!(mk(r#"{"messages":[]}"#).max_tokens(), DEFAULT_MAX_TOKENS);
+        assert_eq!(mk(r#"{"messages":[]}"#).max_tokens(), UNBOUNDED_MAX_TOKENS);
         assert_eq!(mk(r#"{"messages":[],"max_tokens":10}"#).max_tokens(), 10);
         assert_eq!(
             mk(r#"{"messages":[],"max_tokens":2048}"#).max_tokens(),
@@ -3417,5 +4114,197 @@ mod tests {
             (Some("0.0003"), Some("0.0015"))
         );
         assert!(model_pricing(&settings, "other").is_none());
+    }
+}
+
+#[cfg(test)]
+mod network_pick_tests {
+    use super::*;
+    use crate::memberships::{Memberships, NetworkId, RemoteMembership, RemoteRole};
+
+    fn member(id: &str, name: &str) -> RemoteMembership {
+        RemoteMembership {
+            network_id: NetworkId::new(id),
+            display_name: name.into(),
+            role: RemoteRole::Visitor,
+            connection_key: "k".into(),
+            network: Default::default(),
+            bootstrap_nodes: vec![],
+            relay_peers: vec![],
+            delegated: false,
+            quotas: Default::default(),
+            joined_at: 0,
+            inference_port: None,
+            validator: false,
+        }
+    }
+
+    fn setup() -> (Memberships, Vec<RemoteModels>) {
+        let memberships = Memberships {
+            remote: vec![
+                member("bbbbbbbbbbbbbbbbbbbb", "B"),
+                member("cccccccccccccccccccc", "C"),
+            ],
+            ended: Vec::new(),
+        };
+        let remotes = vec![
+            RemoteModels {
+                network: NetworkId::new("bbbbbbbbbbbbbbbbbbbb"),
+                label: "B".into(),
+                ids: vec!["qwen".into(), "org/llama-70b".into(), "shared".into()],
+            },
+            RemoteModels {
+                network: NetworkId::new("cccccccccccccccccccc"),
+                label: "C".into(),
+                ids: vec!["shared".into()],
+            },
+        ];
+        (memberships, remotes)
+    }
+
+    fn own(name: &str) -> bool {
+        name == "local" || name == "shared"
+    }
+
+    fn pick(requested: &str, hint: Option<&str>) -> Result<ModelTarget, ModelRefusal> {
+        let (memberships, remotes) = setup();
+        pick_network(requested, hint, &["Home"], own, &memberships, &remotes)
+    }
+
+    fn remote_model(target: ModelTarget) -> (String, String) {
+        match target {
+            ModelTarget::Remote { label, model, .. } => (label, model),
+            other => panic!("expected a remote target, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_name_the_own_network_serves_stays_home_even_when_a_remote_has_it() {
+        assert_eq!(
+            pick("shared", None).unwrap(),
+            ModelTarget::Own("shared".into())
+        );
+        assert_eq!(
+            pick("local", None).unwrap(),
+            ModelTarget::Own("local".into())
+        );
+    }
+
+    #[test]
+    fn model_at_network_names_the_membership_ids_with_slashes_included() {
+        assert_eq!(
+            remote_model(pick("shared@C", None).unwrap()),
+            ("C".into(), "shared".into())
+        );
+        assert_eq!(
+            remote_model(pick("org/llama-70b@b", None).unwrap()),
+            ("B".into(), "org/llama-70b".into())
+        );
+        // By short id too.
+        assert_eq!(remote_model(pick("qwen@bbbb", None).unwrap()).1, "qwen");
+        // The own network's name keeps it home.
+        assert_eq!(
+            pick("local@Home", None).unwrap(),
+            ModelTarget::Own("local".into())
+        );
+    }
+
+    #[test]
+    fn a_bare_id_only_one_membership_offers_goes_there() {
+        assert_eq!(
+            remote_model(pick("qwen", None).unwrap()),
+            ("B".into(), "qwen".into())
+        );
+    }
+
+    #[test]
+    fn a_bare_id_several_memberships_offer_is_ambiguous_with_the_choices() {
+        let (mut memberships, remotes) = setup();
+        let refusal =
+            pick_network("shared", None, &[], |_| false, &memberships, &remotes).unwrap_err();
+        assert_eq!(refusal.status, StatusCode::BAD_REQUEST);
+        assert_eq!(refusal.code, "ambiguous_model");
+        assert_eq!(
+            refusal.choices,
+            vec!["shared@B".to_string(), "shared@C".to_string()]
+        );
+        // Two memberships with one name: the short id disambiguates.
+        memberships.remote[1].display_name = "B".into();
+        let refusal =
+            pick_network("x@B", None, &[], |_| false, &memberships, &remotes).unwrap_err();
+        assert_eq!(refusal.code, "ambiguous_network");
+    }
+
+    #[test]
+    fn x_pom_network_picks_the_membership_and_refuses_strangers() {
+        assert_eq!(remote_model(pick("shared", Some("C")).unwrap()).0, "C");
+        assert_eq!(
+            pick("shared", Some("home")).unwrap(),
+            ModelTarget::Own("shared".into())
+        );
+        assert_eq!(
+            pick("shared", Some("Z")).unwrap_err().code,
+            "unknown_network"
+        );
+    }
+
+    #[test]
+    fn a_model_the_named_network_does_not_serve_is_not_found() {
+        let refusal = pick("missing@B", None).unwrap_err();
+        assert_eq!(refusal.status, StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn nothing_matching_anywhere_stays_with_the_own_networks_answer() {
+        assert_eq!(pick("nope", None).unwrap(), ModelTarget::Own("nope".into()));
+        assert_eq!(
+            pick("nope@nowhere", None).unwrap(),
+            ModelTarget::Own("nope@nowhere".into())
+        );
+    }
+
+    #[test]
+    fn remote_models_are_listed_as_model_at_network_with_their_status() {
+        let (memberships, remotes) = setup();
+        let live = vec![remotes[0].clone()];
+        let mut seen = std::collections::HashMap::new();
+        seen.insert(
+            NetworkId::new("cccccccccccccccccccc"),
+            vec!["old".to_string()],
+        );
+        let listed = remote_listings(&memberships, &live, &seen);
+        let ids: Vec<(&str, bool)> = listed
+            .iter()
+            .map(|l| (l.id.as_str(), l.available))
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                ("qwen@B", true),
+                ("org/llama-70b@B", true),
+                ("shared@B", true),
+                // C answers nothing now: what it offered last, unavailable.
+                ("old@C", false),
+            ]
+        );
+        // Every listed id resolves back to its network.
+        for listing in &listed {
+            let target = pick_network(&listing.id, None, &[], |_| false, &memberships, &remotes);
+            match target {
+                Ok(ModelTarget::Remote { network, model, .. }) => {
+                    assert_eq!(network, listing.network);
+                    assert_eq!(model, listing.model);
+                }
+                // `old` is not in C's live list, so C answers not found.
+                Err(refusal) => assert_eq!(listing.model, "old", "{refusal}"),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_membership_never_seen_lists_nothing() {
+        let (memberships, _) = setup();
+        assert!(remote_listings(&memberships, &[], &Default::default()).is_empty());
     }
 }

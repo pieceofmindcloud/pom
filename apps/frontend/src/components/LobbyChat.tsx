@@ -1,3 +1,4 @@
+import { reloadPanel } from "../lib/windowFrame";
 import { ArrowLeft, Send } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -30,6 +31,9 @@ const ERROR_KEYS: Record<string, string> = {
   already_member: "lobby.errorMember",
   rate_limited: "lobby.errorRate",
   role_not_accepted: "lobby.errorRole",
+  incompatible_protocol: "lobby.errorProtocol",
+  already_a_worker: "lobby.errorAlreadyWorker",
+  own_network_has_members: "lobby.errorOwnMembers",
   admission_rejected: "lobby.errorRejected",
   admissions_full: "lobby.errorFull",
   lobby_full: "lobby.errorFull",
@@ -89,6 +93,7 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
   const [delegated, setDelegated] = useState<boolean | null>(null);
   const [asking, setAsking] = useState(false);
   const [joinConfirm, setJoinConfirm] = useState(false);
+  const [unloadAsk, setUnloadAsk] = useState(false);
   const [joining, setJoining] = useState(false);
   const messagesRef = useRef<HTMLDivElement>(null);
   const admissionRef = useRef<HTMLDivElement>(null);
@@ -205,15 +210,23 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
     }
   }
 
-  async function join() {
+  async function join(unloadOwn = false) {
     setJoining(true);
     try {
-      await admissionsApi.join(key);
-      window.setTimeout(() => window.location.assign("/admin-ui/"), 1500);
-    } catch {
-      setFailure("lobby.joinFailed");
+      await admissionsApi.join(key, unloadOwn);
+      window.setTimeout(() => reloadPanel(), 1500);
+    } catch (error) {
+      const reason = (error as { body?: { reason?: string } }).body?.reason;
       setJoining(false);
       setJoinConfirm(false);
+      // A machine serves one network: its own slice is unloaded only on a
+      // second, explicit confirmation (single-network workers spec, 9.2).
+      if (reason === "own_network_serving") {
+        setUnloadAsk(true);
+        return;
+      }
+      setUnloadAsk(false);
+      setFailure(reason && ERROR_KEYS[reason] ? ERROR_KEYS[reason] : "lobby.joinFailed");
     }
   }
 
@@ -335,6 +348,7 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
         </div>
       </div>
       <Confirm open={joinConfirm} title={t("lobby.joinTitle", { name: network.name })} description={t("lobby.joinDetail")} confirmLabel={t("lobby.joinNow")} tone="danger" busy={joining} onConfirm={() => void join()} onCancel={() => !joining && setJoinConfirm(false)} />
+      <Confirm open={unloadAsk} title={t("lobby.unloadOwnTitle")} description={t("lobby.unloadOwnDetail", { name: network.name })} confirmLabel={t("lobby.unloadOwnConfirm")} tone="danger" busy={joining} onConfirm={() => void join(true)} onCancel={() => !joining && setUnloadAsk(false)} />
     </>
   );
   // The network turned its lobby off: no conversation and no request go

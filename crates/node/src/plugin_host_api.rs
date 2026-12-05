@@ -58,7 +58,9 @@
 //!   data `{plugin, type, payload}`) and answers `202`. With `notify` (the
 //!   body of `notify` above) the operator is also notified, so the plugin
 //!   decides per event whether a person hears of it; the answer then carries
-//!   `{notice_id}`. Payload at most 64 KiB.
+//!   `{notice_id}`. A notify with `actions` also adds `notice: {id, actions,
+//!   body}` to an object payload, so an MCP client can answer the same
+//!   confirmation. Payload at most 64 KiB.
 //! - `POST /api/plugin-host/tools/call`: `{name, arguments}` calls another
 //!   plugin's MCP tool (`<code>.<tool>`) with this plugin as `caller_plugin`
 //!   and answers `{content, is_error}`. Calling its own tools is `409`.
@@ -789,7 +791,14 @@ fn raise_notice(state: &GatewayState, code: &str, body: &Value) -> Result<String
     };
     state
         .plugins
-        .plugin_confirm(code, title, body["body"].as_str(), level, &actions, expires_in_s)
+        .plugin_confirm(
+            code,
+            title,
+            body["body"].as_str(),
+            level,
+            &actions,
+            expires_in_s,
+        )
         .map_err(message_refusal)
 }
 
@@ -807,6 +816,21 @@ pub(crate) async fn notify(
         Ok(id) => Json(json!({ "id": id })).into_response(),
         Err(response) => response,
     }
+}
+
+/// An object payload with `notice: {id, actions, body}` added when the
+/// event's notice is a confirmation (it has `actions`); any other payload as is.
+fn with_notice(mut payload: Value, id: &str, notify: &Value) -> Value {
+    if let (Some(actions), Value::Object(fields)) = (
+        notify.get("actions").filter(|actions| actions.is_array()),
+        &mut payload,
+    ) {
+        fields.insert(
+            "notice".into(),
+            json!({ "id": id, "actions": actions, "body": notify.get("body") }),
+        );
+    }
+    payload
 }
 
 /// `POST /api/plugin-host/event`.
@@ -829,9 +853,9 @@ pub(crate) async fn event(
         return refuse(StatusCode::BAD_REQUEST, "type is required");
     };
     let payload = body.get("payload").cloned().unwrap_or(Value::Null);
-    if serde_json::to_vec(&payload)
-        .map_or(true, |bytes| bytes.len() > crate::plugins::MAX_PLUGIN_MESSAGE_BYTES)
-    {
+    if serde_json::to_vec(&payload).map_or(true, |bytes| {
+        bytes.len() > crate::plugins::MAX_PLUGIN_MESSAGE_BYTES
+    }) {
         return refuse(StatusCode::PAYLOAD_TOO_LARGE, "payload_too_large");
     }
     // The notice is checked before anything is sent: a bad one refuses the event.
@@ -841,6 +865,13 @@ pub(crate) async fn event(
             Ok(id) => Some(id),
             Err(response) => return response,
         },
+    };
+    // A confirmation (a notice with buttons) travels with the event, so an MCP
+    // client such as the Chat can offer the same buttons and answer the
+    // notice (`POST /api/ui/notifications/:id/answer`) where the person is.
+    let payload = match notice_id.as_ref() {
+        Some(id) => with_notice(payload, id, &body["notify"]),
+        None => payload,
     };
     state.mcp.publish(&code, kind, payload);
     let answer = match notice_id {
@@ -1236,7 +1267,10 @@ mod tests {
     async fn mcp_client(
         base: &str,
         query: &str,
-    ) -> (rmcp::service::RunningService<rmcp::RoleClient, Messages>, Messages) {
+    ) -> (
+        rmcp::service::RunningService<rmcp::RoleClient, Messages>,
+        Messages,
+    ) {
         use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
         use rmcp::ServiceExt;
         let messages = Messages::default();
@@ -1264,7 +1298,8 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::ACCEPTED);
-        let expected = json!({"plugin": "chat", "type": "message.received", "payload": {"from": "ana"}});
+        let expected =
+            json!({"plugin": "chat", "type": "message.received", "payload": {"from": "ana"}});
         tokio::time::timeout(Duration::from_secs(10), async {
             while opened_messages.0.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1448,7 +1483,10 @@ mod tests {
             answer_as(&state, None, with_key.clone(), &id, "approve").await,
             StatusCode::FORBIDDEN
         );
-        with_key.insert(crate::auth::INTERNAL_NODE_REQUEST_HEADER, "1".parse().unwrap());
+        with_key.insert(
+            crate::auth::INTERNAL_NODE_REQUEST_HEADER,
+            "1".parse().unwrap(),
+        );
         assert_eq!(
             answer_as(
                 &state,
@@ -1492,7 +1530,10 @@ mod tests {
         let (state, token) = state_with_plugin().await;
         let id = open_confirmation(&state, &token).await;
         let mut signed = HeaderMap::new();
-        signed.insert(crate::auth::CONTROL_SIGNATURE_HEADER, "envelope".parse().unwrap());
+        signed.insert(
+            crate::auth::CONTROL_SIGNATURE_HEADER,
+            "envelope".parse().unwrap(),
+        );
         assert_eq!(
             answer_as(
                 &state,
@@ -1585,10 +1626,19 @@ mod tests {
         assert_eq!(response.status(), StatusCode::ACCEPTED);
         let body = crate::gateway::testkit::body_of(response).await;
         let id = body["notice_id"].as_str().expect("notice id").to_owned();
-        assert_eq!(answer(&fixture.state, &id, "nope").await, StatusCode::BAD_REQUEST);
-        assert_eq!(answer(&fixture.state, "unknown", "send").await, StatusCode::NOT_FOUND);
+        assert_eq!(
+            answer(&fixture.state, &id, "nope").await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            answer(&fixture.state, "unknown", "send").await,
+            StatusCode::NOT_FOUND
+        );
         assert_eq!(answer(&fixture.state, &id, "send").await, StatusCode::OK);
-        assert_eq!(answer(&fixture.state, &id, "discard").await, StatusCode::CONFLICT);
+        assert_eq!(
+            answer(&fixture.state, &id, "discard").await,
+            StatusCode::CONFLICT
+        );
         let answers = wait_answers(&fixture, 1).await;
         assert_eq!(
             answers,
@@ -1614,7 +1664,10 @@ mod tests {
         let answers = wait_answers(&fixture, 1).await;
         assert_eq!(answers[0]["notice_id"], id.as_str());
         assert_eq!(answers[0]["action"], "expired");
-        assert_eq!(answer(&fixture.state, &id, "approve").await, StatusCode::CONFLICT);
+        assert_eq!(
+            answer(&fixture.state, &id, "approve").await,
+            StatusCode::CONFLICT
+        );
         crate::plugins::tests::plugin_tools_uninstall(&fixture.chat).await;
     }
 
@@ -1806,5 +1859,18 @@ mod tests {
         ));
         // Bytes the node signs for itself never qualify.
         assert!(!signable_statement("{\"node_id\":\"abc\"}", did));
+    }
+
+    #[test]
+    fn a_confirmation_travels_with_its_event() {
+        let notify = json!({"title": "pi asks", "body": "Sim ou nao?", "actions": [{"id": "opt_1", "label": "Sim"}]});
+        let payload = with_notice(json!({"agent": "pi-2"}), "n1", &notify);
+        assert_eq!(payload["agent"], "pi-2");
+        assert_eq!(payload["notice"]["id"], "n1");
+        assert_eq!(payload["notice"]["actions"][0]["label"], "Sim");
+        assert_eq!(payload["notice"]["body"], "Sim ou nao?");
+        let plain = with_notice(json!({"agent": "pi-2"}), "n2", &json!({"title": "done"}));
+        assert!(plain.get("notice").is_none());
+        assert_eq!(with_notice(json!("text"), "n3", &notify), json!("text"));
     }
 }

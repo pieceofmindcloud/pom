@@ -7,6 +7,11 @@
  * (pieceofmind.cloud) without any other mark: only the pieces. It fills its
  * parent and stays behind the content (`pointer-events: none`). Under reduced
  * motion it draws one still frame; it pauses while the tab is hidden.
+ *
+ * `light`: the same scene for the light theme, a daybreak sky: the glows
+ * paint over the background instead of adding light to it (which vanishes on
+ * white), the stars and dust are soft violet specks and the pieces' particles
+ * deepen toward ink instead of brightening toward white.
  */
 import { useEffect, useRef } from "react";
 
@@ -14,7 +19,7 @@ type Dot = { x: number; y: number; r: number; ph: number; w: number };
 type Piece = { col: number; row: number; e: number[]; from: [number, number]; path?: Path2D; color?: number[]; dots?: Dot[]; home?: [number, number] };
 
 /** `loop`: play forever (a loading screen) instead of resting locked; `speed` scales its time. */
-export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 1 }: { className?: string; loop?: boolean; speed?: number }) {
+export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 1, light = false }: { className?: string; loop?: boolean; speed?: number; light?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -108,12 +113,12 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
       ctx.clearRect(0, 0, cv.width, cv.height);
       ctx.setTransform(k, 0, 0, k, (cv.width - VW * k) / 2, (cv.height - VH * k) / 2);
       for (const st of stars) {
-        ctx.fillStyle = `rgba(200,190,255,${.25 + .35 * Math.sin(time * 1.3 + st.ph) * .5 + .2})`;
+        ctx.fillStyle = light ? `rgba(120,95,220,${.18 + .2 * Math.sin(time * 1.3 + st.ph) * .5 + .1})` : `rgba(200,190,255,${.25 + .35 * Math.sin(time * 1.3 + st.ph) * .5 + .2})`;
         ctx.fillRect(st.x, st.y, st.r, st.r);
       }
       for (const sq of squares) {
         let y = (sq.y - time * sq.sp) % VH; if (y < 0) y += VH;
-        ctx.fillStyle = `rgba(150,110,255,${sq.a})`;
+        ctx.fillStyle = light ? `rgba(140,110,240,${sq.a * .55})` : `rgba(150,110,255,${sq.a})`;
         ctx.fillRect(sq.x, y, sq.s, sq.s);
       }
       const gather = seg(t, .6, 5.2);
@@ -121,10 +126,14 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
       const apart = seg(t, 12.6, 14.6);
       const fadeIn = seg(t, 0, .9), fadeOut = 1 - seg(t, 13.6, 14.8);
       const bob = !forever && time >= END ? 0 : Math.sin(time * 1.1) * 10;
-      ctx.globalCompositeOperation = "lighter";
+      ctx.globalCompositeOperation = light ? "source-over" : "lighter";
       // The sky covers the canvas; the pieces fit its smaller side, so a tall
       // desktop does not blow them up.
-      const fit = Math.min(cv.width / VW, cv.height / VH) / k;
+      // On a phone the smaller side is its width, which left the pieces a
+      // fifth of it: narrow screens draw them bigger (about half the width).
+      const cssWidth = cv.width / DPR;
+      const boost = cssWidth < 640 ? 2.6 : cssWidth < 1024 ? 1.5 : 1;
+      const fit = (Math.min(cv.width / VW, cv.height / VH) / k) * boost;
       ctx.save();
       ctx.translate(CX, CY);
       ctx.scale(fit, fit);
@@ -132,7 +141,7 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
       const halo = gather * fadeOut * (1 - apart * .7);
       if (halo > 0) {
         const hg = ctx.createRadialGradient(CX, CY + bob, 0, CX, CY + bob, S * 2.3);
-        hg.addColorStop(0, `rgba(160,70,255,${(.30 + lock * .25) * halo})`);
+        hg.addColorStop(0, `rgba(160,70,255,${(light ? .16 + lock * .14 : .30 + lock * .25) * halo})`);
         hg.addColorStop(.5, `rgba(80,90,255,${.10 * halo})`);
         hg.addColorStop(1, "rgba(80,90,255,0)");
         ctx.fillStyle = hg;
@@ -151,12 +160,12 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
         ctx.rotate(rot);
         ctx.save();
         ctx.translate(-S / 2, -S / 2);
-        ctx.shadowColor = rgba(color, .9);
-        ctx.shadowBlur = 26 + lock * 50;
-        ctx.strokeStyle = rgba(color, (.55 + lock * .45) * alpha);
+        ctx.shadowColor = rgba(color, light ? .45 : .9);
+        ctx.shadowBlur = light ? 10 + lock * 24 : 26 + lock * 50;
+        ctx.strokeStyle = rgba(color, (light ? .75 + lock * .25 : .55 + lock * .45) * alpha);
         ctx.lineWidth = 2.2;
         ctx.stroke(pc.path!);
-        ctx.fillStyle = rgba(color, (.05 + lock * .12) * alpha);
+        ctx.fillStyle = rgba(color, (light ? .08 + lock * .14 : .05 + lock * .12) * alpha);
         ctx.fill(pc.path!);
         ctx.restore();
         for (const dot of pc.dots!) {
@@ -164,7 +173,9 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
           const spread = (1 - gather) * 18 + apart * 26;
           const dx = dot.x + Math.cos(dot.ph + time) * spread, dy = dot.y + Math.sin(dot.ph * 1.3 + time) * spread;
           const mix = dot.w * .6;
-          ctx.fillStyle = `rgba(${Math.round(color[0] + (255 - color[0]) * mix)},${Math.round(color[1] + (255 - color[1]) * mix)},${Math.round(color[2] + (255 - color[2]) * mix)},${tw * .8 * alpha})`;
+          // Toward white on the night sky, toward ink on the light one.
+          const toward = light ? 30 : 255;
+          ctx.fillStyle = `rgba(${Math.round(color[0] + (toward - color[0]) * mix)},${Math.round(color[1] + (toward - color[1]) * mix)},${Math.round(color[2] + (toward - color[2]) * mix)},${tw * (light ? .7 : .8) * alpha})`;
           ctx.fillRect(dx, dy, dot.r, dot.r);
         }
         ctx.restore();
@@ -178,7 +189,7 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
           const dir = n % 3 === 0 ? 1 - p : p;
           const px = sm[0][0] + (sm[1][0] - sm[0][0]) * dir, py = sm[0][1] + (sm[1][1] - sm[0][1]) * dir + bob;
           const g = ctx.createRadialGradient(px, py, 0, px, py, 22);
-          g.addColorStop(0, `rgba(255,255,255,${.9 * run})`);
+          g.addColorStop(0, light ? `rgba(53,201,240,${.9 * run})` : `rgba(255,255,255,${.9 * run})`);
           g.addColorStop(.3, `rgba(53,201,240,${.6 * run})`);
           g.addColorStop(1, "rgba(53,201,240,0)");
           ctx.fillStyle = g;
@@ -188,17 +199,17 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
       ctx.restore();
       for (const cl of clouds) {
         const x = cl.x + Math.sin(time * .1 + cl.hue * 6) * 30 + cl.sp * Math.sin(time * .05);
-        const col = cl.hue > .5 ? [120, 60, 255] : [70, 40, 200];
+        const col = light ? (cl.hue > .5 ? [190, 150, 255] : [150, 190, 255]) : cl.hue > .5 ? [120, 60, 255] : [70, 40, 200];
         const g2 = ctx.createRadialGradient(x, cl.y, 0, x, cl.y, cl.r);
-        g2.addColorStop(0, rgba(col, .22));
-        g2.addColorStop(.6, rgba(col, .08));
+        g2.addColorStop(0, rgba(col, light ? .28 : .22));
+        g2.addColorStop(.6, rgba(col, light ? .1 : .08));
         g2.addColorStop(1, rgba(col, 0));
         ctx.fillStyle = g2;
         ctx.beginPath(); ctx.arc(x, cl.y, cl.r, 0, Math.PI * 2); ctx.fill();
       }
       for (const cd of cloudDots) {
         const x = cd.cl.x + Math.sin(time * .1 + cd.cl.hue * 6) * 30 + cd.cl.sp * Math.sin(time * .05) + cd.dx;
-        ctx.fillStyle = `rgba(220,120,255,${.18 + .25 * (.5 + .5 * Math.sin(time * 1.7 + cd.ph))})`;
+        ctx.fillStyle = light ? `rgba(170,90,230,${.14 + .18 * (.5 + .5 * Math.sin(time * 1.7 + cd.ph))})` : `rgba(220,120,255,${.18 + .25 * (.5 + .5 * Math.sin(time * 1.7 + cd.ph))})`;
         ctx.fillRect(x, cd.cl.y + cd.dy, cd.r, cd.r);
       }
       ctx.globalCompositeOperation = "source-over";
@@ -227,7 +238,7 @@ export function PuzzleBackdrop({ className = "", loop: forever = false, speed = 
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, [forever, speed]);
+  }, [forever, speed, light]);
 
   return (
     <canvas

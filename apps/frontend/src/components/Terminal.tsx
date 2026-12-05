@@ -62,6 +62,12 @@ export type TerminalProps = {
   copyLimit?: number;
   className?: string;
   testId?: string;
+  /**
+   * The screen's own controls (status, filters), drawn in one slim bar with
+   * Follow and Copy on top of the log, so a screen that is all log needs no
+   * title or panel of its own. Without it the two buttons float over the log.
+   */
+  toolbar?: ReactNode;
 };
 
 export function Terminal({
@@ -74,6 +80,7 @@ export function Terminal({
   copyLimit = 500,
   className,
   testId = "terminal",
+  toolbar,
 }: TerminalProps) {
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
@@ -117,31 +124,44 @@ export function Terminal({
   const size = compact ? "h-7 px-2 text-[0.68rem]" : "h-8 px-2.5 text-xs";
   const followLabel = follow ? t("deploymentLogs.disableAutoScroll") : t("deploymentLogs.enableAutoScroll");
 
+  const buttons = (
+    <>
+      <button type="button" aria-label={followLabel} aria-pressed={follow} title={followLabel} onClick={toggleFollow} className={clsx(button, size)}>
+        <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
+        <span className={toolbar ? "hidden sm:inline" : undefined}>{follow ? t("deploymentLogs.autoScrollOn") : t("deploymentLogs.autoScrollOff")}</span>
+      </button>
+      <button
+        type="button"
+        aria-label={t("deploymentLogs.copyLogs")}
+        title={t("deploymentLogs.copyLogs")}
+        onClick={() => void copy()}
+        className={clsx(button, size)}
+      >
+        {copyState === "copied" ? <Check className="h-3.5 w-3.5 text-aqua" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+        <span className={toolbar ? "hidden sm:inline" : undefined}>{copyState === "copied" ? t("deploymentLogs.logsCopied") : t("deploymentLogs.copyLogs")}</span>
+      </button>
+    </>
+  );
+
   return (
-    <div className={clsx("relative min-h-0 flex-1 overflow-hidden bg-black", className)}>
-      <div className={clsx("absolute right-3 z-10 flex items-center gap-2", compact ? "top-2" : "top-3")}>
-        <button type="button" aria-label={followLabel} aria-pressed={follow} title={followLabel} onClick={toggleFollow} className={clsx(button, size)}>
-          <ArrowDownToLine className="h-3.5 w-3.5" aria-hidden="true" />
-          {follow ? t("deploymentLogs.autoScrollOn") : t("deploymentLogs.autoScrollOff")}
-        </button>
-        <button
-          type="button"
-          aria-label={t("deploymentLogs.copyLogs")}
-          title={t("deploymentLogs.copyLogs")}
-          onClick={() => void copy()}
-          className={clsx(button, size)}
-        >
-          {copyState === "copied" ? <Check className="h-3.5 w-3.5 text-aqua" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
-          {copyState === "copied" ? t("deploymentLogs.logsCopied") : t("deploymentLogs.copyLogs")}
-        </button>
-      </div>
+    <div className={clsx("relative flex min-h-0 flex-1 flex-col overflow-hidden bg-black", className)}>
+      {toolbar ? (
+        <div data-testid={`${testId}-toolbar`} className="flex shrink-0 flex-wrap items-center gap-2 border-b border-white/10 bg-[#0b0b10] px-3 py-1.5 text-xs text-slate-300">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">{toolbar}</div>
+          <div className="flex shrink-0 items-center gap-2">{buttons}</div>
+        </div>
+      ) : (
+        <div className={clsx("absolute right-3 z-10 flex items-center gap-2", compact ? "top-2" : "top-3")}>{buttons}</div>
+      )}
       <div
         ref={box}
         data-testid={testId}
         onScroll={onScroll}
         className={clsx(
-          "h-full overflow-auto font-mono text-emerald-100",
-          compact ? "p-3 pt-11 text-[0.7rem] leading-5" : "p-3 pt-14 text-[0.76rem] leading-6 sm:p-4 sm:pt-14",
+          "min-h-0 flex-1 overflow-auto font-mono text-emerald-100",
+          compact ? "p-3 text-[0.7rem] leading-5" : "p-3 text-[0.76rem] leading-6 sm:p-4",
+          // Room for the floating buttons when there is no toolbar.
+          !toolbar && (compact ? "pt-11" : "pt-14 sm:pt-14"),
         )}
         role="log"
         aria-live="polite"

@@ -1,3 +1,4 @@
+import { reloadPanel } from "../lib/windowFrame";
 import { useState } from "react";
 import { LogOut } from "lucide-react";
 import { api } from "../lib/api";
@@ -22,7 +23,7 @@ export function LeaveNetworkButton() {
     try {
       await api.post("/api/ui/network/leave");
       toast.success(t("network.forgetNetworkStarted"), t("network.forgetNetworkStartedDetail"));
-      window.setTimeout(() => window.location.assign("/admin-ui/"), 1500);
+      window.setTimeout(() => reloadPanel(), 1500);
     } catch (reason) {
       toast.fromError(t("network.forgetNetworkFailed"), reason);
       setLeaving(false);

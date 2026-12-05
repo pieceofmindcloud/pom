@@ -234,6 +234,20 @@ describe("Plugins", () => {
     expect(screen.queryByTestId("plugin-cluster-github_example")).toBeNull();
   });
 
+  it("opens adding from GitHub and, when offered, license activation from icons in the header", async () => {
+    renderPage("en");
+    fireEvent.click(screen.getByTestId("plugins-open-github"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("GitHub")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const license = screen.queryByTestId("plugins-open-activation");
+    if (license) {
+      fireEvent.click(license);
+      expect(within(screen.getByRole("dialog")).getByLabelText(/license key/i)).toBeTruthy();
+    }
+  });
+
   it("has no Services tab any more: the apps moved to Pieces", () => {
     mocks.installedUi = [{
       code: "goose",

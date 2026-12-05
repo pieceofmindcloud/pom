@@ -229,19 +229,22 @@ async fn bubble(
     // slow machine and made the ring tests fail at random.
     let deadline = std::time::Instant::now()
         + crate::relay::frame_deadline_for_path(path, &base_meta, tensor.1.first().copied());
-    let sent = crate::relay::with_frame_deadline(deadline, crate::relay::send_frame(
-        &crate::peer_client::PeerClients::new(std::time::Duration::from_secs(600)),
-        &next.node_id,
-        &next.inference_url,
-        path,
-        &base_meta,
-        Some(tensor),
-        WireDtype::F16,
-        next.frame_encoding(),
-        1,
-        &next.node_id,
-        |_| {},
-    ))
+    let sent = crate::relay::with_frame_deadline(
+        deadline,
+        crate::relay::send_frame(
+            &crate::peer_client::PeerClients::new(std::time::Duration::from_secs(600)),
+            &next.node_id,
+            &next.inference_url,
+            path,
+            &base_meta,
+            Some(tensor),
+            WireDtype::F16,
+            next.frame_encoding(),
+            1,
+            &next.node_id,
+            |_| {},
+        ),
+    )
     .await
     .map_err(|e| error(e.to_string()))?;
 

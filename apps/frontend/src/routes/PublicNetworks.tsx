@@ -1,7 +1,9 @@
+import { useWidthBelow } from "../lib/inlineWindow";
+import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemoUser } from "../lib/session";
 import type { ReactNode } from "react";
-import { ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, WandSparkles, Laptop, Waypoints, X } from "lucide-react";
+import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
 import { ConnectionBadge } from "../components/ConnectionStatus";
 import { Confirm, Modal } from "../components/Confirm";
 import { LobbyChat } from "../components/LobbyChat";
@@ -19,8 +21,13 @@ import { since } from "../lib/format";
 import { networkStats, type NetworkStats } from "../lib/networkStats";
 import { usePublicLatencies, type PublicLatency } from "../lib/publicLatency";
 import { usePublicLocator, type PublicLocator } from "../lib/publicLocator";
-import { usePublicStats } from "../lib/publicStats";
-import { useCluster, useInvalidate, useNetworkInfo, useNode } from "../lib/queries";
+import { usePublicStats, usePublicStatsMany } from "../lib/publicStats";
+import { CloudMap, type MapNetwork } from "../components/CloudMap";
+import { CloudTotals } from "../components/CloudTotals";
+import { CloudList, YourNetworks, type ListNetwork } from "../components/CloudList";
+import { CloudModels } from "../components/CloudModels";
+import { reloadPanel } from "../lib/windowFrame";
+import { useCluster, useInvalidate, useMemberships, useNetworkInfo, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
 import { ENROLLMENT_ROLES } from "../lib/types";
@@ -28,6 +35,8 @@ import type { EnrollmentRole } from "../lib/types";
 
 interface PublicNetwork {
   cluster_id: string;
+  /** The network protocol its principal speaks; absent or 0 from an older build (protocol 1). */
+  protocol?: number;
   name: string;
   fingerprint: string;
   /** `pk:` key of the principal that publishes the network. Found by that key, never by IP. */
@@ -151,6 +160,20 @@ export function PublicNetworks() {
   const [sortOrder, setSortOrder] = useState<SortOrder>("distance");
   // The filters stay behind a "+": on a phone the full set took most of the screen.
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // The map over the list (POM Cloud overview); hidden or shown per browser.
+  // Without a choice saved, a phone opens on the list and a wider screen on the map.
+  const [mapChoice, setMapChoice] = useState<boolean | null>(() => {
+    try {
+      const saved = localStorage.getItem(MAP_HIDDEN);
+      return saved === null ? null : saved !== "1";
+    } catch {
+      return null;
+    }
+  });
+  const [joinableOnly, setJoinableOnly] = useState(false);
+  // The network under the pointer, on the map or in the list: both mark it.
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const memberships = useMemberships();
   // "Do not show again" on the discovery-off card; the quick setup stays in the tab row.
   const [offCardDismissed, setOffCardDismissed] = useState(readOffCardDismissed);
   // "Share" and "Add network" explain the trust file's trip before acting.
@@ -158,6 +181,8 @@ export function PublicNetworks() {
   // The browser hands out its location only on HTTPS or localhost; POM runs on plain HTTP by default.
   const canLocate = typeof window !== "undefined" && window.isSecureContext === true && typeof navigator !== "undefined" && Boolean(navigator.geolocation);
   const narrow = useNarrowScreen();
+  const mapShown = mapChoice ?? !narrow;
+  // Wide screens put the list beside the map; the table is for a hidden map.
   const [withinKm, setWithinKm] = useState(0);
   const [latencyAsked, setLatencyAsked] = useState(false);
   const [selected, setSelected] = useState<Row | null>(null);
@@ -168,12 +193,16 @@ export function PublicNetworks() {
   const [searchParams, setSearchParams] = useSearchParams();
   const chatOpen = useNetworkChatOpen();
   const unread = useChatUnread();
-  const [activeLobby, setActiveTab] = useState<string | null>(() => (searchParams.get("tab") === "chat" ? CHAT_TAB : null));
+  const [activeLobby, setActiveTab] = useState<string | null>(() => {
+    const tab = searchParams.get("tab");
+    return tab === "chat" ? CHAT_TAB : tab === "models" ? MODELS_TAB : null;
+  });
   // `?tab=chat` (the dock, the old `/network-chat`) keeps the address in step with the tab.
   const setActiveLobby = (value: string | null) => {
     setActiveTab(value);
     const next = new URLSearchParams(searchParams);
     if (value === CHAT_TAB) next.set("tab", "chat");
+    else if (value === MODELS_TAB) next.set("tab", "models");
     else {
       next.delete("tab");
       next.delete("lobby");
@@ -391,11 +420,82 @@ export function PublicNetworks() {
       return leftValue - rightValue;
     });
   }, [latencies, latencyAsked, pageNetworks, sortOrder]);
-  const rows: Row[] = [
+  const allRows: Row[] = [
     ...(ownShown ? [{ network: ownShown, kind: "own" as const, visibility: pinned?.own?.visibility ?? "public" as const }] : []),
     ...customNetworks.map((entry) => ({ network: entry.network, kind: "custom" as const, visibility: entry.visibility })),
     ...orderedPage.map((entry) => ({ network: entry.network, kind: "public" as const, visibility: "public" as const, lastSeenAt: entry.last_seen_at })),
   ];
+  const ourProtocol = node.data?.network_protocol;
+  // A network a machine can join: it takes new members and speaks our protocol.
+  const joinable = (network: PublicNetwork) => network.accepted_enrollments?.length !== 0 && !protocolIncompatible(protocolGap(network.protocol, ourProtocol));
+  const rows: Row[] = joinableOnly ? allRows.filter((row) => row.kind === "own" || joinable(row.network)) : allRows;
+  const others = allRows.filter((row) => row.kind !== "own");
+  const publishedStats = usePublicStatsMany(
+    "/api/ui/network-chat/lobby/info",
+    others.filter((row) => row.network.public_stats).map((row) => row.network.publisher_key),
+    mapShown || activeLobby === MODELS_TAB,
+    reachabilityRefreshKey,
+  );
+  // This machine's role in a listed network, matched by name: the directory
+  // carries no membership id.
+  const roleIn = (network: PublicNetwork): MapNetwork["role"] => {
+    const found = memberships.data?.remote.find((m) => m.name.toLowerCase() === (network.name || network.cluster_id).toLowerCase());
+    if (!found) return undefined;
+    return found.validator ? "validator" : found.role === "worker" ? "worker" : "visitor";
+  };
+  const listNetworks: ListNetwork[] = rows
+    .filter((row) => row.kind !== "own")
+    .map((row) => {
+      const { network } = row;
+      const published = publishedStats[network.publisher_key];
+      return {
+        id: network.fingerprint,
+        name: network.name || network.cluster_id,
+        place: placeOf(network),
+        distanceKm: distanceKm(network.location, viewerLocation),
+        latency: latencies[network.publisher_key],
+        machines: published?.nodeCount,
+        vramMb: published?.vramTotalMb,
+        models: published?.models,
+        joinable: joinable(network),
+        incompatible: protocolIncompatible(protocolGap(network.protocol, ourProtocol)),
+        protocolTip: protocolTip(t, network.protocol, ourProtocol),
+        cached: row.kind === "public" && Boolean(liveFingerprints) && !liveFingerprints!.has(network.fingerprint),
+        role: roleIn(network),
+        gap: protocolGap(network.protocol, ourProtocol),
+      };
+    });
+  const latencyByName = (name: string) => {
+    const row = others.find((entry) => (entry.network.name || entry.network.cluster_id).toLowerCase() === name.toLowerCase());
+    return row ? latencies[row.network.publisher_key] : undefined;
+  };
+  const wide = mapShown && !narrow;
+  const selectById = (id: string) => {
+    const row = rows.find((entry) => entry.network.fingerprint === id);
+    if (row) setSelected(row);
+  };
+  const mapNetworks: MapNetwork[] = rows
+    .filter((row) => row.kind !== "own" && row.network.location)
+    .map((row) => {
+      const { network } = row;
+      const published = publishedStats[network.publisher_key];
+      return {
+        id: network.fingerprint,
+        name: network.name || network.cluster_id,
+        place: placeOf(network),
+        latitude: network.location!.latitude,
+        longitude: network.location!.longitude,
+        accuracyM: network.location!.accuracy_m,
+        latency: latencies[network.publisher_key],
+        machines: published?.nodeCount,
+        vramMb: published?.vramTotalMb,
+        models: published?.models,
+        joinable: joinable(network),
+        incompatible: protocolIncompatible(protocolGap(network.protocol, ourProtocol)),
+        protocolTip: protocolTip(t, network.protocol, ourProtocol),
+        role: roleIn(network),
+      };
+    });
   // The panel follows the freshest copy of the selected network.
   const selectedRow = selected ? rows.find((row) => row.network.fingerprint === selected.network.fingerprint) ?? selected : null;
   const metrics = networkStats(cluster.data);
@@ -449,7 +549,7 @@ export function PublicNetworks() {
     try {
       await api.post("/api/ui/network/leave");
       toast.success(t("network.forgetNetworkStarted"), t("network.forgetNetworkStartedDetail"));
-      window.setTimeout(() => window.location.assign("/admin-ui/"), 1500);
+      window.setTimeout(() => reloadPanel(), 1500);
     } catch (reason) {
       toast.fromError(t("network.forgetNetworkFailed"), reason);
       setLeaving(false);
@@ -514,12 +614,35 @@ export function PublicNetworks() {
           actions={!activeLobby && <>
             {!demo && <Button size="sm" variant="primary" loading={importing} aria-label={t("publicNetworks.add")} title={t("publicNetworks.addDetail")} onClick={() => setGuide({ direction: "add" })} icon={<Plus className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("publicNetworks.add")}</span></Button>}
             {canQuickSetup && <Button size="sm" variant="primary" aria-label={t("quickSetup.action")} title={t("quickSetup.action")} onClick={() => setQuickSetupOpen(true)} icon={<WandSparkles className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("quickSetup.action")}</span></Button>}
+            {/* The map's switch, in the top bar where it is seen, highlighted while the map is on. */}
+            <Button
+              size="sm"
+              variant={mapShown ? "primary" : "outline"}
+              className={mapShown ? undefined : "border-iris/60 text-iris"}
+              data-testid="cloud-map-toggle"
+              aria-pressed={mapShown}
+              aria-label={t(mapShown ? "cloudMap.hide" : "cloudMap.show")}
+              title={t(mapShown ? "cloudMap.hide" : "cloudMap.show")}
+              onClick={() => {
+                const next = !mapShown;
+                setMapChoice(next);
+                try {
+                  localStorage.setItem(MAP_HIDDEN, next ? "0" : "1");
+                } catch {
+                  // Blocked storage: the choice lasts until the page reloads.
+                }
+              }}
+              icon={<MapIcon className="h-3.5 w-3.5" />}
+            >
+              <span className="hidden sm:inline">{t(mapShown ? "cloudMap.hide" : "cloudMap.show")}</span>
+            </Button>
             <Button size="sm" loading={refreshing} aria-label={t("publicNetworks.refresh")} title={t("publicNetworks.refresh")} onClick={() => void refreshLive()} icon={<RefreshCw className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("publicNetworks.refresh")}</span></Button>
           </>}
           value={activeLobby ?? NETWORKS_TAB}
           onChange={(value) => setActiveLobby(value === NETWORKS_TAB ? null : value)}
           items={[
             { value: NETWORKS_TAB, label: t("publicNetworks.title"), icon: <Globe2 /> },
+            { value: MODELS_TAB, label: t("cloudModels.tab"), icon: <Boxes /> },
             ...(chatOpen
               ? [{
                   value: CHAT_TAB,
@@ -535,6 +658,20 @@ export function PublicNetworks() {
           ]}
         />
       )}
+      {activeLobby === MODELS_TAB && (
+        <div className="flex min-h-0 flex-1 overflow-hidden border-y border-line bg-surface/35" data-testid="networks-models-tab">
+          <CloudModels
+            networks={listNetworks}
+            own={metrics.models.length > 0 ? { name: ownNetwork?.name || node.data?.hostname || "", models: metrics.models } : null}
+            labelOf={(name) => memberships.data?.remote.find((m) => m.name.toLowerCase() === name.toLowerCase())?.label ?? null}
+            onLobby={(id) => {
+              const row = rows.find((entry) => entry.network.fingerprint === id);
+              if (row) openLobby(row.network, joinable(row.network));
+            }}
+            t={t}
+          />
+        </div>
+      )}
       {chatOpen && activeLobby === CHAT_TAB && (
         <div className="min-h-0 flex-1" data-testid="networks-chat-tab">
           <NetworkChat />
@@ -545,7 +682,7 @@ export function PublicNetworks() {
           <LobbyChat layout="page" focusAdmission={focusAdmission} network={{ name: network.name || network.cluster_id, publisher_key: network.publisher_key, accepted_enrollments: network.accepted_enrollments }} endpoint="/api/ui/network-chat/lobby" onClose={() => setActiveLobby(null)} />
         </div>
       ))}
-      <div className={activeLobby ? "hidden" : "flex min-h-0 flex-1 overflow-hidden border-y border-line bg-surface/35"}>
+      <div className={activeLobby ? "hidden" : "relative flex min-h-0 flex-1 overflow-hidden border-y border-line bg-surface/35"}>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <div className="shrink-0 border-b border-line bg-raised/60 px-3 py-2 sm:px-5">
             <div className="flex items-center gap-2">
@@ -599,7 +736,57 @@ export function PublicNetworks() {
               </div>
             )}
           </div>
-          {body}
+          {mapShown && (
+            <div data-testid="cloud-overview" className={clsx("space-y-3 px-3 pb-3 sm:px-5", wide ? "flex min-h-0 flex-1 flex-col" : "shrink-0 border-b border-line")}>
+              <CloudTotals
+                networks={others.map((row) => ({ name: row.network.name || row.network.cluster_id, publisherKey: row.network.publisher_key, joinable: joinable(row.network), latency: latencies[row.network.publisher_key] }))}
+                stats={publishedStats}
+                joinableOnly={joinableOnly}
+                onToggleJoinable={() => setJoinableOnly((on) => !on)}
+                t={t}
+              />
+              <div className={clsx(wide ? "flex min-h-0 flex-1 gap-3" : "mx-auto max-w-4xl")}>
+                <div className={clsx(wide && "min-w-0 flex-1")}>
+                  <CloudMap
+                    networks={mapNetworks}
+                    viewer={viewerLocation ? { ...viewerLocation, label: ownNetwork?.name || node.data?.hostname || "" } : null}
+                    selectedId={selectedRow?.network.fingerprint ?? null}
+                    highlightId={hoveredId}
+                    onHover={setHoveredId}
+                    onSelect={selectById}
+                    onSetLocation={canLocate ? useBrowserLocation : undefined}
+                    t={t}
+                  />
+                </div>
+                {wide && (
+                  <div data-testid="cloud-column" className="flex min-h-0 w-[26rem] shrink-0 flex-col gap-3">
+                    <YourNetworks
+                      ownName={ownNetwork?.name || node.data?.hostname || ""}
+                      memberships={memberships.data?.remote ?? []}
+                      latencyOf={latencyByName}
+                      t={t}
+                    />
+                    {rows.length === 0 && body}
+                    {rows.length > 0 && (
+                      <CloudList
+                        networks={listNetworks}
+                        highlightId={hoveredId}
+                        selectedId={selectedRow?.network.fingerprint ?? null}
+                        onHover={setHoveredId}
+                        onSelect={selectById}
+                        onJoin={(id) => {
+                          const row = rows.find((entry) => entry.network.fingerprint === id);
+                          if (row) openLobby(row.network, joinable(row.network));
+                        }}
+                        t={t}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {!wide && body}
           {known && total > 0 && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-raised/40 px-4 py-2 text-[0.7rem] text-muted sm:px-5" data-testid="public-networks-pagination">
               <span className="flex items-center gap-2">
@@ -667,6 +854,8 @@ export function PublicNetworks() {
 }
 
 const OFF_CARD_DISMISSED = storageKey("networks.discovery-off-card.dismissed");
+/** The POM Cloud map the operator hid, per browser. */
+const MAP_HIDDEN = storageKey("networks.map-hidden");
 
 /** Whether this browser asked not to see the discovery-off card again. */
 function readOffCardDismissed(): boolean {
@@ -689,6 +878,8 @@ function writeOffCardDismissed() {
 const NETWORKS_TAB = "__networks__";
 /** The network Chat's tab, which used to be its own screen (`/network-chat`). */
 const CHAT_TAB = "__chat__";
+/** The Models view (POM Cloud): networks grouped by the model they serve. */
+const MODELS_TAB = "__models__";
 
 /** The red count of unread Chat and lobby messages, on the tab. */
 function UnreadCount({ count }: { count: number }) {
@@ -730,6 +921,8 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
           ? t("publicNetworks.latencyFailed")
           // Not measured: nothing to say, so nothing is drawn.
           : "";
+  const ourProtocol = useNode().data?.network_protocol;
+  const gap = kind === "own" ? null : protocolGap(network.protocol, ourProtocol);
   const closed = network.accepted_enrollments?.length === 0;
   const tone = selected
     ? "bg-iris/[0.12] shadow-[inset_3px_0_0_rgb(var(--iris)/0.9)] hover:bg-iris/[0.15]"
@@ -740,13 +933,18 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
       : "hover:bg-raised/45";
   const name = <>{kind !== "public" && <div className="mb-1.5">{kind === "own" ? <Badge tone="aqua"><House className="h-3 w-3" />{t("publicNetworks.kindOwn")}</Badge> : <Badge tone="amber"><Lock className="h-3 w-3" />{t("publicNetworks.kindCustom")}</Badge>}{membership === "member" && <ConnectionBadge className="ml-1.5 inline-flex" />}</div>}<button type="button" className="group text-left" onClick={(event) => { event.stopPropagation(); onSelect(); }} aria-label={t("publicNetworks.openDetails", { name: network.name || network.cluster_id })}><VisibilityIcon visibility={visibility} t={t} /><span className="font-medium text-fg group-hover:text-iris">{network.name || network.cluster_id}</span>{cachedSince !== undefined && <p className="mt-1 text-[0.62rem] text-faint" data-testid={`network-cached-${network.fingerprint}`} title={t("publicNetworks.cachedDetail")}>{t("publicNetworks.cached", { when: since(new Date(cachedSince * 1000).toISOString()) })}</p>}</button></>;
   // Who the network accepts sits beside what you can do about it.
-  const enrollment = closed
+  const tip = protocolTip(t, network.protocol, ourProtocol);
+  const enrollment = gap && gap !== "unknown"
+    ? <span data-testid={`network-incompatible-${network.fingerprint}`} className="whitespace-nowrap text-[0.65rem] text-amber" title={`${tip} ${t("publicNetworks.incompatibleDetail")}`}>{t(gap === "newer" ? "publicNetworks.needsNewer" : "publicNetworks.runsOlder")}</span>
+    : closed
     ? <span className="whitespace-nowrap text-[0.65rem] text-rose">{t("publicNetworks.closedShort")}</span>
-    : kind !== "own" ? <EnrollmentIcons roles={network.accepted_enrollments} t={t} /> : null;
+    : kind !== "own"
+      ? <>{<EnrollmentIcons roles={network.accepted_enrollments} t={t} />}{gap === "unknown" && <span data-testid={`network-protocol-unknown-${network.fingerprint}`} className="ml-1 whitespace-nowrap text-[0.6rem] text-faint" title={tip}>{t("publicNetworks.protocolUnknown")}</span>}</>
+      : null;
   const distanceText = distance !== null
     ? <p className="mt-1 whitespace-nowrap text-[0.65rem] text-lime">{t((network.location?.accuracy_m ?? 0) >= 1000 ? "publicNetworks.distanceApproximate" : "publicNetworks.distance", { value: distance.toFixed(0) })}</p>
     : null;
-  const actions = <div className="flex flex-wrap items-center justify-end gap-2">{onQuickSetup && <Button size="sm" variant="primary" data-testid="network-quick-setup-row" onClick={(event) => { event.stopPropagation(); onQuickSetup(); }} icon={<WandSparkles className="h-3.5 w-3.5" />}>{t("quickSetup.action")}</Button>}{!isDemoUser() && <><MembershipAction network={network} membership={membership} leaving={leaving} onChat={onChat} onLeave={onLeave} t={t} />{kind === "own" && <Button size="sm" variant="outline" aria-label={t("publicNetworks.exportTrust", { name: network.name || network.cluster_id })} title={t("publicNetworks.exportTrustDetail")} disabled={!network.trust_document} onClick={(event) => { event.stopPropagation(); onExport(); }} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}{kind === "custom" && <Button size="sm" variant="ghost" aria-label={t("publicNetworks.removeNamed", { name: network.name || network.cluster_id })} title={t("publicNetworks.remove")} onClick={(event) => { event.stopPropagation(); onRemove(); }} icon={<Trash2 className="h-3.5 w-3.5" />} />}</>}</div>;
+  const actions = <div className="flex flex-wrap items-center justify-end gap-2">{onQuickSetup && <Button size="sm" variant="primary" data-testid="network-quick-setup-row" onClick={(event) => { event.stopPropagation(); onQuickSetup(); }} icon={<WandSparkles className="h-3.5 w-3.5" />}>{t("quickSetup.action")}</Button>}{!isDemoUser() && <>{!gap && <MembershipAction network={network} membership={membership} leaving={leaving} onChat={onChat} onLeave={onLeave} t={t} />}{kind === "own" && <Button size="sm" variant="outline" aria-label={t("publicNetworks.exportTrust", { name: network.name || network.cluster_id })} title={t("publicNetworks.exportTrustDetail")} disabled={!network.trust_document} onClick={(event) => { event.stopPropagation(); onExport(); }} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}{kind === "custom" && <Button size="sm" variant="ghost" aria-label={t("publicNetworks.removeNamed", { name: network.name || network.cluster_id })} title={t("publicNetworks.remove")} onClick={(event) => { event.stopPropagation(); onRemove(); }} icon={<Trash2 className="h-3.5 w-3.5" />} />}</>}</div>;
   // A count the network does not publish is a dash, not a sentence.
   const vram = stats?.vramTotalMb != null ? `${(stats.vramTotalMb / 1024).toFixed(1)} GB` : "-";
   const nodes = stats ? t("publicNetworks.nodeCount", { count: stats.nodeCount }) : "-";
@@ -758,7 +956,7 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
   const latencyTitle = band ? t(`publicNetworks.latencyBand.${band}`) : undefined;
   if (layout === "card") {
     // The phone's version of the row: name and actions on top, the numbers in two columns below.
-    return <li data-testid={`network-row-${network.fingerprint}`} data-network-kind={kind} aria-selected={selected} onClick={onSelect} className={`cursor-pointer px-3 py-3 transition-colors ${tone}`}>
+    return <li data-testid={`network-row-${network.fingerprint}`} data-network-kind={kind} aria-selected={selected} onClick={onSelect} className={`cursor-pointer px-3 py-3 transition-colors ${tone} ${gap ? "opacity-60" : ""}`}>
       <div className="flex items-start justify-between gap-2"><div className="min-w-0 text-xs">{name}</div><div className="flex shrink-0 items-center gap-2">{enrollment}{actions}</div></div>
       <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[0.7rem]">
         <div className="min-w-0"><dt className="text-faint">{t("publicNetworks.location")}</dt><dd className="truncate text-muted">{location}{distanceText}</dd></div>
@@ -770,7 +968,37 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
       </dl>
     </li>;
   }
-  return <tr data-testid={`network-row-${network.fingerprint}`} data-network-kind={kind} aria-selected={selected} onClick={onSelect} className={`cursor-pointer align-top transition-colors ${tone}`}><td className="max-w-[15rem] px-4 py-3.5">{name}</td><td className="max-w-[16rem] px-4 py-3.5 text-muted">{location}{distanceText}</td><td className="max-w-[18rem] px-4 py-3.5"><ReachabilityIndicator id={network.fingerprint} status={reachability} t={t} /><div className={`mt-1 whitespace-nowrap font-mono ${latencyTone}`} data-testid={`public-network-latency-${network.fingerprint}`} data-band={band ?? undefined} title={latencyTitle}>{latencyText}</div></td><td className="whitespace-nowrap px-4 py-3.5 font-mono text-muted"><div>{nodes}</div><div className="mt-1">{vram}</div></td><td className="max-w-[18rem] px-4 py-3.5 text-muted"><ModelList models={stats?.models} unavailable="-" t={t} /></td><td className="px-2 py-3.5">{enrollment}</td><td className="px-4 py-3.5 text-right">{actions}</td></tr>;
+  return <tr data-testid={`network-row-${network.fingerprint}`} data-network-kind={kind} aria-selected={selected} onClick={onSelect} className={`cursor-pointer align-top transition-colors ${tone} ${gap ? "opacity-60" : ""}`}><td className="max-w-[15rem] px-4 py-3.5">{name}</td><td className="max-w-[16rem] px-4 py-3.5 text-muted">{location}{distanceText}</td><td className="max-w-[18rem] px-4 py-3.5"><ReachabilityIndicator id={network.fingerprint} status={reachability} t={t} /><div className={`mt-1 whitespace-nowrap font-mono ${latencyTone}`} data-testid={`public-network-latency-${network.fingerprint}`} data-band={band ?? undefined} title={latencyTitle}>{latencyText}</div></td><td className="whitespace-nowrap px-4 py-3.5 font-mono text-muted"><div>{nodes}</div><div className="mt-1">{vram}</div></td><td className="max-w-[18rem] px-4 py-3.5 text-muted"><ModelList models={stats?.models} unavailable="-" t={t} /></td><td className="px-2 py-3.5">{enrollment}</td><td className="px-4 py-3.5 text-right">{actions}</td></tr>;
+}
+
+/**
+ * How a network's protocol compares with this node's: `newer` when that
+ * network needs a newer POM than this one, `older` when it runs an older
+ * POM, `unknown` when the listing carries no protocol, `null` when they work
+ * together (or this node's own is not known yet).
+ *
+ * No protocol is not proof of an old network: a relay or member on an earlier
+ * build lists a current network without the field. So it is `unknown`, still
+ * joinable; a really older network refuses the request in its lobby.
+ */
+export type ProtocolGap = "newer" | "older" | "unknown" | null;
+export function protocolGap(theirs: number | undefined, ours: number | undefined): ProtocolGap {
+  if (!ours) return null;
+  if (!theirs) return "unknown";
+  return theirs === ours ? null : theirs > ours ? "newer" : "older";
+}
+
+/** Only a known, different protocol keeps two machines apart. */
+export function protocolIncompatible(gap: ProtocolGap): boolean {
+  return gap === "newer" || gap === "older";
+}
+
+/** The tooltip naming both protocols, or `undefined` when they match. */
+export function protocolTip(t: T, theirs: number | undefined, ours: number | undefined): string | undefined {
+  const gap = protocolGap(theirs, ours);
+  if (!gap) return undefined;
+  if (gap === "unknown") return t("publicNetworks.protocolUnknownTip", { ours: ours ?? "?" });
+  return t("publicNetworks.protocolTip", { ours: ours ?? "?", theirs: theirs ?? "?" });
 }
 
 /** Join (or just talk, when closed) for another network; Leave for a member of this one; nothing for its principal. */
@@ -799,12 +1027,17 @@ function NetworkSidePanel({ row, membership, leaving, onClose, onExpand, onLobby
   const publishedStats = usePublicStats("/api/ui/network-chat/lobby/info", network.publisher_key, membership === "none" && Boolean(network.public_stats), refreshKey);
   const stats = kind === "own" ? localStats : publishedStats;
   return (
-    <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[21rem] shrink-0 flex-col overflow-hidden border-l border-line bg-surface shadow-lift lg:static lg:z-auto lg:bg-surface/80 lg:shadow-none" aria-label={t("publicNetworks.panelLabel", { name })} data-testid="network-side-panel">
+    <aside className="absolute inset-0 z-40 flex w-full shrink-0 flex-col overflow-hidden bg-surface sm:left-auto sm:max-w-[21rem] sm:border-l sm:border-line sm:shadow-lift lg:static lg:z-auto lg:bg-surface/80 lg:shadow-none" aria-label={t("publicNetworks.panelLabel", { name })} data-testid="network-side-panel">
+      {/* On a phone the panel is the whole screen: Back, like a page. */}
+      <button type="button" data-testid="network-panel-back" onClick={onClose} className="flex shrink-0 items-center gap-1 border-b border-line bg-surface px-3 py-2.5 text-left text-sm text-iris sm:hidden">
+        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+        {t("docs.back")}
+      </button>
       <div className="flex items-start justify-between gap-2 border-b border-line bg-surface px-3 py-2">
         <h3 className="min-w-0 break-words font-display text-sm font-semibold leading-snug text-fg">{name}</h3>
         <div className="flex shrink-0 items-center gap-0.5">
           <button type="button" aria-label={t("publicNetworks.expandDetails")} title={t("publicNetworks.expandDetails")} onClick={onExpand} className="rounded p-1 text-muted hover:text-fg"><Maximize2 className="h-3.5 w-3.5" /></button>
-          <button type="button" aria-label={t("publicNetworks.closePanel")} title={t("publicNetworks.closePanel")} onClick={onClose} className="rounded p-1 text-muted hover:text-fg"><X className="h-3.5 w-3.5" /></button>
+          <button type="button" aria-label={t("publicNetworks.closePanel")} title={t("publicNetworks.closePanel")} onClick={onClose} className="hidden rounded p-1 text-muted hover:text-fg sm:block"><X className="h-3.5 w-3.5" /></button>
         </div>
       </div>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain px-3 py-3 text-[0.72rem] leading-relaxed">
@@ -982,17 +1215,8 @@ function distanceKm(location: PublicNetwork["location"], viewer: ViewerLocation 
 
 /** Phone-width screens get cards instead of the wide table, which forced a sideways scroll. */
 function useNarrowScreen(): boolean {
-  const query = "(max-width: 767px)";
-  const [narrow, setNarrow] = useState(() => typeof window !== "undefined" && window.matchMedia?.(query).matches === true);
-  useEffect(() => {
-    const media = typeof window !== "undefined" ? window.matchMedia?.(query) : undefined;
-    if (!media) return;
-    const update = () => setNarrow(media.matches);
-    update();
-    media.addEventListener?.("change", update);
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  return narrow;
+  // The window it is drawn in, inline or not (`lib/inlineWindow.tsx`).
+  return useWidthBelow(768);
 }
 
 /** How many served models a cell lists before folding the rest into "and N more". */

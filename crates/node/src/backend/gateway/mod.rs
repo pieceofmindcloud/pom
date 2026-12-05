@@ -40,3 +40,13 @@ pub(super) use state::*;
 
 #[cfg(test)]
 pub(crate) use tests::testkit;
+
+/// The context window a remote membership's peers announce for `model`
+/// (plan task 4.2): read from that network's own peers, never this node's
+/// runtime. `None` while a peer's capacity is pending or nobody announces it.
+pub(crate) fn context_length_from_peers(peers: &[PeerInfo], model: &str) -> Option<u32> {
+    match state::runtime_capacity_from_peers(peers, model) {
+        (_, true) => None,
+        (capacity, false) => capacity.map(|current| current.n_ctx),
+    }
+}

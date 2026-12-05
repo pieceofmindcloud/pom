@@ -777,9 +777,28 @@ pub(crate) async fn build_source(
         plugin_code: source.plugin_code,
         bytes,
         elapsed_ms: started.elapsed().as_millis().min(u64::MAX as u128) as u64,
-        sandbox: source.sandbox,
+        sandbox: source
+            .sandbox
+            .map(|sandbox| with_source_readable(sandbox, &source.root)),
         tools: source.tools,
     })
+}
+
+/// A development build runs from the node's build folder, but what it
+/// prepared (an engine runtime, a UI bundle) stays in its mounted source, so
+/// its sandbox also reads that folder. A release never gets this: it reads
+/// only its install folder and its own `read_paths`.
+fn with_source_readable(
+    mut sandbox: enterprise_protocol::PluginSandbox,
+    source: &Path,
+) -> enterprise_protocol::PluginSandbox {
+    let source = source.to_string_lossy().into_owned();
+    if !sandbox.read_paths.contains(&source)
+        && sandbox.read_paths.len() < enterprise_protocol::sandbox::MAX_SANDBOX_READ_PATHS
+    {
+        sandbox.read_paths.push(source);
+    }
+    sandbox
 }
 
 fn safe_cargo_name(name: &str) -> bool {
@@ -1298,5 +1317,26 @@ mod tests {
         assert_eq!(error.stage, Some(BuildStage::Compile));
         assert_eq!(error.exit_code, Some(101));
         assert!(!serde_json::to_string(&error).unwrap().contains("stderr"));
+    }
+
+    #[test]
+    fn a_development_build_reads_its_own_source() {
+        let sandbox: enterprise_protocol::PluginSandbox =
+            serde_json::from_value(serde_json::json!({"gpu": true, "read_paths": ["/opt/x"]}))
+                .unwrap();
+        let widened =
+            with_source_readable(sandbox, Path::new("/opt/pom/dev-plugins/pom-plugin-vllm"));
+        assert_eq!(
+            widened.read_paths,
+            vec![
+                "/opt/x".to_owned(),
+                "/opt/pom/dev-plugins/pom-plugin-vllm".to_owned()
+            ]
+        );
+        let again = with_source_readable(
+            widened.clone(),
+            Path::new("/opt/pom/dev-plugins/pom-plugin-vllm"),
+        );
+        assert_eq!(again.read_paths, widened.read_paths);
     }
 }

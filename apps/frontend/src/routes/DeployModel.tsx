@@ -44,6 +44,7 @@
  * minutes on the real link, so "3 fatias, 12 GB" is the difference between a
  * deploy that finishes now and one that finishes after lunch.
  */
+import { useWidthBelow } from "../lib/inlineWindow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -2075,19 +2076,8 @@ export function MachineInstanceAction({ machine }: { machine: { node_id: string;
 
 /** Below the studio's two-column grid (`lg`): the inspector becomes a sheet. */
 function useNarrowStudio(): boolean {
-  const query = "(max-width: 1023px)";
-  const [narrow, setNarrow] = useState(
-    () => typeof window !== "undefined" && window.matchMedia?.(query).matches === true,
-  );
-  useEffect(() => {
-    const media = typeof window !== "undefined" ? window.matchMedia?.(query) : undefined;
-    if (!media) return;
-    const update = () => setNarrow(media.matches);
-    update();
-    media.addEventListener?.("change", update);
-    return () => media.removeEventListener?.("change", update);
-  }, []);
-  return narrow;
+  // The window it is drawn in, inline or not (`lib/inlineWindow.tsx`).
+  return useWidthBelow(1024);
 }
 
 /** Which of a machine's GPUs the deployment runs on: one box per GPU, all

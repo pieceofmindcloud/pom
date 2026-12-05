@@ -13,9 +13,11 @@
  * happened: whoever received saw the bar move and then nothing, whoever sent
  * got no notice at all that the other end had accepted or refused.
  */
+import { reloadPanel } from "../lib/windowFrame";
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
 import {
+  ArrowLeftRight,
   Bell,
   Blocks,
   Check,
@@ -23,6 +25,7 @@ import {
   Download,
   Inbox,
   Info,
+  ListX,
   Scissors,
   ShieldAlert,
   Upload,
@@ -33,7 +36,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { bytes, duration, rate, since } from "../lib/format";
-import { useAdminAccess, useJobs, useOffers, useTransfers } from "../lib/queries";
+import { dismissEndedMembership, useAdminAccess, useJobs, useMemberships, useOffers, useTransfers } from "../lib/queries";
 import {
   dismissDefaultPasswordNotice,
   markDefaultPasswordNoticeRead,
@@ -63,6 +66,7 @@ import {
   type PluginNotice,
 } from "../lib/pluginInbox";
 import { pluginDisplayName } from "../lib/pluginUi";
+import { modelSearchRoute } from "../lib/modelSearch";
 import { useI18n } from "../i18n/provider";
 
 /** What an admin needs to decide on a candidate, in one line. */
@@ -230,12 +234,24 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   // An answer to something this machine asked. A standing approval (it was
   // admitted before) answers nothing and is shown in the lobby instead.
   const answeredRequests = (admissionRequests.data ?? []).filter((request) => request.status !== "pending" && !request.standing);
+  // Networks that ended this machine's membership: banned, or a visitor's
+  // approval expired after a day unseen. Kept until dismissed.
+  const memberships = useMemberships();
+  const endedMemberships = memberships.data?.ended ?? [];
+  async function dismissEnded(networkId: string) {
+    try {
+      await dismissEndedMembership(networkId);
+      await memberships.refetch();
+    } catch (e) {
+      toast.fromError(t("notifications.endedDismissFailed"), e);
+    }
+  }
   const [joinKey, setJoinKey] = useState<string | null>(null);
   async function joinApproved(key: string) {
     setJoinKey(key);
     try {
       await admissionsApi.join(key);
-      window.setTimeout(() => window.location.assign("/admin-ui/"), 1500);
+      window.setTimeout(() => reloadPanel(), 1500);
     } catch (e) {
       toast.fromError(t("lobby.joinFailed"), e);
       setJoinKey(null);
@@ -274,11 +290,11 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   const passwordNoticeUnread = passwordNotice && passwordNoticeState === "unread";
   const [passwordNoticeFresh, setPasswordNoticeFresh] = useState(false);
   const count = running.length + unreadFinished.length + moving.length + waiting.length + pluginConfirms.length + unreadNotices
-    + pendingAdmissions.length + answeredRequests.length
+    + pendingAdmissions.length + answeredRequests.length + endedMemberships.length
     + (passwordNoticeUnread ? 1 : 0);
   const hasItems = passwordNotice
     || running.length + finished.length + moving.length + waiting.length + pluginConfirms.length + pluginNotices.length
-      + pendingAdmissions.length + answeredRequests.length > 0;
+      + pendingAdmissions.length + answeredRequests.length + endedMemberships.length > 0;
 
   useEffect(() => {
     if (!open) {
@@ -344,6 +360,25 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
     }
   }
 
+  // What can go without an answer: finished jobs, plugin notices, ended
+  // memberships and the default-password notice. Offers, questions,
+  // admissions and running work stay until they are answered or end.
+  const clearable = finished.length + pluginNotices.length + endedMemberships.length + (passwordNotice ? 1 : 0);
+  const clearAll = () => {
+    let dismissed: ReadonlySet<string> = dismissedJobs;
+    for (const job of finished) dismissed = dismissJob(job.id);
+    setDismissedJobs(dismissed);
+    for (const notice of pluginNotices) dismissPluginNotice(notice.id);
+    if (passwordNotice) dismissDefaultPasswordNotice(bootId);
+    for (const ended of endedMemberships) void dismissEnded(ended.network_id);
+  };
+  const downloadsRoute = modelSearchRoute();
+  const go = (path: string) => {
+    setOpen(false);
+    navigate(path);
+  };
+  const footerIcon = "flex h-7 w-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-line/40 hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent";
+
   const content = (
     <>
             <div className="flex items-center justify-between border-b border-line px-4 py-3">
@@ -408,6 +443,28 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
                         {/* The decision is taken inside the candidate's thread, after talking. */}
                         <Button size="sm" variant="primary" onClick={() => { setOpen(false); navigate(`/network-chat?lobby=${encodeURIComponent(record.node_id)}`); }}>
                           {t("notifications.admissionTalk")}
+                        </Button>
+                      </>
+                    }
+                  />
+                </div>
+              ))}
+
+              {endedMemberships.map((ended) => (
+                <div key={ended.network_id} data-testid={`membership-ended-${ended.network_id}`}>
+                  <Row
+                    icon={<UserPlus className="h-3.5 w-3.5 text-rose" />}
+                    title={t(ended.reason === "expired" ? "notifications.membershipExpired" : "notifications.membershipBanned", { name: ended.name })}
+                    detail={t(ended.reason === "expired" ? "notifications.membershipExpiredDetail" : "notifications.membershipBannedDetail")}
+                    footer={
+                      <>
+                        {ended.reason === "expired" && (
+                          <Button size="sm" variant="primary" onClick={() => { setOpen(false); navigate("/networks"); }}>
+                            {t("notifications.membershipAskAgain")}
+                          </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => void dismissEnded(ended.network_id)}>
+                          {t("notifications.dismiss")}
                         </Button>
                       </>
                     }
@@ -711,15 +768,32 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
               })}
             </div>
 
-            <button
-              onClick={() => {
-                setOpen(false);
-                navigate(authorityOffers.length > 0 ? "/config/administration" : "/transfers");
-              }}
-              className="w-full border-t border-line px-4 py-2.5 text-center text-[0.8rem] text-muted transition-colors hover:bg-line/40 hover:text-fg"
-            >
-              {t(authorityOffers.length > 0 ? "notifications.viewAdministration" : "notifications.allTransfers")}
-            </button>
+            <div className="flex items-center gap-1 border-t border-line px-2 py-1.5">
+              {authorityOffers.length > 0 && (
+                <button onClick={() => go("/config/administration")} className="rounded-md px-2 py-1 text-[0.8rem] text-muted transition-colors hover:bg-line/40 hover:text-fg">
+                  {t("notifications.viewAdministration")}
+                </button>
+              )}
+              <button type="button" className={footerIcon} onClick={() => go("/transfers")} aria-label={t("notifications.allTransfers")} title={t("notifications.allTransfers")}>
+                <ArrowLeftRight className="h-4 w-4" />
+              </button>
+              {downloadsRoute && (
+                <button type="button" className={footerIcon} onClick={() => go(`${downloadsRoute}?tab=downloads`)} aria-label={t("notifications.downloads")} title={t("notifications.downloads")}>
+                  <Download className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="notifications-clear-all"
+                className={clsx(footerIcon, "ml-auto")}
+                disabled={clearable === 0}
+                onClick={clearAll}
+                aria-label={t("notifications.clearAll")}
+                title={t("notifications.clearAll")}
+              >
+                <ListX className="h-4 w-4" />
+              </button>
+            </div>
     </>
   );
 

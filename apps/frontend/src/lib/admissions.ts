@@ -84,7 +84,12 @@ export const admissionsApi = {
       decision,
       ...(grantMicro && grantMicro > 0 ? { grant_micro: grantMicro } : {}),
     }),
-  /** Leaves the current network for the one that approved this machine. */
-  join: (key: string) => api.post<{ joined: boolean }>("/api/ui/network/join", { key }),
+  /**
+   * Joins the network that approved this machine, beside the own one.
+   * `unloadOwn` confirms that the own slice is unloaded when this machine
+   * starts working for that network.
+   */
+  join: (key: string, unloadOwn = false) =>
+    api.post<{ joined: boolean }>("/api/ui/network/join", { key, ...(unloadOwn ? { unload_own: true } : {}) }),
   forget: (key: string) => api.post("/api/ui/network-chat/lobby/requests/forget", { key }),
 };

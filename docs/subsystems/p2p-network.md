@@ -121,6 +121,25 @@ announces are what always talk. What is genuinely lost is mesh gossip at that
 one node, and with it the self-healing of a worker that knows only other
 workers - the hub is its path to everyone else.
 
+### Network protocol
+
+`network::NETWORK_PROTOCOL` is one integer for "can these two builds work
+together". It goes up only for a change the two sides cannot bridge (the
+admin-hub line, multi-network membership: protocol 2); additive changes keep
+it, and per-feature support stays in the capability lists. Builds from before
+the field announce none, which reads as 1 (`protocol_of`).
+
+It travels in the announce (`protocol`), in the lobby card
+(`LobbyCard.protocol`), in the signed directory record
+(`PublicDirectoryNetwork.protocol`, copied into `PublicNetworkView`), in
+`/health` and in `/api/ui/node` (`network_protocol`). A node admits no peer on
+another protocol (`admission_without_probe`, before any probe) and keeps it
+for ten minutes in `incompatible_peers`, which `/api/ui/cluster` lists for the
+Participants screen; it logs each such peer once. A principal refuses an
+admission request from another protocol with `incompatible_protocol` before
+any admin decides. The POM Cloud screen greys a network on another protocol
+and offers no join ("Needs a newer POM" / "Runs an older POM").
+
 ### Admission before the `peers` table
 
 Transport discovery is not network membership. The process can learn an address
@@ -144,6 +163,27 @@ it dialed through pkarr
 Over UDP it skips the LAN broadcast and announces only to the peers it keeps.
 It stays subscribed to the topic, which is how it hears the admins; a worker's
 announce that arrives there finds admission closed.
+
+A remote membership's `Announce` (a context of `network/registry.rs`, built in
+`main.rs` beside the own one and claiming that network's cluster) is broadcast
+on the topic and, in the same round, sent straight over `AnnounceCodec` to the
+peers that membership's context knows and to its chain's principal and latest
+secondary (`discovery::membership_announce_targets`). Over gossip alone it only
+reached this node's neighbors on the shared topic, which the other network's
+nodes are often not: they never admitted the membership, so they refused its
+signed calls as an unknown principal (`invalid control signature` on a chat
+forwarded to that network) and the membership showed 0 machines.
+The admission probe (`/handshake`, over HTTPS or the tunnel) names the network
+asking with the network header, so a peer that is a member of it as a remote
+membership answers from that membership's router, with that network's key;
+named nothing, the call went to the peer's own network whenever that one also
+knew the caller, and the answer proved the wrong key.
+A membership's context announces the own network's addresses (the pinned
+`advertise_addr`, the observed public one and the endpoint's,
+`Network::address_source`): it is the same machine on the same socket and
+endpoint, and its own copies stayed empty, so it announced only the
+container's interfaces and the other network could not reach its
+`/handshake`.
 
 - On a private network, a non-empty `connection_key` selects the proof through
   `/handshake`. The key never leaves the node: it sends its identity and a
@@ -323,8 +363,13 @@ check: its announce comes sealed by the sender's endpoint key
 
 A `PeerList` is another node's snapshot and carries no signature. It never
 moves the addresses, ports, `pubkey` or endpoint fields of a peer whose own
-announce arrived in the last `FIRSTHAND_WINDOW` (30 s, `Network::firsthand`);
-the rest of the snapshot still applies. A peer known only through `PeerList`s
+announce arrived in the last `FIRSTHAND_WINDOW` (30 s, `Network::firsthand`),
+nor what that peer serves (model, deploy, layer range, capabilities, `idle`,
+runtime capacity, TP and `cluster_id`); only its liveness still applies. A
+snapshot can be stale and still look newer, because `Heartbeat` refreshes
+`last_seen` without touching the layers: a machine in two networks announces
+`0-0` in the one it serves nothing for, and a node that kept that copy used to
+roll the serving peer back to empty every `PeerList`, taking it out of the plan. A peer known only through `PeerList`s
 still takes them whole, which keeps transitive discovery behind NAT working;
 a forged address there reaches only a node the TLS pinning then refuses.
 
@@ -380,8 +425,8 @@ handshake sessions and the sensitive material.
   ~530 B per peer).
 - A `PeerList` is also a state update: if the snapshot's `last_seen` is newer,
   the existing record is replaced to propagate model and range changes between
-  transitive peers, keeping the addresses of a peer heard first hand (see
-  "Signed announces"). Older snapshots do not revert a recent announcement; local
+  transitive peers, keeping the addresses and the assignment of a peer heard
+  first hand (see "Signed announces"). Older snapshots do not revert a recent announcement; local
   verification is kept on refresh, and the local address candidates are
   inherited **minus the ones this node already proved dead**
   (`RouteTable::endpoint_is_discredited`). Inheriting the whole list made a dead
@@ -1754,25 +1799,49 @@ was admitted before, left, and finds the network still holding its approval:
 that is reported as `standing`, raises no notification, and the lobby offers
 to switch in one click instead of announcing an answer. Joining is the operator's explicit act
 (`POST /api/ui/network/join`): the node checks the granted trust document
-belongs to the key it asked, replaces its trust root, rewrites its config as
-a member with the granted key and settings, and restarts. It leaves the
-network it was in - usually its own local one.
+belongs to the key it asked, keeps it in `networks/<id>/trust.json`, saves a
+remote membership (role, connection key, settings, relays) in `pom.json` and
+starts that network's context on its own endpoint (`registry::start_membership`),
+with no restart.
 
-**A node's own network is never dropped.** The network a node created at
-first launch is inherent to it. `join_network` first writes it to a standby
-file (`webui/standby.rs`: the trust root plus the network block of the
-config - profile, connection key, settings, relays, blocked nodes and the
-cluster policies - in `.<slug>-primary-network.json`, owner-only because it
-holds a key). Only the network the node is the principal of is saved, and
-only when nothing is in standby, so moving between two foreign networks
-keeps the original. `leave_network_and_reset` restores it exactly and removes
-the file once the config is saved; it refuses (`409 own_network`) on the
-node's own network, which cannot be left. A node that never had one - set up
-as a member by the wizard - still falls back to a fresh local network.
+**A node's own network is always on.** The network a node created at first
+launch is inherent to it and keeps serving while the node is a visitor or
+worker elsewhere (spec 2026-11-28). Each membership is a `Network` attached to
+the own one's socket and key, with its own peers, admission, profile and
+assignment; the own receive loop hands it the messages of its network
+(`registry::context_for_message`). It dispatches the context and assignment as
+one pair: an immediate Announce answering a `PeerRequest` in a membership uses
+that membership's runtime assignment (or no assignment for a non-serving role),
+never the own network's. Otherwise an admin's empty own-network assignment can
+be announced under the worker membership's cluster id as `0-0`, temporarily
+removing that worker from the serving map until its next correct announcement.
+`leave_network_and_reset` ends one membership (`lifecycle::end_membership`:
+out of `pom.json`, out of the registry, its loops stopped) and refuses
+(`409 own_network`) the own network.
+A worker membership serves its own slice: the membership has its own
+`NodeRuntime` and inference server on its own port
+(`RemoteMembership.inference_port`), announced by that network's context,
+so the machine may serve layers for its own network and for several others
+at once. Calls from that network's admins reach that runtime through the
+gateway's per-membership router (`http-api.md`). Each membership has its own Chat (`network_chat::start_membership_chat`,
+opened with its context): an action queued there reaches the endpoint
+tagged with its network and goes to that network's principal; a relayed
+message whose sender no own-network peer names as principal goes to the
+membership whose principal sent it (`discovery::accept_membership_relay`),
+and is never relayed on. A ban signed by a membership's admin, learned by
+`spawn_remote_revocation_keeper`, ends that membership only, and only when
+it is newer than the membership (`joined_at`): a machine banned once and
+approved again joins with every revocation of that network arriving at once,
+the old ban among them, which that approval already lifted. Earlier releases
+put the own network in a standby file (`.<slug>-primary-network.json`) while
+the node was a member elsewhere; `standby::migrate_into_memberships` reads one
+at start, turns the network the node was in into a membership and restores
+the own network, and the file is removed once the config is saved.
 
 **Leaving costs the key.** Before going silent the leaving node tells the
 principal: `POST /api/cluster/member-left`, signed with its own key and sent
-over HTTP or the p2p tunnel (`notify_principal_of_departure`, 5 s, best
+over HTTP or the p2p tunnel (a membership's leave uses the lobby connection
+by the principal's key, `notify_departure_over_lobby`, best
 effort). The principal acts only when the signer is the node named in the
 body and a peer it currently admits. It forgets that node's admission record
 and, unless the network is in the open mode, generates a new connection key

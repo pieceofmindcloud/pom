@@ -64,7 +64,8 @@ impl InstanceCertificate {
     pub fn sign(host: &SigningKey, instance_node_id: &str, issued_at: i64) -> Self {
         let host_pubkey = host.verifying_key();
         let host_node_id = crate::identity::NodeId::from_pubkey(&host_pubkey).0;
-        let signature = host.sign(Self::message(&host_node_id, instance_node_id, issued_at).as_bytes());
+        let signature =
+            host.sign(Self::message(&host_node_id, instance_node_id, issued_at).as_bytes());
         Self {
             host_node_id,
             host_pubkey: hex::encode(host_pubkey.as_bytes()),
@@ -99,7 +100,8 @@ impl InstanceCertificate {
         };
         pubkey
             .verify(
-                Self::message(&self.host_node_id, &self.instance_node_id, self.issued_at).as_bytes(),
+                Self::message(&self.host_node_id, &self.instance_node_id, self.issued_at)
+                    .as_bytes(),
                 &signature,
             )
             .is_ok()
@@ -117,7 +119,9 @@ pub fn own_certificate() -> Option<InstanceCertificate> {
 /// runs here too (Strata, Avalon and every engine plugin; `plugins::adopt_installs`).
 pub fn adopt_host_plugins(database: &crate::db::PomDb, node_id: &str) {
     let root = crate::config::project_root();
-    let Some(host_home) = root.parent().and_then(Path::parent) else { return };
+    let Some(host_home) = root.parent().and_then(Path::parent) else {
+        return;
+    };
     let host_db = host_home.join(crate::db::DATABASE_FILENAME);
     let result = crate::db::PomDb::open(&host_db)
         .and_then(|host| crate::plugins::adopt_installs(&host, database, node_id));
@@ -169,7 +173,9 @@ pub struct InstanceRecord {
 }
 
 pub fn home_of(n: u32) -> PathBuf {
-    crate::config::project_root().join("instances").join(n.to_string())
+    crate::config::project_root()
+        .join("instances")
+        .join(n.to_string())
 }
 
 pub fn records(database: &crate::db::PomDb) -> Vec<InstanceRecord> {
@@ -189,8 +195,12 @@ fn save_records(database: &crate::db::PomDb, records: &[InstanceRecord]) -> Resu
 pub fn ports_of(p2p: u16, gateway: u16, n: u32) -> Option<(u16, u16)> {
     let offset = u16::try_from(n).ok()?.checked_mul(PORT_STEP)?;
     // The endpoint is P2P + 10000 and the inference HTTP gateway + 101.
-    let p2p = p2p.checked_add(offset).filter(|port| port.checked_add(10_000).is_some())?;
-    let gateway = gateway.checked_add(offset).filter(|port| port.checked_add(101).is_some())?;
+    let p2p = p2p
+        .checked_add(offset)
+        .filter(|port| port.checked_add(10_000).is_some())?;
+    let gateway = gateway
+        .checked_add(offset)
+        .filter(|port| port.checked_add(101).is_some())?;
     Some((p2p, gateway))
 }
 
@@ -224,7 +234,10 @@ fn instance_config(
     // The host's pinned address names the machine; the instance is on the
     // same machine at its own port.
     cfg.advertise_addr = host.advertise_addr.as_deref().and_then(|pinned| {
-        let host_part = pinned.rsplit_once(':').map(|(host, _)| host).unwrap_or(pinned);
+        let host_part = pinned
+            .rsplit_once(':')
+            .map(|(host, _)| host)
+            .unwrap_or(pinned);
         (!host_part.is_empty()).then(|| format!("{host_part}:{p2p}"))
     });
     cfg.relay = Default::default();
@@ -327,7 +340,8 @@ pub fn create(
         .ok_or_else(|| anyhow::anyhow!("no free port range for instance {n}"))?;
     let home = home_of(n);
     std::fs::create_dir_all(&home).with_context(|| format!("creating {}", home.display()))?;
-    let identity = crate::identity::Identity::load_or_create(&home.join(crate::identity::key_filename()));
+    let identity =
+        crate::identity::Identity::load_or_create(&home.join(crate::identity::key_filename()));
     let node_id = identity.node_id.0.clone();
     let now = chrono::Utc::now().timestamp();
     let cert = InstanceCertificate::sign(host_key, &node_id, now);
@@ -386,13 +400,20 @@ fn inherited(name: &str) -> bool {
 /// command line) wins over `pom.json`, which the instance's config copied:
 /// without it an instance in a bridged container announces only addresses
 /// the other machines cannot reach and its hops fall back to a relay.
-fn pinned_address_for(env_advertise: Option<&str>, env_public: Option<&str>, port: u16) -> Option<String> {
+fn pinned_address_for(
+    env_advertise: Option<&str>,
+    env_public: Option<&str>,
+    port: u16,
+) -> Option<String> {
     let pinned = [env_advertise, env_public]
         .into_iter()
         .flatten()
         .map(str::trim)
         .find(|value| !value.is_empty())?;
-    let host = pinned.rsplit_once(':').map(|(host, _)| host).unwrap_or(pinned);
+    let host = pinned
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(pinned);
     (!host.is_empty()).then(|| format!("{host}:{port}"))
 }
 
@@ -529,18 +550,28 @@ mod tests {
         assert!(!cert.verifies_for("instance-b"));
         let mut forged = cert.clone();
         forged.instance_node_id = "instance-b".into();
-        assert!(!forged.verifies_for("instance-b"), "the signature names instance-a");
+        assert!(
+            !forged.verifies_for("instance-b"),
+            "the signature names instance-a"
+        );
         let other = SigningKey::from_bytes(&[8u8; 32]);
         let mut wrong_host = cert.clone();
         wrong_host.host_pubkey = hex::encode(other.verifying_key().as_bytes());
-        assert!(!wrong_host.verifies_for("instance-a"), "the key is not the host id's");
+        assert!(
+            !wrong_host.verifies_for("instance-a"),
+            "the key is not the host id's"
+        );
     }
 
     #[test]
     fn instance_ports_step_from_the_hosts() {
         assert_eq!(ports_of(42777, 8080, 1), Some((42797, 8100)));
         assert_eq!(ports_of(42777, 8080, 2), Some((42817, 8120)));
-        assert_eq!(ports_of(60000, 8080, 1), None, "the endpoint port would overflow");
+        assert_eq!(
+            ports_of(60000, 8080, 1),
+            None,
+            "the endpoint port would overflow"
+        );
     }
 
     #[test]
@@ -558,7 +589,10 @@ mod tests {
         assert_eq!(cfg.gateway_port, 8100);
         assert_eq!(cfg.inference_port, Some(8201));
         assert_eq!(cfg.advertise_addr.as_deref(), Some("100.71.127.127:42797"));
-        assert_eq!(cfg.bootstrap_nodes, vec!["127.0.0.1:42777", "10.0.0.9:42777"]);
+        assert_eq!(
+            cfg.bootstrap_nodes,
+            vec!["127.0.0.1:42777", "10.0.0.9:42777"]
+        );
         assert_eq!(cfg.node_name.as_deref(), Some("ksia · instance 1"));
         assert_eq!(cfg.gpus, None);
         assert_eq!(cfg.connection_key, host.connection_key);
@@ -707,7 +741,10 @@ pub(crate) mod http {
             .await;
         }
         if state.network.instance_certificate().is_some() {
-            return refused("instance_of_instance", "an instance does not run instances of its own");
+            return refused(
+                "instance_of_instance",
+                "an instance does not run instances of its own",
+            );
         }
         let cfg = state.auth.read().await.clone();
         let host_name = state.network.hostname();

@@ -94,6 +94,10 @@ dedicated or member, with iroh's hole punching), are in
   `scope: "network"`): the same authenticated path and the same rate limit as the
   messages, but kept only in memory (50 notices, 24 h, `notice_snapshot`), never
   in `network_chat_messages`.
+- `network_lobby.rs` - in development mode only, `POM_LOBBY_DIAL`
+  (`<pk:key>=<ip:port>,...`, `dev_dial_override`) maps publisher keys to
+  addresses and skips the pkarr lookup, for the lobby and for the membership
+  dial loop, so sealed live tests can join each other.
 - `network_lobby.rs` - the lobby: the `/pom/network-lobby/1.0.0` protocol a machine that is
   **not** a member uses to talk to a public network's principal before joining. Frame types and
   bounds (`LobbyLimits`), the self-declared hardware card (`LobbyCard`, clamped by `sanitized`),
@@ -155,6 +159,80 @@ dedicated or member, with iroh's hole punching), are in
   connected nor an active neighbor is asked to join again, at most once per
   30 s (`PolicyState::forget_failed_join`), so a first join that failed while
   that peer was starting does not leave the node out until a restart.
+- `network.rs` network protocol: `NETWORK_PROTOCOL` (2), `protocol_of`,
+  `IncompatiblePeer`, `Network::incompatible_peers` and the check in
+  `admission_without_probe`; `discovery.rs::protocol_refusal` for the lobby.
+  See `docs/subsystems/p2p-network.md`, "Network protocol".
+- `registry.rs` (module `crate::registry`) - the live network contexts of the
+  process: the own network plus one per remote membership. `CallNetwork` in a
+  request's extensions names the network a call belongs to; absent means the
+  own network, which is what an older single-network peer means.
+  `auth::caller_is_member` and `auth::visitor_must_delegate` ask
+  `for_extensions` instead of a single process-wide network, so a member of B
+  is no member for a call in A, and a call naming a network the node is not in
+  has no members. `auth::set_member_oracle` installs it with the own network.
+  The call names its network with the `x-<slug>-network` header
+  (`network_header`, `headers_for` on the sending side); `serve.rs` and
+  `quic.rs` take it off the request into `CallNetwork` before any route runs.
+  A malformed value names no network of ours. On such a call
+  `auth::internal_token_for_call` wants that membership's connection key,
+  never the own one.
+  Remote contexts share the machine: `Network::attach` builds one on the own
+  network's key, ports and UDP socket with its own peers table, admission,
+  profile and assignment; `start_attached` runs every loop but the receive loop.
+  `context_for_message` dispatches the network and its assignment together. A
+  `PeerRequest` answered in a membership must announce that membership's runtime
+  assignment (empty for non-serving roles), never the own network's assignment.
+  `start_membership` also runs `main::spawn_pkarr_bootstrap` for the
+  context, over its own trust chain, through the endpoint's dial channel
+  (`install_dialer`): the membership's `bootstrap_nodes` stays empty and the
+  grant carries no address, so without it the context never found its
+  network. `network_of_caller` answers a header-less call from a caller no
+  table knows yet by the trust chain naming it as principal or secondary
+  admin (`names_admin`): an older admin's `/handshake` probe comes before its
+  announce is accepted. `for_call` maps a header naming this node's own
+  network to the own context (`own_id`); it used to look only among the
+  memberships, so every call from a member that named its network (the
+  revocation exchange, delegation) was refused.
+  `registry::start_membership` builds one from a saved membership
+  (`membership_config`: the own config with that network's key, settings,
+  relays and role; the chain from `networks/<id>/trust.json`, refused when it
+  is another network's), starts and registers it: `main.rs` does it for each
+  saved membership at boot, `webui/lobby.rs::join_network` on a join.
+  `Network::admission_parts` hands out a context's config and chain:
+  `webui::spawn_remote_revocation_keeper` trades each membership's
+  revocations with that network's admins and ends the membership a ban names
+  (`lifecycle::end_membership`) - only a ban newer than the membership's
+  `joined_at`: an older one is what the approval that let it join again
+  already undid. Each membership also gets a Chat of its own
+  (`network_chat.rs`, "Remote memberships": `start_membership_chat` /
+  `stop_membership_chat`, store `networks/<id>/chat.db`); `discovery.rs`
+  sends its actions to that network's principal and files that principal's
+  relays there (`accept_membership_relay`). Each membership also has a
+  `NodeRuntime` in the registry (`insert_runtime`/`runtime`): its context is
+  attached with that membership's inference port and announces that
+  runtime's assignment; `network_of_caller` names the membership a
+  header-less call comes from. `cluster_logs.rs` keeps the memberships
+  private: the capture skips `MEMBERSHIP_TARGET` and the `MEMBERSHIP_SPAN`
+  the per-membership router runs in. The own
+  network's receive loop and `discovery::handle_announce` (gossip and direct
+  announces) hand each message to `registry::context_for_message`: an
+  announce goes by the `cluster_id` it claims, a peer request or heartbeat to
+  the context that knows the sender, a peer list to the one that knows its
+  address, everything else to the own network. UDP dispatch returns that context
+  with its assignment, so a membership cannot announce the own network's empty
+  assignment as a remote worker's `0-0`. `main.rs`'s gossip ticker also publishes
+  each remote context's announce. The tunnel carries the network
+  header to loopback, so a tunneled call is checked in the network it names.
+  The lobby, logs and audit protocols stay the own network's by design: a
+  node hosts a lobby and receives logs only where it is an admin, and it is
+  only ever a visitor or worker in a remote membership. Chat for remote
+  memberships is plan task 4.5.
+  Relays: the endpoint's map holds the most permissive policy of all the
+  networks it serves (`RelayPolicy::most_permissive`, in `apply_policy`), and
+  `tunnel_destination_for` holds a call that names a remote network to that
+  network's own policy (`Network::path_allowed_by_relay_policy`): 403 on a
+  relayed path the policy does not allow.
 - `identity.rs` - the node's **only** Ed25519 key and the `node_id` (SHA256 of
   the pubkey). It lives in `<project_root>/.pom-node.key` (or `$POM_NODE_KEY`).
   The endpoint id (`secret_key`, the hex of the pubkey), the trust chain's
@@ -168,7 +246,8 @@ dedicated or member, with iroh's hole punching), are in
   runs a probe on `/handshake` before registering the peer. Every announce is
   signed by the node key (`sign_announce`, key from `set_announce_key`), and the
   UDP receive loop drops one that is unsigned, signed by another key or stale
-  (`verify_udp_announce`); a `PeerList` never moves the addresses of a peer whose
+  (`verify_udp_announce`); a `PeerList` never moves the addresses nor the assignment (model, layers,
+  capabilities) of a peer whose
   own announce arrived in the last 30 s (`firsthand`, `insert_announced_peer`).
   `is_member_key` answers whether a node key is an admin of the chain, a peer the
   roster vouches, or this node's own key (the peers table never
@@ -179,7 +258,10 @@ dedicated or member, with iroh's hole punching), are in
   the roster vouch, else the announced profile): visitors never know each
   other. A visitor's `announce` skips the LAN broadcast, and `discovery.rs`
   sends its sealed announce to each admin and worker over `AnnounceCodec`
-  (`pom/announce-direct/1`) instead of the gossip topic. On a public network the
+  (`pom/announce-direct/1`) instead of the gossip topic. A remote membership's announce
+  goes over the topic and also directly to that membership's peers and chain
+  admins (`membership_of_announce`, `membership_announce_targets`), since its
+  network's nodes are rarely this node's gossip neighbors. On a public network the
   rigor follows the `network.access_policy`: with `authorized` (the default) the
   `cluster_id` only selects the chain and the tuple `{node_id, peer_id, pubkey}`
   must be an active concession in `admin_trust.rs`; with `anyone_with_anchor` a
@@ -405,8 +487,9 @@ dedicated or member, with iroh's hole punching), are in
   warning and a rate limit so the log is not flooded if the panic repeats.
 - `Network::handle_message` - Announce (rewrites `0.0.0.0` with the source address
   and calls `merge_observed` only when there are no explicit candidates), PeerRequest
-  (answers an immediate Announce + a chunked `PeerList` from `peer_list_for`,
-  which names visitors only to a known admin or worker), PeerList, Heartbeat,
+  (answers an immediate Announce using the selected context's assignment + a
+  chunked `PeerList` from `peer_list_for`, which names visitors only to a known
+  admin or worker), PeerList, Heartbeat,
   LocalDiscover. The `PeerList` also
   updates an already known peer when the snapshot is newer, preserving the local
   verification state and the address candidates **this node has not yet proven

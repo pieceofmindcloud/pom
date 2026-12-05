@@ -23,6 +23,14 @@ async function loadSdk() {
 export const PLUGINS_TOOL = "pom.plugins";
 export const OPEN_TOOL = "pom.open_plugin";
 export const CLOSE_TOOL = "pom.close_plugin";
+/**
+ * The way in for MCP clients that do not refresh their tools: describe a
+ * plugin's tools, then call them through `pom.call`. The Chat refreshes after
+ * `pom.open_plugin`, so it leaves both out: offered both ways, a model listed
+ * a plugin's tools with `pom.plugin_tools` and stopped, since the tools it saw
+ * were not among the ones it could call.
+ */
+export const DESCRIBE_ONLY_TOOLS = new Set(["pom.plugin_tools", "pom.call"]);
 
 export interface McpTool {
   name: string;
@@ -195,6 +203,7 @@ export function openAiTools(tools: McpTool[]): OpenAiToolSet {
   const byName = new Map<string, McpTool>();
   const out: OpenAiToolSet["tools"] = [];
   for (const tool of tools) {
+    if (DESCRIBE_ONLY_TOOLS.has(tool.name)) continue;
     const name = toOpenAiName(tool.name);
     if (byName.has(name)) {
       console.warn(`MCP tool ${tool.name} maps to ${name}, already taken by ${byName.get(name)!.name}; left out`);

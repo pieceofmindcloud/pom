@@ -6,9 +6,8 @@
  * core's live tail (`/api/ui/cluster-console`, the last lines in memory).
  * `/deployments/logs`, the old plugin-only screen, redirects here.
  */
-import { Terminal } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Badge, ErrorState, PageHeader, Panel, PanelHeader, Select } from "../components/ui";
+import { Badge, ErrorState, Select } from "../components/ui";
 import { ClusterConsole } from "../components/ClusterConsole";
 import { useClusterConsole, useClusterLogs, useDeployments, useEnterpriseStatus, useNode } from "../lib/queries";
 import { useI18n } from "../i18n/provider";
@@ -36,77 +35,68 @@ export function LogsConsole() {
     setSearchParams(next);
   }
 
+  // All log: the tab names the screen, so no title or panel repeats it; the
+  // status and the filter ride the terminal's own bar.
   return (
-    <div className="flex h-full min-h-0 flex-col bg-ink px-4 py-5 sm:px-6 sm:py-6">
-      <PageHeader
-        title={t("logs.console")}
-        subtitle={t(history ? "logs.consoleHistorySubtitle" : "logs.consoleSubtitle")}
-        actions={
-          <label className="flex min-w-[13rem] items-center gap-2 text-xs text-faint">
-            <span className="sr-only">{t("deploymentLogs.filterLabel")}</span>
-            <Select
-              aria-label={t("deploymentLogs.filterLabel")}
-              value={deployId ?? ""}
-              onChange={(event) => selectDeployment(event.target.value)}
-            >
-              <option value="">{t("deploymentLogs.allDeployments")}</option>
-              {(deployments.data?.deployments ?? []).map((row) => (
-                <option key={row.deployment.deploy_id} value={row.deployment.deploy_id}>
-                  {row.deployment.model.label} · {row.deployment.deploy_id.slice(0, 8)}
-                </option>
-              ))}
-            </Select>
-          </label>
-        }
-      />
-      <Panel className="flex min-h-0 flex-1 flex-col overflow-hidden shadow-[0_18px_60px_rgb(0_0_0/0.12)]">
-        <PanelHeader
-          title={
-            <span className="flex items-center gap-2 font-mono text-sm">
-              <Terminal className="h-4 w-4 text-aqua" />
-              {t("deploymentLogs.consoleTitle")}
-            </span>
-          }
-          subtitle={t(history ? "logs.sourceHistory" : "logs.sourceMemory")}
-          actions={
+    <div className="flex h-full min-h-0 flex-col bg-black">
+      {!collecting && (
+        <div role="status" className="shrink-0 border-b border-amber/20 bg-amber/[0.08] px-4 py-1.5 text-xs text-amber">
+          {node.data?.cluster_logs_authority ? (
+            <>
+              {t("deploymentLogs.collectionOff")}{" "}
+              <Link className="underline" to="/config/preferences/admin">{t("deploymentLogs.collectionOffLink")}</Link>
+            </>
+          ) : (
+            t("deploymentLogs.collectionOffPrincipal")
+          )}
+        </div>
+      )}
+      {logs.data && logs.data.dropped > 0 && (
+        <div className="shrink-0 border-b border-amber/20 bg-amber/[0.08] px-4 py-1.5 text-xs text-amber">
+          {t("deploymentLogs.dropped", { count: logs.data.dropped })}
+        </div>
+      )}
+      {logs.isError && (
+        <div className="shrink-0 border-b border-line bg-ink p-3">
+          <ErrorState error={logs.error} onRetry={() => void logs.refetch()} />
+        </div>
+      )}
+      <ClusterConsole
+        testId="logs-console-terminal"
+        entries={entries}
+        loading={logs.isLoading || logsPlugin.isLoading}
+        error={logs.isError}
+        empty={{
+          title: t("deploymentLogs.emptyTitle"),
+          hint: t(history ? "deploymentLogs.emptyHint" : "logs.consoleEmptyHint"),
+        }}
+        toolbar={
+          <>
             <Badge tone={logs.isError ? "rose" : collecting ? "aqua" : "amber"}>
               {logs.isError ? t("deploymentLogs.offline") : collecting ? t("deploymentLogs.live") : t("deploymentLogs.paused")}
             </Badge>
-          }
-        />
-        {!collecting && (
-          <div role="status" className="border-b border-amber/20 bg-amber/[0.08] px-5 py-2 text-xs text-amber">
-            {node.data?.cluster_logs_authority ? (
-              <>
-                {t("deploymentLogs.collectionOff")}{" "}
-                <Link className="underline" to="/config/preferences/admin">{t("deploymentLogs.collectionOffLink")}</Link>
-              </>
-            ) : (
-              t("deploymentLogs.collectionOffPrincipal")
-            )}
-          </div>
-        )}
-        {logs.data && logs.data.dropped > 0 && (
-          <div className="border-b border-amber/20 bg-amber/[0.08] px-5 py-2 text-xs text-amber">
-            {t("deploymentLogs.dropped", { count: logs.data.dropped })}
-          </div>
-        )}
-        {logs.isError && (
-          <div className="border-b border-line p-4">
-            <ErrorState error={logs.error} onRetry={() => void logs.refetch()} />
-          </div>
-        )}
-        <ClusterConsole
-          testId="logs-console-terminal"
-          entries={entries}
-          loading={logs.isLoading || logsPlugin.isLoading}
-          error={logs.isError}
-          empty={{
-            title: t("deploymentLogs.emptyTitle"),
-            hint: t(history ? "deploymentLogs.emptyHint" : "logs.consoleEmptyHint"),
-          }}
-        />
-      </Panel>
+            <span className="hidden text-slate-500 md:inline" title={t(history ? "logs.consoleHistorySubtitle" : "logs.consoleSubtitle")}>
+              {t(history ? "logs.sourceHistory" : "logs.sourceMemory")}
+            </span>
+            <label className="min-w-[11rem] max-w-[18rem] flex-1">
+              <span className="sr-only">{t("deploymentLogs.filterLabel")}</span>
+              <Select
+                compact
+                aria-label={t("deploymentLogs.filterLabel")}
+                value={deployId ?? ""}
+                onChange={(event) => selectDeployment(event.target.value)}
+              >
+                <option value="">{t("deploymentLogs.allDeployments")}</option>
+                {(deployments.data?.deployments ?? []).map((row) => (
+                  <option key={row.deployment.deploy_id} value={row.deployment.deploy_id}>
+                    {row.deployment.model.label} · {row.deployment.deploy_id.slice(0, 8)}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </>
+        }
+      />
     </div>
   );
 }

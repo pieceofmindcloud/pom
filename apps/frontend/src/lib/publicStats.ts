@@ -86,3 +86,60 @@ export function usePublicStats(endpoint: PublicStatsEndpoint, key: string, enabl
 
   return stats;
 }
+
+/**
+ * The published stats of several networks at once, by publisher key, for the
+ * POM Cloud totals and map (each dot is sized by its machines). Shares the
+ * cache and the warm-up retry of `usePublicStats`; a key whose network does
+ * not publish stays out of the record.
+ */
+export function usePublicStatsMany(endpoint: PublicStatsEndpoint, keys: string[], enabled: boolean, refreshKey = 0): Record<string, NetworkStats> {
+  const [byKey, setByKey] = useState<Record<string, NetworkStats>>({});
+  const wanted = Array.from(new Set(keys.filter(Boolean))).sort().join("\n");
+  const previousRefreshKey = useRef(refreshKey);
+
+  useEffect(() => {
+    const force = previousRefreshKey.current !== refreshKey;
+    previousRefreshKey.current = refreshKey;
+    if (!enabled || !wanted) {
+      setByKey({});
+      return;
+    }
+    let cancelled = false;
+    const list = wanted.split("\n");
+    void (async () => {
+      for (const key of list) {
+        const cacheKey = `${endpoint}|${key}`;
+        const hit = cache.get(cacheKey);
+        let stats: NetworkStats | null;
+        if (!force && hit && Date.now() - hit.at < CACHE_TTL_MS) {
+          stats = hit.stats;
+        } else {
+          let answer = await ask(endpoint, key);
+          if (answer.warming && !cancelled) {
+            await new Promise((resolve) => window.setTimeout(resolve, WARMUP_RETRY_MS));
+            answer = await ask(endpoint, key);
+          }
+          stats = answer.stats;
+          cache.set(cacheKey, { stats, at: Date.now() });
+        }
+        if (cancelled) return;
+        const found = stats;
+        setByKey((previous) => {
+          if (!found) {
+            if (!(key in previous)) return previous;
+            const next = { ...previous };
+            delete next[key];
+            return next;
+          }
+          return { ...previous, [key]: found };
+        });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [endpoint, wanted, enabled, refreshKey]);
+
+  return byKey;
+}

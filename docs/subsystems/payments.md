@@ -127,7 +127,9 @@ Credit page.
 
 
 The visitor reads `x_pom.payment` at the end of each relayed answer
-(`delegation::tap_payment`) and records it in `x402_spend` per host network.
+(`delegation::tap_payment`) and records it in `x402_spend` per host network:
+the own network's principal for its own requests, the membership's principal
+for a request delegated to a remote membership (spec 2026-11-28).
 `/config/credit` (`apps/frontend/src/routes/MyCredit.tsx`) shows the balance,
 the prices, what this machine spent, and asks for credit
 (`POST /api/ui/payments/request` -> an entry node's `/v1/gateway/credit-request`

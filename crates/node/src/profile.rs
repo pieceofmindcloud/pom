@@ -13,7 +13,11 @@ use std::fmt;
 #[serde(rename_all = "lowercase")]
 pub enum NodeProfile {
     Admin,
+    // `node`/`infer`: the names before the 2026-10-17 rename, still found in
+    // files saved by builds from before it (the standby file).
+    #[serde(alias = "node")]
     Worker,
+    #[serde(alias = "infer")]
     Visitor,
 }
 
@@ -74,4 +78,19 @@ impl NodeProfile {
 #[cfg(test)]
 pub(crate) const fn can_promote_node_to_admin(actor: NodeProfile, target: NodeProfile) -> bool {
     matches!(actor, NodeProfile::Admin) && matches!(target, NodeProfile::Worker)
+}
+
+#[cfg(test)]
+mod rename_tests {
+    use super::NodeProfile;
+
+    #[test]
+    fn profiles_saved_under_the_old_names_still_load() {
+        let old: Vec<NodeProfile> = serde_json::from_str(r#"["node","infer"]"#).unwrap();
+        assert_eq!(old, vec![NodeProfile::Worker, NodeProfile::Visitor]);
+        assert_eq!(
+            serde_json::to_string(&NodeProfile::Worker).unwrap(),
+            r#""worker""#
+        );
+    }
 }

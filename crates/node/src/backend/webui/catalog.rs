@@ -11,6 +11,8 @@ pub struct NodeInfo {
     pub build_commit: String,
     /// The POM release this binary is (`v0.5.6`), as GitHub tags it.
     pub pom_version: String,
+    /// The network protocol this build speaks (`network::NETWORK_PROTOCOL`).
+    pub network_protocol: u32,
     /// This node accepts updating itself through the interface. The screen only
     /// draws the button when this is true, so it never offers what will give 403.
     pub dev_update: bool,
@@ -289,6 +291,7 @@ pub(super) async fn node_info(
         hostname: state.network.hostname(),
         build_commit: crate::build_commit(),
         pom_version: crate::pom_core_update::release_version().to_string(),
+        network_protocol: crate::network::NETWORK_PROTOCOL,
         dev_update: crate::devupdate::enabled(),
         pom_dev_mode: crate::pom_dev_mode_enabled(),
         profile,
@@ -297,7 +300,8 @@ pub(super) async fn node_info(
         network_name,
         own_network: state.admin_trust.document().primary.pubkey
             == state.authority_principal.pubkey,
-        standby_network: super::standby::standby_name(),
+        // Retired with standby (plan 3.4); kept for older interfaces.
+        standby_network: None,
         cluster_version: crate::admin::chain_status(&state).await,
         connection_key,
         authority_level,
@@ -490,10 +494,9 @@ pub(super) async fn logs_read(
         .into_response();
     }
     let services = crate::plugin_services::node_services(&state.plugins).await;
-    let Some(service) = services
-        .iter()
-        .find(|service| service.plugin_code == source && (service.logs || service.kind == "inference"))
-    else {
+    let Some(service) = services.iter().find(|service| {
+        service.plugin_code == source && (service.logs || service.kind == "inference")
+    }) else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "code": "no_log_source", "error": "no running service of that plugin publishes a log on this machine." })),
@@ -529,7 +532,9 @@ pub(super) async fn logs_read(
     };
     let mut lines = None;
     if service.logs {
-        lines = ask("rpc.logs").await.and_then(|reply| strings(reply.get("lines")));
+        lines = ask("rpc.logs")
+            .await
+            .and_then(|reply| strings(reply.get("lines")));
     }
     let mut running = service.status == "ready";
     if lines.is_none() {
@@ -543,7 +548,11 @@ pub(super) async fn logs_read(
     // An inference engine's facts, from its own `engine.status` (the engine
     // contract: state, model, n_ctx, in_flight, runtime.version).
     let engine = if service.kind == "inference" && service.status != "stopped" {
-        match state.plugins.query_audit(&source, "engine.status", json!({})).await {
+        match state
+            .plugins
+            .query_audit(&source, "engine.status", json!({}))
+            .await
+        {
             Some(status) => json!({
                 "state": status["state"],
                 "model": status.get("model").filter(|m| !m.is_null()).cloned().unwrap_or(serde_json::Value::Null),
@@ -2605,7 +2614,10 @@ mod tests {
         let response = logs_read(
             State(state),
             HeaderMap::new(),
-            Query(LogsReadQuery { source: "llama.cpp".into(), node_id: None }),
+            Query(LogsReadQuery {
+                source: "llama.cpp".into(),
+                node_id: None,
+            }),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -2624,7 +2636,10 @@ mod tests {
         let response = logs_read(
             State(state),
             HeaderMap::new(),
-            Query(LogsReadQuery { source: "qdrant".into(), node_id: None }),
+            Query(LogsReadQuery {
+                source: "qdrant".into(),
+                node_id: None,
+            }),
         )
         .await;
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -2637,7 +2652,10 @@ mod tests {
         let response = logs_read(
             State(state),
             HeaderMap::new(),
-            Query(LogsReadQuery { source: "llama.cpp".into(), node_id: Some("other".into()) }),
+            Query(LogsReadQuery {
+                source: "llama.cpp".into(),
+                node_id: Some("other".into()),
+            }),
         )
         .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
@@ -3445,7 +3463,9 @@ pub(super) async fn chat_telemetry(
             machines.get(&measurement.from_node_id),
             machines.get(&measurement.to_node_id),
         ) {
-            (Some(from), Some(to)) => from == to && measurement.from_node_id != measurement.to_node_id,
+            (Some(from), Some(to)) => {
+                from == to && measurement.from_node_id != measurement.to_node_id
+            }
             _ => false,
         };
         if same {
@@ -3528,13 +3548,24 @@ pub(super) struct NetworkChatQuery {
     /// `network` (default) or `lobby`. Any other value reads the main room.
     #[serde(default)]
     room: Option<String>,
+    /// A remote membership's Chat instead of the own network's (plan task
+    /// 4.5). That Chat has no lobby: this node is no admin there.
+    #[serde(default)]
+    network_id: Option<String>,
 }
 
 /// A visitor has no network Chat unless the network opens it
 /// (`NetworkSettings::chat_visitors`): it names the network's members, other
 /// visitors among them.
 async fn visitor_has_no_chat(state: &GatewayState) -> Option<Response> {
-    let refused = state.network.is_visitor() && !state.network_chat.visitors_allowed().await;
+    chat_refused_to_visitor(&state.network, &state.network_chat).await
+}
+
+async fn chat_refused_to_visitor(
+    network: &crate::network::Network,
+    chat: &crate::network_chat::NetworkChat,
+) -> Option<Response> {
+    let refused = network.is_visitor() && !chat.visitors_allowed().await;
     refused.then(|| {
         (
             StatusCode::FORBIDDEN,
@@ -3544,11 +3575,101 @@ async fn visitor_has_no_chat(state: &GatewayState) -> Option<Response> {
     })
 }
 
+/// The Chat a request names: the own network's, or a remote membership's
+/// with its context. `Err` is the refusal for an id this node is not a
+/// member of.
+fn chat_of(
+    network_id: Option<&str>,
+) -> Result<
+    Option<(
+        Arc<crate::network_chat::NetworkChat>,
+        Arc<crate::network::Network>,
+    )>,
+    Response,
+> {
+    let Some(id) = network_id.map(str::trim).filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let id = crate::memberships::NetworkId::new(id);
+    let chat = crate::network_chat::remote_chat(&id);
+    let context = crate::registry::get().and_then(|registry| registry.get(&id));
+    match (chat, context) {
+        (Some(chat), Some(context)) => Ok(Some((chat, context))),
+        _ => Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({ "reason": "not_a_member", "error": "no Chat of that network on this node" })),
+        )
+            .into_response()),
+    }
+}
+
+/// A remote membership's Chat, read like the own network's main room.
+async fn membership_chat_snapshot(
+    chat: &crate::network_chat::NetworkChat,
+    network: &crate::network::Network,
+) -> Response {
+    if let Some(refused) = chat_refused_to_visitor(network, chat).await {
+        return refused;
+    }
+    let mut messages = match chat.history(crate::network_chat::NETWORK_CHAT_ROOM, 100) {
+        Ok(messages) => messages,
+        Err(error) => {
+            tracing::error!("could not read a membership's Chat: {error:#}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "could not read the network Chat" })),
+            )
+                .into_response();
+        }
+    };
+    for message in &mut messages {
+        message.file_data.clear();
+    }
+    let mut participants = vec![json!({
+        "nodeId": network.node_id,
+        "hostname": network.hostname(),
+        "online": true,
+        "profile": format!("{:?}", network.profile()),
+    })];
+    participants.extend(
+        network
+            .alive_peers()
+            .await
+            .into_iter()
+            .filter(|peer| peer.node_id != network.node_id)
+            .map(|peer| {
+                json!({
+                    "nodeId": peer.node_id,
+                    "hostname": peer.hostname,
+                    "online": true,
+                    "profile": format!("{:?}", peer.profile),
+                })
+            }),
+    );
+    Json(json!({
+        "enabled": chat.enabled(),
+        "messages": messages,
+        "participants": participants,
+        "typing": chat.typing_snapshot(),
+        "notices": chat.notice_snapshot(),
+        "dropped": chat.dropped(),
+        "room": crate::network_chat::NETWORK_CHAT_ROOM,
+        "lobbyEnabled": false,
+        "lobbyGuests": [],
+    }))
+    .into_response()
+}
+
 pub(super) async fn network_chat_snapshot(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
     Query(query): Query<NetworkChatQuery>,
 ) -> Response {
+    match chat_of(query.network_id.as_deref()) {
+        Ok(Some((chat, network))) => return membership_chat_snapshot(&chat, &network).await,
+        Ok(None) => {}
+        Err(refused) => return refused,
+    }
     if let Some(refused) = visitor_has_no_chat(&state).await {
         return refused;
     }
@@ -3645,9 +3766,15 @@ pub(super) async fn network_chat_snapshot(
 pub(super) async fn network_chat_action(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
+    Query(query): Query<NetworkChatQuery>,
     Json(mut request): Json<crate::network_chat::ChatRequest>,
 ) -> Response {
-    if let Some(refused) = visitor_has_no_chat(&state).await {
+    let (chat, network) = match chat_of(query.network_id.as_deref()) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => (state.network_chat.clone(), state.network.clone()),
+        Err(refused) => return refused,
+    };
+    if let Some(refused) = chat_refused_to_visitor(&network, &chat).await {
         return refused;
     }
     if request.api_key.is_empty() {
@@ -3665,7 +3792,7 @@ pub(super) async fn network_chat_action(
         .ok()
         .flatten()
         .is_some();
-    if !key_holds || request.action.sender_node_id() != state.network.node_id {
+    if !key_holds || request.action.sender_node_id() != network.node_id {
         return (
             StatusCode::FORBIDDEN,
             Json(crate::network_chat::ChatResponse::rejected(
@@ -3675,7 +3802,7 @@ pub(super) async fn network_chat_action(
             .into_response();
     }
     request.api_key.clear();
-    match state.network_chat.submit(request).await {
+    match chat.submit(request).await {
         Ok(response) if response.accepted => Json(response).into_response(),
         Ok(response) => (StatusCode::FORBIDDEN, Json(response)).into_response(),
         Err(error) => (
@@ -3690,11 +3817,17 @@ pub(super) async fn network_chat_file(
     _auth: ConnectionAuth,
     Path(message_id): Path<String>,
     State(state): State<GatewayState>,
+    Query(query): Query<NetworkChatQuery>,
 ) -> Response {
-    if let Some(refused) = visitor_has_no_chat(&state).await {
+    let (chat, network) = match chat_of(query.network_id.as_deref()) {
+        Ok(Some(pair)) => pair,
+        Ok(None) => (state.network_chat.clone(), state.network.clone()),
+        Err(refused) => return refused,
+    };
+    if let Some(refused) = chat_refused_to_visitor(&network, &chat).await {
         return refused;
     }
-    let file = match state.database.network_chat_file(&message_id) {
+    let file = match chat.store().network_chat_file(&message_id) {
         Ok(Some(file)) => file,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(error) => {
@@ -3767,7 +3900,9 @@ pub(super) async fn clear_chat_history(
 /// The RTTs this node measured, with the peers of this machine (the host and
 /// its instances, `crate::instances`) at zero over the `local` transport: the
 /// hidden state crosses the loopback, and the panel draws that hop apart.
-pub(super) async fn local_rtt_measurements(state: &GatewayState) -> Vec<crate::route::RttMeasurement> {
+pub(super) async fn local_rtt_measurements(
+    state: &GatewayState,
+) -> Vec<crate::route::RttMeasurement> {
     let mut measurements = state.network.rtts.fresh_snapshot();
     for peer in state.network.alive_peers().await {
         if peer.node_id == state.network.node_id || !peer.on_this_machine() {

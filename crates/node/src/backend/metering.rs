@@ -47,6 +47,28 @@ pub(crate) struct MeterContext {
 }
 
 static CONTEXT: RwLock<Option<Arc<MeterContext>>> = RwLock::new(None);
+
+/// The contexts of the remote memberships whose networks meter (spec
+/// 2026-11-28, plan task 4.5): a session opened for network B signs its
+/// receipt with B's settings and B's `net`, never the own network's.
+static REMOTE: std::sync::LazyLock<
+    RwLock<HashMap<crate::memberships::NetworkId, Arc<MeterContext>>>,
+> = std::sync::LazyLock::new(Default::default);
+
+/// The context of one network: `None` is the own one.
+pub(crate) fn context_for(
+    network: Option<&crate::memberships::NetworkId>,
+) -> Option<Arc<MeterContext>> {
+    match network {
+        None => context(),
+        Some(id) => REMOTE.read().ok().and_then(|map| map.get(id).cloned()),
+    }
+}
+
+/// Whether any network this node serves meters.
+pub(crate) fn any_context() -> bool {
+    context().is_some() || REMOTE.read().map(|map| !map.is_empty()).unwrap_or(false)
+}
 static DATABASE: RwLock<Option<Arc<crate::db::PomDb>>> = RwLock::new(None);
 
 /// The context, only while metering is enabled for this network.
@@ -83,6 +105,7 @@ pub(crate) async fn refresh(state: &GatewayState) {
             *db = Some(state.database.clone());
         }
     }
+    refresh_remote(state).await;
     let (settings, net) = current_settings(state).await;
     if !settings.enabled || net.is_empty() {
         set_context(None);
@@ -95,6 +118,40 @@ pub(crate) async fn refresh(state: &GatewayState) {
         settings,
         toploc: toploc::Params::default(),
     }));
+}
+
+/// Rebuilds the remote memberships' contexts: each running context's own
+/// network settings (synced from that network) and its chain's cluster id.
+async fn refresh_remote(state: &GatewayState) {
+    let mut map = HashMap::new();
+    if let Some(registry) = crate::registry::get() {
+        for id in registry.remote_ids() {
+            let Some(context) = registry.get(&id) else {
+                continue;
+            };
+            let Some((auth, trust)) = context.admission_parts() else {
+                continue;
+            };
+            let settings = auth.read().await.network.metering.clone().normalized();
+            let net = trust.document().anchor.cluster_id.clone();
+            if !settings.enabled || net.is_empty() {
+                continue;
+            }
+            map.insert(
+                id,
+                Arc::new(MeterContext {
+                    key: state.authority_signing_key.clone(),
+                    node_id: state.network.node_id.clone(),
+                    net,
+                    settings,
+                    toploc: toploc::Params::default(),
+                }),
+            );
+        }
+    }
+    if let Ok(mut slot) = REMOTE.write() {
+        *slot = map;
+    }
 }
 
 /// Keeps the context current, delivers the outbox and drops data that left
@@ -863,6 +920,26 @@ pub(crate) fn with_test_context<T>(f: impl FnOnce() -> T) -> T {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_membership_session_signs_with_that_networks_context() {
+        let id = crate::memberships::NetworkId::new("metering-ctx-test-b");
+        let key = Arc::new(SigningKey::from_bytes(&[9; 32]));
+        REMOTE.write().unwrap().insert(
+            id.clone(),
+            Arc::new(MeterContext {
+                key,
+                node_id: "me".into(),
+                net: "b-net".into(),
+                settings: MeteringSettings::default(),
+                toploc: toploc::Params::default(),
+            }),
+        );
+        assert_eq!(context_for(Some(&id)).unwrap().net, "b-net");
+        assert!(context_for(Some(&crate::memberships::NetworkId::new("unmetered"))).is_none());
+        assert!(any_context());
+        REMOTE.write().unwrap().remove(&id);
+    }
+
     use super::*;
 
     fn temp_db() -> (tempfile::TempDir, crate::db::PomDb) {

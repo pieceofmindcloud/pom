@@ -64,3 +64,11 @@ describe("formatMessage", () => {
  * name would be worse than not translating; leaving it in Portuguese on an English screen
  * was what happened with the outcome of a transfer.
  */
+
+describe("brand in messages (plan task 6.4)", () => {
+  it("names the Cloud entry after the product in both languages", async () => {
+    const { brand } = await import("../lib/brand");
+    expect(formatMessage("en", "nav.cloud")).toBe(`${brand.name} Cloud`);
+    expect(formatMessage("pt-BR", "nav.cloud")).toBe(`${brand.name} Cloud`);
+  });
+});

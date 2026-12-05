@@ -10,13 +10,15 @@
  */
 import { useEffect, useRef } from "react";
 import markOnDark from "../assets/pom-mark-dark.png";
+import markOnLight from "../assets/pom-mark-light.png";
 
 type Node = { x: number; y: number; vx: number; vy: number; r: number; hue: number; ph: number };
 type Packet = { from: number; to: number; t: number; speed: number; hue: number; answer: boolean };
 
 const HUES = [282, 258, 214, 172];
 
-export function NetworkBackdrop({ className = "" }: { className?: string }) {
+/** `light`: the same data centre for the light theme - a pale floor, ink lines and the mark for light backgrounds. */
+export function NetworkBackdrop({ className = "", light = false }: { className?: string; light?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -26,7 +28,7 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
     const DPR = Math.min(window.devicePixelRatio || 1, 2);
     const mark = new Image();
-    mark.src = markOnDark;
+    mark.src = light ? markOnLight : markOnDark;
 
     let W = 1, H = 1;
     let nodes: Node[] = [];
@@ -91,16 +93,16 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
     const draw = (time: number, dt: number) => {
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
       const bg = ctx.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, Math.max(W, H) * 0.75);
-      bg.addColorStop(0, "#140b2e");
-      bg.addColorStop(0.55, "#090616");
-      bg.addColorStop(1, "#030209");
+      bg.addColorStop(0, light ? "#fbf9ff" : "#140b2e");
+      bg.addColorStop(0.55, light ? "#f0ecfb" : "#090616");
+      bg.addColorStop(1, light ? "#e3e2f3" : "#030209");
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
       // A faint grid drifting slowly, the data centre floor.
       const cell = 46;
       const off = (time * 6) % cell;
-      ctx.strokeStyle = "rgba(120,100,255,0.06)";
+      ctx.strokeStyle = light ? "rgba(90,70,200,0.07)" : "rgba(120,100,255,0.06)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let x = -off; x < W; x += cell) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
@@ -114,10 +116,11 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
         if (n.y < 0 || n.y > H) n.vy *= -1;
       }
       const edges = links();
-      ctx.globalCompositeOperation = "lighter";
+      // Light added to a dark floor glows; on a pale one it washes out, so it paints instead.
+      ctx.globalCompositeOperation = light ? "source-over" : "lighter";
       for (const [a, b] of edges) {
         const hub = a === 0;
-        ctx.strokeStyle = hub ? "rgba(170,110,255,0.16)" : "rgba(110,140,255,0.10)";
+        ctx.strokeStyle = light ? (hub ? "rgba(120,70,220,0.22)" : "rgba(70,100,210,0.16)") : hub ? "rgba(170,110,255,0.16)" : "rgba(110,140,255,0.10)";
         ctx.lineWidth = hub ? 1.2 : 1;
         ctx.beginPath();
         ctx.moveTo(nodes[a].x, nodes[a].y);
@@ -139,7 +142,7 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
         for (let k = 0; k < 6; k += 1) {
           const tt = Math.max(0, p.t - k * 0.018);
           const x = A.x + (B.x - A.x) * tt, y = A.y + (B.y - A.y) * tt;
-          ctx.fillStyle = `hsla(${p.answer ? 172 : p.hue},95%,${70 - k * 6}%,${0.9 - k * 0.15})`;
+          ctx.fillStyle = `hsla(${p.answer ? 172 : p.hue},95%,${(light ? 48 : 70) - k * 6}%,${0.9 - k * 0.15})`;
           ctx.beginPath();
           ctx.arc(x, y, 2.4 - k * 0.3, 0, Math.PI * 2);
           ctx.fill();
@@ -149,11 +152,11 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
       for (const n of nodes.slice(1)) {
         const glow = 0.55 + 0.45 * Math.sin(time * 1.6 + n.ph);
         const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, n.r * 7);
-        g.addColorStop(0, `hsla(${n.hue},90%,70%,${0.35 * glow})`);
+        g.addColorStop(0, `hsla(${n.hue},90%,${light ? 60 : 70}%,${(light ? 0.25 : 0.35) * glow})`);
         g.addColorStop(1, `hsla(${n.hue},90%,60%,0)`);
         ctx.fillStyle = g;
         ctx.fillRect(n.x - n.r * 7, n.y - n.r * 7, n.r * 14, n.r * 14);
-        ctx.fillStyle = `hsla(${n.hue},95%,80%,${0.7 + 0.3 * glow})`;
+        ctx.fillStyle = `hsla(${n.hue},90%,${light ? 50 : 80}%,${0.7 + 0.3 * glow})`;
         ctx.beginPath();
         ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
         ctx.fill();
@@ -164,7 +167,7 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
       const size = Math.min(W, H) * 0.3;
       for (let k = 0; k < 3; k += 1) {
         const phase = ((time * 0.35 + k / 3) % 1);
-        ctx.strokeStyle = `rgba(160,110,255,${0.22 * (1 - phase)})`;
+        ctx.strokeStyle = `rgba(${light ? "120,80,230" : "160,110,255"},${(light ? 0.3 : 0.22) * (1 - phase)})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.ellipse(cx, cy, size * (0.45 + phase * 0.9), size * (0.45 + phase * 0.9) * 0.62, 0, 0, Math.PI * 2);
@@ -178,7 +181,7 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
       }
       const breathe = 0.85 + 0.15 * Math.sin(time * 1.2);
       const halo = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.9);
-      halo.addColorStop(0, `rgba(150,80,255,${0.22 * breathe + 0.18 * flash})`);
+      halo.addColorStop(0, `rgba(150,80,255,${(light ? 0.12 : 0.22) * breathe + (light ? 0.1 : 0.18) * flash})`);
       halo.addColorStop(1, "rgba(80,90,255,0)");
       ctx.fillStyle = halo;
       ctx.fillRect(cx - size, cy - size, size * 2, size * 2);
@@ -210,7 +213,7 @@ export function NetworkBackdrop({ className = "" }: { className?: string }) {
       cancelAnimationFrame(frame);
       observer?.disconnect();
     };
-  }, []);
+  }, [light]);
 
   return (
     <canvas

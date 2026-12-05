@@ -149,7 +149,10 @@ The native windows load the port the gateway reports through
 1. `respawn::remember_argv` + tracing.
 2. Without `pom.json`, or with `Config.setup_pending` (the preference shell
    left by leaving a network), `webui::bootstrap_local_network` creates a
-   local network and the node goes on as a configured one. A failure there is
+   local network and the node goes on as a configured one. Its cluster id is
+   the machine's name plus a random suffix (`unique_cluster_id`): the name
+   alone collided between machines sharing a hostname, and a membership's
+   announces then read as the own network's. A failure there is
    a startup error. When there was no config at all, `first_run_guide` is set
    so the interface shows its first run hints. Without a config the ports come
    from `--port` and `--gateway-port`, which lets a second local node be
@@ -366,6 +369,22 @@ undeploying to the `admin` profile; removing one's own machine stays a local
 action of the other profiles. The profile does not replace `Role`, which keeps
 describing authentication and topology.
 
+`memberships.rs` holds the networks a node joined besides its own (spec
+`docs/superpowers/specs/2026-11-28-multi-network-membership-design.md`):
+`RemoteMembership` (network id = the trust anchor's fingerprint, role
+`visitor`/`worker`, that network's connection key and settings, delegation,
+quotas), the join rules (`check_join`: never the own network, one membership
+per network), the delegation limit and the labels that disambiguate
+colliding names. `Config.memberships` persists them; each one's trust chain
+lives under `<root>/networks/<id>/`. At startup `webui::standby::migrate_into_memberships`
+moves a node saved by an earlier release (own network in standby) onto them;
+it runs on a copy of the config, and a standby file it cannot read is left in
+place with a warning instead of stopping the start. `NodeProfile` and
+`EnrollmentRole` still read the names before the 2026-10-17 rename (`node`,
+`infer`) and write only `worker`/`visitor`.
+Work in progress on `feat/multi-network-membership`: nothing runs a remote
+membership yet (plan phases 2-3).
+
 `frame/v1-batch` is the official inference contract, and released nodes speak it:
 change it only in ways they still read (an optional field, a new capability
 announced beside it), never by breaking it (root `AGENTS.md`, compatibility
@@ -557,6 +576,13 @@ reply that is not `{content}` becomes one text block). `call` returns a
 timeout, failed. `PluginManager::tools_changed()` fires on activation,
 deactivation, update, installation and a failed heartbeat (which may stop the host).
 
+`src/providers/` and `src/provider_secrets.rs` are the commercial model
+providers: per-owner API keys sealed with a key derived from the node
+identity, `<model>@<provider>` entries in `/v1/models`, chat requests sent
+from this node only and never logged, and the fallback model for when POM
+serves nothing; `GatewayState.providers` holds them. See
+`docs/subsystems/providers.md`.
+
 `src/mcp.rs` is the node's MCP server at `/mcp` (`GET`/`POST`/`DELETE`, merged
 in `gateway/http.rs`), built on the official Rust SDK `rmcp` (streamable HTTP,
 `LocalSessionManager`, 30 min idle expiry). `mcp_route` checks
@@ -571,8 +597,18 @@ session lists only `pom.plugins`, `pom.open_plugin`, `pom.close_plugin`,
 `pom.plugin_tools {code}` (describes a plugin's tools and schemas, opens
 nothing) and `pom.call {tool, arguments}` (runs `<code>.<name>` through the
 same `run_plugin_tool` as a direct call, without opening the plugin; `pom.*`
-refused), for clients that do not refresh tools on `list_changed`;
-opening a plugin (the tool, `?plugins=a,b` on `initialize`, or calling one of
+refused), for clients that do not refresh tools on `list_changed`, and
+`pom.read_file {path, start_line?, end_line?}`, which reads a text file of
+`workspace_root` through `src/workspace_files.rs` (`resolve`: relative or
+absolute inside the workspace, no `..`, canonicalized and still inside, no
+secret-looking component; `read`: no binary, 16 MiB cap, numbered lines,
+256 KiB per answer); `edit`, behind `pom.edit_file`: the same
+rules, then a string replaced once - it must be unique - or everywhere with
+`replace_all`), and `pom.list_models`, the `/v1/models` rows from
+`openai::model_rows` as text lines). The built-in
+tool descriptions guide clients from `pom.plugins` to either `pom.open_plugin`
+(for clients that refresh) or `pom.plugin_tools` + `pom.call` (any client).
+Opening a plugin (the tool, `?plugins=a,b` on `initialize`, or calling one of
 its tools) adds its `<code>.<name>` tools and sends `tools/list_changed`, as
 does `tools_changed` for every session with an open plugin. Tool and node
 errors are `isError` results with the reason text; `destructive` becomes
@@ -602,14 +638,19 @@ available in every profile. The POM's native access restrictions stay independen
 `docs/subsystems/plugins-ui.md`.
 
 Every plugin host receives the node's context through the `query` operation's
-`host.configure`: `{"gateway": {"openai_base_url", "api_key"}, "workspace_root": "..."}`.
+`host.configure`: `{"gateway": {"openai_base_url", "api_key"}, "mcp?": {"url", "api_key"}, "workspace_root": "..."}`.
 `workspace_root` is the absolute writable root shared by projects and plugins'
 namespaced dynamic data. `plugins::spawn_host_context` (started in `main.rs` when
 the gateway is assembled) assembles that JSON with
 `http://127.0.0.1:<gateway_port>/v1` and the node's chat key
 (`admin::node_chat_key`, the same one the interface's Chat uses, because it is the
-only key class a node without authority registers on the principal) and re-evaluates
-it every 10 min, or every 30 s while the key does not come out.
+only key class a node without authority registers on the principal). For the
+first-party `goose`, `harness` and `openmausbot` agent integrations it also provisions a
+dedicated `plugin_tools` key and a loopback `/mcp` URL; `plugin_host_context`
+selects only the key for the matching plugin, leaving the shared model key
+inference-only. It stores the secrets in `local_secrets`, never returns them by
+RPC, and re-evaluates the context every 10 min, or every 30 s while a key does
+not come out.
 `PluginManager::set_host_context` re-delivers it to running hosts when the context
 changes, and `PluginRuntime::start_host` hands it to every host that comes up. A
 plugin that does not know the operation answers an error, and that is ignored. None
@@ -671,7 +712,15 @@ the swap and restart to `pom-plugin-host --apply-update`
 
 ## Defects noted
 
-None open in this folder.
+- **A development rebuild on the host strands its instances' plugin.** An instance's
+  plugin files are symlinks to the host's (`instances.rs`, the links made at creation),
+  but each instance keeps its own `plugin_path`. Installing a development artifact on
+  the host removes the previous `dev-*.so` (`plugins.rs`, the end of
+  `install_development_artifact_inner` and of the public install), so an instance that
+  still names that file fails to start the plugin ("the plugin file does not exist",
+  then "plugin host ready handshake failed: ... unexpected end of file") until the
+  plugin is rebuilt on the instance too. Seen 2026-12-05 with the Strata plugin on a
+  machine with one instance.
 
 ## Maintaining this file
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { within, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { LocaleProvider } from "../i18n/provider";
@@ -254,7 +254,7 @@ describe("LogsConsole", () => {
     expect(screen.getAllByText("Logs copiados").length).toBeGreaterThan(0);
   });
 
-  it("keeps the normal layout outside the black terminal area", () => {
+  it("gives the screen to the terminal: no repeated title or panel, status and filter on its bar", () => {
     render(
       <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <LocaleProvider initialLocale="pt-BR">
@@ -264,11 +264,10 @@ describe("LogsConsole", () => {
     );
 
     const terminal = screen.getByTestId("logs-console-terminal");
-    const page = terminal.closest(".bg-ink");
-    expect(page).toBeTruthy();
-    expect(page?.className).not.toContain("bg-[#050505]");
-    expect(terminal.parentElement?.className).toContain("bg-black");
-    expect(terminal.closest(".panel")?.className).not.toContain("bg-black");
+    expect(terminal.closest(".panel")).toBeNull();
+    expect(screen.queryByRole("heading")).toBeNull();
+    const bar = screen.getByTestId("logs-console-terminal-toolbar");
+    expect(within(bar).getByRole("combobox")).toBeTruthy();
   });
   it("says the console is paused while the cluster log collection is off", () => {
     queryMocks.node.data = { cluster_logs_enabled: false, cluster_logs_authority: true };

@@ -304,19 +304,100 @@ pub(super) async fn leave_network(
     Json(json!({ "detached": true })).into_response()
 }
 
-/// Leave this network permanently: revoke the local trust anchor, clear the
-/// network-owned part of `pom.json`, then restart into the real setup router.
-/// Local hardware preferences stay in the file so returning to the wizard does
-/// not make the operator repeat machine-specific choices.
+/// `POST /api/ui/network/leave` - leaves one remote membership, without a
+/// restart (plan task 3.2). The own network is always on and cannot be left
+/// (plan task 3.4 retired the standby that used to bring it back). An older
+/// interface sends no body: with exactly one membership, that one is meant.
 pub(super) async fn leave_network_and_reset(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
+    body: Option<Json<LeaveMembershipRequest>>,
 ) -> Response {
-    // A node's own network is inherent to it and is never dropped. Leaving
-    // only means something for a network the node joined.
-    let own_network =
-        state.admin_trust.document().primary.pubkey == state.authority_principal.pubkey;
-    if own_network && !super::standby::in_standby() {
+    let named = body
+        .and_then(|Json(b)| b.network_id)
+        .filter(|id| !id.trim().is_empty());
+    let named =
+        match named {
+            Some(id) => id,
+            None => {
+                let config = state.auth.read().await;
+                match config.memberships.remote.as_slice() {
+                    [only] => only.network_id.as_str().to_string(),
+                    [] => {
+                        return (
+                            StatusCode::CONFLICT,
+                            Json(json!({
+                                "reason": "own_network",
+                                "error": "this is this machine's own network; it cannot be left",
+                            })),
+                        )
+                            .into_response()
+                    }
+                    _ => return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "reason": "network_id_required",
+                            "error": "this machine is in several networks; name the one to leave",
+                        })),
+                    )
+                        .into_response(),
+                }
+            }
+        };
+    leave_membership(&state, &named).await
+}
+
+/// `POST /api/ui/memberships/{id}/unload` - the local operator unloads a
+/// remote membership's slice (plan task 5.2, decision 8: nothing unloads by
+/// itself). The membership stays; that network sees the machine idle.
+pub(super) async fn unload_membership(_auth: ConnectionAuth, Path(id): Path<String>) -> Response {
+    let id = crate::memberships::NetworkId::new(id.trim());
+    let Some(runtime) = crate::registry::get().and_then(|registry| registry.runtime(&id)) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "reason": "not_a_member", "error": "no runtime of that network on this machine" })),
+        )
+            .into_response();
+    };
+    let unloaded = runtime.config().await.map(|cfg| cfg.model_label);
+    runtime.stop().await;
+    Json(json!({ "unloaded": unloaded, "network_id": id.as_str() })).into_response()
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+pub(super) struct LeaveMembershipRequest {
+    /// The remote membership to leave: its network id or its label.
+    #[serde(default)]
+    pub network_id: Option<String>,
+}
+
+/// Leaves one remote membership (plan task 3.2): its principal is told, its
+/// context leaves the registry and forgets its peers, and its entry leaves
+/// `pom.json`. The own network keeps serving and nothing restarts. The kept
+/// trust chain and this machine's API keys stay.
+pub(super) async fn leave_membership(state: &GatewayState, named: &str) -> Response {
+    let own_id = crate::memberships::NetworkId::of_document(&state.admin_trust.document());
+    let config = state.auth.write().await;
+    let id = if own_id.as_str() == named {
+        own_id.clone()
+    } else {
+        match config.memberships.find_by_label(named) {
+            Ok(Some(found)) => found.network_id.clone(),
+            Ok(None) => crate::memberships::NetworkId::new(named),
+            Err(choices) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({
+                        "reason": "ambiguous_network",
+                        "error": "more than one membership has that name",
+                        "choices": choices,
+                    })),
+                )
+                    .into_response()
+            }
+        }
+    };
+    if id == own_id {
         return (
             StatusCode::CONFLICT,
             Json(json!({
@@ -326,81 +407,60 @@ pub(super) async fn leave_network_and_reset(
         )
             .into_response();
     }
-    // Before going silent, tell the network's principal. It forgets this
-    // machine's admission and gives the remaining members a new connection
-    // key, so the one this node holds stops being worth anything. Best
-    // effort: a principal that cannot be reached is not a reason to stay.
-    super::notify_principal_of_departure(&state).await;
+    drop(config);
+    end_membership(state, &id, true).await
+}
 
-    state.runtime.stop().await;
-    state.network.detach().await;
-
-    let trust_path = crate::config::admin_trust_path();
-    if let Err(error) = std::fs::remove_file(&trust_path) {
-        if error.kind() != std::io::ErrorKind::NotFound {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("could not delete the trust root: {error}") })),
-            )
-                .into_response();
-        }
-    }
-
-    let mut config = match crate::config::Config::load() {
-        Ok(config) => config,
-        Err(error) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("could not read the configuration: {error:#}") })),
-            )
-                .into_response()
-        }
+/// Ends one remote membership: saved out of `pom.json`, its context out of
+/// the registry. `notify` tells its principal (a leave); a ban does not.
+pub(crate) async fn end_membership(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    notify: bool,
+) -> Response {
+    let id = id.clone();
+    let mut config = state.auth.write().await;
+    let mut updated = config.clone();
+    let Some(membership) = updated.memberships.remove(&id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "reason": "not_a_member", "error": "this machine is not a member of that network" })),
+        )
+            .into_response();
     };
-    // The connection key of the network being left goes with it: after the
-    // principal rotates it, it opens nothing. Then this machine's own
-    // network comes back from standby as it was; only a node that never had
-    // one (it was set up as a member by the wizard) falls to a fresh start.
-    config.prepare_for_setup();
-    let restored = match super::standby::restore_primary(&mut config) {
-        Ok(restored) => restored,
-        Err(error) => {
-            warn!("could not restore the own network; creating a new one: {error:#}");
-            false
-        }
-    };
-    if restored {
-        // Reaching this machine's interface is the operator's choice, not a
-        // property of either network.
-        let current = state.auth.read().await;
-        config.admin_exposure = current.admin_exposure;
-        config.admin_access_token = current.admin_access_token.clone();
-    }
-    if let Err(error) = config.save() {
+    if let Err(error) = updated.save() {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("could not prepare the next setup: {error:#}") })),
+            Json(json!({ "reason": "config_not_saved", "error": format!("{error:#}") })),
         )
             .into_response();
     }
-    if restored {
-        super::standby::discard();
+    *config = updated;
+    drop(config);
+    if let Some(registry) = crate::registry::get() {
+        // Its slice goes first: the inference server it runs for that
+        // network stops, and the journal of that network is cleared.
+        if let Some(runtime) = registry.remove_runtime(&id) {
+            runtime.stop().await;
+        }
+        if let Some(context) = registry.remove(&id) {
+            context.stop().await;
+        }
     }
-    if let Err(error) = state.database.save_network_settings(&config.network) {
-        warn!("could not clear the network details in the database: {error:#}");
+    crate::network_chat::stop_membership_chat(&id);
+    // Its files stay on this machine, no longer tagged (plan 3.2, 5.3).
+    let _ = std::fs::remove_file(crate::memberships::membership_dir(&id).join("files.json"));
+    crate::gateway::forget_membership_app(&id);
+    // Best effort, as for the own network: the principal forgets this
+    // machine and rotates that network's key.
+    if notify {
+        let trust_path = crate::memberships::membership_trust_path(&id);
+        if let Ok(trust) = crate::admin_trust::AdminTrust::load(&trust_path) {
+            super::network::notify_departure_over_lobby(&trust.current_primary().pubkey).await;
+        }
     }
-    // The node's API keys stay: they belong to this machine, not to the
-    // network, so a harness keeps working whichever network serves it.
-
-    info!(
-        trust = %trust_path.display(),
-        "node left the network; trust revoked and setup pending"
-    );
-    tokio::spawn(async {
-        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-        let error = crate::respawn::respawn_self();
-        tracing::error!("respawn after leaving the network failed, the node stays up: {error}");
-    });
-    Json(json!({ "left": true, "restored_own_network": restored, "restart": true })).into_response()
+    info!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %membership.display_name, "left a remote membership; the own network is untouched");
+    Json(json!({ "left": true, "restart": false, "network_id": id.as_str() })).into_response()
 }
 
 /// Deadline of a forwarded `/api/ui/apply`: the peer client's
@@ -705,11 +765,31 @@ pub(super) async fn release_slice(
     }
 }
 
-/// Announce again and go looking for the bootstrap nodes.
+/// Announce again and go looking for the bootstrap nodes. With a
+/// `network_id`, the remote membership's context does it (plan task 3.2);
+/// without one, the own network.
 pub(super) async fn rejoin_network(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
+    body: Option<Json<LeaveMembershipRequest>>,
 ) -> Response {
+    if let Some(id) = body
+        .and_then(|Json(b)| b.network_id)
+        .filter(|id| !id.trim().is_empty())
+    {
+        let id = crate::memberships::NetworkId::new(id.trim());
+        let Some(context) = crate::registry::get().and_then(|registry| registry.get(&id)) else {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "reason": "not_a_member", "error": "no running context for that network" })),
+            )
+                .into_response();
+        };
+        return match context.rejoin(None).await {
+            Ok(()) => Json(json!({ "detached": false, "network_id": id.as_str() })).into_response(),
+            Err(e) => bad_request(format!("could not return to the network: {e}")),
+        };
+    }
     let assignment = state.local_assignment.read().await.clone();
     match state.network.rejoin(assignment.as_ref()).await {
         Ok(()) => Json(json!({ "detached": false })).into_response(),
@@ -1047,11 +1127,21 @@ pub(crate) async fn launch(
 
         if target.node_id == self_id {
             let resp = apply(ConnectionAuth, State(state.clone()), Json(apply_req)).await;
-            results.push(json!({
+            let dispatched = resp.status().is_success();
+            let mut result = json!({
                 "node_id": target.node_id,
-                "dispatched": resp.status().is_success(),
+                "dispatched": dispatched,
                 "local": true,
-            }));
+            });
+            if !dispatched {
+                let status = resp.status();
+                let body = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+                    .await
+                    .map(|bytes| String::from_utf8_lossy(&bytes).to_string())
+                    .unwrap_or_default();
+                result["error"] = json!(format!("HTTP {status}: {body}"));
+            }
+            results.push(result);
             continue;
         }
 

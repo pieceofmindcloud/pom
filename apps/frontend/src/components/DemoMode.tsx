@@ -8,6 +8,7 @@
  * visitor gets in place of the Network settings. The node enforces all of it;
  * this is only what the person sees.
  */
+import { isVisitorPeer } from "../lib/visitors";
 import { Clock, Globe2, Hourglass, Info, LogOut, MessageCircle, Star, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../lib/api";
@@ -335,7 +336,8 @@ export function DemoNetwork() {
   const node = useNode();
   const cluster = useCluster();
   const network = info.data?.network;
-  const peers = cluster.data?.peers ?? [];
+  // The network's machines: visitors are not part of it.
+  const peers = (cluster.data?.peers ?? []).filter((peer) => !isVisitorPeer(peer));
   return (
     <div className="space-y-4" data-testid="demo-network">
       <Panel>

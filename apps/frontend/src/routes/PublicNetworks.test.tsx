@@ -8,6 +8,7 @@ import { resetPublicStatsCache } from "../lib/publicStats";
 import { latencyBand, PublicNetworks } from "./PublicNetworks";
 
 const mocks = vi.hoisted(() => ({
+  memberships: undefined as unknown,
   chatOpen: false as boolean,
   chatUnread: 0,
   search: "",
@@ -83,6 +84,7 @@ vi.mock("../lib/queries", () => ({
   useNode: () => mocks.node,
   useNetworkInfo: () => mocks.networkInfo,
   useInvalidate: () => () => undefined,
+  useMemberships: () => ({ data: mocks.memberships }),
 }));
 // The network Chat tab: its screen, the address and the unread counts.
 vi.mock("./NetworkChat", () => ({ NetworkChat: () => <p>network chat screen</p> }));
@@ -115,7 +117,7 @@ const networks = [
     city: "Curitiba",
     geo_label: "br.curitiba",
     access_policy: "authorized" as const,
-    location: null,
+    location: { latitude: -25.43, longitude: -49.27 },
     discovered_via: "pkarr",
   },
   {
@@ -171,6 +173,9 @@ function serve(local?: (typeof networks)[number]) {
 }
 
 beforeEach(() => {
+  // The table's tests run with the map hidden, which keeps the table on a
+  // wide screen; the map's tests turn it back on.
+  localStorage.setItem("pom.networks.map-hidden", "1");
   vi.stubGlobal("fetch", publicHealth);
   mocks.stored = [];
   mocks.knownRequests = [];
@@ -203,6 +208,34 @@ function openFilters() {
 }
 
 describe("PublicNetworks", () => {
+  it("draws the networks on the map beside the list, and the map can be hidden", async () => {
+    localStorage.setItem("pom.networks.map-hidden", "0");
+    render(
+      <LocaleProvider initialLocale="en">
+        <PublicNetworks />
+      </LocaleProvider>,
+    );
+    expect(await screen.findByText("Rede Curitiba")).toBeTruthy();
+    expect(screen.getByTestId("cloud-totals")).toBeTruthy();
+    expect(screen.getByTestId("cloud-map")).toBeTruthy();
+    // Every listed network with coordinates is a dot.
+    expect(screen.getByTestId("cloud-dot-fingerprint-curitiba")).toBeTruthy();
+    // Wide screen: the compact list stands beside the map, and a row and its
+    // dot mark each other.
+    const row = screen.getByTestId("cloud-row-fingerprint-curitiba");
+    fireEvent.mouseEnter(row);
+    expect(screen.getByTestId("cloud-dot-fingerprint-curitiba").getAttribute("data-highlighted")).toBe("true");
+    fireEvent.mouseLeave(row);
+    fireEvent.mouseEnter(screen.getByTestId("cloud-dot-fingerprint-curitiba"));
+    expect(screen.getByTestId("cloud-row-fingerprint-curitiba").getAttribute("data-highlighted")).toBe("true");
+    fireEvent.click(screen.getByTestId("cloud-map-toggle"));
+    expect(screen.queryByTestId("cloud-map")).toBeNull();
+    // With the map hidden the full table is back.
+    expect(screen.getAllByRole("columnheader").length).toBeGreaterThan(3);
+    fireEvent.click(screen.getByTestId("cloud-map-toggle"));
+    expect(screen.getByTestId("cloud-map")).toBeTruthy();
+  });
+
   it("filters networks by country and city", async () => {
     render(
       <LocaleProvider initialLocale="pt-BR">
@@ -1051,11 +1084,11 @@ describe("PublicNetworks", () => {
     const strip = await screen.findByRole("tablist", { name: "Lobbies abertos" });
     expect(within(strip).getByRole("tab", { name: "Rede Lisboa" }).getAttribute("aria-selected")).toBe("true");
     expect(second).toBeTruthy();
-    expect(within(strip).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Redes", "Rede Curitiba", "Rede Lisboa"]);
+    expect(within(strip).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Redes", "Modelos", "Rede Curitiba", "Rede Lisboa"]);
 
     fireEvent.click(within(strip).getByRole("button", { name: "Fechar o lobby de Rede Lisboa" }));
     expect(screen.queryByRole("region", { name: "Lobby de Rede Lisboa" })).toBeNull();
-    expect(within(strip).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Redes", "Rede Curitiba"]);
+    expect(within(strip).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Redes", "Modelos", "Rede Curitiba"]);
   });
 });
 

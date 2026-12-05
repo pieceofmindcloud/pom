@@ -554,6 +554,9 @@ async fn handle_conn(
                 let mut req = req;
                 host_from_authority(&mut req);
                 let origin = request_origin(peer, &mut req);
+                if let Some(network) = crate::registry::take_call_network(req.headers_mut()) {
+                    req.extensions_mut().insert(network);
+                }
                 req.extensions_mut().insert(PeerAddr(origin));
                 req.extensions_mut().insert(TransportSecurity(is_tls));
                 if let Some(caller) = caller {

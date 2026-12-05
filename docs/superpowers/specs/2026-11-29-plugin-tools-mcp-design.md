@@ -93,7 +93,16 @@ while the plugin's host is ready.
 - **Per-session filter (the context rule).** A new session sees only:
   - `pom.plugins` - lists installed plugins with tools, one `summary` line each;
   - `pom.open_plugin {code}` / `pom.close_plugin {code}` - adds or removes
-    that plugin's tools in this session and sends `tools/list_changed`.
+    that plugin's tools in this session and sends `tools/list_changed`;
+  - `pom.plugin_tools {code}` - describes that plugin's tools (exposed name,
+    description, destructive flag, pretty JSON input schema) without opening
+    it; an unknown or not-running plugin is `isError`;
+  - `pom.call {tool, arguments}` - calls `<code>.<name>` like a direct call
+    (same `plugin_tools::call`, caller and `isError` mapping) without opening
+    the plugin or touching the open set; `pom.*` names are refused. Together
+    with `pom.plugin_tools` it serves clients that do not reread the list
+    after `list_changed`: `pom.plugins`, then `pom.open_plugin` (clients that
+    refresh) or `pom.plugin_tools` + `pom.call` (any client).
 
   A client that wants a plugin open from the start passes it on the URL
   (`/mcp?plugins=harness`). Calling `harness.x` while closed opens it.

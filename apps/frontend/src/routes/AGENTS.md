@@ -111,7 +111,8 @@ Per-file list:
   from `usePublicLatencies`, only after "Measure latency" or the latency
   order, which reorders the current page.
   Clicking a row selects it (iris band, `aria-selected`) and opens
-  `NetworkSidePanel` on the right, in the inspector's look and small print:
+  `NetworkSidePanel` on the right (the whole Cloud area below `sm`, with a
+  Back row in place of the close button), in the inspector's look and small print:
   the name, the enrollment state (`network-enrollment-state`, one line per
   role with its icon from `ENROLLMENT_ICONS`), description,
   channels and rules (always open), only the fields the owner filled,
@@ -190,8 +191,9 @@ Per-file list:
   "Hidden" (`private`) again: no relay lists the network, and another machine
   reaches it by importing its trust document on the Networks screen. The leave
   action ("Return to my own network", `POST /api/ui/network/leave`) is not
-  drawn on the machine's own network (`NodeInfo.own_network` with no
-  `standby_network`): that network is inherent to the machine. An admin also
+  drawn on the machine's own network (`NodeInfo.own_network`;
+  `standby_network` is always `null` since standby was retired): that network
+  is inherent to the machine. An admin also
   sees `AdmittedMachines`, the approved admission records, with "Revoke"
   behind a confirmation (`admissionsApi.decide(id, "forget")`). "Published
   stats" (`public_stats`) follows the same rule. The location is edited with
@@ -267,7 +269,9 @@ Per-file list:
   that ignores it is still filtered here) and lives in the Develop tab; a visitor,
   with no Develop tab, gets it in the list. Its right column is license activation and the "Add from GitHub"
   card (public repository URL), plus a development notice only when the source
-  mount is missing, empty or unreadable. The header's "Check for updates" (`components/UpdatesCheck.tsx`, also in the top bar's POM menu; release helpers in `lib/pluginReleases.ts`) asks
+  mount is missing, empty or unreadable. Below `lg` those two leave the column
+  for icon buttons beside "Check for updates" (icon only below `sm`), each
+  opening its panel in a `Modal`, so the search results come first. The search field sits fixed under the tabs, outside the scrolling area. The header's "Check for updates" (`components/UpdatesCheck.tsx`, also in the top bar's POM menu; release helpers in `lib/pluginReleases.ts`) asks
   every installed plugin (a GitHub install refreshes its repository, a licensed
   one calls `update/check`) and POM (`/api/ui/pom-update/check`) at once and
   opens `components/PluginUpdatesDialog.tsx` with what is newer: Install per
@@ -313,6 +317,15 @@ Per-file list:
   data is selected for the local node's `system.os`/`system.arch`; if the
   catalog does not publish that target, the screen shows no release rather than
   suggesting one for another platform.
+- `MyMachine.tsx` other networks (plan task 6.5): with memberships it mounts
+  `components/MembershipsPanel.tsx` - per joined network the disk limit
+  (worker and validator memberships), the delegation checkbox (only the
+  serving worker membership), both saved with `PUT /api/ui/memberships/{id}`,
+  the credit left and spent there and a total; earnings show "not recorded
+  here". Tests in `components/MembershipsPanel.test.tsx`. While the machine
+  works for another network, `components/DeployTabs.tsx` shows a notice in
+  place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
+  second confirmation before a worker join unloads the own slice.
 - `MyMachine.tsx` - "My Machine" (route `/config/my-machine`, its own
   entry in the Network menu, also accessible to `visitor`). It contains exactly what
   left `NetworkSettings.tsx`: the "This machine" panel (hostname, `node_id`,
@@ -431,6 +444,57 @@ while the node does not answer.
   deliberately invisible in a common browser and it only publishes `open` on the
   WebKit bridge `pomOpenWindow`, which opens the larger window without creating a parallel flow of
   authentication.
+- Visitors apart (`lib/visitors.ts`, `isVisitorPeer`, `splitVisitors`):
+  visitors are not part of the cluster, so `Dashboard.tsx` works on the
+  members only (map, details, coverage, machine count) and counts visitors in
+  the Machines tile's detail; `NetworkSettings.tsx` lists them in a
+  Participants panel of their own (`participants-visitors`) and adds them
+  apart to the metrics; `components/Topbar.tsx` counts them in a badge of
+  their own; `lib/networkStats.ts` leaves their machines and VRAM out
+  (`visitorCount` apart). Tests in `lib/visitors.test.ts` and
+  `NetworkSettings.test.tsx`.
+- PoM Cloud overview (`PublicNetworks.tsx`, over the list, hidden or shown
+  per browser with the highlighted map button in the tab row; with no choice
+  saved a phone-width screen opens on the list, a wider one on the map): `components/CloudTotals.tsx` (networks,
+  machines, VRAM and models as published, open to join as a filter, nearest by
+  latency) and `components/CloudMap.tsx` (one dot per network with
+  coordinates, sized by machines from `lib/publicStats.ts`
+  `usePublicStatsMany`, coloured by measured latency, ringed when joinable,
+  dashed when on another protocol, a halo for a city-level location; the
+  "You" pin from the browser's or the own network's location, with a line to
+  each membership, matched by name; wheel and +/- zoom, drag pans, close
+  networks merge into a numbered cluster that zooms in on click). On a wide
+  screen with the map shown, `components/CloudList.tsx` stands beside it in
+  place of the table: `YourNetworks` (own network, memberships, the serving
+  one marked, Chat links) and `CloudList` (compact rows sortable by latency,
+  distance, machines, VRAM or name on the loaded page); a row and its dot mark
+  each other (`hoveredId`). Hiding the map brings the table back; a phone keeps
+  the cards under the map. A Models tab (`?tab=models`,
+  `components/CloudModels.tsx`, `groupByModel`) groups the known networks by
+  the models they publish, with networks, machines and best latency; "Use in
+  Chat" opens `/chat?model=` (`model@label` for a membership; the Chat picks
+  it once servable and clears it) through the own network or a membership,
+  else the best network's lobby. The outline is `lib/worldOutline.ts`
+  (Natural Earth 1:110m land, public domain, bundled). Tests in
+  `components/CloudMap.test.tsx` and `PublicNetworks.test.tsx`.
+- Network protocol: `PublicNetworks.tsx` `protocolGap` greys a network on
+  another protocol and hides its join ("Needs a newer POM" / "Runs an older
+  POM"), with `protocolTip` on hover naming both numbers (list, table, map
+  card, Models tab). A listing with no protocol is `unknown`, not older: a
+  relay or member on an earlier build drops the field from a current network,
+  so the join stays and a faint "Version unknown" explains it; a network that
+  really is older refuses the request in its lobby; `NetworkSettings.tsx` `IncompatiblePeersPanel` lists, on
+  Participants, the machines `/api/ui/cluster` reports as
+  `incompatible_peers`. Tests in `PublicNetworks.protocol.test.ts`.
+- `Chat.tsx` and `NetworkChat.tsx`, multi-network (plan task 6.3): the
+  Chat's model picker lists the models other networks serve after the own
+  ones (`lib/chatModels.ts` `remoteModels`, from `x_pom.network` in
+  `/v1/models`), labelled `<network> - <model>`, an unreachable one disabled;
+  the id sent is `model@network`, and for such a model the Chat skips this
+  network's head picker and coverage badges (they describe only this
+  network). With memberships, the network Chat draws a
+  network choice (`?network_id=`, `useMemberships`); a membership's Chat has
+  the main room only and does not touch the menu's unread counter.
 - `NetworkChat.tsx` - drawn as the "Network Chat" tab of `PublicNetworks.tsx`
   (`?tab=chat`, a red unread count on the tab; `/network-chat` redirects
   there, keeping `?lobby=`), with the same visual pattern
@@ -468,12 +532,12 @@ composer opens `components/PluginMention.tsx` with the plugins `pom.plugins`
 lists; a pick goes to `ChatSession.openPlugins` (chips above the box) and the
 hook keeps the server's open set equal to it. On send, when the node has a
 plugin with tools, the request carries the listed tools (the `pom.*` built-ins
-plus the open plugins' ones) next to the image tools, renamed for OpenAI
+plus the open plugins' ones; `pom.plugin_tools` and `pom.call`, the way in for clients that do not refresh tools, are left out by `openAiTools`, since a model offered both listed a plugin's tools and stopped) next to the image tools, renamed for OpenAI
 (`harness.send_message` -> `harness__send_message`, mapped back by
 `openAiTools`). A plugin call runs through MCP (a `destructiveHint` tool asks
 first in a `Confirm`), the results go back as `tool` messages and the model
 writes again on the same reply (`chatStore` tool rounds, at most 8); the reply
-keeps them in `toolRuns`, drawn folded under the answer. In a mixed round each
+keeps them in `toolRuns`. A Calm mode button in the title bar (`useCalmMode`, per browser) hides the chips, the event groups and the telemetry, leaving the conversation and the agents' questions. An event whose payload carries `notice: {id, actions, body}` (the node adds it to a confirmation's event, e.g. an agent's `ask_user`) is drawn under the answer by `components/ChatNoticeQuestion.tsx`, whose buttons answer that same notice (`POST /api/ui/notifications/:id/answer`; 409/404 reads as answered elsewhere or expired). Above each answer `AnswerActivity` draws up to three closed chips - thinking, tool calls (a count, red when one failed) and events - each only when it has something, and one opens its panel below the row. In a mixed round each
 call goes to its own runner (image or MCP); two tools that map to the same
 OpenAI name keep the first and warn in the console. Earlier turns' tool calls
 and results are not replayed: only the reply text is sent in later turns. A
@@ -482,9 +546,18 @@ the 8-round cap and the confirmation before a destructive tool. When the model
 opens or closes a plugin itself (`pom.open_plugin`/`pom.close_plugin`), the
 round's `sessionPatch` updates `openPlugins` (chips, event cards and a reload
 agree with the server) and `useChatMcp`'s `markOpened`/`markClosed` keep the
-synced set in step. Events (`notifications/message`) of an open plugin become
-`event` rows with `pluginEvent`, drawn by `components/PluginEventCard.tsx`;
-they are appended after a running stream ends. Tests: `Chat.mcp.test.tsx`; the
+synced set in step. Events (`notifications/message`) of an open plugin wait for a running
+stream to end. When one names something a tool of this conversation started
+(`lib/chatEvents.ts` `eventBelongsTo`: a top-level id of the payload appears in
+a run's arguments or result of that plugin, e.g. the agent `pi-2` that
+`harness.start_agent` returned), the batch goes back to the model as a hidden
+user turn (`eventTurn`, text from `eventTurnText`, not drawn) sent with no tools - the person may have caused the event (closed an agent), so the model only reports it and acting waits for the person - and the reply
+carries them in `pluginEvents`; at most `MAX_EVENT_TURNS` (4) such turns in a
+row before the Chat waits for the person. Events of nothing this conversation
+started only join the last answer's Events chip (an `event` row with
+`pluginEvent` when there is no answer yet; consecutive rows, saved ones from
+earlier releases included, fold into one closed `EventsGroup` chip), drawn by
+`components/PluginEventCard.tsx`. Tests: `Chat.mcp.test.tsx`; the
 other Chat test files mock `McpClient.connect` to fail at once.
 
 ## Information screens
@@ -543,7 +616,11 @@ other Chat test files mock `McpClient.connect` to fail at once.
 - `Pieces.tsx` - Pieces (`/pieces`, main menu right below Plugins; the old
   `/config/services` addresses redirect): the POM's "operating system",
   apart from the Dashboard. A dark sky with the POM pieces locking together
-  (`components/PuzzleBackdrop.tsx`), the closed apps as free icons the
+  (`components/PuzzleBackdrop.tsx`). The closed apps' icons are hidden
+  today (`Pieces` `showClosedApps`, off; the tests turn it on): the Pieces
+  icon on the dock and the POM menu's Pieces both go to the desktop and open
+  the launcher, the search of the apps (`lib/launcher.ts` asks the dock for
+  it). With the flag on, the closed apps are free icons the
   operator drags anywhere (positions in `localStorage`,
   `storageKey("services.desktop")`; pointer capture starts only once a drag
   moves, so a plain click reaches the button), selected like any desktop's (a
@@ -554,7 +631,9 @@ other Chat test files mock `McpClient.connect` to fail at once.
   (`components/pieces/NotificationCenter.tsx`). A
   double click (or Enter) on a closed app launches it; a hover gear opens its settings; a right
   click the system menu. The open apps are on the global dock. State and
-  windows come from `components/pieces/PiecesProvider.tsx`. Test:
+  windows come from `components/pieces/PiecesProvider.tsx`. It is also a
+  demonstration visitor's home (`homeRoute`), read-only, with the Chat opened
+  as a window once per visit (`components/pieces/DemoChatWindow.tsx`). Test:
   `Pieces.test.tsx`.
 - `Appearance.tsx` - Settings > Appearance (`/config/appearance`, every
   profile): the Pieces wallpaper - the puzzle animation, an Unsplash photo by
@@ -563,6 +642,11 @@ other Chat test files mock `McpClient.connect` to fail at once.
   kept on the node through `/api/ui/appearance` (`lib/wallpaper.ts`), so every
   browser sees the same desktop; and which POM screens the dock shows
   (`lib/dockPrefs.ts`, this browser). Test: `Appearance.test.tsx`.
+  A demonstration visitor (`DEMO_USER_ROUTES`) switches among the wallpapers
+  the node already has (the animations, the node's Unsplash photo, its
+  uploaded images) for this browser only (`lib/wallpaper.ts`); Add images is
+  disabled with `demo.readOnly`, delete and the Unsplash key section are not
+  drawn.
 - `About.tsx` - an information screen at `/config/about`, the last leaf of
   Settings. It shows the repository's MIT `LICENSE` and the Open Source
   Initiative page, the risk/LGPD notice and links to the site (`pieceofmind.cloud`), contact
@@ -580,7 +664,12 @@ other Chat test files mock `McpClient.connect` to fail at once.
   `../lib/licenses.generated.ts`, generated by `scripts/build-licenses.mjs`; the
   test in `About.test.tsx` covers the license, the notice and links, the two
   ecosystems, the filter and the on-demand check/application of the update.
-- `Dashboard.tsx` - Cluster overview: the admin sees cluster
+- `Dashboard.tsx` - A machine that joined other networks gets a network
+  picker above the Dashboard (`useMemberships`, kept in `?network=`): another
+  network's Dashboard reads its cluster, deployments, image deployments and
+  RTTs through the network header (`lib/networkScope.tsx`), is read-only
+  (no deploy controls, no Details) and describes this machine by that
+  network's view of it. Cluster overview: the admin sees cluster
   coverage/machines/model/in-flight stats (`ClusterStat`: two short lines, the
   label over the value with its detail beside it and a hairline bar, so the
   toolbar leaves the height to the map; one row that scrolls sideways, the
@@ -779,16 +868,23 @@ other Chat test files mock `McpClient.connect` to fail at once.
   panel shows `job.outputs` (`"<host>: <motivo>"`) below the message.
   Test: `Deployments.test.tsx` (expansion, the active badge, `{version}` in the API).
 ## Logs, keys and the audit
+  A demonstration visitor opens it read-only: the node answers only the
+  deployment on screen with its active version (`user_session::keep_latest_deployment`),
+  and redeploy, make default and undeploy are not drawn; the `DeployTabs` row
+  shows for the visit too.
 - `LogsConsole.tsx` - the Logs screen's Cluster console tab (`/logs/console`,
   admin), filterable by `deploy_id`: the logs plugin's history
   (`useClusterLogs`) when it is active, the core's live tail
   (`useClusterConsole`) otherwise, on `ClusterConsole`; collection off,
-  dropped lines and errors show above the terminal. It replaced
+  dropped lines and errors show above the terminal. Both log tabs are all
+  terminal: no page title or panel (the tab names the screen), the state
+  badge, the source and the filter ride the terminal's `toolbar` bar. It replaced
   `DeploymentLogs` (`/deployments/logs` redirects here). Test:
   `LogsConsole.test.tsx`. `LogSource.tsx` - one log source tab (`/logs/source/:code`):
   llama.cpp or a plugin service, read through `useLogSource`
   (`/api/ui/logs/read`); an admin picks the machine (`?node=`), this machine
-  first. Test: `LogSource.test.tsx`.
+  first. Its bar carries the running state, the machine and the engine's
+  facts (model, context, in flight, runtime). Test: `LogSource.test.tsx`.
 - `Keys.tsx` - Two screens in one file. `TokenKeys` delegates the full-bleed table
   `ApiKeysTable`: per-node API tokens for
   harnesses - `GET/POST /admin/api-keys`, `DELETE /admin/api-keys/:id`. The
@@ -859,6 +955,12 @@ other Chat test files mock `McpClient.connect` to fail at once.
   `fingerprint_mismatch`, `install_failed`) so the screen translates the refusal
   instead of repeating the server's text. It lives outside the profile gate - see
   the file's header and `lib/access.ts`. Test: `TrustAnchor.test.tsx`.
+- `Providers.tsx` - Settings -> Providers (`/config/providers`): one card per
+  commercial model provider (key input, Save, "Get a key" link to its
+  `keys_url`; once saved only `•••• last4`, Change, Remove; `needs_reentry`
+  asks to paste again) and the fallback model select over the owner's
+  `<model>@<provider>` ids. Reads and writes `/api/ui/providers*`, which scope
+  everything to the node or to the signed-in user. Test: `Providers.test.tsx`.
 - `Preferences.tsx` - Local settings screen under Settings (`Configurações`): owns the
   administrative exposure mode and gateway port (`POST /api/ui/access`, the
   principal's; the panel hides where the node refuses it), and refuses the
@@ -920,7 +1022,8 @@ other Chat test files mock `McpClient.connect` to fail at once.
   lists the scanned folders and per-folder file counts. Full-bleed shell.
   The `Tabs` under the header switch among "LLM (GGUF)", "Image", "Vision
   (mmproj)" and "MTP drafts"; `?kind=` preserves the choice across reloads.
-  Multipart LLMs keep one logical model row, with a nested card listing each
+  Multipart LLMs keep one logical model row; a "N files" toggle beside the
+  name (folded by default) opens a nested card listing each
   physical `multipart_parts` file, its one-based `0001-of-0004` index, path and
   byte size; each part is deleted independently through the same dialog and
   warning flow as whole models. The sidecar tabs filter
@@ -936,6 +1039,9 @@ other Chat test files mock `McpClient.connect` to fail at once.
   posts the offer to `/api/transfer/send`. While a transfer runs or an offer
   waits (`useTransfers`, `useOffers`), a fifth "Transfers" tab appears and
   renders `Transfers embedded` (no header); it disappears when nothing moves.
+  A demonstration visitor gets the network's files instead of the demo
+  node's own disk: `useClusterCatalog` joined by `lib/wholeModels.ts`
+  `networkCatalogOf`, one row per name.
 - Searching Hugging Face, the downloads and the token are not here: they are
   the Search Models screen of the Hugging Face plugin (`pom-plugin-hugging-face`,
   route `/huggingface/models`), which calls the node's

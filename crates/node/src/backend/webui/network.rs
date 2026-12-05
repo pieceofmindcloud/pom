@@ -253,7 +253,9 @@ async fn apply_network_settings_with_key(
 
     // The principal's own edit (`fanout`) never decides the demonstration;
     // what it receives from the principal does.
-    if !fanout {
+    // A demonstration that serves a worker membership takes its answer from
+    // that network's principal (`spawn_demo_membership_authorizer`).
+    if !fanout && state.auth.read().await.memberships.worker().is_none() {
         crate::user_session::set_demo_authorized(settings.demo_mode_active);
     }
     let connection_key = {
@@ -378,44 +380,11 @@ pub(crate) struct MemberLeft {
     pub node_id: String,
 }
 
-/// Tells the principal of the network this node is in that it is leaving.
-/// Signed with this node's own key, so a node only ever announces its own
-/// departure. Best effort, with a short deadline.
-pub(crate) async fn notify_principal_of_departure(state: &GatewayState) {
-    let primary = state.admin_trust.current_primary();
-    if primary.pubkey == state.authority_principal.pubkey {
-        return;
-    }
-    // The cluster's own control channel first, when this node sees the
-    // principal as a peer.
-    let peer = state
-        .all_peers()
-        .await
-        .into_iter()
-        .find(|peer| peer.node_id == primary.node_id && peer.pubkey == primary.pubkey);
-    if let Some(peer) = peer {
-        let body = MemberLeft {
-            node_id: state.network.node_id.clone(),
-        };
-        match state
-            .control_post_json(&peer, MEMBER_LEFT_PATH, &body, Duration::from_secs(5))
-            .await
-        {
-            Ok(response) if response.status().is_success() => return,
-            Ok(response) => warn!(
-                "leaving the network: the principal answered {} to the notice",
-                response.status()
-            ),
-            Err(error) => {
-                warn!("leaving the network: the principal did not receive the notice: {error:#}")
-            }
-        }
-    }
-    // Otherwise by the principal's key, over the lobby connection. That one
-    // needs neither side to have admitted the other, which is exactly the
-    // case of a node that joined and was never seen as a peer: without it
-    // the principal kept the approval and the node could walk back in.
-    let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&primary.pubkey) else {
+/// The departure notice by the principal's key, over the lobby connection:
+/// it needs no admission on either side. Also how a remote membership tells
+/// its network's principal it is leaving (plan task 3.2).
+pub(crate) async fn notify_departure_over_lobby(primary_pubkey: &str) {
+    let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(primary_pubkey) else {
         return;
     };
     let Ok(client) = crate::network_lobby::client().await else {
@@ -683,13 +652,29 @@ pub(crate) fn spawn_network_settings_ratchet(state: GatewayState) {
     tokio::spawn(async move {
         // The principal authorizes a demonstration on itself from its own
         // environment; every other node waits for the principal's answer.
-        let profile = state.auth.read().await.profile;
-        if state
+        // A node that works for another network serves the demonstration
+        // of that network, whose principal decides it: the own network
+        // never overrides it.
+        let (profile, served) = {
+            let config = state.auth.read().await;
+            (
+                config.profile,
+                config
+                    .memberships
+                    .worker()
+                    .map(|m| m.network.demo_mode_active),
+            )
+        };
+        let own_principal = state
             .admin_trust
             .effective_authority(&state.authority_principal, profile)
-            == Some(crate::admin_trust::EffectiveAuthority::Principal)
-        {
-            crate::user_session::set_demo_authorized(crate::user_session::demo_mode_active_env());
+            == Some(crate::admin_trust::EffectiveAuthority::Principal);
+        if let Some(allowed) = crate::user_session::demo_authorization(
+            crate::user_session::demo_mode_active_env(),
+            served,
+            own_principal,
+        ) {
+            crate::user_session::set_demo_authorized(allowed);
         }
         let mut last_attempt: Option<(String, Instant)> = None;
         // Consecutive failures: the trigger arrives on every Announce (~5 s)
@@ -808,19 +793,174 @@ pub(crate) fn spawn_network_settings_ratchet(state: GatewayState) {
     });
 }
 
+/// How often a demonstration asks the principal of the network it serves
+/// whether it may run.
+const DEMO_AUTHORIZATION_EVERY: Duration = Duration::from_secs(30);
+
+/// Consecutive ticks without an answer from that principal (10 x 30 s = 5
+/// min) after which the demonstration stops, unless `DEMO_MODE_ACTIVE` is set
+/// on the node itself: a principal that withdrew it and then went silent
+/// must not leave it running.
+pub(crate) const DEMO_FAIL_CLOSED_AFTER: u32 = 10;
+
+/// What one tick of the authorizer saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DemoTick {
+    /// The node has no worker membership.
+    NoWorker,
+    /// The worker network's principal answered `demo_mode_active`.
+    Answer(bool),
+    /// The principal was not in sight or did not answer.
+    Unreachable,
+}
+
+/// The authorizer's memory between ticks.
+#[derive(Debug, Default)]
+pub(crate) struct DemoAuthorizer {
+    failures: u32,
+    had_worker: bool,
+}
+
+impl DemoAuthorizer {
+    /// The authorization to set after a tick, or `None` to leave it.
+    pub(crate) fn tick(&mut self, seen: DemoTick, env: bool, own_principal: bool) -> Option<bool> {
+        match seen {
+            DemoTick::NoWorker => {
+                self.failures = 0;
+                // Leaving the worker network: the own network decides again,
+                // and a plain member there waits for its principal (false).
+                std::mem::take(&mut self.had_worker).then(|| {
+                    crate::user_session::demo_authorization(env, None, own_principal)
+                        .unwrap_or(false)
+                })
+            }
+            DemoTick::Answer(allowed) => {
+                self.had_worker = true;
+                self.failures = 0;
+                crate::user_session::demo_authorization(env, Some(allowed), own_principal)
+            }
+            DemoTick::Unreachable => {
+                self.had_worker = true;
+                self.failures = self.failures.saturating_add(1);
+                (self.failures >= DEMO_FAIL_CLOSED_AFTER && !env).then_some(false)
+            }
+        }
+    }
+}
+
+/// A demonstration node that works for another network (its worker
+/// membership) asks that network's principal whether it may run, the way a
+/// single-network member hears it in the network settings: the answer's
+/// `demo_mode_active` (the principal's `DEMO_MODE_ACTIVE`) starts or stops
+/// it, and is kept in the membership so a restart starts from it. See
+/// `DemoAuthorizer::tick` for leaving the network and an unreachable
+/// principal.
+pub(crate) fn spawn_demo_membership_authorizer(state: GatewayState) {
+    if !crate::user_session::demo_requested() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(DEMO_AUTHORIZATION_EVERY);
+        let mut authorizer = DemoAuthorizer::default();
+        loop {
+            tick.tick().await;
+            let (profile, worker) = {
+                let config = state.auth.read().await;
+                (
+                    config.profile,
+                    config.memberships.worker().map(|m| m.network_id.clone()),
+                )
+            };
+            let seen = match &worker {
+                None => DemoTick::NoWorker,
+                Some(id) => match state.for_membership(id) {
+                    Some(member) => match demo_allowed_by_principal(&member).await {
+                        Some(allowed) => DemoTick::Answer(allowed),
+                        None => DemoTick::Unreachable,
+                    },
+                    None => DemoTick::Unreachable,
+                },
+            };
+            let own_principal = state
+                .admin_trust
+                .effective_authority(&state.authority_principal, profile)
+                == Some(crate::admin_trust::EffectiveAuthority::Principal);
+            if let Some(allowed) = authorizer.tick(
+                seen,
+                crate::user_session::demo_mode_active_env(),
+                own_principal,
+            ) {
+                crate::user_session::set_demo_authorized(allowed);
+            }
+            let (DemoTick::Answer(allowed), Some(id)) = (seen, worker) else {
+                continue;
+            };
+            // Saved outside the config lock: a disk write never holds it.
+            let to_save = {
+                let mut config = state.auth.write().await;
+                match config.memberships.get_mut(&id) {
+                    Some(membership) if membership.network.demo_mode_active != allowed => {
+                        membership.network.demo_mode_active = allowed;
+                        Some(config.clone())
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(config) = to_save {
+                if let Err(error) = config.save() {
+                    warn!("demo mode: could not keep the network's answer: {error:#}");
+                }
+            }
+        }
+    });
+}
+
+/// The `demo_mode_active` the principal of `member`'s network answers, or
+/// `None` when it is not in sight or does not answer.
+async fn demo_allowed_by_principal(member: &GatewayState) -> Option<bool> {
+    let primary = member.admin_trust.current_primary();
+    let peer = member
+        .network
+        .alive_peers()
+        .await
+        .into_iter()
+        .find(|peer| peer.node_id == primary.node_id && peer.pubkey == primary.pubkey)?;
+    let response = member
+        .control_get(&peer, NETWORK_SETTINGS_POLICY_PATH, PEER_TIMEOUT)
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let envelope = response.json::<NetworkSettingsEnvelope>().await.ok()?;
+    Some(envelope.network.demo_mode_active)
+}
+
 async fn network_info_view(state: &GatewayState) -> NetworkInfoView {
     let config = state.auth.read().await;
-    let network = state
-        .database
-        .network_settings()
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| config.network.clone());
+    // A membership's context (`serving_network`) shares this machine's
+    // database, which holds the own network's details: its own are the
+    // ones its config carries.
+    let network = if config.serving_network.is_some() {
+        config.network.clone()
+    } else {
+        state
+            .database
+            .network_settings()
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| config.network.clone())
+    };
     let can_edit = state
         .admin_trust
         .effective_authority(&state.authority_principal, config.profile)
         == Some(crate::admin_trust::EffectiveAuthority::Principal);
     NetworkInfoView { network, can_edit }
+}
+
+#[cfg(test)]
+pub(crate) async fn network_info_for_test(State(state): State<GatewayState>) -> Response {
+    Json(network_info_view(&state).await).into_response()
 }
 
 fn network_error(status: StatusCode, reason: &'static str, message: &str) -> Response {

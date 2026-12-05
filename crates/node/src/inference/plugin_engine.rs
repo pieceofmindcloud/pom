@@ -266,7 +266,10 @@ pub(crate) fn chosen_gpus(
     let Some(chosen) = chosen else {
         return (gpus, devices);
     };
-    let gpus = gpus.into_iter().filter(|index| chosen.contains(*index)).collect();
+    let gpus = gpus
+        .into_iter()
+        .filter(|index| chosen.contains(*index))
+        .collect();
     let devices = devices
         .into_iter()
         .filter(|device| {
@@ -492,7 +495,10 @@ pub(crate) async fn engine_log_tail(code: &str, lines: usize) -> Vec<String> {
             json!({ "params": { "service": code, "lines": lines }, "profile": "admin" }),
         )
     };
-    if let Some(found) = ask("rpc.logs").await.and_then(|reply| strings(reply.get("lines"))) {
+    if let Some(found) = ask("rpc.logs")
+        .await
+        .and_then(|reply| strings(reply.get("lines")))
+    {
         return found;
     }
     ask("rpc.status")
@@ -504,17 +510,21 @@ pub(crate) async fn engine_log_tail(code: &str, lines: usize) -> Vec<String> {
 /// The line of an engine log that says what went wrong: the last one that
 /// reads as an error (a Python exception, an `error:` line, a CUDA failure).
 pub(crate) fn telling_line(lines: &[String]) -> Option<&str> {
-    const MARKS: [&str; 7] = ["error", "exception", "traceback", "fatal", "panic", "out of memory", "failed"];
-    lines
-        .iter()
-        .rev()
-        .map(|line| line.trim())
-        .find(|line| {
-            let lower = line.to_ascii_lowercase();
-            !line.is_empty()
-                && !lower.starts_with("traceback (most recent call last)")
-                && MARKS.iter().any(|mark| lower.contains(mark))
-        })
+    const MARKS: [&str; 7] = [
+        "error",
+        "exception",
+        "traceback",
+        "fatal",
+        "panic",
+        "out of memory",
+        "failed",
+    ];
+    lines.iter().rev().map(|line| line.trim()).find(|line| {
+        let lower = line.to_ascii_lowercase();
+        !line.is_empty()
+            && !lower.starts_with("traceback (most recent call last)")
+            && MARKS.iter().any(|mark| lower.contains(mark))
+    })
 }
 
 /// Runs one generation of a plugin-engine deployment on this node, until the

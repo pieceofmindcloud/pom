@@ -899,11 +899,16 @@ fn split_impl(
             .find(|entry| entry.key == "inkling2_loop.attn_res.block_size")
             .and_then(|entry| source_scalar_u32(mm, entry))
             .filter(|&size| size > 0)
-            .ok_or_else(|| anyhow::anyhow!("inkling2_loop.attn_res.block_size is missing or invalid"))?;
+            .ok_or_else(|| {
+                anyhow::anyhow!("inkling2_loop.attn_res.block_size is missing or invalid")
+            })?;
         let total = original_block_count
             .ok_or_else(|| anyhow::anyhow!("inkling2_loop.block_count is missing or invalid"))?;
-        if core_start == 0 || core_start >= core_end || core_end > total
-            || core_start % block_size != 0 || core_end % block_size != 0
+        if core_start == 0
+            || core_start >= core_end
+            || core_end > total
+            || core_start % block_size != 0
+            || core_end % block_size != 0
         {
             bail!("inkling2_loop has invalid core [{core_start}, {core_end}) with block size {block_size} for {total} layers");
         }
@@ -923,7 +928,8 @@ fn split_impl(
         let end_exclusive = end_layer
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("layer range end overflow"))?;
-        if end_exclusive > total || start_layer % block_size != 0
+        if end_exclusive > total
+            || start_layer % block_size != 0
             || (end_exclusive != total && end_exclusive % block_size != 0)
         {
             bail!("{arch} slice L{start_layer}-{end_layer} is not aligned to residual blocks of size {block_size}");
@@ -1056,7 +1062,11 @@ fn split_impl(
                 _ => None,
             };
             if let Some(value) = loop_value {
-                kv_out.push(KvOut::Encoded(encode_kv_like_source(key, entry.vtype, value)));
+                kv_out.push(KvOut::Encoded(encode_kv_like_source(
+                    key,
+                    entry.vtype,
+                    value,
+                )));
                 continue;
             }
         }
@@ -2468,7 +2478,12 @@ pub fn merge(parts: &[MergePart], dst: &Path, on_progress: impl Fn(f64)) -> Resu
             || key.ends_with(".block_count")
             || key.ends_with(".attention.recurrent_layers")
             || (arch == "inkling2_loop"
-                && matches!(key.as_str(), "inkling2_loop.loop.start" | "inkling2_loop.loop.end" | "inkling2_loop.loop.count"))
+                && matches!(
+                    key.as_str(),
+                    "inkling2_loop.loop.start"
+                        | "inkling2_loop.loop.end"
+                        | "inkling2_loop.loop.count"
+                ))
         {
             continue; // re-added below
         }
@@ -2524,16 +2539,29 @@ pub fn merge(parts: &[MergePart], dst: &Path, on_progress: impl Fn(f64)) -> Resu
                     .kv
                     .iter()
                     .find(|entry| entry.key == key)
-                    .and_then(|entry| merged_scalar_u32(mmaps[index].as_ref(), entry.value_start, entry.value_type))
+                    .and_then(|entry| {
+                        merged_scalar_u32(
+                            mmaps[index].as_ref(),
+                            entry.value_start,
+                            entry.value_type,
+                        )
+                    })
             };
-            let start = value("inkling2_loop.loop.start")
-                .ok_or_else(|| anyhow::anyhow!("inkling2_loop.loop.start is missing in slice {}", index + 1))?;
-            let end = value("inkling2_loop.loop.end")
-                .ok_or_else(|| anyhow::anyhow!("inkling2_loop.loop.end is missing in slice {}", index + 1))?;
-            let count = value("inkling2_loop.loop.count")
-                .ok_or_else(|| anyhow::anyhow!("inkling2_loop.loop.count is missing in slice {}", index + 1))?;
+            let start = value("inkling2_loop.loop.start").ok_or_else(|| {
+                anyhow::anyhow!("inkling2_loop.loop.start is missing in slice {}", index + 1)
+            })?;
+            let end = value("inkling2_loop.loop.end").ok_or_else(|| {
+                anyhow::anyhow!("inkling2_loop.loop.end is missing in slice {}", index + 1)
+            })?;
+            let count = value("inkling2_loop.loop.count").ok_or_else(|| {
+                anyhow::anyhow!("inkling2_loop.loop.count is missing in slice {}", index + 1)
+            })?;
             if start < end {
-                let global = (parts[index].start_layer + start, parts[index].start_layer + end, count);
+                let global = (
+                    parts[index].start_layer + start,
+                    parts[index].start_layer + end,
+                    count,
+                );
                 if source_core.is_some_and(|previous| previous != global) {
                     bail!("Inkling Loop core metadata differs between slices");
                 }
@@ -2541,9 +2569,7 @@ pub fn merge(parts: &[MergePart], dst: &Path, on_progress: impl Fn(f64)) -> Resu
             }
         }
         let (core_start, core_end, passes) = match source_core {
-            Some((start, end, passes))
-                if start_first <= start && end_last + 1 >= end =>
-            {
+            Some((start, end, passes)) if start_first <= start && end_last + 1 >= end => {
                 (start - start_first, end - start_first, passes)
             }
             Some((start, end, _)) if start < end_last + 1 && end > start_first => {
@@ -2551,9 +2577,18 @@ pub fn merge(parts: &[MergePart], dst: &Path, on_progress: impl Fn(f64)) -> Resu
             }
             _ => (0, 0, 1),
         };
-        kv_out.push(KvOut::Encoded(encode_kv_u32("inkling2_loop.loop.start", core_start)));
-        kv_out.push(KvOut::Encoded(encode_kv_u32("inkling2_loop.loop.end", core_end)));
-        kv_out.push(KvOut::Encoded(encode_kv_u32("inkling2_loop.loop.count", passes)));
+        kv_out.push(KvOut::Encoded(encode_kv_u32(
+            "inkling2_loop.loop.start",
+            core_start,
+        )));
+        kv_out.push(KvOut::Encoded(encode_kv_u32(
+            "inkling2_loop.loop.end",
+            core_end,
+        )));
+        kv_out.push(KvOut::Encoded(encode_kv_u32(
+            "inkling2_loop.loop.count",
+            passes,
+        )));
     }
     if let Some(orig) = parsed.iter().filter_map(|p| p.original_block_count).max() {
         kv_out.push(KvOut::Encoded(encode_kv_u32(
@@ -3316,7 +3351,10 @@ mod tests {
         };
         let max_diff = |a: &[f32], b: &[f32]| {
             assert_eq!(a.len(), b.len());
-            a.iter().zip(b).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max)
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0f32, f32::max)
         };
 
         // Whole model: prompt, then one decode step.
@@ -3329,7 +3367,9 @@ mod tests {
             whole.decode_tokens(&tokens, 0, 0, false).unwrap();
             let prompt = whole.logits_ith(-1).to_vec();
             let next = argmax(&prompt);
-            whole.decode_tokens(&[next], tokens.len() as u32, 0, false).unwrap();
+            whole
+                .decode_tokens(&[next], tokens.len() as u32, 0, false)
+                .unwrap();
             (tokens, prompt, next, whole.logits_ith(-1).to_vec())
         };
 
@@ -3337,13 +3377,26 @@ mod tests {
         for (index, &(start, end)) in ranges.iter().enumerate() {
             let path = dir.join(format!("slice-{start}-{end}.gguf"));
             if !path.exists() {
-                split(&source, &path, start, end, index == 0, index + 1 == ranges.len(), |_| {})
-                    .unwrap();
+                split(
+                    &source,
+                    &path,
+                    start,
+                    end,
+                    index == 0,
+                    index + 1 == ranges.len(),
+                    |_| {},
+                )
+                .unwrap();
             }
             let last = index + 1 == ranges.len();
             engines.push(
-                LlmEngine::load_with_cache(path.to_str().unwrap(), &cfg(!last), &ModelCache::new(), false)
-                    .unwrap(),
+                LlmEngine::load_with_cache(
+                    path.to_str().unwrap(),
+                    &cfg(!last),
+                    &ModelCache::new(),
+                    false,
+                )
+                .unwrap(),
             );
         }
         let mut run = |ids: &[i32], pos: u32| -> Vec<f32> {
@@ -3354,7 +3407,15 @@ mod tests {
             for (index, engine) in engines.iter_mut().enumerate().skip(1) {
                 eprintln!("stage {index} receives shape {:?}", residual.shape);
                 engine
-                    .decode_hidden(&residual.values, &residual.shape, n, pos, 0, false, Some(ids))
+                    .decode_hidden(
+                        &residual.values,
+                        &residual.shape,
+                        n,
+                        pos,
+                        0,
+                        false,
+                        Some(ids),
+                    )
                     .unwrap();
                 if index + 1 < count {
                     residual = engine.take_residual(n).unwrap();
@@ -3364,7 +3425,10 @@ mod tests {
         };
         let sliced_prompt = run(&tokens, 0);
         let sliced_step = run(&[next], tokens.len() as u32);
-        let (d_prompt, d_step) = (max_diff(&whole_prompt, &sliced_prompt), max_diff(&whole_step, &sliced_step));
+        let (d_prompt, d_step) = (
+            max_diff(&whole_prompt, &sliced_prompt),
+            max_diff(&whole_step, &sliced_step),
+        );
         eprintln!("max |Δlogit| prompt {d_prompt}, step {d_step}");
         assert_eq!(argmax(&whole_prompt), argmax(&sliced_prompt));
         assert_eq!(argmax(&whole_step), argmax(&sliced_step));
@@ -3476,9 +3540,21 @@ mod tests {
         let merged_path = dir.join("merged.gguf");
         merge(
             &[
-                MergePart { path: prefix_path, start_layer: 0, end_layer: 5 },
-                MergePart { path: core_path, start_layer: 6, end_layer: 17 },
-                MergePart { path: tail_path, start_layer: 18, end_layer: 23 },
+                MergePart {
+                    path: prefix_path,
+                    start_layer: 0,
+                    end_layer: 5,
+                },
+                MergePart {
+                    path: core_path,
+                    start_layer: 6,
+                    end_layer: 17,
+                },
+                MergePart {
+                    path: tail_path,
+                    start_layer: 18,
+                    end_layer: 23,
+                },
             ],
             &merged_path,
             |_| {},

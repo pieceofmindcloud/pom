@@ -79,6 +79,12 @@ describe("helpers", () => {
     expect(set.byName.get("harness__send_message")!.name).toBe("harness.send_message");
   });
 
+  it("leaves out the describe-and-call tools: the Chat opens a plugin instead", () => {
+    const tool = (name: string) => ({ name, inputSchema: { type: "object" }, destructive: false });
+    const set = openAiTools(["pom.plugins", "pom.open_plugin", "pom.close_plugin", "pom.plugin_tools", "pom.call"].map(tool));
+    expect(set.tools.map((entry) => entry.function.name)).toEqual(["pom__plugins", "pom__open_plugin", "pom__close_plugin"]);
+  });
+
   it("parses the pom.plugins lines", () => {
     expect(parsePluginList("harness - Agents (4 tools, open)\nchat - Talk (2 tools)")).toEqual([
       { code: "harness", summary: "Agents", tools: 4, open: true },

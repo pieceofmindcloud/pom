@@ -70,6 +70,12 @@ separately). Layout:
   `TMPDIR` rule it found, and the macOS Seatbelt tests.
 - `2026-11-28-plugin-sandbox-release-notes.md` - draft notes for the POM
   release that ships the sandbox, with the breaking change for plugin releases.
+- `2026-11-29-multi-network-live-run.md` - the multi-network membership run
+  for real: own network, a visitor and a worker membership on one machine,
+  generation through each, leaving one with a request in flight, and the
+  seven defects it found.
+- `2026-11-29-multi-network-release-notes.md` - draft notes for the release
+  that ships multi-network membership, with the protocol 2 break.
 - `pipeline-telemetry.md` - distributed pipeline telemetry: the
   `outside-node` math, the missing second peer in decode and the
   `remote-stream` instrumentation.
@@ -183,6 +189,11 @@ Notable pairs:
 - `2026-11-28-multi-network-membership-design.md` - the own network always
   on plus many remote memberships (visitor or worker) without restart or
   standby; `model@network` selection and no transitive access.
+- `2026-11-29-single-network-workers-design.md` - proposed: a machine serves
+  layers for one network only (own or one remote worker membership), while
+  visitor and validator memberships stay unlimited; what of the multi-network
+  line it removes; decisions taken, ships with protocol 2. Its plan:
+  `plans/2026-11-29-single-network-workers.md`.
 - `2026-11-27-plugin-sandbox-design.md` and its plan - every plugin in its
   own sandbox on Linux, macOS and Windows, applied by `pom-plugin-host`: the
   manifest's `sandbox` section, the shared workspace and plugin-to-plugin

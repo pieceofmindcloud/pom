@@ -185,6 +185,16 @@ console and the Logs screen draw): `lines` are strings or
 follows the bottom while the reader stays there and copies the last lines. A
 plugin that shows its engine's or service's output draws it with this instead
 of a terminal of its own, falling back to its own markup on an older host.
+Version 10 added `plugin(code).window.setActions(actions, onAction)`: up to
+four icon buttons `{id, label, icon?, active?}` (`icon` one of `settings`,
+`sliders`, `pencil`, `server`, `plug`, `phone`, `smartphone`, `key`, `info`,
+else the settings icon) on the right of the screen's window title bar, of the
+top bar in full screen mode, and of the top bar on a phone. `onAction(id)`
+runs on a click; the call returns the function that removes the buttons
+(only if no newer call replaced them), which the screen calls on unmount.
+A screen in a dock window's iframe registers through the top window's store
+(`lib/windowActions.ts`). A screen's preferences go there instead of floating
+over its content; on an older host it keeps its own buttons.
 The plugin's CSS uses the same color tokens (CSS variables) as POM.
 
 ## A plugin's log on the Logs screen
@@ -438,7 +448,10 @@ opening the plugin). Code: `crates/node/src/plugin_tools.rs`, `mcp.rs`.
 The same release manifest may carry a `sandbox` section
 (`PluginManifest.sandbox`, `enterprise_protocol::sandbox`): `network`
 (`loopback` default, `internet`), `listen` (`loopback` default, `network`),
-`gpu` and `read_paths` (absolute or `~/`, no `..`, at most 16). Absent, the
+`gpu`, `read_paths` (absolute or `~/`, no `..`, at most 16) and `tmp` (read
+and write in `/tmp`: the plugin's own under the Linux extra layer, the
+machine's shared one on the baseline, `/private/tmp` on macOS; for programs
+that write there whatever `TMPDIR` says). Absent, the
 plugin is a legacy plugin and runs as it always did, with no sandbox; that is
 the compatibility rule of the plugin sandbox
 (`docs/superpowers/specs/2026-11-27-plugin-sandbox-design.md`). Unknown fields
@@ -466,10 +479,25 @@ namespace; a `TMPDIR` too long for engine sockets moves to
 `/private/tmp/pom-<code>` instead of `/dev/shm`). What changes for a sandboxed
 plugin (the `/proc`, `/dev/shm` and namespace points are Linux's):
 
-- it reads and writes only its home `<data dir>/<code>/`, the workspace and
-  the model folders, and reads the system folders, its install folder and its
-  `read_paths`; the data folder (`pom.json`, the node's keys, `pom.db`) and
+- it reads and writes only its home `<data dir>/<code>/`, the workspace,
+  the model folders, `/tmp` when the manifest sets `tmp`, and the inference sessions folder (`strata-sessions`
+  under the KV snapshots, the `session_dir` an inference service is handed;
+  `plugins::plugin_session_dir`), and reads the system folders, its install folder and its
+  `read_paths`; a development build also reads its mounted source folder
+  (`plugin_dev::with_source_readable`), where what it prepared (an engine
+  runtime) stays; the data folder (`pom.json`, the node's keys, `pom.db`) and
   every other plugin's home are out of reach;
+- on an instance (`instances.rs`), its home holds links to the host's
+  `<host>/<code>/` entries (`mirror_home`); Landlock grants a path where it
+  really is, so the node also grants each link of the home whose real target
+  lies inside the host's folder of the same plugin
+  (`plugins::instance_shared_plugin_dirs`), and nothing a link points to
+  elsewhere
+- a sandbox cannot be widened in place: a host started before the node
+  context exists (at boot) has no model folders, so when the context arrives
+  naming other folders than the ones the running sandbox was started with
+  (`plugins::context_folders`), the node restarts that plugin's host instead
+  of only handing it the new context (`reconfigure_running_host`)
 - its database moves into its home and a symlink stays at `POM_PLUGIN_DB`
   (SQLite follows it and keeps its `-wal` beside the real file); a plain file
   at the old path beside a moved one is a refusal to start, not a guess;
@@ -592,6 +620,7 @@ operation:
 ```json
 {"operation": "host.configure",
  "gateway": {"openai_base_url": "http://127.0.0.1:8080/v1", "api_key": "sk-..."},
+ "mcp": {"url": "http://127.0.0.1:8080/mcp", "api_key": "sk-plugin-tools-..."},
  "workspace_root": "/data/workspace",
  "model_dirs": ["/models/full", "/mnt/disk2/models"],
  "host_api": {"base_url": "http://127.0.0.1:8080/api/plugin-host", "token": "<hex>",
@@ -602,8 +631,13 @@ operation:
 `openai_base_url` is the node's own gateway on loopback (loopback clear text is
 always accepted, even with TLS). `api_key` is the node's chat key
 (`pom-<node_id>`), the same one the UI Chat uses, so it also works on a node
-without administrative authority. The node hands the context to every host
-that starts and again when it changes (key revoked and recreated); plugins that
+without administrative authority. The optional `mcp` object is a distinct
+node-local key with `plugin_tools` permission. POM currently provisions one
+for `harness` and one for `openmausbot`, stores each secret in its local secret
+vault, and selects only the matching key for that plugin's `host.configure`;
+the inference-only `gateway.api_key` is never upgraded or reused for `/mcp`.
+The node hands the context to every host that starts and again when it changes
+(key revoked and recreated); plugins that
 do not know the operation answer with an error, which is ignored.
 `workspace_root` is an absolute path visible and writable by the plugin
 process inside the container. On a new install the persisted default is

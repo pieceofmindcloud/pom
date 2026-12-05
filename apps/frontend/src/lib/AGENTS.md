@@ -15,8 +15,15 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   1.5.0 `ClientSideConnection` over `createWebSocketStream` on the page's own
   origin (`wsUrl`), `connectAcp` (takes any `Stream`, tested against the SDK's
   `AgentSideConnection` in memory) and `openAcp`; `modelChoice` flattens the
-  agent's model `configOptions`. `acp/session.ts` - the conversation as a pure
+  agent's `configOptions` (`model`, or `thought_level`); `promptImages` says
+  whether prompts may carry images. `acp/session.ts` - the conversation as a pure
   reducer (`applyUpdate`, `pushUser`, `pushPermission`, `answerPermission`).
+  `acp/agentChat.ts` - the Chat answered by the agent: one shared connection per
+  agent (`runAgentTurn`, `listAgentSessions`, `loadAgentTranscript`), the reply
+  and replayed history in the Chat's messages (`replyOf`, `messagesOf`), the
+  prompt blocks (`agentPrompt`) and the permission dialog hook
+  (`setPermissionAsker`). `chatMcp.ts` `refresh` re-reads the `@` list and
+  reconnects an MCP session that failed at mount.
   `queries.ts` `useChatAgents` reads `GET /api/ui/chat/agents`.
 
 - `api.ts` - fetch wrapper over relative paths with same-origin credentials,
@@ -101,6 +108,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
 - `deployMemory.ts` - last deploy per model remembered in `localStorage` for the Deploy screen, including the operational name and strategy when available. Keys are namespaced by kind (`whole:<name>` for a whole model), because a shard set and a model routinely share a name.
 - `inferenceServices.ts` - `inferenceServicesOf` groups the `inference` services that plugins publish in `node.plugin_services` (Strata, for example) by plugin code, with the GGUF architectures the engine runs, the settings it publishes and the machines that can take a model; `serviceRunsModel` is the architecture filter the Deploy screen applies to whole models.
 - `wholeModels.ts` - `wholeModelsOf` names each un-sliced model of the cluster catalog once, collecting its holders and `source`, the Hugging Face repository and file any holder downloaded it from (matched by path in the peer's `hf_sources`), with the other parts of a split file. `tensorParallelModelsOf` groups `ShardSet.tp_parts` by source group and TP width, preserving rank holders for the Deploy screen. The menu the Deploy screen needs before it has a plan; a model whose GGUF header gave no layer count stays in the list on purpose, so the node can say what is wrong with the file.
+- `wholeModels.ts` `networkCatalogOf` - the cluster catalog as one `CatalogResponse` (one row per file name, failed peers skipped), the Models screen's source for a demonstration visitor.
 - `format.ts` - number/time formatting in the active locale plus node-state
   labels, including the `idle` state distinct from `serving` and `noAir`.
 - `thermal.ts` - pure temperature-band and highest-known-reading helpers used by
@@ -149,6 +157,12 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `CONNECTION_STUCK_AFTER_SECS`, 60 s), `awaitingModels` (the token arrived
   less than `MODELS_GRACE_SECS`, 90 s, ago, so the models may still be on
   their way) and `clusterOutOfSight` (connected, but no other peer in sight).
+- `networkScope.tsx` - `NetworkScopeProvider`/`useNetworkScope`: which
+  network a screen reads (`null` the own one). `useCluster`,
+  `useDeployments`, `useImageDeployments` and `useNetworkRtt` send its id
+  as `x-<slug>-network` (`api.ts` `network` option, the conditional cache
+  keyed per network), which the gateway routes to that membership
+  (`backend/gateway/http.rs` `membership_dispatch`); the Dashboard uses it.
 - `queries.ts` - every read the panel does, as react-query hooks with polling
   intervals. `useConnection` reads `GET /api/ui/connection`, every 2 s while
   connecting and every 15 s otherwise. `useServableModels(fast)` reads
@@ -626,7 +640,10 @@ fits.
   `initialProfile` exists only for presentation tests. It writes
   `<html data-profile>` and persists no state in the browser.
 - `homeRoute(profile)` - the profile's starting screen: `/` for one that opens
-  the panel, `/chat` for one that does not. `App.tsx` redirects with it instead
+  the panel, `/chat` for one that does not, and `/pieces` for a demonstration
+  visitor (`isDemoUser`), who lands on the desktop with the Chat opened in a
+  window once per visit (`components/pieces/DemoChatWindow.tsx`); `/pieces`
+  is in `session.ts` `DEMO_USER_ROUTES`. `App.tsx` redirects with it instead
   of showing the refusal, otherwise `visitor` would open the interface in a dead
   end - and the refusal used to tell the person to switch profile, a control
   that no longer exists.
@@ -774,8 +791,12 @@ The mechanism lives in `docs/subsystems/plugins-ui.md`; these are the files that
   router read (`setPluginUi`, `resolvePluginRoute`, `pluginRouteProfiles`, `pluginMenuItems`,
   `pluginLabel`, `pluginAssetUrl`, `pluginSlot`). It knows no specific plugin.
 - `pluginHost.ts` - the SDK on `globalThis.__POM_HOST__` (React, React Query, the design kit, i18n,
-  theme, `api.get`, `api.post` from version 8, `components.Terminal` from version 9...) that plugin
+  theme, `api.get`, `api.post` from version 8, `components.Terminal` from version 9, `plugin(code).window.setActions` from version 10...) that plugin
   screens use instead of packaging their own copies. Its version history is in `plugins-ui.md`.
+- `windowActions.ts` - the icon buttons a screen puts on the right of its window title bar
+  (host version 10): a store keyed by app (`plugin:<code>`), offered by the top window to the
+  dock windows' frames (`__pomSetWindowActions`); `WindowActionButtons` in
+  `components/pieces/windows.tsx` draws them, also in the top bar (`TopbarWindowControls`).
 - `logsHub.ts` - the Logs screen's tabs and routes: `logSources` (llama.cpp on every machine that
   may hold a model, plus each plugin service with `logs` or of kind `inference`), `logNodes` (this
   machine, or every peer for an admin), `logsTabs`, `logsHome` (where `/logs` lands without the
@@ -806,5 +827,9 @@ The mechanism lives in `docs/subsystems/plugins-ui.md`; these are the files that
   blobs with the panel's credentials), the Unsplash search with the operator's key and the
   attribution. Pages of the panel learn of a change through a `storage` event on
   `<slug>.wallpaper.rev`.
+  A demonstration visitor's `appearanceApi.save({wallpaper})` never posts:
+  it keeps the choice in this browser (`wallpaper.demo-choice`) and
+  `useAppearance` lays it over the node's state while the node still has it
+  (`withDemoChoice`; `node` keeps the node's choice).
 - `activeApp.ts` - the dock app last opened as a whole page (full screen mode), so Settings and a
   plugin with several pages keep their side list (`components/pieces/SettingsWindow.tsx`).

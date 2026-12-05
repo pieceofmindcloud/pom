@@ -17,7 +17,7 @@
  * the cluster having lost it; picking it gets a refusal from the node that says
  * what is actually wrong with the file.
  */
-import { isWholeModel, tpPartsOf, type PeerCatalog } from "./types";
+import { isWholeModel, tpPartsOf, type CatalogResponse, type PeerCatalog } from "./types";
 
 export interface WholeModelEntry {
   /** Catalog name — what `group` carries for a whole-model deploy. */
@@ -192,4 +192,33 @@ export function fileSourceOn(peers: PeerCatalog[] | undefined, nodeId: string, f
   const base = (path: string) => path.split(/[\\/]/).pop() ?? path;
   const found = (peer?.hf_sources ?? []).find((source) => base(source.path) === fileName || base(source.filename) === fileName);
   return found ? { repo_id: found.repo_id, revision: found.revision, filename: found.filename, extra_files: [] as string[] } : null;
+}
+
+/**
+ * The network's files as one catalog, for a demonstration visitor's Models
+ * screen: the demo node's own disk is usually empty, and the cluster catalog
+ * (`/api/ui/cluster/models`, already read by Deploy) lists what each machine
+ * of the network holds. One row per file name, the first machine's copy.
+ */
+export function networkCatalogOf(peers: PeerCatalog[] | undefined): CatalogResponse {
+  const unique = <T,>(items: T[], keyOf: (item: T) => string) => {
+    const seen = new Set<string>();
+    return items.filter((item) => {
+      const key = keyOf(item);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+  const all = peers?.filter((peer) => !peer.error) ?? [];
+  return {
+    hostname: "",
+    node_id: "",
+    models: unique(all.flatMap((peer) => peer.models ?? []), (model) => model.name),
+    shard_sets: [],
+    sidecars: unique(all.flatMap((peer) => peer.sidecars ?? []), (sidecar) => `${sidecar.kind}:${sidecar.file_name}`),
+    image_files: unique(all.flatMap((peer) => peer.image_files ?? []), (file) => file.name),
+    scanned: [],
+    metadata_complete: all.every((peer) => peer.metadata_complete !== false),
+  };
 }

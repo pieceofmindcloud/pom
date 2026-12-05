@@ -11,6 +11,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { Dashboard } from "./Dashboard";
+import { MemoryRouter } from "react-router-dom";
 import { LocaleProvider } from "../i18n/provider";
 import { fakeCluster, fakeNode, fakePeer, fakeSlicePeer } from "../test/fixtures";
 import { keys } from "../lib/queries";
@@ -96,6 +97,7 @@ function mount(
   deployments?: { node_id: string; deployments: DeploymentRow[] },
   pipelineRoutes?: PipelineRouteCost[],
   images?: ImageDeployment[],
+  memberships?: unknown,
 ) {
   // active_model is set, but there are no peers: the estendida view shows
   // "Nenhuma maquina na rede" in its panel.
@@ -109,6 +111,7 @@ function mount(
   });
   // useQuery will read from the cache immediately.
   client.setQueryData(keys.cluster, cluster);
+  if (memberships) client.setQueryData(keys.memberships, memberships);
   if (rttMeasurements || pipelineRoutes) {
     client.setQueryData(keys.networkRtt(rttMeasurements ? ["a", "b"] : []), {
       measurements: rttMeasurements ?? [],
@@ -141,7 +144,9 @@ function mount(
     <QueryClientProvider client={client}>
       <LocaleProvider initialLocale="pt-BR">
         <ProfileProvider initialProfile={profile}>
-          <Dashboard />
+          <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <Dashboard />
+          </MemoryRouter>
         </ProfileProvider>
       </LocaleProvider>
     </QueryClientProvider>,
@@ -150,6 +155,20 @@ function mount(
 
 describe("Dashboard", () => {
   afterEach(cleanup);
+
+  it("offers the networks this machine joined, and shows another one read-only", () => {
+    const remote = { network_id: "net-b", name: "POM-NETWORK", label: "POM-NETWORK", role: "worker", state: "connected", peers: 4 };
+    mount(fakeCluster([], "qwen35"), "admin", undefined, undefined, undefined, undefined, undefined, {
+      own: { network_id: "net-a", name: "salem-gpus", role: "admin", state: "alone", peers: 1 },
+      remote: [remote],
+      worker_network_id: "net-b",
+    });
+    const picker = screen.getByTestId("dashboard-network-picker");
+    const select = picker.querySelector("select")!;
+    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(["salem-gpus", "POM-NETWORK · worker"]);
+    fireEvent.change(select, { target: { value: "net-b" } });
+    expect(picker.textContent).toContain("Somente leitura");
+  });
 
   it("renders a single message with the empty network in the extended view", async () => {
     mount();

@@ -639,6 +639,9 @@ async fn serve_connection(connection: quinn::Connection, router: axum::Router) -
             }));
             let mut request = http::Request::from_parts(parts, body);
             crate::serve::host_from_authority(&mut request);
+            if let Some(network) = crate::registry::take_call_network(request.headers_mut()) {
+                request.extensions_mut().insert(network);
+            }
             request
                 .extensions_mut()
                 .insert(crate::serve::PeerAddr(remote));

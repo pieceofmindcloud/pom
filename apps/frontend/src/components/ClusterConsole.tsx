@@ -29,6 +29,7 @@ export function ClusterConsole({
   empty: { title: string; hint?: string };
   compact?: boolean;
   testId?: string;
+  toolbar?: ReactNode;
 }) {
   return <Terminal lines={clusterLines(entries)} {...rest} />;
 }

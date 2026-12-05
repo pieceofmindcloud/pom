@@ -8,7 +8,7 @@ import { admissionsApi, useAdmissions, type AdmissionRecord } from "../lib/admis
 import { downloadNetworkChatFile, postNetworkChat } from "../lib/api";
 import { isNearBottom } from "../lib/chatScroll";
 import { randomId } from "../lib/id";
-import { useCluster, useNetworkChat, useNode } from "../lib/queries";
+import { useCluster, useMemberships, useNetworkChat, useNode } from "../lib/queries";
 import { markLobbyRead, markNetworkChatRead } from "../lib/networkChatUnread";
 import { useToast } from "../lib/toast";
 import { isDemoUser } from "../lib/session";
@@ -236,13 +236,28 @@ export function NetworkChat() {
   const cluster = useCluster();
   const toast = useToast();
   const [room, setRoom] = useState<NetworkChatRoom>("network");
-  const networkChat = useNetworkChat(room);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Which network's Chat (plan task 6.3): the own one, or a membership's,
+  // named by `?network_id=`. A membership's Chat has the main room only.
+  const memberships = useMemberships();
+  const asked = searchParams.get("network_id");
+  const networkId = asked && memberships.data?.remote.some((m) => m.network_id === asked) ? asked : null;
+  const chooseNetwork = (next: string) => {
+    setRoom("network");
+    setSearchParams((params) => {
+      if (next) params.set("network_id", next);
+      else params.delete("network_id");
+      return params;
+    }, { replace: true });
+  };
+  const networkChat = useNetworkChat(networkId ? "network" : room, true, networkId);
+  // The own network's Chat keeps the one-argument call older callers expect.
+  const chatPost = (action: NetworkChatRequest) => (networkId ? postNetworkChat(action, networkId) : postNetworkChat(action));
   const localNodeId = node.data?.node_id ?? "";
   const snapshot = networkChat.data ?? null;
-  const inLobby = room === "lobby";
+  const inLobby = room === "lobby" && !networkId;
   const lobbyGuests = snapshot?.lobbyGuests ?? [];
   const [thread, setThread] = useState<string | null>(null);
-  const [searchParams, setSearchParams] = useSearchParams();
   const askedThread = searchParams.get("lobby");
   // The bell sends the admin here, to the candidate's thread, to decide.
   useEffect(() => {
@@ -302,9 +317,10 @@ export function NetworkChat() {
   }, [networkChat.refetch]);
 
   useEffect(() => {
-    if (!inLobby && snapshot?.messages.length) markNetworkChatRead(snapshot.messages);
+    // The menu's unread counter is the own network's Chat.
+    if (!inLobby && !networkId && snapshot?.messages.length) markNetworkChatRead(snapshot.messages);
     if (inLobby && snapshot?.messages.length) markLobbyRead(snapshot.messages);
-  }, [inLobby, snapshot?.messages]);
+  }, [inLobby, networkId, snapshot?.messages]);
 
   // The principal closed the lobby while this tab was on it.
   useEffect(() => {
@@ -318,14 +334,14 @@ export function NetworkChat() {
   const send = useCallback(async (request: NetworkChatRequest) => {
     setSending(true);
     try {
-      await postNetworkChat(request);
+      await chatPost(request);
       await refresh();
     } catch (error) {
       toast.fromError(t("networkChat.sendFailed"), error);
     } finally {
       setSending(false);
     }
-  }, [refresh, t, toast]);
+  }, [networkId, refresh, t, toast]);
 
   const notifyTyping = useCallback((isTyping: boolean) => {
     // Typing is a signal of the members' room; the lobby does not carry it,
@@ -335,22 +351,22 @@ export function NetworkChat() {
     if (isTyping && typingActive.current) {
       typingTimer.current = window.setTimeout(() => {
         typingActive.current = false;
-        void postNetworkChat(typingAction(localNodeId, false));
+        void chatPost(typingAction(localNodeId, false));
       }, 1800);
       return;
     }
     if (!isTyping && !typingActive.current) return;
     typingActive.current = isTyping;
-    void postNetworkChat(typingAction(localNodeId, isTyping)).catch((error) => {
+    void chatPost(typingAction(localNodeId, isTyping)).catch((error) => {
       toast.fromError(t("networkChat.sendFailed"), error);
     });
     if (isTyping) {
       typingTimer.current = window.setTimeout(() => {
         typingActive.current = false;
-        void postNetworkChat(typingAction(localNodeId, false));
+        void chatPost(typingAction(localNodeId, false));
       }, 1800);
     }
-  }, [inLobby, localNodeId, t, toast]);
+  }, [inLobby, localNodeId, networkId, t, toast]);
 
   async function submit() {
     const text = draft.trim();
@@ -390,7 +406,7 @@ export function NetworkChat() {
   async function download(message: NetworkChatEvent) {
     if (message.kind !== "file" || !message.fileName) return;
     try {
-      const blob = await downloadNetworkChatFile(message.messageId);
+      const blob = await downloadNetworkChatFile(message.messageId, networkId);
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
@@ -474,7 +490,24 @@ export function NetworkChat() {
         )}
         className="!mb-0 shrink-0 border-b border-line bg-surface/75 px-3 py-3 sm:px-4"
       />
-      {snapshot?.lobbyEnabled && (
+      {memberships.data && memberships.data.remote.length > 0 && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-3 py-2 sm:px-4">
+          <label htmlFor="network-chat-network" className="text-xs text-muted">{t("networkChat.network")}</label>
+          <select
+            id="network-chat-network"
+            data-testid="network-chat-network"
+            value={networkId ?? ""}
+            onChange={(e) => chooseNetwork(e.target.value)}
+            className="h-7 rounded-md border border-line bg-raised px-2 text-xs text-fg"
+          >
+            <option value="">{memberships.data.own.name || t("memberships.ownNetwork")}</option>
+            {memberships.data.remote.map((m) => (
+              <option key={m.network_id} value={m.network_id}>{m.label}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {snapshot?.lobbyEnabled && !networkId && (
         <Tabs
           label={t("lobby.rooms")}
           value={room}

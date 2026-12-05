@@ -45,6 +45,7 @@ vi.mock("../lib/queries", () => ({
   useNode: () => queryMocks.node,
   useInvalidate: () => vi.fn(),
 }));
+vi.mock("../components/MembershipsPanel", () => ({ MembershipsPanel: () => null }));
 
 function mount() {
   return render(

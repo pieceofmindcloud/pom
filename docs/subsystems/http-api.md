@@ -164,8 +164,12 @@ last):
   and `retry_at` (Unix seconds on this node's clock) when it was declined and
   must still wait before asking again. None of them ever
   returns the grant. `POST /api/ui/network/join` (`{key}`) joins a network that
-  approved this machine, replacing the one it is in, and restarts the node
-  (`409 not_approved` without a grant, `502 grant_invalid` when the granted
+  approved this machine. The own network stays as it is: the grant becomes a
+  remote membership in `pom.json` (`memberships.remote`), its trust chain is
+  kept in `networks/<id>/trust.json` and its context starts beside the own
+  network, with no restart (`{joined, restart: false, network_id}`; `202` with
+  `started: false` when it is saved but its context did not start;
+  `409 own_network` / `already_member` by the join rules; `409 not_approved` without a grant, `502 grant_invalid` when the granted
   trust document is not that key's). On any admin, AnyAdmin:
   `GET /api/ui/network/admissions` lists the requests with each candidate's
   declared hardware, measured latency and whether it connects through a relay,
@@ -314,11 +318,18 @@ last):
   it (`visitor_target`). The deploy survey leaves such peers out, and `launch` and add-node
   refuse them as targets (`reason: "visitor_target"`).
 - **Leaving and the own network** (`p2p-network.md` 6.1). `POST
-  /api/ui/network/leave` leaves a network this node joined and restores its
-  own from standby (`restored_own_network` in the answer); on the node's own
-  network it answers `409` with `reason: "own_network"`. `GET /api/ui/connection`
+  /api/ui/network/leave` (`{network_id}`, an id or a membership's name)
+  leaves one remote membership without a restart (`{left, restart: false,
+  network_id}`): its principal is told over the lobby, its context leaves the
+  registry and forgets its peers, its entry leaves `pom.json`; the kept trust
+  chain and the API keys stay. With no body and exactly one membership, that
+  one is meant. `409 own_network` for the own network, `404 not_a_member`,
+  `409 ambiguous_network` when two memberships share the name, `400
+  network_id_required` with no body and several memberships. `POST /api/ui/rejoin` takes the same optional
+  `{network_id}` to make that membership announce again. `GET /api/ui/connection`
   (local operator only) says where this node stands on its way into its network:
-  `{phase, since, last_error, peers, admin_in_sight}`, with `phase` one of `standalone` (an admin, or off
+  `{phase, since, last_error, peers, visitors, admin_in_sight}` (`peers` the
+  live members seen, `visitors` the visitors seen, apart), with `phase` one of `standalone` (an admin, or off
   the network), `discovering` (no admin of the network heard yet),
   `authenticating` (an admin in sight, no vouch naming this node yet) and
   `connected`; `since` is when the phase started (unix seconds) and `last_error`
@@ -326,8 +337,8 @@ last):
   other live peers it sees now and `admin_in_sight` says whether an admin of
   the network is among them. `GET /api/ui/node`
   carries `own_network` (this node is the principal of the network it is in)
-  and `standby_network` (the name of its own network while it is a member
-  elsewhere). `POST /api/cluster/member-left` (`{node_id}`) is node-to-node:
+  and `standby_network`, always `null` since standby was retired (kept for
+  older interfaces). `POST /api/cluster/member-left` (`{node_id}`) is node-to-node:
   the leaving member, signed, to the principal, which forgets its admission
   and replaces the connection key; `403` unless the signer is that member
   (a live peer or a node on the member list). Forgetting an **approved**
@@ -768,7 +779,11 @@ prefix of the next one's, without which the prefix cache would never hit on the
 `POST /api/generate` deliver. `usage.prompt_tokens_details.cached_tokens`
 reports how many prompt tokens the pipeline did not reprocess; it measures what
 ran, not the cache choice (see `inference.md`, section 3.1).
-`DEFAULT_MAX_TOKENS` 512 is only the default when the client sends no budget.
+A chat request that sends no budget (`/v1/chat/completions` without
+`max_tokens`/`max_completion_tokens`, `/v1/completions`, `/v1/messages`)
+asks for the whole context left, as OpenAI does (`UNBOUNDED_MAX_TOKENS`);
+`DEFAULT_MAX_TOKENS` 512 stands in only while the context is unknown and for
+`/api/generate`.
 There is no artificial ceiling in the adapter: the request's **total** budget
 is the smaller of the client's request and the `n_ctx` space left after the
 prompt. The deployment's `max_new_tokens` does **not** enter that math: it is
@@ -859,6 +874,133 @@ messages). A deployment from earlier-version peers keeps its model label and
 `<model>@<deploy_id>`. The model label of a named deployment is no longer listed
 but is still accepted, so a client pinned to it keeps working.
 
+**Which network serves a model** (spec 2026-11-28, `openai::pick_network`,
+`resolve_target`). On a node with remote memberships a name the own network
+serves stays there. `<model>@<network>` (a membership's name, or its 4-character
+short id when two share a name) or the body's `x_pom.network` names a
+membership; a bare id the own network does not serve goes to the one
+membership whose live peers offer it. Refusals carry `error.code`:
+`ambiguous_model` (400, `error.choices` lists each `<model>@<network>`),
+`ambiguous_network` (400), `unknown_network` (400), `model_not_found` (404,
+also for a model the named network does not serve). A remote target is
+delegated by `delegation::member_layer` (for the chat routes, `/api/generate`
+and the decision routes `/v1/systemone` / `/v1/decisions`; a decision for an
+own model still runs here, it never joins the own network's delegation) (`delegate_to_membership`): the
+model id without its suffix, `x_pom.network` dropped, goes to an admin entry
+node of that network (`membership_entry_nodes`: its own chain, its own
+peers) as `POST /v1/gateway/delegate`, signed by this node with that
+network's key and network header, with this node's home statement; the
+answer streams back unchanged. A worker membership delegates the same way:
+this node plans nothing for another network. `503 network_unreachable`
+when that network's context is not running, `503 no_entry_node` when no
+entry node of it is in sight or answers.
+
+**No transitive access** (decision 6). Only this node's own clients reach
+another network through it: a local API key (keys never leave their node) or
+the local interface. A request an entry node runs for one of its members
+(`delegation::Delegated`) passes `member_layer` untouched, and a remote
+target at the handler is refused `403 not_transitive`
+(`resolve_model_and_head`). So a visitor of network A whose entry node is
+also in B cannot use B through it.
+A node with no membership resolves exactly as before.
+
+**Calls from a membership's nodes** (plan task 5.0). The gateway serves a
+call that carries the network header of a remote membership, or that comes
+without one from a caller (as mTLS or the tunnel proved it) only that
+membership knows, through a router built over that membership's state
+(`gateway::membership_dispatch`, `GatewayState::for_membership`): its
+runtime, context, config, trust chain and Chat. Every route - deploy,
+apply, unload, status, `/api/ui/node` - answers as a single-network member
+of that network would, with that network's role checks.
+
+**One serving network** (spec `2026-11-29-single-network-workers-design.md`).
+A machine serves layers for one network: its own, or the one remote worker
+membership (`role: worker`, `validator: false`). While that membership
+exists, `POST /api/ui/apply` on the own network is refused with
+`409 serving_elsewhere` (`network_id` of the worker membership) and the own
+slice journal is not restored at start. `POST /api/ui/network/join` takes
+`unload_own: bool`; a worker join is refused with `409 already_a_worker` (one
+exists), `own_network_has_members` (the own network has a live peer or a
+member whose vouch still holds on its chain - a ledger entry of another
+network, or one nobody renews, counts for nothing) or `own_network_serving` (the own runtime serves and
+`unload_own` is not set); with it, the own runtime stops before the
+membership starts. Visitor and validator joins have no limit; only the
+worker membership gets a runtime and an inference port.
+`POST /api/ui/memberships/{id}/unload` (LocalOnly) stops serving it; the
+membership stays.
+
+**Visitor expiry.** An approved visitor unseen for a day
+(`membership::VISITOR_EXPIRY_SECS`, 24 h; workers and validators exempt)
+is revoked by the principal (`webui::membership::spawn_visitor_expiry`,
+every 5 min): a revocation like a ban, signed with `reason: "expired"`
+(a ban carries no `reason` and signs as before). The admission record keeps
+`last_seen_at`, refreshed while the visitor is live and reset by an
+approval; only a new approval by an admin lets it back. The visitor's node
+learns the revocation like a ban, ends that membership and keeps a notice
+in `pom.json` `memberships.ended` (`{network_id, name, reason, at}`),
+listed by `GET /api/ui/memberships` as `ended` and dismissed with
+`DELETE /api/ui/memberships/ended/{id}` (404 `no_notice`); joining that
+network again clears it. The bell shows it, with "Ask again" for an expiry.
+
+**Visitors apart.** Visitors are not part of the cluster. `/api/ui/cluster`
+leaves them out of `peers` (and so out of the map, the coverage and the
+routes) and lists them in `visitors: [{node_id, short_id, hostname,
+pom_version, last_seen}]`; `/admin/nodes` reports each one's vouched role as
+`profile` (`Network::peer_is_visitor`, not what it announces); the network's
+published numbers (`webui::lobby::network_info_from_cluster`) leave them out.
+
+**Network protocol** (`p2p-network.md`, "Network protocol"). `/health` and
+`/api/ui/node` carry `network_protocol`; `/api/ui/cluster` carries
+`incompatible_peers: [{node_id, hostname, pom_version, protocol, last_seen}]`;
+directory entries carry `protocol`. Any member answers for its network, so a
+listing can hold several descriptions of one network: the merge keeps the
+first unless a later one reports a newer protocol (`gateway::add_or_upgrade`),
+so a member still on an earlier build cannot make a current network look older.
+A lobby admission request from another
+protocol is refused with `incompatible_protocol`.
+
+**The memberships routes** (plan task 6.1, `webui/memberships_ui.rs`), all
+`LocalOnly` whatever the method (rule prefix `/api/ui/memberships`).
+`GET /api/ui/memberships` returns `{own: {network_id, name, role, state,
+peers}, remote: [{network_id, name, label, role, state, peers, delegated,
+validator, serving, quotas: {disk_bytes}, inference_port, joined_at, metered,
+loaded, credit: {balance_micro, spent_micro}, earnings_micro}],
+worker_network_id}`. `peers` is `null` for a visitor membership: a visitor
+sees a network's models, nothing of its inside. `state` is
+`connected`, `connecting` (context up, no peers) or `unreachable` (no
+running context); the own network is `connected` or `alone`. A banned
+membership ends at once, so it never lists. `credit` comes from
+`x402_spend` against that network's principal (last reported balance,
+total charged); `earnings_micro` is `null`, earnings as a worker are not
+tracked locally. `PUT /api/ui/memberships/{id}` takes `{quotas?,
+delegated?}`, saves `pom.json` and copies quotas and delegation into the
+running membership context at once (`404 not_a_member`; delegation on
+anything but the worker membership is `409 not_the_worker_network`). `DELETE /api/ui/memberships/{id}` leaves it, as
+`POST /api/ui/network/leave`; the own network's id gets `409 own_network`.
+A download a membership's admin starts is tagged with that network
+(`networks/<id>/files.json`, `memberships::tag_file_in`) and refused past its
+`quotas.disk_bytes` (`409 membership_quota_exceeded`; files no longer on disk
+do not count). `POST /api/ui/models/delete` from that network deletes only
+its own files (`403 not_owned`); this machine's operator gets a
+`membership_file` warning for one. Leaving drops the tags, never the files.
+
+**A membership's Chat** (plan task 4.5). `GET /api/ui/network-chat`,
+`POST /api/ui/network-chat` and `GET /api/ui/network-chat/file/:id` take an
+optional `?network_id=`: that remote membership's Chat instead of the own
+network's (`404 not_a_member` otherwise). It has the main room only
+(`lobbyEnabled: false`: this node is no admin there), its participants are
+that network's peers, and its messages live in `networks/<id>/chat.db`. The
+same API key check applies; the action goes to that network's principal.
+
+`GET /v1/models` lists the own models as before, then each remote
+membership's as `<model>@<network>` (`openai::remote_listings`) with
+`x_pom: {network, network_id, status}`. `status` is `available` while that
+network's live peers offer the model, `unreachable` for the ids it offered
+when last seen (kept in memory, not across a restart). The context window
+comes from that network's peers; `capabilities.vision` is `null` and there is
+no `pricing`, which this node does not know for another network yet.
+`GET /v1/models/{id}` answers those ids too.
+
 `GET /v1/models` and `GET /v1/models/{id}` only announce models published by
 live peers, including the local model when there is an active assignment. The
 CLI's `default_model` and the persisted deployment registry do not enter this
@@ -911,6 +1053,31 @@ repeats it until every peer is ready. A live peer on an
 alternative route blocks neither the catalog nor admission. A planned non-idle
 peer without that confirmation keeps the model pending, instead of falling back
 to the local capacity and hiding an old stage.
+
+#### Provider models (`<model>@<provider>`)
+
+`GET /v1/models` also lists, for the caller's owner, the models of every
+provider that owner holds a key for (`crate::providers`): `{"id":
+"gpt-5@openai", "owned_by": "openai", "pom": {"kind": "provider",
+"provider": "openai"}}`. The owner is the business pack user of the key
+(`Caller.user_id`), otherwise the node itself; a request delegated by
+another node sees none. `POST /v1/chat/completions` for such an id
+(`openai::chat_completions_entry`) is sent from this node straight to the
+provider with that key, before anything is planned: the provider's JSON or
+SSE comes back unchanged, its errors keep their status with
+`{"error": {"type": "provider_error", "code": "provider_<status>"}}` (a
+provider's 401/403 becomes a 502, so a client does not read it as its own POM
+key refused), and an unreachable or stalled provider is a
+`502 provider_unreachable`. The request is
+never recorded (`reqlog`, the logs plugin, telemetry, credits).
+
+**Fallback.** When the own network and every membership list no model at
+all, a request for a POM model (or for none) goes to the owner's fallback
+model, if its provider still has a key, with the header
+`x-pom-fallback: <id>`. While POM serves any model nothing changes.
+
+`/v1/messages` does not serve provider models yet (`backend/AGENTS.md`,
+open items).
 
 ### Anthropic (`/v1/messages`)
 
@@ -1139,12 +1306,13 @@ tool-call loop against POM; the gateway never runs a tool inside
 
 `GET`/`POST`/`DELETE /mcp` is an MCP server (streamable HTTP, protocol
 versions 2024-11-05 to 2025-11-25) that serves the tools active plugins
-declare in their release manifest. Only this machine's operator opens it
-(`PluginToolsAuth`): an active key this node minted with the plugin-tools
-permission (`POST /admin/api-keys {plugin_tools: true}` at creation, or `POST
-/admin/api-keys/:id/plugin-tools {enabled}` on an existing active key - 404
-for an unknown or revoked one, the updated row comes back; the list returns
-`plugin_tools` on every key, off for keys from before the flag), or the
+declare in their release manifest. `PluginToolsAuth` admits an active same-node
+key with `plugin_tools`. Operator-minted keys are off by default; admins can
+opt in at creation (`POST /admin/api-keys {plugin_tools: true}`) or update an
+active key (`POST /admin/api-keys/:id/plugin-tools {enabled}` - 404 for an
+unknown or revoked one, with the updated row returned; the list includes
+`plugin_tools`, off for keys from before the flag). POM also provisions a
+dedicated key for the first-party Harness and OpenMausBot integrations. The
 operator's panel session (a live session cookie naming the operator, or a
 loopback request in local mode - the password header alone is refused - and
 the request must come from the panel: a live session cookie, or
@@ -1154,14 +1322,38 @@ an inference-only key and the chat token get `403
 another one (a peer's mutual TLS identity, the tunnel, a delegated request, a
 control signature or the node-to-node marker) gets `403
 {"error":"local_only"}`, even with a plugin-tools key; no credential is 401.
+The node's model/chat key remains inference-only. POM separately provisions a
+node-local plugin-tools key for the first-party `goose`, `harness` and
+`openmausbot` agent integrations, stores each secret in `local_secrets`, and hands it only
+to the matching plugin host in the optional `host.configure.mcp` object; it is
+never returned by plugin RPC. Other plugins receive no such key. The admin can
+turn an integration off by disabling `plugin_tools` on its managed key; revoking
+the key rotates it before POM delivers the replacement.
 `/mcp` sits outside the UI gate, like `/v1`, and judges its callers itself. An
 unknown or expired `Mcp-Session-Id` is 404. Sessions expire after 30 minutes
 idle. A new session lists only `pom.plugins` (one line per plugin with tools:
-code, summary, tool count), `pom.open_plugin {code}` and
-`pom.close_plugin {code}`; opening a plugin adds its tools, named
+code, summary, tool count), `pom.open_plugin {code}`,
+`pom.close_plugin {code}`, `pom.plugin_tools {code}` (the plugin's tools with
+description, destructive flag and input schema, nothing opened) and
+`pom.call {tool, arguments}` (runs a plugin tool by full name without opening
+it, `pom.*` refused; for clients that do not reread the list) and
+`pom.read_file {path, start_line?, end_line?}` (a text file of the node's
+`workspace_root`, each line numbered, at most 256 KiB per answer with the
+line to continue from; a path with `..`, one that resolves outside the
+workspace through a symlink, a binary, a file over 16 MiB and anything that
+may hold a secret - `.env`, keys, certificates, `.ssh`, cloud credentials, the
+node's config - are refused, `src/workspace_files.rs`) and
+`pom.edit_file {path, old_string, new_string, replace_all?}` (destructive:
+replaces a string that must occur once unless `replace_all`, in a UTF-8 text
+file under the same rules, and answers how many replacements and the first
+line), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
 `<code>.<name>`, and sends `notifications/tools/list_changed`. `?plugins=a,b`
 on the `initialize` request opens those plugins, and calling a closed plugin's
-tool opens it. A tool's failure, or the node's (no such tool, plugin not
+tool opens it. The sessionless revision (2026-07-28, which Goose speaks) is
+offered too: such a request, like any that arrives without an `initialize`,
+takes the node state from the request itself, opens only the plugins its own
+`?plugins=` names, and `pom.open_plugin` there describes the plugin's tools
+(as `pom.plugin_tools`) for `pom.call` instead of keeping anything open. A tool's failure, or the node's (no such tool, plugin not
 running, timeout), is a result with `isError: true` and the reason as text. A
 plugin's events (`POST /api/plugin-host/event`, `plugins-ui.md`) reach the
 sessions that have it open as `notifications/message` with
@@ -1600,6 +1792,16 @@ means the first folder. The free-space check uses the chosen folder's disk;
 `{ node_id }`) walks the models folders again at once, for a file placed by
 hand, and answers `{ node_id, rescanning: true }` before the walk ends; with
 another machine's id it is forwarded the same way.
+**Providers settings** (`provider_settings.rs`, `LocalOnly`). `GET
+/api/ui/providers` gives `{providers: [{code, name, keys_url, configured,
+last4, needs_reentry, updated_at}], fallback_model, models}` for the
+operator (the node's keys) or a signed-in business pack user (their own).
+`PUT /api/ui/providers/:code {api_key}` checks the key with the provider's
+`GET /models` (a refusal is `400` with the provider's status, nothing
+stored), seals and saves it and answers the listing; `DELETE` removes it.
+`PUT /api/ui/providers-fallback {model: "<id>" | null}` takes one of the
+owner's provider models or clears it. No answer ever carries a key.
+
 **`GET /api/ui/model-provider/status`** requires `ConnectionAuth` and returns
 `{ cli: { installed, version, authenticated, username } }`: a missing CLI is a
 structured state, while login required and an authenticated session stay

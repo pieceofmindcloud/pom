@@ -21,7 +21,11 @@ Nothing here talks to peers; everything is used by `main.rs` and
   state uses `backend::db::PomDb`; the legacy fields stay serializable in
   `pom.json` so an old backup is not destroyed. The required field `profile` is
   the node's official profile; an old `pom.json` without it requires a new setup,
-  with no migration.
+  with no migration. `Config::save` does nothing on a remote membership's
+  context config (`serving_network` set, `registry::membership_config`): a
+  deploy on a worker membership used to write that network's key, role and
+  name over the machine's own `pom.json`, dropping its own network and its
+  memberships.
   `NetworkSettings` holds name, organization, description, rules, channels,
   visibility (`local`, `private`, `public`), access policy and geo location
   (country, city, coordinates and canonical label). It also holds

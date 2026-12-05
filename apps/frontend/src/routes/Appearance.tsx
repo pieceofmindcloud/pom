@@ -17,6 +17,7 @@ import { SystemAppIcon, systemApps, useMenuSections } from "../components/pieces
 import markOnDark from "../assets/pom-mark-dark.png";
 import { useI18n } from "../i18n/provider";
 import { useToast } from "../lib/toast";
+import { isDemoUser } from "../lib/session";
 import {
   UNSPLASH_CATEGORIES,
   UNSPLASH_UTM,
@@ -76,10 +77,14 @@ function OwnThumb({ image }: { image: OwnImage }) {
 export function Appearance() {
   const { t } = useI18n();
   const toast = useToast();
-  const { state } = useAppearance();
+  const { state, node } = useAppearance();
   const choice: WallpaperChoice = state?.wallpaper ?? { kind: "default" };
   const own = state?.images ?? [];
   const key = state?.unsplash_key ?? "";
+  // A demonstration visitor switches among what the node has, for this
+  // browser only (`lib/wallpaper.ts` keeps it locally); uploading, deleting
+  // and the Unsplash key stay the operator's, and the node refuses them.
+  const readOnly = isDemoUser();
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [keyDraft, setKeyDraft] = useState("");
@@ -124,7 +129,7 @@ export function Appearance() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
-      <PageHeader title={t("appearance.title")} subtitle={t("appearance.subtitle")} />
+      <PageHeader title={t("appearance.title")} subtitle={readOnly ? t("demo.readOnly") : t("appearance.subtitle")} />
 
       <Panel className="mb-6">
         <PanelHeader title={t("appearance.wallpaper")} subtitle={t("appearance.wallpaperDetail")} />
@@ -152,7 +157,7 @@ export function Appearance() {
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-fg">{t("appearance.ownTitle")}</h3>
               <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" data-testid="wallpaper-file" onChange={(event) => void add(event.target.files)} />
-              <Button size="sm" loading={uploading} icon={<ImagePlus className="h-3.5 w-3.5" />} onClick={() => fileInput.current?.click()}>
+              <Button size="sm" disabled={readOnly} title={readOnly ? t("demo.readOnly") : undefined} loading={uploading} icon={<ImagePlus className="h-3.5 w-3.5" />} onClick={() => fileInput.current?.click()}>
                 {t("appearance.addImages")}
               </Button>
             </div>
@@ -166,7 +171,7 @@ export function Appearance() {
                     selected={choice.kind === "own" && choice.id === image.id}
                     label={image.name}
                     onClick={() => choose({ kind: "own", id: image.id })}
-                    onDelete={() => void appearanceApi.deleteImage(image.id).catch((error) => toast.fromError(t("appearance.saveFailed"), error))}
+                    onDelete={readOnly ? undefined : () => void appearanceApi.deleteImage(image.id).catch((error) => toast.fromError(t("appearance.saveFailed"), error))}
                     deleteLabel={t("appearance.deleteImage", { name: image.name })}
                   >
                     <OwnThumb image={image} />
@@ -174,10 +179,20 @@ export function Appearance() {
                 ))}
               </div>
             )}
-            <p className="mt-2 text-[0.7rem] text-faint">{t("appearance.ownNote")}</p>
+            <p className="mt-2 text-[0.7rem] text-faint">{readOnly ? t("demo.readOnly") : t("appearance.ownNote")}</p>
           </section>
 
-          <section>
+          {readOnly && node?.kind === "unsplash" && (
+            <section>
+              <h3 className="mb-2 text-sm font-semibold text-fg">{t("appearance.unsplashTitle")}</h3>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <Tile selected={choice.kind === "unsplash" && choice.thumb === node.thumb} label={node.author} onClick={() => choose(node)}>
+                  <img src={node.thumb} alt="" className="h-full w-full object-cover" />
+                </Tile>
+              </div>
+            </section>
+          )}
+          {!readOnly && <section>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-fg">{t("appearance.unsplashTitle")}</h3>
               {key && (
@@ -284,7 +299,7 @@ export function Appearance() {
                 </p>
               </>
             )}
-          </section>
+          </section>}
         </div>
       </Panel>
 

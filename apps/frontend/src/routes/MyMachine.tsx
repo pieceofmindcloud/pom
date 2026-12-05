@@ -3,6 +3,7 @@
  * authority and the address announced to the peers. Separate from
  * `NetworkSettings.tsx`, which shows the overall picture of the network.
  */
+import { MembershipsPanel } from "../components/MembershipsPanel";
 import { Check, LogIn, LogOut, Radio, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, PanelHeader } from "../components/ui";
@@ -230,6 +231,8 @@ export function MyMachine() {
             <p className="px-5 pb-4 text-xs leading-relaxed text-muted">{t("myMachine.delegationDetail")}</p>
           </Panel>
         )}
+
+        <MembershipsPanel />
 
         <Panel>
           <PanelHeader

@@ -113,6 +113,18 @@ impl RelayPolicy {
     pub fn allows_any(self) -> bool {
         self != Self::None
     }
+
+    /// The relays one endpoint must keep in its map when it serves several
+    /// networks: the most permissive of their policies (spec 2026-11-28,
+    /// section 6). Each connection is still held to its own network's policy
+    /// (`Network::path_allowed_by_relay_policy`).
+    pub fn most_permissive(self, other: Self) -> Self {
+        if self.as_u8() <= other.as_u8() {
+            self
+        } else {
+            other
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -139,7 +151,11 @@ impl Default for NetworkAccessPolicy {
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum EnrollmentRole {
+    /// `node` is how configs written before the rename spelled it.
+    #[serde(alias = "node")]
     Worker,
+    /// `infer` is how configs written before the rename spelled it.
+    #[serde(alias = "infer")]
     Visitor,
 }
 
@@ -464,6 +480,22 @@ pub struct Config {
     /// a file saved before it existed: not delegated.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub admin_delegated: bool,
+    /// The networks this node joined besides its own, each as a visitor or a
+    /// worker (`crate::memberships`). The own network stays in the fields of
+    /// this struct and is always on.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::memberships::Memberships::is_empty"
+    )]
+    pub memberships: crate::memberships::Memberships,
+    /// Set only on a remote membership's runtime config (never saved): the
+    /// network an inference call with no network header belongs to there,
+    /// since that network's other nodes send none (plan task 5.0).
+    #[serde(skip)]
+    pub serving_network: Option<crate::memberships::NetworkId>,
+    /// That membership's quotas, beside `serving_network` (plan task 5.1).
+    #[serde(skip)]
+    pub serving_quotas: crate::memberships::MembershipQuotas,
     /// This file is a local preference shell waiting for first access. It is
     /// set when leaving a network so setup can preserve machine preferences
     /// without booting the old network.
@@ -1019,6 +1051,16 @@ impl Config {
     }
 
     pub fn save(&self) -> Result<()> {
+        // A remote membership's context runs on a copy of this machine's
+        // config with that network's key, role and settings
+        // (`registry::membership_config`). Saving it wrote that network over
+        // the machine's own `pom.json`: its own network, key and memberships
+        // were gone. What a membership keeps lives in `memberships.remote`,
+        // saved by the own config.
+        if self.serving_network.is_some() {
+            tracing::debug!("not saving a membership context's config over the machine's own");
+            return Ok(());
+        }
         let path = self.saved_at.clone().unwrap_or_else(Self::config_path);
         self.write_to(&path)
     }
@@ -1449,6 +1491,34 @@ fn migrate_admin_access_token(value: Option<String>) -> Result<(Option<String>, 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn enrollment_roles_saved_under_the_old_names_still_load() {
+        let roles: Vec<EnrollmentRole> = serde_json::from_str(r#"["node", "infer"]"#).unwrap();
+        assert_eq!(roles, vec![EnrollmentRole::Worker, EnrollmentRole::Visitor]);
+        assert_eq!(
+            serde_json::to_string(&roles).unwrap(),
+            r#"["worker","visitor"]"#
+        );
+    }
+
+    #[test]
+    fn a_membership_contexts_config_never_overwrites_the_machines_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("own.json");
+        let mut own: Config = serde_json::from_value(
+            serde_json::json!({"connection_key": "own-key", "profile": "admin"}),
+        )
+        .unwrap();
+        own.saved_at = Some(path.clone());
+        own.save().unwrap();
+        let mut membership = own.clone();
+        membership.connection_key = "their-key".into();
+        membership.serving_network = Some(crate::memberships::NetworkId::new("c-net"));
+        membership.save().unwrap();
+        let back: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back["connection_key"], "own-key");
+    }
 
     #[test]
     fn network_settings_from_an_older_principal_allow_every_relay() {
@@ -1671,6 +1741,9 @@ mod tests {
             no_iroh: false,
             validator: false,
             admin_delegated: false,
+            memberships: Default::default(),
+            serving_network: None,
+            serving_quotas: Default::default(),
             retired_tls_required: (),
             saved_at: None,
             gpus: None,
@@ -1785,6 +1858,9 @@ mod tests {
             no_iroh: false,
             validator: false,
             admin_delegated: false,
+            memberships: Default::default(),
+            serving_network: None,
+            serving_quotas: Default::default(),
             retired_tls_required: (),
             saved_at: None,
             gpus: None,
@@ -2050,6 +2126,9 @@ mod tests {
             no_iroh: false,
             validator: false,
             admin_delegated: false,
+            memberships: Default::default(),
+            serving_network: None,
+            serving_quotas: Default::default(),
             retired_tls_required: (),
             saved_at: None,
             profile: crate::profile::NodeProfile::Worker,
@@ -2261,6 +2340,9 @@ mod tests {
             no_iroh: false,
             validator: false,
             admin_delegated: false,
+            memberships: Default::default(),
+            serving_network: None,
+            serving_quotas: Default::default(),
             retired_tls_required: (),
             saved_at: None,
             gpus: None,
@@ -2397,7 +2479,6 @@ mod tests {
     }
 }
 
-
 /// A set of this node's GPUs, by the index the node publishes in
 /// `system.gpus[]` (the number the dashboard shows). The JSON form is the
 /// sorted list of indices, `[0, 1]`. A deployment that carries no set
@@ -2446,16 +2527,23 @@ impl GpuSet {
 }
 
 impl Serialize for GpuSet {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         self.indices().serialize(serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for GpuSet {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
         let indices = Vec::<u32>::deserialize(deserializer)?;
         if let Some(index) = indices.iter().find(|index| **index >= 64) {
-            return Err(serde::de::Error::custom(format!("GPU index {index} is out of range")));
+            return Err(serde::de::Error::custom(format!(
+                "GPU index {index} is out of range"
+            )));
         }
         Ok(Self::from_indices(indices))
     }

@@ -1,5 +1,5 @@
 {
-  "name": "POM",
+  "name": "PoM",
   "tagline": "Piece Of Mind",
   "description": "Inferência distribuída de LLM entre máquinas comuns, sem servidor central.",
   "slug": "pom",

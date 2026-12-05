@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, postRaw, requestBlob } from "./api";
 import { storageKey } from "./brand";
+import { isDemoUser } from "./session";
 
 export type WallpaperChoice =
   /** A POM animation: the puzzle (no `animation`) or the network at work (`"network"`). */
@@ -37,6 +38,32 @@ const ROUTE = "/api/ui/appearance";
 /** Bumped after every change, so the panel's other pages read the node again. */
 const WALLPAPER_REV = storageKey("wallpaper.rev");
 const CHANGED = "pom-appearance-changed";
+/**
+ * A demonstration visitor's own wallpaper, kept in this browser only: the
+ * visitor switches among what the node already has (the animations, the
+ * node's photo, its uploaded images) without changing it for anyone else.
+ * The node refuses every appearance write from a visit.
+ */
+const DEMO_CHOICE = storageKey("wallpaper.demo-choice");
+
+function demoChoice(): WallpaperChoice | null {
+  try {
+    const saved = localStorage.getItem(DEMO_CHOICE);
+    return saved ? (JSON.parse(saved) as WallpaperChoice) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The visitor's choice over the node's state, when it is still available there. */
+export function withDemoChoice(state: AppearanceState, choice: WallpaperChoice | null): AppearanceState {
+  if (!choice) return state;
+  const available =
+    choice.kind === "default" ||
+    (choice.kind === "own" && state.images.some((image) => image.id === choice.id)) ||
+    JSON.stringify(choice) === JSON.stringify(state.wallpaper);
+  return available ? { ...state, wallpaper: choice } : state;
+}
 /** Unsplash asks every app to say where it is used from (`utm_source`). */
 export const UNSPLASH_UTM = "?utm_source=pom&utm_medium=referral";
 
@@ -52,6 +79,16 @@ function announce() {
 export const appearanceApi = {
   get: () => api.get<AppearanceState>(ROUTE),
   async save(update: { wallpaper?: WallpaperChoice; unsplash_key?: string }) {
+    if (isDemoUser()) {
+      if (update.unsplash_key !== undefined || !update.wallpaper) throw new Error("read-only");
+      try {
+        localStorage.setItem(DEMO_CHOICE, JSON.stringify(update.wallpaper));
+      } catch {
+        // Blocked storage: the choice lasts until the page reloads.
+      }
+      announce();
+      return withDemoChoice(await api.get<AppearanceState>(ROUTE), update.wallpaper);
+    }
     const state = await api.post<AppearanceState>(ROUTE, update);
     announce();
     return state;
@@ -72,15 +109,21 @@ export const appearanceApi = {
   imageBlob: (id: string) => requestBlob(`${ROUTE}/images/${encodeURIComponent(id)}`),
 };
 
-/** The node's appearance state, read again whenever any page of the panel changes it. */
-export function useAppearance(): { state: AppearanceState | null; reload: () => void } {
-  const [state, setState] = useState<AppearanceState | null>(null);
+/**
+ * The node's appearance state, read again whenever any page of the panel
+ * changes it. For a demonstration visitor, `state.wallpaper` is their own
+ * choice (`DEMO_CHOICE`) and `node` keeps the node's.
+ */
+export function useAppearance(): { state: AppearanceState | null; node: WallpaperChoice | null; reload: () => void } {
+  const [raw, setRaw] = useState<AppearanceState | null>(null);
+  const [own, setOwn] = useState<WallpaperChoice | null>(() => (isDemoUser() ? demoChoice() : null));
   const reload = useCallback(() => {
-    appearanceApi.get().then(setState, () => setState((current) => current ?? { wallpaper: { kind: "default" }, unsplash_key: null, images: [] }));
+    if (isDemoUser()) setOwn(demoChoice());
+    appearanceApi.get().then(setRaw, () => setRaw((current) => current ?? { wallpaper: { kind: "default" }, unsplash_key: null, images: [] }));
   }, []);
   useEffect(() => {
     reload();
-    const onStorage = (event: StorageEvent) => event.key === WALLPAPER_REV && reload();
+    const onStorage = (event: StorageEvent) => (event.key === WALLPAPER_REV || event.key === DEMO_CHOICE) && reload();
     window.addEventListener("storage", onStorage);
     window.addEventListener(CHANGED, reload);
     return () => {
@@ -88,7 +131,8 @@ export function useAppearance(): { state: AppearanceState | null; reload: () => 
       window.removeEventListener(CHANGED, reload);
     };
   }, [reload]);
-  return { state, reload };
+  const state = raw && isDemoUser() ? withDemoChoice(raw, own) : raw;
+  return { state, node: raw?.wallpaper ?? null, reload };
 }
 
 /** An object URL for one of the node's images, revoked when no longer drawn. */

@@ -269,6 +269,23 @@ describe("Deployments", () => {
     await waitFor(() => expect(activateDeployment).toHaveBeenCalledWith("d-bbbbbbbb"));
   });
 
+  it("offers a demonstration visitor no redeploy, default or undeploy", async () => {
+    const session = await import("../lib/session");
+    session.setSessionInfo({ kind: "user", demo_mode: true, can_mint_keys: false } as never);
+    try {
+      listDeployments.mockResolvedValue({
+        node_id: "eu",
+        deployments: [row("d-aaaaaaaa", { serving: true, isDefault: false })],
+      });
+      mount();
+      await waitFor(() => expect(screen.getByText("d-aaaaaaaa")).toBeTruthy());
+      expect(screen.queryByText("Tornar padrão")).toBeNull();
+      expect(screen.queryByText("Reimplantar com novos parâmetros")).toBeNull();
+    } finally {
+      session.setSessionInfo(null);
+    }
+  });
+
   it("offers no action at all when there is no deployment", async () => {
     listDeployments.mockResolvedValue({ node_id: "eu", deployments: [] });
     mount();

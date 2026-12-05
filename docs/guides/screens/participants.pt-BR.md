@@ -11,6 +11,10 @@ order: 230
 Participantes da rede lista as máquinas que esta conhece na rede: o nome, se a identidade foi verificada, a versão do PoM que rodam, a rota em uso para alcançá-las, as camadas que servem e se estão conectadas.
 :::
 
+:::note Visitantes ficam à parte
+Visitantes usam os modelos da rede por meio de um admin e não servem nada, então não fazem parte do cluster. Eles têm uma lista própria abaixo dos membros, e nenhuma contagem, total ou mapa da rede os inclui: a barra superior, o Painel e os números publicados da rede os mostram à parte ou não os mostram.
+:::
+
 ![Participantes da rede: uma linha por máquina com os selos, as camadas que serve, o estado e o botão Bloquear.](../images/pt-BR/participants.webp)
 
 :::cards

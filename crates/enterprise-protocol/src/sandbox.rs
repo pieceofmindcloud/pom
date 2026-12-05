@@ -1,5 +1,6 @@
 //! The `sandbox` section of a plugin's release manifest: what a sandboxed
-//! plugin asks for (network, listening, GPU, extra read-only paths). Design:
+//! plugin asks for (network, listening, GPU, extra read-only paths, the
+//! machine's temporary folder). Design:
 //! `docs/superpowers/specs/2026-11-27-plugin-sandbox-design.md`.
 //!
 //! A manifest without the section is a legacy plugin, run without a sandbox
@@ -67,6 +68,14 @@ pub struct PluginSandbox {
     /// Extra read-only paths: absolute, or under the user's home as `~/...`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_paths: Vec<String>,
+    /// Read and write in the machine's temporary folder (`/tmp`), for programs
+    /// that write there whatever `TMPDIR` says. Where the host gets its extra
+    /// layer (Linux with user namespaces) `/tmp` is the plugin's own anyway;
+    /// elsewhere (a Docker container, a restricted Ubuntu, macOS) it is the
+    /// folder every program of the machine shares, so it is a permission the
+    /// operator sees. Windows has no sandbox yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tmp: bool,
 }
 
 impl PluginSandbox {
@@ -88,6 +97,7 @@ impl PluginSandbox {
         self.network > granted.network
             || self.listen > granted.listen
             || (self.gpu && !granted.gpu)
+            || (self.tmp && !granted.tmp)
             || self
                 .read_paths
                 .iter()
@@ -175,7 +185,24 @@ mod tests {
         let narrow = PluginSandbox::default();
         assert_eq!(narrow.network, SandboxNetwork::Loopback);
         assert_eq!(narrow.listen, SandboxListen::Loopback);
-        assert!(!narrow.gpu && narrow.read_paths.is_empty());
+        assert!(!narrow.gpu && narrow.read_paths.is_empty() && !narrow.tmp);
+    }
+
+    #[test]
+    fn the_temporary_folder_is_asked_for_and_left_out_when_not() {
+        assert!(parse(r#"{"tmp":true}"#).tmp);
+        assert!(!parse(r#"{"tmp":false}"#).tmp);
+        let json = serde_json::to_value(PluginSandbox::default()).unwrap();
+        assert!(
+            json.get("tmp").is_none(),
+            "an older node never sees it unasked"
+        );
+        let json = serde_json::to_value(PluginSandbox {
+            tmp: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(json["tmp"], true);
     }
 
     #[test]
@@ -251,6 +278,10 @@ mod tests {
             read_paths: vec!["/opt/x".into()],
             ..Default::default()
         };
+        let tmp = PluginSandbox {
+            tmp: true,
+            ..Default::default()
+        };
 
         assert!(!sandbox_widens(None, None));
         assert!(
@@ -261,7 +292,7 @@ mod tests {
             sandbox_widens(Some(&narrow), None),
             "leaving the sandbox widens"
         );
-        for wider in [&internet, &listen, &gpu, &path] {
+        for wider in [&internet, &listen, &gpu, &path, &tmp] {
             assert!(sandbox_widens(Some(&narrow), Some(wider)));
             assert!(!sandbox_widens(Some(wider), Some(&narrow)));
             assert!(!sandbox_widens(Some(wider), Some(wider)));

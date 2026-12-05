@@ -1527,7 +1527,9 @@ fn find_hf_folders(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > MAX_WALK_DEPTH {
         return;
     }
-    let Ok(entries) = std::fs::read_dir(root) else { return };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
     let mut has_config = false;
     let mut has_weights = false;
     let mut children = Vec::new();
@@ -1554,13 +1556,19 @@ fn find_hf_folders(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 /// The size of the `*.safetensors` under a model folder: at its root or in
 /// the subfolders its index points into (one level, e.g. `tensors/`).
 fn safetensors_bytes(folder: &Path, depth: usize) -> u64 {
-    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
     entries
         .flatten()
         .map(|entry| match entry.file_type() {
             Ok(kind) if kind.is_dir() && depth == 0 => safetensors_bytes(&entry.path(), 1),
             Ok(kind)
-                if kind.is_file() && entry.file_name().to_string_lossy().ends_with(".safetensors") =>
+                if kind.is_file()
+                    && entry
+                        .file_name()
+                        .to_string_lossy()
+                        .ends_with(".safetensors") =>
             {
                 entry.metadata().map(|meta| meta.len()).unwrap_or(0)
             }
@@ -1572,7 +1580,9 @@ fn safetensors_bytes(folder: &Path, depth: usize) -> u64 {
 pub(crate) fn describe_hf_folder(library: &Path, folder: &Path) -> Option<DiscoveredModel> {
     let text = std::fs::read_to_string(folder.join("config.json")).ok()?;
     let config: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let text_config = config.get("text_config").unwrap_or(&serde_json::Value::Null);
+    let text_config = config
+        .get("text_config")
+        .unwrap_or(&serde_json::Value::Null);
     let number = |key: &str| {
         config
             .get(key)
@@ -1580,7 +1590,10 @@ pub(crate) fn describe_hf_folder(library: &Path, folder: &Path) -> Option<Discov
             .and_then(|value| value.as_u64())
             .and_then(|value| u32::try_from(value).ok())
     };
-    let architecture = config.get("model_type").and_then(|value| value.as_str())?.to_string();
+    let architecture = config
+        .get("model_type")
+        .and_then(|value| value.as_str())?
+        .to_string();
     let size_bytes = safetensors_bytes(folder, 0);
     let name = folder
         .strip_prefix(library)
@@ -1614,7 +1627,9 @@ pub(crate) fn describe_hf_folder(library: &Path, folder: &Path) -> Option<Discov
         architecture: Some(architecture),
         embedding_length: number("hidden_size"),
         context_length: number("max_position_embeddings"),
-        is_moe: number("num_experts").or(number("num_local_experts")).is_some_and(|n| n > 1),
+        is_moe: number("num_experts")
+            .or(number("num_local_experts"))
+            .is_some_and(|n| n > 1),
         total_layers: number("num_hidden_layers"),
         quant,
         shard_range: None,
@@ -2852,7 +2867,7 @@ pub(crate) mod tests {
             tp_rank: None,
             tp_size: None,
             capabilities: None,
-        format: None,
+            format: None,
             multipart: false,
             multipart_parts: Vec::new(),
             multipart_error: None,
@@ -2895,7 +2910,7 @@ pub(crate) mod tests {
             tp_rank: None,
             tp_size: None,
             capabilities: None,
-        format: None,
+            format: None,
             multipart: false,
             multipart_parts: Vec::new(),
             multipart_error: None,
@@ -2961,7 +2976,7 @@ pub(crate) mod tests {
             tp_rank: None,
             tp_size: None,
             capabilities: None,
-        format: None,
+            format: None,
             multipart: false,
             multipart_parts: Vec::new(),
             multipart_error: None,
@@ -3019,7 +3034,7 @@ pub(crate) mod tests {
                 tp_rank: tensor_parallel.then_some(if id == "c" { 0 } else { 1 }),
                 tp_size: tensor_parallel.then_some(2),
                 capabilities: None,
-        format: None,
+                format: None,
                 multipart: false,
                 multipart_parts: Vec::new(),
                 multipart_error: None,
@@ -3155,7 +3170,7 @@ pub(crate) mod tests {
             tp_rank: None,
             tp_size: None,
             capabilities: None,
-        format: None,
+            format: None,
             multipart: false,
             multipart_parts: Vec::new(),
             multipart_error: None,
@@ -3575,7 +3590,11 @@ mod part_naming_tests {
             r#"{"model_type":"gemma4","text_config":{"num_hidden_layers":30,"max_position_embeddings":262144,"hidden_size":2816},"quantization_config":{"quant_method":"modelopt"}}"#,
         )
         .unwrap();
-        std::fs::write(folder.join("model-00001-of-00001.safetensors"), vec![0u8; 2048]).unwrap();
+        std::fs::write(
+            folder.join("model-00001-of-00001.safetensors"),
+            vec![0u8; 2048],
+        )
+        .unwrap();
         let mut found = Vec::new();
         scan_hf_dir(library.path(), &mut found);
         assert_eq!(found.len(), 1);
@@ -3589,7 +3608,10 @@ mod part_naming_tests {
         assert_eq!(model.size_bytes, 2048);
         let mut enriched = found[0].clone();
         assert!(matches!(enrich_model(&mut enriched), EnrichResult::Ready));
-        assert!(metadata_is_current(&enriched), "an enriched folder is current, never enriched again");
+        assert!(
+            metadata_is_current(&enriched),
+            "an enriched folder is current, never enriched again"
+        );
     }
 
     #[test]
@@ -3597,7 +3619,11 @@ mod part_naming_tests {
         let library = tempfile::tempdir().unwrap();
         let folder = library.path().join("Model-FP4");
         std::fs::create_dir_all(folder.join("tensors")).unwrap();
-        std::fs::write(folder.join("config.json"), r#"{"model_type":"qwen4_exp","text_config":{"num_hidden_layers":48}}"#).unwrap();
+        std::fs::write(
+            folder.join("config.json"),
+            r#"{"model_type":"qwen4_exp","text_config":{"num_hidden_layers":48}}"#,
+        )
+        .unwrap();
         std::fs::write(folder.join("model.safetensors.index.json"), "{}").unwrap();
         std::fs::write(folder.join("tensors/part-1.safetensors"), vec![0u8; 3000]).unwrap();
         let mut found = Vec::new();
@@ -3607,5 +3633,4 @@ mod part_naming_tests {
         assert_eq!(found[0].total_layers, Some(48));
         assert_eq!(found[0].size_bytes, 3000);
     }
-
 }

@@ -10,7 +10,11 @@ use std::path::Path;
 pub(crate) fn tree_rss(root: u32, proc_dir: &Path) -> Option<u64> {
     let mut parents = Vec::new();
     for entry in std::fs::read_dir(proc_dir).ok()?.flatten() {
-        let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
             continue;
         };
         if let Some(ppid) = parent_of(&entry.path()) {
@@ -24,7 +28,12 @@ pub(crate) fn tree_rss(root: u32, proc_dir: &Path) -> Option<u64> {
     let mut index = 0;
     while index < tree.len() {
         let parent = tree[index];
-        tree.extend(parents.iter().filter(|(_, ppid)| *ppid == parent).map(|(pid, _)| *pid));
+        tree.extend(
+            parents
+                .iter()
+                .filter(|(_, ppid)| *ppid == parent)
+                .map(|(pid, _)| *pid),
+        );
         index += 1;
     }
     Some(
@@ -69,17 +78,22 @@ mod tests {
     use std::fs;
 
     fn fake_proc(entries: &[(u32, u32, u64)]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "pom-proc-{}-{}",
-            std::process::id(),
-            entries.len()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("pom-proc-{}-{}", std::process::id(), entries.len()));
         let _ = fs::remove_dir_all(&dir);
         for (pid, ppid, rss_kb) in entries {
             let p = dir.join(pid.to_string());
             fs::create_dir_all(&p).unwrap();
-            fs::write(p.join("stat"), format!("{pid} (my (odd) name) S {ppid} 1 1 0")).unwrap();
-            fs::write(p.join("status"), format!("Name:\tx\nVmRSS:\t  {rss_kb} kB\nThreads:\t1\n")).unwrap();
+            fs::write(
+                p.join("stat"),
+                format!("{pid} (my (odd) name) S {ppid} 1 1 0"),
+            )
+            .unwrap();
+            fs::write(
+                p.join("status"),
+                format!("Name:\tx\nVmRSS:\t  {rss_kb} kB\nThreads:\t1\n"),
+            )
+            .unwrap();
         }
         fs::create_dir_all(dir.join("self")).unwrap();
         dir
@@ -88,7 +102,13 @@ mod tests {
     #[test]
     fn plugin_memory_sums_the_host_and_its_descendants() {
         // 10 is the host; 11 and 12 its children; 13 a grandchild; 20 unrelated.
-        let dir = fake_proc(&[(10, 1, 100), (11, 10, 200), (12, 10, 300), (13, 12, 400), (20, 1, 9999)]);
+        let dir = fake_proc(&[
+            (10, 1, 100),
+            (11, 10, 200),
+            (12, 10, 300),
+            (13, 12, 400),
+            (20, 1, 9999),
+        ]);
         assert_eq!(tree_rss(10, &dir), Some((100 + 200 + 300 + 400) * 1024));
         assert_eq!(tree_rss(12, &dir), Some((300 + 400) * 1024));
         assert_eq!(tree_rss(99, &dir), None);

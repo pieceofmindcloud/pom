@@ -26,6 +26,7 @@ vi.mock("./lib/mcpClient", async (importOriginal) => ({
 }));
 
 vi.mock("./lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   useAdminSurface: () => ({ data: adminSurface.value, isLoading: false, isError: false }),
   useAdminAccess: () => ({ data: { default_password: false } }),
   useNetworkChat: () => ({ data: { notices: [] } }),

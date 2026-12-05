@@ -46,6 +46,7 @@ pub(crate) fn network_from_trust_document(content: &str) -> anyhow::Result<Pinne
             .map(|setup| setup.visibility)
             .unwrap_or(crate::config::NetworkVisibility::Private),
         network: PublicNetworkView {
+            protocol: crate::network::NETWORK_PROTOCOL,
             cluster_id: document.anchor.cluster_id.clone(),
             name,
             fingerprint: crate::admin_trust::anchor_fingerprint(&document),

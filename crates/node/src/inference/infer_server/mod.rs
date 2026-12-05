@@ -60,6 +60,8 @@ mod prefix;
 mod ram_cache;
 #[path = "server.rs"]
 mod server;
+#[path = "session_networks.rs"]
+mod session_networks;
 #[path = "step.rs"]
 mod step;
 #[path = "step_blocking.rs"]

@@ -13,6 +13,10 @@
  * side (`SettingsWindow.tsx`).
  */
 import { Settings, type LucideIcon } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { useI18n } from "../../i18n/provider";
+import { setActiveApp } from "../../lib/activeApp";
+import { useWindows } from "./windows";
 import { useNetworkChatOpen } from "../../lib/networkChatUnread";
 import { useProfile } from "../../lib/profile";
 import { useNode } from "../../lib/queries";
@@ -100,7 +104,10 @@ function tintKey(section: NavSection): string {
   return section.to?.split("/").filter(Boolean).pop() ?? section.labelKey;
 }
 
-/** The menu's sections that are apps on the dock, in the menu's order. */
+/** The dock's first screens after Pieces, by app key: Cloud, Chat, Models, Deploy, Dashboard. */
+const DOCK_LEAD = ["public-networks", "chat", "models", "deploy", "dashboard"];
+
+/** The menu's sections that are apps on the dock: Pieces, `DOCK_LEAD`, then the menu's order. */
 export function systemApps(sections: NavSection[]): SystemApp[] {
   let settings: SystemApp | null = null;
   const apps = sections.flatMap((section): SystemApp[] => {
@@ -127,8 +134,15 @@ export function systemApps(sections: NavSection[]): SystemApp[] {
     const routes = section.to ? [section.to] : (section.children ?? []).map((child) => child.to);
     return [{ key: tintKey(section), labelKey: section.labelKey, to, icon: section.icon, routes }];
   });
-  // Pieces leads the dock, like the Finder.
-  return [...apps.filter((app) => app.to === PIECES_ROUTE), ...apps.filter((app) => app.to !== PIECES_ROUTE)];
+  // Pieces leads the dock, like the Finder, then the screens used most
+  // (`DOCK_LEAD`), then the rest in the menu's order. An order the operator
+  // dragged into place (`dockPrefs`) still wins over this one.
+  const rank = (app: SystemApp) => {
+    if (app.to === PIECES_ROUTE) return -1;
+    const lead = DOCK_LEAD.indexOf(app.key);
+    return lead < 0 ? DOCK_LEAD.length : lead;
+  };
+  return apps.map((app, index) => ({ app, index })).sort((a, b) => rank(a.app) - rank(b.app) || a.index - b.index).map(({ app }) => app);
 }
 
 /** Whether the screen at `pathname` belongs to the app. */
@@ -156,3 +170,27 @@ export function SystemAppIcon({ app }: { app: SystemApp }) {
     </span>
   );
 }
+
+/**
+ * Opens one of POM's screens from inside another: in its own dock window
+ * (raised, and moved to `path` when already open), or as the page in full
+ * screen mode. A screen drawn inline in a window cannot just navigate - its
+ * router is the window's own - so "Use in Chat" on Cloud goes through here.
+ */
+export function useOpenScreen(): (path: string) => void {
+  const windows = useWindows();
+  const navigate = useNavigate();
+  const { t } = useI18n();
+  const apps = systemApps(useMenuSections());
+  return (path: string) => {
+    const pathname = path.split(/[?#]/)[0] || "/";
+    const app = apps.find((candidate) => isInApp(candidate, pathname));
+    if (!app || !windows || windows.mode === "full") {
+      if (app) setActiveApp(`system:${app.key}`);
+      navigate(path);
+      return;
+    }
+    windows.open({ key: `system:${app.key}`, title: t(app.labelKey), path, icon: <SystemAppIcon app={app} /> });
+  };
+}
+

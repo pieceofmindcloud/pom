@@ -180,13 +180,16 @@ Per-file list:
   default) so a broken plugin never breaks the host screen.
 ## Chat, history and shared tables
 
-- `chat/AgentPicker.tsx` / `chat/AgentChat.tsx` - the Chat's ACP agent mode
-  (`docs/subsystems/web-ui.md`, "Talking to an ACP agent"): the picker beside
-  the model, hidden without agents; the agent column that opens a stopped
-  plugin, connects through `lib/acp/connection.ts`, draws tool and permission
-  cards and the agent's sessions and model option. Tests in
-  `chat/AgentChat.test.tsx`.
+- The Chat has no agent picker: when a plugin of this machine serves an ACP
+  agent, `routes/Chat.tsx` sends every turn to it (`lib/acp/agentChat.ts`,
+  `docs/subsystems/web-ui.md`, "Talking to an ACP agent").
+- `PluginMention.tsx` - the `@` list: the arrow keys move the highlight
+  (`active`), Enter or Tab picks it, Esc closes it; `mentionMatches` is the
+  order shown. Picking completes the typed `@word` to `@code ` (`withMention`):
+  the mention stays in the message, and `MentionText` draws each `@code` of a
+  user message in the history as a chip.
 
+- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`): the question and one button per action, answering the bell's notice from the conversation.
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced
   code split, every fenced block gets a copy button (answers here are mostly
@@ -213,28 +216,29 @@ Per-file list:
   shell: `PiecesProvider.tsx` (mounted once in `App.tsx`, inside `WindowsProvider`, so launching an app from the desktop opens it as a window outside full screen mode: the apps, which
   one is launching - on the dock, bouncing, then its screen - and the
   windows any icon opens: `AppSettings` with how the plugin loads, the
-  right-click `ContextMenu`, the close confirmation), `Dock.tsx` (the open
+  right-click `ContextMenu`, the close confirmation), `Dock.tsx` (publishes the room it takes over the screens' foot as `--pom-dock-space` on the root, 0 while hidden, which the Chat's composer bar adds to its bottom padding in full screen mode; the open
   apps with a screen, absolute over the shell's content column so it centres
-  on the screens; always shown on Pieces, elsewhere hidden until the pointer
-  reaches the bottom edge; POM's own screens first, then a divider, resident
-  apps, a divider and the closable ones), `systemApps.tsx` (POM's screens as
+  on the screens; always shown, with a chevron at its end that hides it and
+  leaves a thin bar at the bottom edge to bring it back (kept in `localStorage`,
+  `dock-hidden`); POM's own screens first, then a divider, resident
+  apps, a divider and the closable ones; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
   dock apps: the menu's sections from `navForProfile`, so the dock follows the
   menu's permissions, less Pieces and a plugin's single entry, with My Network
   and Settings gathered into one Settings app whose `panes` list both menus;
-  `useMenuSections`/`useSettingsApp` read the menu for this profile; each drawn by
+  `useMenuSections`/`useSettingsApp` read the menu for this profile; `useOpenScreen(path)` opens one of POM's screens from inside another (its window, moved to `path` if already open, or the page in full screen mode) - an inline window's router is its own, so a plain `navigate` would stay inside it (Cloud's "Use in Chat"); each drawn by
   `SystemAppIcon`; the tile colours avoid `amber`/`rose`/`sky`/`lime`, which
   are one-colour theme tokens with no shades), `../icons/PuzzleIcon.tsx` is Pieces' icon (menu, dock, POM menu): the
   four pieces of `PuzzleBackdrop` as strokes, typed as a lucide icon; the
   file `assets/brand/pieces-icon.svg` is the same drawing. `DesktopModeButton.tsx` (beside the language: full screen, tiled
-  windows or custom windows, the `mode` of `WindowsProvider`), `PomMenu.tsx` (the top bar's Apple-like menu on a desktop: the
-  `brand.menubar` glyph as a mask, opening Pieces, Plugins, Settings,
-  Documentation and About, filtered by `canAccessRoute`, and "Check for updates", the Plugins screen's check of every plugin and POM, shared through `UpdatesCheck.tsx` `useUpdatesCheck`), `WindowLeadInset.tsx` (in a dock window's frame, pads the top tab row or
+  windows or custom windows, the `mode` of `WindowsProvider`; below `lg` the provider reports `full` whatever was chosen, since a phone has no room for windows), `PomMenu.tsx` (the top bar's Apple-like menu on a desktop: the
+  `brand.menubar` glyph as a mask, opening Pieces (the desktop with the launcher open, `lib/launcher.ts`), Plugins, Settings,
+  Documentation and About, filtered by `canAccessRoute`; About carries a badge with the release, plus the commit in development mode; and "Check for updates", the Plugins screen's check of every plugin and POM, shared through `UpdatesCheck.tsx` `useUpdatesCheck`), `WindowLeadInset.tsx` (in a dock window's frame, pads the top tab row or
   header - `.pom-tabs`, `header`, `[data-window-lead]` - past the traffic
   lights, which stay over the screen while the title bar hides), `SettingsWindow.tsx` (also around the shell's `main` in full screen
   mode, for the app `lib/activeApp.ts` says the dock opened; also a plugin with several menu entries as one
   app: a window with `pom-app=plugin:<code>` lists its pages; inside a dock window on a Settings
   page, the macOS System Settings layout: both menus' pages on a translucent side list (the frame document is transparent, `html[data-window-frame]` in `index.css`, and the window blurs the desktop behind it; pages stay opaque), a
-  picker above the page in a narrow window), dock icons show their name above them on hover and drag into another
+  list first below `sm` (the list takes the screen, a chosen page replaces it under a Back row, reset to the list when the app is opened again)), dock icons show their name above them on hover and drag into another
   order within their group (HTML drag and drop, saved in `localStorage`); `lib/dockPrefs.ts` keeps what the operator made of the dock: apps dragged there from the Pieces desktop (or "Keep in Dock") stay on it closed, in the place they were dropped, and a click launches them; a POM screen leaves the dock by right click or by dragging it well above the dock, and Settings > Appearance brings it back; closing an app asks first only when it is an engine serving a model; `Launcher.tsx` (the Pieces dock icon opens it, like the macOS Applications folder: a translucent panel in the middle with the POM screens taken off the dock (Pieces itself never leaves it, `FIXED_ON_DOCK`) and the closed apps, a search field (Enter starts the first match) and one click to launch), `windows.tsx` (opening, closing, minimizing or restoring a window tiles
   the visible ones with `tile()`: one full, two halves, two per row with an odd
   last one across the bottom; minimizing animates the window into its dock
@@ -242,18 +246,32 @@ Per-file list:
   `localStorage` and the dock restores their icons with `setIcon`; a click on the
   dock opens the app in a macOS-like window over the screen: `WindowsProvider`
   in `App.tsx`, `WindowLayer` beside the dock; title bar to drag, any edge or corner to
-  resize, close/minimize/zoom lights, front on click, one window per app and
-  several at once. The body is an iframe of this panel at the route with
-  `?pom-window=1` (`lib/windowFrame.ts`), where `App.tsx` draws the screen
-  alone past the same gate: the iframe is the window's size, so Tailwind's
-  breakpoints and `matchMedia` follow the window (container queries would
-  have meant rewriting every screen and plugin), and a link inside moves only
-  that window. A click inside an iframe reaches the page only as a `blur`,
+  resize, POM's own controls (`PieceControls`: three puzzle pieces apart, outlined like the Pieces animation, in traffic-light colours, glyph on hover, on a 28px title bar; on its right `WindowActionButtons`, the screen's own buttons from `lib/windowActions.ts`, which `TopbarWindowControls` also draws in full screen mode and on a phone): red closes, yellow minimizes, green turns full screen mode on with the window's route as the page (`enterFullscreen`); in that mode `TopbarWindowControls.tsx` draws the pieces beside the PoM menu, where green goes back to the windowed mode it left with the screen in its window (`exitFullscreen`), red closes and yellow minimizes to the dock; a double click on the title still zooms the window, front on click, one window per app and
+  several at once. POM's main screens (`INLINE_ROUTES`: Cloud, Dashboard, Chat,
+  Models, Deploy, Deployments, Logs, Statistics) are drawn inline by
+  `App.tsx` `InlineWindowScreen`, under a `MemoryRouter` of their own so a
+  link moves only that window; their breakpoints follow the window because
+  the build turns width media queries into container queries
+  (`postcss-container-screens.js`) and the window's box is a size container,
+  and the JavaScript width checks read it through `lib/inlineWindow.tsx`
+  (`useWidthBelow`, `useWindowFrame`). Every other screen - plugins,
+  Settings, Documentation - and every window in a browser without
+  container queries (macOS 12 WebKit) is an iframe of this panel at the route
+  with `?pom-window=1` (`lib/windowFrame.ts`), where `App.tsx` draws the
+  screen alone past the same gate. A click inside an iframe reaches the page only as a `blur`,
   which is how the window comes to the front; while one drags, the layer's
   `data-dragging` makes every iframe yield the pointer. A minimized window
   stays mounted. Without the provider (tests) the dock navigates instead) and
   `shared.tsx` (`AppIcon`, `displayName`, `formatMemory`).
-- `pieces/WallpaperView.tsx` - the chosen wallpaper drawn to fill its parent
+- `MembershipsPanel.tsx` - My Machine's other networks panel (plan task
+  6.5): disk limit, delegation (serving worker only), credit per membership
+  and a total.
+- `pieces/NetworksMenu.tsx` - the top bar's networks icon (plan task 6.2),
+  drawn only with at least one membership: the own network and each joined
+  network with role, link state and peers (`useMemberships`), and Leave with
+  a confirmation. Chat and Credit per membership are not in it yet. Tests in
+  `pieces/NetworksMenu.test.tsx`.
+- `pieces/WallpaperView.tsx` - the chosen wallpaper drawn to fill its parent (the animations follow the theme: `light` on `PuzzleBackdrop`/`NetworkBackdrop` and a pale gradient in the light theme, the night sky in the dark one)
   (Pieces' desk, with the Unsplash credit) and `ShellWallpaper`, the shell's
   copy behind every other screen in full screen mode, where `App.tsx` tints
   the screen over it (`bg-ink/90`, the screens in `SEE_THROUGH` - Dashboard, Chat, Deploy, Plugins, Networks, Models - `bg-ink/80`, also in a window).
@@ -270,6 +288,9 @@ Per-file list:
 - `Terminal.tsx` - the panel's one log terminal: lines as strings or
   `{source, time, level, text}`, level tones, follow-the-bottom (`scrollTop`,
   no `scrollTo`), copy of the last lines, empty state from the caller.
+  `toolbar` draws the screen's controls in one slim bar with Follow and Copy
+  above the lines (icon only below `sm`); without it the two buttons float
+  over the log as before (plugins, the dock).
   Plugins get it as `components.Terminal` (host v9, `lib/pluginHost.ts`).
   `ClusterConsole.tsx` maps `ClusterLogEntry` onto it for the dock, the Logs
   console tab and Deployment Logs. Tests in `Terminal.test.tsx`.
@@ -492,14 +513,21 @@ Per-file list:
   waiting, estimated minutes); `DemoWelcome` opens once per seat; `DemoClock`
   is the top bar's countdown beside the quota; `DemoNetwork` is the read-only
   current-network listing `App.tsx` routes `/config/network` to for a visitor.
-  `App.tsx` also moves the first landing on `/` to `/chat`. Plugins, Whole
+  `App.tsx` also moves the first landing on `/` to `/pieces`: a visit gets
+  the operator's desktop read-only (wallpaper, dock, windows; `piecesEnabled`
+  is true for a demo visitor, false only for a provider sign-in outside a
+  demonstration), and `pieces/DemoChatWindow.tsx` opens the Chat there as a
+  window once per visit (a `sessionStorage` mark, so a closed window stays
+  closed; full screen mode switches to tiled first). Dock order and
+  "Keep in Dock" stay in the browser; the node refuses every write. Plugins, Whole
   models, Slice and Shards hide their actions for a visitor
   (`isDemoUser()`); the node refuses them anyway. A visit also opens
   (`lib/session.ts` `DEMO_USER_ROUTES`) Networks with no add, share, join,
   leave or remove action and a quick setup whose last step cannot save
   (`NetworkQuickSetup` `readOnly`), the network Chat with text only (no file,
-  no typing signal), and Deploy with the History button hidden and Deploy
-  disabled (`demo.cannotDeploy`).
+  no typing signal), Deploy with Deploy disabled (`demo.cannotDeploy`), History
+  read-only (latest deployment only), and Settings > Appearance (wallpaper
+  switched for this browser only, no upload or delete).
 - `Topbar.tsx` - Sticky header: `NodeChip` (the network this machine is in,
   from `NodeInfo.network_name` and linking to `/config/network`; then
   `ConnectionBadge` on a member; then hostname,
@@ -516,7 +544,7 @@ Per-file list:
   for it, with an amber/rose dot near or over a ceiling; a click opens a
   popover like the bell's with each plan's spend and when it turns over, the
   reset credits and a link to `/config/usage` to reset or ask for more; the
-  drawing is `QuotaParts.tsx`, shared with that screen) and the bell (`Notifications`), both below `lg` only: on a desktop the date and time at the end of the bar open `pieces/NotificationCenter.tsx`, a column of translucent widgets (`.pom-widget` in `index.css`) over the right edge - the language and the theme (`PreferencesWidget`, which took them off the desktop bar), usage as rings (`QuotaWidget`), the bell's activity (`Notifications variant="center"`, drawn only when it has items, which also reports the unread count to the button) and the apps running in the background with no screen (`BackgroundServicesWidget`, which left the Pieces desk); the panel is portalled to `document.body` because the bar's backdrop blur would contain a fixed child. The network badge opens Settings on Network information, as a window outside full screen mode. The `Este nó` ("This node") button is not
+  drawing is `QuotaParts.tsx`, shared with that screen) and the bell (`Notifications`), no longer drawn in the bar (`UsageButton` is unused since): on every screen size the date and time (only the time below `sm`) at the end of the bar open `pieces/NotificationCenter.tsx`, full width on a phone, a column of translucent widgets (`.pom-widget` in `index.css`) over the right edge - the language and the theme (`PreferencesWidget`, which took them off the desktop bar), usage as rings (`QuotaWidget`), the bell's activity (`Notifications variant="center"`, drawn only when it has items, which also reports the unread count to the button) and the apps running in the background with no screen (`BackgroundServicesWidget`, which left the Pieces desk); the panel is portalled to `document.body` because the bar's backdrop blur would contain a fixed child. The network badge opens POM Cloud (`/public-networks`), as a window outside full screen mode. The `Este nó` ("This node") button is not
   rendered.
   Mobile drawer renders `SidebarContent` inside an animated
   panel whose fixed backdrop unmounts synchronously when navigation closes it,
@@ -528,6 +556,12 @@ Per-file list:
   token: pulsing dots and a message that rotates (`lib/chatWaiting.ts`), with
   the "starting our engines" set while the deployment wakes from idle. It is
   not drawn while the model is thinking, which has its own line.
+- `Notifications.tsx` lists the memberships a network ended
+  (`MembershipsView.ended`: banned, or a visitor's approval expired after a
+  day unseen), with "Ask again" (to `/networks`) for an expiry and Dismiss
+  (`dismissEndedMembership`).
+- `ConnectionStatus.tsx` counts visitors apart (`connection-visitors`, from
+  the node's `visitors`): they are not machines of the network.
 - `ConnectionStatus.tsx` - `ConnectionBadge`, on every member (worker or
   visitor), never on an admin or a node off the network (`standalone`): an
   amber "Connecting…" with a spinner while `useConnection` says `discovering`
@@ -558,7 +592,10 @@ Per-file list:
   them until answered (`POST /api/ui/notifications/:id/answer`; a 409 means
   another tab answered or it expired) or expired, then "Answered: <label>" or
   "No longer takes an answer" (`PluginBridge` marks the notice answered when
-  the node's `notification.answer` arrives). It also carries the default-password
+  the node's `notification.answer` arrives). Its footer has icons for Transfers and, with the
+  Hugging Face plugin, its Downloads tab (`?tab=downloads`), and "Clear all",
+  which dismisses what needs no answer (finished jobs, plugin notices, ended
+  memberships, the default-password notice). It also carries the default-password
   notice (once per start of the node, `lib/defaultPasswordNotice.ts`; it
   replaced the fixed `DefaultPasswordNotice` banner), counts running slicing jobs
   (`useJobs`), transfers worth notifying (`useTransfers` +
@@ -821,6 +858,10 @@ Per-file list:
   silently point at another range.
 ## Joining, guards and destructive actions
 
+- After a join or a leave, `LobbyChat`, `Notifications` and
+  `LeaveNetworkButton` reload with `lib/windowFrame.ts` `reloadPanel`, which
+  reloads the whole panel even when called from a dock window: reloading the
+  window's iframe drew the full shell (the Pieces desktop) inside the window.
 - `LeaveNetworkButton.tsx` - The visitor's "Leave network", an icon beside
   the theme switch at the foot of the Sidebar. Same confirmation and act as
   the Networks screen (`POST /api/ui/network/leave`): the node goes back to

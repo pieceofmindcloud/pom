@@ -600,6 +600,13 @@ pub fn output_token_limit(
 ) -> OutputTokenLimit {
     let requested = requested.max(1);
     let context_available = context_length.map(|context| context.saturating_sub(prompt_tokens));
+    // No ceiling asked: the context left is the ceiling, and while the
+    // context is unknown the old default stands in for it.
+    let requested = if requested == UNBOUNDED_MAX_TOKENS {
+        context_available.map_or(DEFAULT_MAX_TOKENS, |available| available.max(1))
+    } else {
+        requested
+    };
     let effective = [Some(requested), context_available]
         .into_iter()
         .flatten()
@@ -847,6 +854,8 @@ pub struct HealthResponse {
     /// Only present when the `/health` of the local inference server
     /// confirmed the runtime of this generation.
     pub runtime_capacity: Option<RuntimeCapacity>,
+    /// The network protocol this build speaks (`network::NETWORK_PROTOCOL`).
+    pub network_protocol: u32,
 }
 
 // ── Streaming generation ─────────────────────────────────────────────────────

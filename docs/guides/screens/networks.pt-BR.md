@@ -1,17 +1,31 @@
 ---
 id: screen-networks
-label: Redes
-summary: Ache outras redes, compartilhe a sua e peça para entrar
-title: A tela Redes
+label: POM Cloud
+summary: Ache outras redes, compartilhe a sua, entre em várias e saia delas
+title: POM Cloud
 route: /public-networks
 order: 20
 ---
 
 :::lead
-Redes é o diretório: a sua própria rede fica no topo e, abaixo dela, as redes públicas que esta máquina encontrou, com onde ficam, quantas máquinas têm, que modelos servem e a que distância estão de você.
+POM Cloud (Redes, nas versões anteriores) é o diretório: a sua própria rede fica no topo e, abaixo dela, as redes públicas que esta máquina encontrou, com onde ficam, quantas máquinas têm, que modelos servem e a que distância estão de você.
 :::
 
-![A tela Redes com a rede desta máquina fixada no topo da lista.](../images/pt-BR/networks.webp)
+![POM Cloud: os totais, o mapa com o pino desta máquina e as redes coloridas pela latência, e as suas redes acima da lista.](../images/pt-BR/networks.webp)
+
+## O mapa
+
+Acima da lista, o POM Cloud mostra totais - redes, máquinas, VRAM e modelos como as redes os publicam, quantas aceitam novos membros (pressione para ver só essas) e a mais próxima - e um mapa do mundo com cada rede que publicou onde fica. O tamanho do ponto é o número de máquinas e a cor, a latência que esta máquina mediu (pressione **Medir latência**; cinza até lá); um anel verde-água indica que aceita novos membros, um ponto vazado tracejado que roda outra versão, um halo suave que publicou só a cidade. A sua máquina é o pino **Você**, com uma linha até cada rede em que você está. Passe o mouse num ponto para ver os números e clique para abrir o painel. Role ou use **+** e **-** para aproximar, arraste para mover; redes próximas aparecem como um ponto numerado até você aproximar. Numa tela larga a lista fica ao lado do mapa: **Suas redes** primeiro (a sua, a para qual esta máquina trabalha marcada servindo, as que você visita ou valida, cada uma com seu Chat), depois as outras em linhas compactas que dá para ordenar; apontar para uma linha acende o ponto dela, e vice-versa. **Ocultar mapa** mantém o mapa fechado neste navegador e traz de volta a tabela completa.
+
+## Modelos
+
+A aba **Modelos** responde "onde posso rodar este modelo?": cada modelo que as redes publicam, com quantas redes e máquinas o servem e a melhor latência medida até uma delas. Os modelos que você já pode usar - na sua rede ou numa em que entrou - vêm primeiro. **Usar no Chat** abre o Chat com esse modelo escolhido; para um modelo que só outras redes servem, abre o lobby da melhor delas para você pedir para entrar. Selecionar um modelo lista todas as redes que o servem.
+
+![A aba Modelos: cada modelo com suas redes, máquinas e melhor latência, e as redes que servem o selecionado.](../images/pt-BR/cloud-models.webp)
+
+## Várias redes ao mesmo tempo
+
+A sua própria rede está sempre ligada. Entrar em outra rede a acrescenta ao lado da sua, e nada reinicia. Uma máquina trabalha para uma rede por vez: entrar numa como worker faz a sua rede parar de servir (você é perguntado antes, e é recusado enquanto a sua rede tem outros membros, pois ela continua servindo a eles). Como visitante ou validadora, ela pode entrar em quantas redes quiser. O ícone de redes na barra superior lista essas redes e sai de qualquer uma; Minha Máquina define o que cada uma pode usar aqui.
 
 ## Lendo uma linha
 

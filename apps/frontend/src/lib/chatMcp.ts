@@ -12,11 +12,19 @@ export interface ChatMcp {
   /** The model opened or closed a plugin itself: keep the synced set in step. */
   markOpened: (code: string) => void;
   markClosed: (code: string) => void;
+  /**
+   * Reads the plugin list again (the `@` list asks when it opens), and
+   * connects again when the first connection failed: a node busy at mount
+   * left the Chat without `@` until a reload.
+   */
+  refresh: () => void;
 }
 
 export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) => void): ChatMcp {
   const [client, setClient] = useState<McpClient | null>(null);
   const [plugins, setPlugins] = useState<McpPluginInfo[]>([]);
+  const [attempt, setAttempt] = useState(0);
+  const clientRef = useRef<McpClient | null>(null);
   const opened = useRef(new Set<string>());
   const sync = useRef<Promise<void>>(Promise.resolve());
   const eventRef = useRef(onEvent);
@@ -29,15 +37,17 @@ export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) 
       .then((c) => {
         if (!alive) return c.dispose();
         connected = c;
+        clientRef.current = c;
         setClient(c);
       })
       .catch(() => undefined); // no /mcp, no session: the Chat works without plugin tools
     return () => {
       alive = false;
       connected?.dispose();
+      if (clientRef.current === connected) clientRef.current = null;
       opened.current = new Set();
     };
-  }, []);
+  }, [attempt]);
 
   useEffect(() => {
     if (!client) return;
@@ -82,5 +92,14 @@ export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) 
   const markOpened = useCallback((code: string) => void opened.current.add(code), []);
   const markClosed = useCallback((code: string) => void opened.current.delete(code), []);
 
-  return { client, plugins, currentTools, markOpened, markClosed };
+  const refresh = useCallback(() => {
+    const current = clientRef.current;
+    if (!current) {
+      setAttempt((value) => value + 1);
+      return;
+    }
+    void current.plugins().then(setPlugins).catch(() => undefined);
+  }, []);
+
+  return { client, plugins, currentTools, markOpened, markClosed, refresh };
 }

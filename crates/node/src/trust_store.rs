@@ -124,9 +124,12 @@ fn nickname(ca: &LocalCa) -> String {
         .chars()
         .take(8)
         .collect();
+    // The slug in capitals, not `brand::name()`: browsers' NSS stores find an
+    // installed CA by this nickname, so it stays the one released ("POM local
+    // CA ...") whatever spelling the display name takes.
     format!(
         "{} local CA {}",
-        crate::brand::name(),
+        crate::brand::slug().to_ascii_uppercase(),
         short.to_ascii_lowercase()
     )
 }

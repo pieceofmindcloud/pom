@@ -31,7 +31,7 @@ const BRAND_JSON: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../.
 #[derive(Debug, Deserialize)]
 #[allow(dead_code)]
 pub struct Brand {
-    /// Display name, as written on screen ("POM").
+    /// Display name, as written on screen ("PoM").
     pub name: String,
     /// The line under the name ("Piece Of Mind").
     pub tagline: String,
@@ -70,7 +70,7 @@ pub fn brand() -> &'static Brand {
     })
 }
 
-/// Display name ("POM").
+/// Display name ("PoM").
 pub fn name() -> &'static str {
     &brand().name
 }

@@ -45,6 +45,8 @@ pub(crate) mod admin;
 mod auth;
 #[path = "backend/demo_slots.rs"]
 mod demo_slots;
+#[path = "backend/provider_settings.rs"]
+mod provider_settings;
 #[path = "backend/user_keys.rs"]
 mod user_keys;
 #[path = "backend/user_session.rs"]
@@ -86,8 +88,6 @@ mod db;
 mod decisions;
 #[path = "backend/delegation.rs"]
 mod delegation;
-#[path = "backend/remote_management.rs"]
-mod remote_management;
 #[path = "backend/deploy/mod.rs"]
 mod deploy;
 #[path = "models/deployment.rs"]
@@ -100,7 +100,8 @@ mod direct;
 mod direct_lab;
 #[path = "network/discovery.rs"]
 mod discovery;
-mod instances;
+#[path = "inference/engine_log.rs"]
+mod engine_log;
 #[path = "inference/engine_telemetry.rs"]
 mod engine_telemetry;
 #[path = "enterprise_p2p.rs"]
@@ -135,6 +136,7 @@ mod infer_tunnel;
 mod initial_ports;
 #[path = "utils/instance_lock.rs"]
 mod instance_lock;
+mod instances;
 #[path = "models/lastslice.rs"]
 mod lastslice;
 #[path = "inference/link.rs"]
@@ -152,7 +154,11 @@ mod local_discovery_tests;
 #[cfg(target_os = "macos")]
 mod macos_status;
 mod mcp;
+mod provider_secrets;
+mod providers;
+mod workspace_files;
 mod membership;
+mod memberships;
 #[path = "backend/messages.rs"]
 mod messages;
 #[path = "backend/metering.rs"]
@@ -241,9 +247,13 @@ pub mod quic_policy;
 #[path = "backend/quota.rs"]
 mod quota;
 mod rag;
+#[path = "network/registry.rs"]
+mod registry;
 #[path = "inference/relay.rs"]
 mod relay;
 mod relay_pass;
+#[path = "backend/remote_management.rs"]
+mod remote_management;
 #[path = "backend/reqlog.rs"]
 mod reqlog;
 #[path = "utils/respawn.rs"]
@@ -254,8 +264,6 @@ pub mod route;
 pub mod route_plan;
 #[path = "inference/runtime.rs"]
 mod runtime;
-#[path = "inference/engine_log.rs"]
-mod engine_log;
 #[path = "inference/scheduler.rs"]
 mod scheduler;
 #[path = "backend/serve.rs"]
@@ -987,6 +995,42 @@ async fn async_main(
     } else {
         None
     };
+    // An earlier release kept the own network in standby while the node was
+    // a member elsewhere; this release keeps both live (spec 2026-11-28).
+    if let Some(config) = existing_config.as_mut() {
+        // A standby file it cannot read is left in place with a warning: it is
+        // a leftover of an earlier release, never a reason not to start.
+        let mut migrated = config.clone();
+        match crate::webui::standby::migrate_into_memberships(&mut migrated) {
+            Ok(true) => {
+                *config = migrated;
+                config.save()?;
+                crate::webui::standby::discard();
+                info!(
+                    "the own network is back from standby; the other network is now a membership"
+                );
+            }
+            Ok(false) => {}
+            Err(err) => warn!(
+                "ignoring the standby file of an earlier release ({}): {err:#}",
+                crate::webui::standby::standby_path().display()
+            ),
+        }
+        // A machine serves one network: a development state with several
+        // worker memberships keeps the first (single-network workers spec).
+        let demoted = config.memberships.keep_one_worker();
+        if !demoted.is_empty() {
+            warn!(
+                "a machine works for one network; now a visitor in: {}",
+                demoted.join(", ")
+            );
+        }
+        // The worker membership saved before it had an inference port gets one.
+        let own_port = config.inference_port_or_default();
+        if config.memberships.assign_inference_ports(own_port) || !demoted.is_empty() {
+            config.save()?;
+        }
+    }
     if let Some(config) = existing_config.as_mut() {
         apply_env_overrides(config, &args);
     }
@@ -1214,6 +1258,9 @@ fn blank_config(gateway_port: u16, p2p_port: u16) -> config::Config {
     Config {
         validator: false,
         admin_delegated: false,
+        memberships: Default::default(),
+        serving_network: None,
+        serving_quotas: Default::default(),
         // A new machine starts with iroh on: the hub line hides workers, but a
         // fresh network still reaches NAT-hidden visitors through relays
         // (spec 2026-11-15).
@@ -1447,7 +1494,7 @@ fn pkarr_bootstrap_wait(misses: u32) -> Duration {
 /// tries them all and upgrades a relayed path to a direct one when the NAT
 /// allows. A target already in `alive_peers` is not dialed again, and one
 /// that stays out backs off (`pkarr_bootstrap_wait`).
-fn spawn_pkarr_bootstrap(
+pub(crate) fn spawn_pkarr_bootstrap(
     node: Arc<pkarr_node::PkarrNode>,
     dial_tx: mpsc::Sender<p2p::EndpointAddr>,
     net: Arc<Network>,
@@ -1464,6 +1511,10 @@ fn spawn_pkarr_bootstrap(
             std::collections::HashMap::new();
         loop {
             ticker.tick().await;
+            // A membership's context ends when it is left or banned.
+            if net.is_stopped() {
+                return;
+            }
             let now = tokio::time::Instant::now();
             let alive: std::collections::HashSet<String> = net
                 .alive_peers()
@@ -1488,11 +1539,15 @@ fn spawn_pkarr_bootstrap(
                 }
                 entry.0 = entry.0.saturating_add(1);
                 entry.1 = now + pkarr_bootstrap_wait(entry.0);
-                let addr =
-                    tokio::time::timeout(Duration::from_secs(10), node.resolve_dial_addr(&key))
-                        .await
-                        .ok()
-                        .flatten();
+                let addr = match crate::network_lobby::dev_dial_override(&key) {
+                    Some(addr) => Some(addr),
+                    None => {
+                        tokio::time::timeout(Duration::from_secs(10), node.resolve_dial_addr(&key))
+                            .await
+                            .ok()
+                            .flatten()
+                    }
+                };
                 let Some(addr) = addr else {
                     debug!("pkarr: {key} has no dialable record yet");
                     continue;
@@ -1769,6 +1824,28 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
                 if let Some(data) = data {
                     let _ = tx.send(data).await;
                 }
+                // Each remote membership announces itself on the same endpoint,
+                // claiming its own network's cluster (spec 2026-11-28).
+                if let Some(registry) = crate::registry::get() {
+                    for id in registry.remote_ids() {
+                        let Some(remote) = registry.get(&id) else {
+                            continue;
+                        };
+                        if remote.is_detached() {
+                            continue;
+                        }
+                        // Its runtime's slice, as its UDP announce says: with
+                        // `None` here a worker membership flipped between
+                        // serving and empty on the other nodes.
+                        let assignment = match registry.runtime(&id) {
+                            Some(runtime) => runtime.assignment().read().await.clone(),
+                            None => None,
+                        };
+                        if let Some(data) = remote.gossip_announce_bytes(assignment.as_ref()) {
+                            let _ = tx.send(data).await;
+                        }
+                    }
+                }
             }
         });
     }
@@ -1838,11 +1915,10 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::instances::start_all(database);
     crate::windows_firewall::spawn_startup_check(database.clone(), bind_port);
     crate::webui::spawn_network_settings_ratchet(gw_state.clone());
+    crate::webui::network::spawn_demo_membership_authorizer(gw_state.clone());
     crate::metering::spawn_refresher(gw_state.clone());
     #[cfg(unix)]
-    if let Some(socket) =
-        crate::plugin_host_api::socket_path_for(&crate::config::project_root())
-    {
+    if let Some(socket) = crate::plugin_host_api::socket_path_for(&crate::config::project_root()) {
         if let Err(error) =
             crate::plugin_host_api::spawn_unix_server(gw_state.clone(), socket.clone())
         {
@@ -1868,6 +1944,8 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::home_statement::spawn_keeper(gw_state.clone());
     crate::webui::spawn_roster_keeper(gw_state.clone());
     crate::webui::spawn_revocation_keeper(gw_state.clone());
+    crate::webui::spawn_remote_revocation_keeper(gw_state.clone());
+    crate::webui::spawn_visitor_expiry(gw_state.clone());
     crate::webui::spawn_vouch_keeper(gw_state.clone());
     crate::webui::spawn_key_reclaimer(gw_state.clone());
     crate::admin::spawn_trust_chain_keeper(gw_state.clone());
@@ -2046,6 +2124,7 @@ async fn start_node(
     // Cold dial by key: `--pkarr-peers` and the trust chain principals. No
     // IP comes from configuration or a document.
     if let (Some(node), Some(dial_tx)) = (pkarr_node.clone(), disc_dial_tx) {
+        crate::registry::install_dialer(node.clone(), dial_tx.clone());
         spawn_pkarr_bootstrap(
             node,
             dial_tx,
@@ -2113,6 +2192,21 @@ async fn start_node(
     );
     node_runtime.start_thermal_monitor(auth_state.clone()).await;
 
+    // Every remote membership comes up beside the own network (plan 3.1),
+    // a worker membership with its own runtime and inference server (5.0).
+    crate::registry::install_runtime_tls(tls_server.clone());
+    if let Some(registry) = crate::registry::get() {
+        for membership in &app_config.memberships.remote {
+            if let Err(error) =
+                crate::registry::start_membership(registry, &app_config, membership).await
+            {
+                warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %membership.display_name,
+                    "remote membership not started: {error:#}"
+                );
+            }
+        }
+    }
+
     // Bind the gateway before restoring a persisted slice. Applying it may
     // schedule a model load, but that load must never hide the control plane.
     let peer_clients = Arc::new(peer_client::PeerClients::new(Duration::from_secs(600)));
@@ -2157,6 +2251,10 @@ async fn start_node(
         plugins: plugins.clone(),
         mcp: Default::default(),
         pom_core_update: pom_core_update.clone(),
+        providers: Arc::new(crate::providers::Providers::new(
+            database.clone(),
+            &authority_signing_key,
+        )),
         database: database.clone(),
         gateway_port,
         auth: auth_state,
@@ -2201,55 +2299,14 @@ async fn start_node(
     // intent: the node comes back serving what it served. The journal is not
     // consumed before the attempt is persisted again, because a native crash can
     // happen between the read and the start of the load.
-    if lastslice::auto_resume_disabled() {
-        warn!("automatic resume blocked by the undeploy command");
+    // While the machine works for another network the own one serves no
+    // slice (single-network workers spec, section 2).
+    if app_config.memberships.worker().is_none() {
+        node_runtime.restore_recorded_slice().await;
     } else {
-        match lastslice::inspect() {
-            lastslice::LastSlice::Serving(cfg) => {
-                let label = cfg.model_label.clone();
-                let (a, b) = (cfg.start_layer, cfg.end_layer);
-                match lastslice::resume_attempt(&cfg) {
-                    Ok(attempt) if lastslice::should_resume(attempt) => {
-                        match node_runtime.apply_after_restart(cfg).await {
-                            Ok(()) => info!(
-                                "↩️  slice restored after restart: {label} {a}-{b} (attempt {attempt})"
-                            ),
-                            Err(e) => warn!("could not restore the recorded slice: {e}"),
-                        }
-                    }
-                    Ok(attempt) => node_runtime.note_unloadable_slice(&cfg, attempt).await,
-                    Err(e) => warn!("could not restore the recorded slice: {e}"),
-                }
-            }
-            lastslice::LastSlice::Idle(cfg) => {
-                let label = cfg.model_label.clone();
-                let (a, b) = (cfg.start_layer, cfg.end_layer);
-                node_runtime.restore_idle(cfg).await;
-                info!("↩️  idle slice restored after restart: {label} {a}-{b}");
-            }
-            lastslice::LastSlice::Pending { cfg, attempts } => {
-                if attempts >= lastslice::MAX_PROCESS_RESUMES {
-                    node_runtime.note_unloadable_slice(&cfg, attempts).await;
-                } else {
-                    match lastslice::resume_attempt(&cfg) {
-                        Ok(attempt) if lastslice::should_resume(attempt) => {
-                            match node_runtime.apply_after_restart(cfg).await {
-                                Ok(()) => {
-                                    info!(
-                                        "↩️  resuming the pending deployment on attempt {attempt}"
-                                    )
-                                }
-                                Err(e) => warn!("could not resume the pending deployment: {e}"),
-                            }
-                        }
-                        Ok(attempt) => node_runtime.note_unloadable_slice(&cfg, attempt).await,
-                        Err(e) => warn!("could not persist the deployment resume: {e}"),
-                    }
-                }
-            }
-            lastslice::LastSlice::Nothing => {}
-        }
+        info!("the own slice is not restored: this machine works for another network");
     }
+    crate::registry::restore_membership_slices().await;
 
     gateway_task.await??;
     Ok(())

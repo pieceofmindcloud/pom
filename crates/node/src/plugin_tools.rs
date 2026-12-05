@@ -131,7 +131,9 @@ fn content_of(reply: Value) -> Result<ToolOutput, ToolError> {
             (vec![json!({ "type": "text", "text": text })], false)
         }
     };
-    let size = serde_json::to_vec(&content).map(|bytes| bytes.len()).unwrap_or(0);
+    let size = serde_json::to_vec(&content)
+        .map(|bytes| bytes.len())
+        .unwrap_or(0);
     if size > MAX_RESULT_BYTES {
         return Err(ToolError::Failed(format!(
             "the tool result is larger than {MAX_RESULT_BYTES} bytes"
@@ -147,7 +149,10 @@ mod tests {
     #[test]
     fn a_plain_json_reply_becomes_one_text_block() {
         let content = content_of(json!({"sent": true})).expect("content").content;
-        assert_eq!(content, vec![json!({"type": "text", "text": "{\"sent\":true}"})]);
+        assert_eq!(
+            content,
+            vec![json!({"type": "text", "text": "{\"sent\":true}"})]
+        );
     }
 
     #[test]

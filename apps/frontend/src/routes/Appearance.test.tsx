@@ -46,4 +46,20 @@ describe("Appearance", () => {
     fireEvent.click(screen.getByRole("button", { name: /Use this key/ }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ unsplash_key: "abc" }));
   });
+
+  it("lets a demonstration visitor switch wallpapers but never upload or set a key", async () => {
+    const session = await import("../lib/session");
+    session.setSessionInfo({ kind: "user", demo_mode: true, can_mint_keys: false } as never);
+    mocks.save.mockResolvedValue(mocks.state);
+    try {
+      mount();
+      fireEvent.click(screen.getByRole("button", { name: "The POM network at work" }));
+      expect(mocks.save).toHaveBeenCalledWith({ wallpaper: { kind: "default", animation: "network" } });
+      expect((screen.getByRole("button", { name: /Add images/i }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByLabelText("Unsplash Access Key")).toBeNull();
+      expect(screen.getByTestId("appearance-dock")).toBeTruthy();
+    } finally {
+      session.setSessionInfo(null);
+    }
+  });
 });

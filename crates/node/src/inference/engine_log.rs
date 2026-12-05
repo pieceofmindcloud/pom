@@ -119,27 +119,27 @@ fn push_text(level: c_uint, text: &str) {
     let mut forward = Vec::new();
     {
         let mut s = sink();
-    let level = if level == GGML_LOG_LEVEL_CONT {
-        s.last_level
-    } else {
-        level
-    };
-    s.last_level = level;
-    // Debug lines (the tensor listing) would push the reason out of the ring.
-    if level == GGML_LOG_LEVEL_DEBUG {
-        return;
-    }
-    s.partial.push_str(text);
-    while let Some(end) = s.partial.find('\n') {
-        let line: String = s.partial.drain(..=end).collect();
-        let line = line.trim_end().to_string();
-        if !line.is_empty() {
-            if level >= GGML_LOG_LEVEL_WARN {
-                forward.push((level, line.clone()));
-            }
-            record(&mut s, line);
+        let level = if level == GGML_LOG_LEVEL_CONT {
+            s.last_level
+        } else {
+            level
+        };
+        s.last_level = level;
+        // Debug lines (the tensor listing) would push the reason out of the ring.
+        if level == GGML_LOG_LEVEL_DEBUG {
+            return;
         }
-    }
+        s.partial.push_str(text);
+        while let Some(end) = s.partial.find('\n') {
+            let line: String = s.partial.drain(..=end).collect();
+            let line = line.trim_end().to_string();
+            if !line.is_empty() {
+                if level >= GGML_LOG_LEVEL_WARN {
+                    forward.push((level, line.clone()));
+                }
+                record(&mut s, line);
+            }
+        }
     }
     for (level, line) in forward {
         if level > GGML_LOG_LEVEL_WARN {
@@ -201,7 +201,10 @@ mod tests {
         feed_for_test(4, "error loading model: out of memory\n");
         assert_eq!(
             tail(10),
-            vec!["llama_model_load: loading model", "error loading model: out of memory"]
+            vec![
+                "llama_model_load: loading model",
+                "error loading model: out of memory"
+            ]
         );
         assert_eq!(disk_tail(1), vec!["error loading model: out of memory"]);
         begin_attempt();

@@ -11,6 +11,10 @@ order: 230
 Network participants lists the machines this one knows in the network: their name, whether their identity was verified, the PoM version they run, the route in use to reach them, the layers they serve and whether they are connected.
 :::
 
+:::note Visitors are listed apart
+Visitors use the network's models through an admin and serve nothing, so they are not part of the cluster. They have a list of their own below the members, and no count, total or map of the network includes them: the top bar, the Dashboard and the network's published numbers show them apart or not at all.
+:::
+
 ![Network participants: one row per machine with its badges, the layers it serves, its state and the Block button.](../images/en/participants.webp)
 
 :::cards

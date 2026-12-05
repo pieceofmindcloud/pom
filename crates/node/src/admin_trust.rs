@@ -793,6 +793,17 @@ impl AdminTrust {
         Some(vouch.role)
     }
 
+    /// Whether any member still holds a vouch of this chain: signed by its
+    /// admins, for its network, fresh and not cut by a ban. The ledger file is
+    /// read as saved, so it can keep entries that hold no more - another
+    /// network's (a single-network member's ledger from before multi-network
+    /// membership) or ones nobody renews; those name no member.
+    pub(crate) fn has_vouched_members(&self, now: i64) -> bool {
+        self.vouches()
+            .iter()
+            .any(|vouch| self.vouched_role(&vouch.sub, now).is_some())
+    }
+
     /// How many entries the local replay ledger holds.
     #[cfg(test)]
     pub(crate) fn replay_len(&self) -> usize {
@@ -2634,5 +2645,61 @@ mod tests {
             reloaded.vouched_role("worker", now + 3),
             Some(EnrollmentRole::Visitor)
         );
+    }
+
+    /// A ledger kept from another network, or entries nobody renews, name no
+    /// member of this chain: a machine whose own network has only those
+    /// stale records may still work for another network.
+    #[test]
+    fn stale_or_foreign_vouches_name_no_member() {
+        use crate::config::EnrollmentRole;
+        let dir = TempDir::new();
+        let trust_path = dir.path().join("trust.json");
+        let (trust, signing_key, root) = boot(&trust_path);
+        let other_path = dir.path().join("other.json");
+        let other_key = key(2);
+        let other_root = principal(2, "other-root", "peer-other");
+        let other = AdminTrust::bootstrap_primary(
+            &other_path,
+            "other-network",
+            other_root.clone(),
+            &other_key,
+        )
+        .unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert!(!trust.has_vouched_members(now));
+        // Another network's vouch saved in this chain's ledger file.
+        let foreign = crate::membership::sign_vouch(
+            &other_key,
+            &other_root,
+            &other.document(),
+            "worker",
+            EnrollmentRole::Worker,
+            now,
+            now,
+        )
+        .unwrap();
+        std::fs::write(
+            vouches_path_for(&trust_path),
+            serde_json::to_string(&serde_json::json!({ "entries": [foreign] })).unwrap(),
+        )
+        .unwrap();
+        let reloaded = AdminTrust::load(&trust_path).unwrap();
+        assert_eq!(reloaded.vouches().len(), 1);
+        assert!(!reloaded.has_vouched_members(now));
+        // Its own vouch holds while fresh, and no more once it stops being renewed.
+        let own = crate::membership::sign_vouch(
+            &signing_key,
+            &root,
+            &trust.document(),
+            "worker",
+            EnrollmentRole::Worker,
+            now,
+            now,
+        )
+        .unwrap();
+        trust.merge_vouches(vec![own]);
+        assert!(trust.has_vouched_members(now));
+        assert!(!trust.has_vouched_members(now + crate::membership::VOUCH_FRESH_SECS + 3600));
     }
 }

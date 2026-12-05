@@ -1,3 +1,4 @@
+import { brand } from "../lib/brand";
 import IntlMessageFormat from "intl-messageformat";
 import messagesCsv from "./messages.csv?raw";
 
@@ -203,7 +204,8 @@ export function formatMessage(locale: Locale, key: string, values: MessageValues
   const message = messages[sourceLocale].get(key);
   if (!message) return key;
   try {
-    return String(formatter(sourceLocale, key, message).format(valuesForIcu(values)));
+    // `{brand}` is the product's name in any message (`brand.json`).
+    return String(formatter(sourceLocale, key, message).format(valuesForIcu({ brand: brand.name, ...values })));
   } catch (error) {
     console.warn(`Could not format locale message "${key}"`, error);
     return message;

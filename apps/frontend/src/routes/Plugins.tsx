@@ -921,6 +921,8 @@ export function Plugins() {
   const [chosenTab, setTab] = useState<"catalog" | "develop">(askedTab === "develop" ? "develop" : "catalog");
   const tab = chosenTab;
   const [search, setSearch] = useState("");
+  // Narrow screens open license activation or adding from GitHub in a dialog.
+  const [sheet, setSheet] = useState<"license" | "github" | null>(null);
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
   useEffect(() => {
@@ -1332,6 +1334,52 @@ export function Plugins() {
     );
   }
 
+  const activationPanel = (
+              <Panel>
+                <PanelHeader
+                  eyebrow={t("plugins.activationEyebrow")}
+                  title={t("plugins.formTitle")}
+                  subtitle={t("plugins.formSubtitle")}
+                  actions={<KeyRound className="h-5 w-5 text-iris" />}
+                />
+                <form className="space-y-3 px-5 py-4" onSubmit={(event) => void activate(event)}>
+                  <label className="block">
+                    <span className="mb-1.5 block text-[0.8rem] font-medium text-muted">{t("plugins.licenseKeyLabel")}</span>
+                    <Input
+                      type="password"
+                      name="plugin-license-key"
+                      autoComplete="off"
+                      aria-label={t("plugins.licenseKeyLabel")}
+                      placeholder={t("plugins.licenseKeyPlaceholder")}
+                      value={licenseKey}
+                      onChange={(event) => setLicenseKey(event.target.value)}
+                    />
+                  </label>
+                  {activateError && <p role="alert" className="text-xs text-rose">{t("plugins.activationFailed")}</p>}
+                  {activatedCodes && activatedCodes.length > 0 && (
+                    <p role="status" className="text-xs text-aqua">
+                      {t("plugins.activationSucceeded", {
+                        plugins: activatedCodes.map((code) => publicEntries.find((entry) => entry.code === code)?.display_name ?? code).join(", "),
+                      })}
+                    </p>
+                  )}
+                  <Button variant="primary" type="submit" loading={activateBusy} icon={<ShieldCheck className="h-3.5 w-3.5" />}>
+                    {t("plugins.activate")}
+                  </Button>
+                  <p className="text-xs leading-relaxed text-faint">{t("plugins.keyPrivacy")}</p>
+                </form>
+              </Panel>
+  );
+  const githubPanel = (
+    <GithubSourceCard
+              busy={githubBusyId === "add"}
+              failed={githubFailedId === "add"}
+              failureMessage={githubFailureMessage}
+              listError={githubRepositories.error}
+              onAdd={addRepository}
+            />
+  );
+
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <FullBleedHeader
@@ -1343,13 +1391,25 @@ export function Plugins() {
             variant="outline"
             loading={updatesCheck.checking}
             icon={<RefreshCw className="h-3.5 w-3.5" />}
+            aria-label={t("plugins.updatesCheck")}
+            title={t("plugins.updatesCheck")}
             onClick={() => void updatesCheck.run()}
           >
-            {t("plugins.updatesCheck")}
+            <span className="hidden sm:inline">{t("plugins.updatesCheck")}</span>
           </Button>}
+          {/* Narrow screens: license activation and adding from GitHub as icons, in a dialog. */}
+          {tab === "catalog" && shouldShowActivation && (
+            <Button variant="outline" className="lg:hidden" data-testid="plugins-open-activation" aria-label={t("plugins.formTitle")} title={t("plugins.formTitle")} icon={<KeyRound className="h-3.5 w-3.5" />} onClick={() => setSheet("license")} />
+          )}
+          {tab === "catalog" && (
+            <Button variant="outline" className="lg:hidden" data-testid="plugins-open-github" aria-label={t("plugins.githubSourceTitle")} title={t("plugins.githubSourceTitle")} icon={<GitBranch className="h-3.5 w-3.5" />} onClick={() => setSheet("github")} />
+          )}
           </div>
         )}
       />
+      <Modal open={sheet !== null} title={sheet === "github" ? t("plugins.githubSourceTitle") : t("plugins.formTitle")} titleHidden footer={null} onClose={() => setSheet(null)}>
+        {sheet === "license" ? activationPanel : sheet === "github" ? githubPanel : null}
+      </Modal>
       {clusterCode && (() => {
         const card = cardFor(clusterCode);
         const repositoryUrl = card?.repository?.repository_url ?? card?.entry?.github_url ?? null;
@@ -1375,6 +1435,24 @@ export function Plugins() {
         ]}
       />}
 
+      {/* The search stays at the top while the apps scroll under it. */}
+      {tab === "catalog" && (
+        <div className="shrink-0 border-b border-line px-5 py-3">
+          <label className="relative block lg:max-w-[calc(100%-22.25rem)]">
+            <span className="sr-only">{t("plugins.searchLabel")}</span>
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" aria-hidden="true" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={t("plugins.searchPlaceholder")}
+              aria-label={t("plugins.searchLabel")}
+              className="pl-9"
+              autoComplete="off"
+            />
+          </label>
+        </div>
+      )}
       <div className="min-h-0 min-w-0 flex-1 overflow-auto px-5 py-5">
         {tab === "catalog" && managedCount > 0 && (
           <div data-testid="plugins-cluster-banner" className="mb-4 flex items-center gap-2 rounded-lg border border-iris/30 bg-iris/8 px-3 py-2 text-xs text-fg">
@@ -1385,19 +1463,6 @@ export function Plugins() {
         {tab === "catalog" ? (
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,21rem)]">
           <div className="order-2 min-w-0 space-y-4 lg:order-1">
-            <label className="relative block">
-              <span className="sr-only">{t("plugins.searchLabel")}</span>
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-faint" aria-hidden="true" />
-              <Input
-                type="search"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t("plugins.searchPlaceholder")}
-                aria-label={t("plugins.searchLabel")}
-                className="pl-9"
-                autoComplete="off"
-              />
-            </label>
             {pagination("top")}
             {storePage.isLoading && (
               <div role="status" aria-label={t("plugins.catalogLoading")} className="grid gap-4 xl:grid-cols-2">
@@ -1447,49 +1512,10 @@ export function Plugins() {
           </div>
 
           <div className="order-1 min-w-0 space-y-4 self-start lg:order-2">
-            {shouldShowActivation && !readOnly && (
-              <Panel>
-                <PanelHeader
-                  eyebrow={t("plugins.activationEyebrow")}
-                  title={t("plugins.formTitle")}
-                  subtitle={t("plugins.formSubtitle")}
-                  actions={<KeyRound className="h-5 w-5 text-iris" />}
-                />
-                <form className="space-y-3 px-5 py-4" onSubmit={(event) => void activate(event)}>
-                  <label className="block">
-                    <span className="mb-1.5 block text-[0.8rem] font-medium text-muted">{t("plugins.licenseKeyLabel")}</span>
-                    <Input
-                      type="password"
-                      name="plugin-license-key"
-                      autoComplete="off"
-                      aria-label={t("plugins.licenseKeyLabel")}
-                      placeholder={t("plugins.licenseKeyPlaceholder")}
-                      value={licenseKey}
-                      onChange={(event) => setLicenseKey(event.target.value)}
-                    />
-                  </label>
-                  {activateError && <p role="alert" className="text-xs text-rose">{t("plugins.activationFailed")}</p>}
-                  {activatedCodes && activatedCodes.length > 0 && (
-                    <p role="status" className="text-xs text-aqua">
-                      {t("plugins.activationSucceeded", {
-                        plugins: activatedCodes.map((code) => publicEntries.find((entry) => entry.code === code)?.display_name ?? code).join(", "),
-                      })}
-                    </p>
-                  )}
-                  <Button variant="primary" type="submit" loading={activateBusy} icon={<ShieldCheck className="h-3.5 w-3.5" />}>
-                    {t("plugins.activate")}
-                  </Button>
-                  <p className="text-xs leading-relaxed text-faint">{t("plugins.keyPrivacy")}</p>
-                </form>
-              </Panel>
-            )}
-            {!readOnly && <GithubSourceCard
-              busy={githubBusyId === "add"}
-              failed={githubFailedId === "add"}
-              failureMessage={githubFailureMessage}
-              listError={githubRepositories.error}
-              onAdd={addRepository}
-            />}
+            {/* Below `lg` these two open from icons in the header, so the
+                apps found by the search come first. */}
+            {shouldShowActivation && !readOnly && <div className="hidden lg:block">{activationPanel}</div>}
+            {!readOnly && <div className="hidden lg:block">{githubPanel}</div>}
             {developmentEnabled && (developmentSources.isError
               || (developmentSources.data && (!developmentSources.data.mount_available || developmentSources.data.sources.length === 0))) && (
               <Panel>

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** The Chat as an MCP client: `@` mentions, plugin tools in the request, confirmation, event cards. */
+import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Chat } from "./Chat";
@@ -24,6 +25,8 @@ const stream = vi.hoisted(() => ({
   bodies: [] as Array<Record<string, unknown>>,
   /** Rounds that answer with a tool call instead of text. */
   toolCalls: [] as Array<{ name: string; arguments: string }>,
+  /** Notices answered from the Chat. */
+  answers: [] as Array<{ path: string; body: unknown }>,
 }));
 
 const fake = vi.hoisted(() => ({
@@ -32,6 +35,8 @@ const fake = vi.hoisted(() => ({
   eventListener: null as null | ((event: PluginEvent) => void),
   /** When set, `pom.open_plugin` waits for it. */
   gate: null as null | Promise<void>,
+  /** A tool's text answer, `done` otherwise. */
+  results: {} as Record<string, string>,
 }));
 
 vi.mock("../lib/mcpClient", async (importOriginal) => {
@@ -72,7 +77,7 @@ vi.mock("../lib/mcpClient", async (importOriginal) => {
       const code = (args as { code?: string }).code;
       if (name === "pom.open_plugin" && code) fake.open.add(code);
       if (name === "pom.close_plugin" && code) fake.open.delete(code);
-      return { text: "done", isError: false, content: [] };
+      return { text: fake.results[name] ?? "done", isError: false, content: [] };
     }
     onEvent(fn: (event: PluginEvent) => void) {
       fake.eventListener = fn;
@@ -90,6 +95,16 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
+    api: {
+      ...actual.api,
+      post: async (path: string, body?: unknown) => {
+        if (path.startsWith("/api/ui/notifications/")) {
+          stream.answers.push({ path, body });
+          return {};
+        }
+        return actual.api.post(path, body);
+      },
+    },
     streamSse: async function* (_path: string, body: unknown) {
       stream.bodies.push(body as Record<string, unknown>);
       const call = stream.toolCalls.shift();
@@ -168,9 +183,9 @@ function mountChat() {
       <ProfileProvider initialProfile="admin">
         <ThemeProvider>
           <ToastProvider>
-            <ChatSessionProvider>
+            <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ChatSessionProvider>
               <Chat />
-            </ChatSessionProvider>
+            </ChatSessionProvider></MemoryRouter>
           </ToastProvider>
         </ThemeProvider>
       </ProfileProvider>
@@ -213,13 +228,41 @@ describe("Chat with plugin tools", () => {
     expect(screen.getByText("Coding agents")).toBeTruthy();
   });
 
+  it("the arrow keys move through the @ list and Enter picks the highlighted plugin", async () => {
+    mountChat();
+    const box = await screen.findByRole("textbox");
+    fireEvent.change(box, { target: { value: "olá @" } });
+    await screen.findByRole("option", { name: /@notes/ });
+    expect(screen.getByRole("option", { name: /@harness/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { name: /@notes/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    expect(screen.getByRole("option", { name: /@harness/ }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(await screen.findByText("@notes")).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /@/ })).toBeNull();
+  });
+
+  it("Escape closes the @ list without picking", async () => {
+    mountChat();
+    const box = await screen.findByRole("textbox");
+    fireEvent.change(box, { target: { value: "olá @ha" } });
+    await screen.findByRole("option", { name: /@harness/ });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("option", { name: /@/ })).toBeNull();
+    expect(box).toHaveProperty("value", "olá @ha");
+  });
+
   it("picking harness saves it in the session and sends its tools", async () => {
     mountChat();
     await screen.findByRole("textbox");
     await pickHarness();
-    expect(screen.getByRole("textbox")).toHaveProperty("value", "");
-    await sendText("oi");
+    // The mention stays in the text, and the sent message shows it as a chip.
+    expect(screen.getByRole("textbox")).toHaveProperty("value", "@harness ");
+    await sendText("@harness oi");
     await screen.findByText("pronto");
+    expect((await screen.findAllByTestId("mention-chip")).map((chip) => chip.textContent)).toContain("@harness");
     expect(toolNames(stream.bodies[0])).toContain("harness__send_message");
     const saved = JSON.parse(window.localStorage.getItem(Object.keys(window.localStorage).find((key) => key.endsWith("chat.sessions"))!)!);
     expect(saved[0].openPlugins).toEqual(["harness"]);
@@ -258,6 +301,10 @@ describe("Chat with plugin tools", () => {
       fake.eventListener!({ plugin: "other", type: "x", payload: {} });
       fake.eventListener!({ plugin: "harness", type: "agent.finished", payload: { agent: "a1" } });
     });
+    const chip = await screen.findByTestId("chat-events");
+    expect(chip.textContent).toContain("1 evento");
+    expect(screen.queryByTestId("plugin-event-card")).toBeNull();
+    fireEvent.click(chip);
     const cards = await screen.findAllByTestId("plugin-event-card");
     expect(cards).toHaveLength(1);
     expect(cards[0].textContent).toContain("agent.finished");
@@ -273,7 +320,84 @@ describe("Chat with plugin tools", () => {
     expect(screen.getByRole("button", { name: "Remover harness desta conversa" })).toBeTruthy();
     expect(toolNames(stream.bodies[1])).toContain("harness__send_message");
     act(() => fake.eventListener!({ plugin: "harness", type: "agent.finished", payload: {} }));
+    fireEvent.click(await screen.findByTestId("chat-events"));
     expect(await screen.findByTestId("plugin-event-card")).toBeTruthy();
+    // Nothing of this conversation's: no new turn for the model.
+    expect(stream.bodies).toHaveLength(2);
+  });
+
+  it("the tool calls are one closed block above the answer", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" }, { name: "harness__send_message", arguments: "{}" });
+    await sendText("manda");
+    await screen.findByText("pronto");
+    const chip = screen.getByTestId("chat-tool-calls");
+    expect(chip.textContent).toContain("2 chamadas de ferramentas");
+    expect(screen.queryByTestId("tool-runs")).toBeNull();
+    fireEvent.click(chip);
+    expect(await screen.findByTestId("tool-runs")).toBeTruthy();
+  });
+
+  it("an agent's question is answered with buttons in the conversation", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    fake.results["harness.send_message"] = JSON.stringify({ id: "pi-3" });
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" });
+    await sendText("abre");
+    await screen.findByText("pronto");
+    act(() => fake.eventListener!({
+      plugin: "harness",
+      type: "agent.needs_input",
+      payload: { agent: "pi-3", name: "pi-3", summary: "Inspecionar?", notice: { id: "n7", actions: [{ id: "opt_1", label: "Sim" }, { id: "opt_2", label: "Não" }], body: "Inspecionar os arquivos?" } },
+    }));
+    const question = await screen.findByTestId("chat-notice-question");
+    expect(question.textContent).toContain("Inspecionar os arquivos?");
+    fireEvent.click(screen.getByRole("button", { name: "Sim" }));
+    await waitFor(() => expect(stream.answers).toEqual([{ path: "/api/ui/notifications/n7/answer", body: { action: "opt_1" } }]));
+    expect(await screen.findByText("Respondido: Sim")).toBeTruthy();
+    delete fake.results["harness.send_message"];
+  });
+
+  it("calm mode leaves only the conversation", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" });
+    await sendText("manda");
+    await screen.findByText("pronto");
+    expect(screen.getByTestId("chat-tool-calls")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("chat-calm-toggle"));
+    expect(screen.queryByTestId("chat-tool-calls")).toBeNull();
+    expect(screen.getByText("pronto")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("chat-calm-toggle"));
+    expect(screen.getByTestId("chat-tool-calls")).toBeTruthy();
+  });
+
+  it("an event of an agent this conversation started goes back to the model, which answers", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    fake.results["harness.send_message"] = JSON.stringify({ id: "pi-2", status: "starting" });
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" });
+    await sendText("abre um agente");
+    await screen.findByText("pronto");
+    expect(stream.bodies).toHaveLength(2);
+    act(() => {
+      fake.eventListener!({ plugin: "harness", type: "agent.needs_input", payload: { agent: "pi-2", summary: "Sim ou não?" } });
+      fake.eventListener!({ plugin: "harness", type: "agent.finished", payload: { agent: "pi-21" } });
+    });
+    await waitFor(() => expect(stream.bodies).toHaveLength(3));
+    const last = (stream.bodies[2].messages as Array<{ role: string; content: string }>).at(-1)!;
+    expect(last.role).toBe("user");
+    expect(last.content).toContain("agent.needs_input");
+    // The model cannot act on an event by itself: no tools on that turn.
+    expect(stream.bodies[2].tools).toBeUndefined();
+    await waitFor(() => expect(screen.getAllByText("pronto")).toHaveLength(2));
+    expect(screen.getByTestId("chat-events").textContent).toContain("2 eventos");
+    delete fake.results["harness.send_message"];
   });
 
   it("a plugin the model closes loses its chip", async () => {

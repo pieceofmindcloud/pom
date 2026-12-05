@@ -48,6 +48,7 @@ import type { InferenceServiceEntry } from "../lib/inferenceServices";
 import { machineParamsOf } from "../lib/machineParams";
 import { ImageDeploymentsTable } from "../components/ImageDeploymentsTable";
 import { useI18n } from "../i18n/provider";
+import { isDemoUser } from "../lib/session";
 
 /** Which version of which deployment is open in the inspector on the right. */
 type Inspected = { deployId: string; version: DeploymentVersion };
@@ -339,14 +340,14 @@ function VersionList({
                   {versionSummary(v.params, engineOfParams(v.params.inference_service, catalog)?.name)}
                 </span>
               </button>
-              <Button
+              {!isDemoUser() && <Button
                 variant="ghost"
                 disabled={busy !== null}
                 onClick={() => redeployVersion(v.version)}
                 icon={<RefreshCw className="h-3.5 w-3.5" />}
               >
                 {t("deployments.redeployVersion")}
-              </Button>
+              </Button>}
             </li>
           );
         })}
@@ -454,15 +455,15 @@ function Row({
               <Terminal className="h-3.5 w-3.5" />
               {t("deployments.viewLogs")}
             </a>
-            <Button
+            {!isDemoUser() && <Button
               size="sm"
               variant="ghost"
               onClick={onRedeploy}
               icon={<RefreshCw className="h-3.5 w-3.5" />}
             >
               {t("deployments.redeployNewParams")}
-            </Button>
-            {!row.is_default && (
+            </Button>}
+            {!row.is_default && !isDemoUser() && (
               <Button
                 size="sm"
                 variant="ghost"
@@ -472,7 +473,7 @@ function Row({
                 {t("deployments.makeDefault")}
               </Button>
             )}
-            {row.serving && (
+            {row.serving && !isDemoUser() && (
               <UndeployPipeline
                 group={d.model.label}
                 deployId={d.deploy_id}
@@ -621,7 +622,7 @@ export function Deployments() {
               {t("deployments.title")}
             </h1>
             <p className="mt-0.5 truncate text-[0.7rem] text-muted">
-              {t("deployments.subtitle")}
+              {isDemoUser() ? t("demo.readOnly") : t("deployments.subtitle")}
             </p>
           </div>
           <p className="min-w-0 shrink text-right text-[0.7rem] text-faint">

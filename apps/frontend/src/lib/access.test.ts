@@ -131,28 +131,31 @@ describe("signed-in person (user session)", () => {
     try {
       expect(canAccessRoute("/", "admin")).toBe(true);
       expect(canAccessRoute("/chat", "worker")).toBe(true);
-      expect(canAccessRoute("/deployments", "admin")).toBe(false);
+      expect(canAccessRoute("/deployments/logs", "admin")).toBe(false);
       expect(canAccessRoute("/config/keys/api", "admin")).toBe(false);
       expect(canAccessRoute("/config/my-keys", "admin")).toBe(false);
+      expect(canAccessRoute("/config/providers", "admin")).toBe(false);
       session.setSessionInfo({ kind: "user", demo_mode: false, can_mint_keys: true });
       expect(canAccessRoute("/config/my-keys", "visitor")).toBe(true);
+      expect(canAccessRoute("/config/providers", "visitor")).toBe(true);
     } finally {
       session.setSessionInfo(null);
     }
   });
 
-  it("shows a demonstration visitor the catalog read-only and opens on the Chat", async () => {
+  it("shows a demonstration visitor the catalog read-only and opens on Pieces", async () => {
     const session = await import("./session");
     session.setSessionInfo({ kind: "user", demo_mode: true, can_mint_keys: false });
     try {
-      for (const path of ["/plugins", "/models", "/models/slice", "/shards", "/config/network", "/public-networks", "/network-chat", "/deploy"]) {
+      for (const path of ["/pieces", "/deployments", "/config/appearance", "/plugins", "/models", "/models/slice", "/shards", "/config/network", "/public-networks", "/network-chat", "/deploy"]) {
         expect(canAccessRoute(path, "admin")).toBe(true);
       }
-      for (const path of ["/models/remote", "/transfers", "/deployments", "/deployments/logs", "/config/network/participants"]) {
+      for (const path of ["/models/remote", "/transfers", "/deployments/logs", "/config/network/participants"]) {
         expect(canAccessRoute(path, "admin")).toBe(false);
       }
-      expect(homeRoute("admin")).toBe("/chat");
+      expect(homeRoute("admin")).toBe("/pieces");
       session.setSessionInfo({ kind: "user", demo_mode: false });
+      expect(canAccessRoute("/pieces", "admin")).toBe(false);
       expect(canAccessRoute("/plugins", "admin")).toBe(false);
       expect(canAccessRoute("/deploy", "admin")).toBe(false);
     } finally {

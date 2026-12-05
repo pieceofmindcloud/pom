@@ -12,6 +12,8 @@ import { resetDefaultPasswordNoticeForTest } from "../lib/defaultPasswordNotice"
 const queryMocks = vi.hoisted(() => ({
   access: { data: { default_password: false, boot_id: "boot-1" } },
   jobs: { data: { jobs: [] } },
+  memberships: { data: { ended: [] as Array<{ network_id: string; name: string; reason: "banned" | "expired"; at: number }> }, refetch: vi.fn() },
+  dismissed: [] as string[],
   transfers: { data: { jobs: [] }, refetch: vi.fn() },
   offers: { data: { offers: [] as NetworkOffer[] }, refetch: vi.fn() },
   jobsEnabled: [] as boolean[],
@@ -35,6 +37,8 @@ vi.mock("../lib/queries", () => ({
     queryMocks.jobsEnabled.push(enabled);
     return queryMocks.jobs;
   },
+  useMemberships: () => queryMocks.memberships,
+  dismissEndedMembership: (id: string) => queryMocks.dismissed.push(id),
   useTransfers: (enabled = true) => {
     queryMocks.transfersEnabled.push(enabled);
     return queryMocks.transfers;
@@ -103,6 +107,18 @@ describe("Notifications network offers", () => {
     expect(queryMocks.jobsEnabled.at(-1)).toBe(true);
     expect(queryMocks.transfersEnabled.at(-1)).toBe(true);
     expect(queryMocks.offersEnabled.at(-1)).toBe(true);
+  });
+
+  it("tells the operator a network ended its membership, and dismisses it", async () => {
+    queryMocks.memberships.data.ended = [{ network_id: "net-b", name: "Lab", reason: "expired", at: 0 }];
+    renderNotifications([]);
+    fireEvent.click(screen.getByRole("button", { name: /atividade/i }));
+    const row = await screen.findByTestId("membership-ended-net-b");
+    expect(row.textContent).toMatch(/Lab/);
+    expect(row.textContent).toMatch(/Ask again|Pedir de novo/);
+    fireEvent.click(screen.getByText(/Dismiss|Dispensar/));
+    expect(queryMocks.dismissed).toEqual(["net-b"]);
+    queryMocks.memberships.data.ended = [];
   });
 
   it("warns about the default password once per start of the node", () => {

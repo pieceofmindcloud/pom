@@ -365,6 +365,25 @@ describe("NetworkSettings", () => {
 describe("NetworkParticipants", () => {
   afterEach(cleanup);
 
+  it("lists visitors apart from the network's members", () => {
+    queryMocks.node.data.profile = "admin";
+    queryMocks.node.data.authority_level = "primary";
+    const base = { role: "worker", is_self: false, connected: true, blocked: false, verified: true, addr: "", route: null };
+    queryMocks.nodes.data = [
+      { ...base, node_id: "w1", short_id: "w1", hostname: "gpu-box", profile: "worker" },
+      { ...base, node_id: "v1", short_id: "v1", hostname: "laptop", profile: "visitor" },
+    ] as any;
+    render(
+      <LocaleProvider initialLocale="en">
+        <NetworkParticipants />
+      </LocaleProvider>,
+    );
+    const visitors = screen.getByTestId("participants-visitors");
+    expect(visitors.textContent).toMatch(/laptop/);
+    expect(visitors.textContent).not.toMatch(/gpu-box/);
+    expect(screen.getByText("gpu-box").closest("[data-testid=participants-visitors]")).toBeNull();
+  });
+
   it("shows the route in use and whether it is direct or relayed, not the announced address", () => {
     queryMocks.node.data.profile = "admin";
     queryMocks.node.data.authority_level = "primary";

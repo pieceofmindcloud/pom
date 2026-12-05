@@ -83,6 +83,10 @@ export interface ChatMessage {
   imageProgress?: { step: number; of: number };
   /** Plugin tools (MCP) the model called while writing this answer. */
   toolRuns?: ChatToolRun[];
+  /** A user turn the Chat wrote to hand plugin events to the model: not drawn, only sent. */
+  eventTurn?: boolean;
+  /** Plugin events shown in the answer's Events block: the ones it answered, or that arrived after it. */
+  pluginEvents?: import("./mcpClient").PluginEvent[];
   /** On an `event` row: a plugin event (MCP `notifications/message`), drawn as a card. */
   pluginEvent?: import("./mcpClient").PluginEvent;
   /** How many tokens the model spent thinking, counted from the stream. */
@@ -162,6 +166,11 @@ export interface ChatSession {
   imageSize?: string;
   /** Plugins whose MCP tools this conversation offers the model (picked with `@`). */
   openPlugins?: string[];
+  /**
+   * The ACP agent session this conversation lives in, when an agent of this
+   * machine (Goose) answered it: `<plugin>/<agent>` and the agent's session id.
+   */
+  agent?: { key: string; sessionId: string };
   messages: ChatMessage[];
   updatedAt: string;
 }
@@ -191,6 +200,18 @@ export interface StartChatStreamOptions {
   interruptedMessage: string;
   cluster: ClusterView | null;
   onUnauthorized?: () => void;
+  /**
+   * An ACP agent answers this turn instead of `/v1/chat/completions`: it
+   * writes the reply through `patch` and edits the session (its agent
+   * session id) through `update`, under the same stream ownership.
+   */
+  agentTurn?: (turn: AgentTurnContext) => Promise<void>;
+}
+
+export interface AgentTurnContext {
+  signal: AbortSignal;
+  patch: (change: Partial<ChatMessage>, immediate?: boolean) => void;
+  update: (change: (session: ChatSession) => ChatSession) => void;
 }
 
 export interface ChatStreamResult {
@@ -463,6 +484,19 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
       const ownOps = { sessionId: options.session.id, apply: applyOps };
       streamOps.current = ownOps;
       try {
+        if (options.agentTurn) {
+          await options.agentTurn({
+            signal: controller.signal,
+            patch: patchReply,
+            update: (change) => {
+              live = change(live);
+              if (streamAbort.current !== controller) return;
+              scheduler.schedule();
+              scheduler.flush();
+            },
+          });
+          return;
+        }
         // Plugin tools answer and the model writes again on the same reply:
         // each round sends the turns plus the calls and results so far.
         let extraMessages: unknown[] = [];
@@ -583,7 +617,19 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
         if (toolCalls.length > 0 && options.onToolCalls && !streamed.error) {
           const next = await options.onToolCalls(toolCalls, (change) => patchReply(change, true));
           if (next && next.messages.length > 0 && !controller.signal.aborted) {
-            extraMessages = [...extraMessages, ...next.messages];
+            // The round's thinking goes back with its tool calls: DeepSeek's
+            // thinking mode refuses the next round without it ("The
+            // `reasoning_content` in the thinking mode must be passed back").
+            const reasoning = streamed.reasoning;
+            const roundMessages = reasoning
+              ? next.messages.map((message) => {
+                  const entry = message as { role?: unknown; tool_calls?: unknown };
+                  return entry.role === "assistant" && Array.isArray(entry.tool_calls)
+                    ? { ...entry, reasoning_content: reasoning }
+                    : message;
+                })
+              : next.messages;
+            extraMessages = [...extraMessages, ...roundMessages];
             if (next.tools) roundTools = next.tools;
             if (next.pluginOps) applyOps(next.pluginOps);
             if (streamed.content) prefix = `${prefix}${streamed.content}\n\n`;

@@ -36,6 +36,8 @@ export function ConnectionBadge({ className }: { className?: string }) {
         <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
         <span className="truncate">
           {outOfSight ? t("connection.outOfSight") : t("connection.inSight", { count: status.peers })}
+          {/* Visitors are not part of the network: counted apart, never in the machines. */}
+          {!outOfSight && (status.visitors ?? 0) > 0 && <span data-testid="connection-visitors" className="opacity-75">{" · " + t("topbar.visitorCount", { count: status.visitors ?? 0 })}</span>}
         </span>
       </Badge>
     </span>

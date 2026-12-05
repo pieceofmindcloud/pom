@@ -1,7 +1,8 @@
 import clsx from "clsx";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ContextType } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { MemoryRouter, Navigate, Route, Routes, UNSAFE_LocationContext, useLocation, useNavigate } from "react-router-dom";
+import { InlineWindowProvider } from "./lib/inlineWindow";
 import { canAccessRoute, homeRoute, isEnterprisePath } from "./lib/access";
 import { hasLogsHub, isLogsHubPath, logsHome, pluginServesLogs } from "./lib/logsHub";
 import {
@@ -17,6 +18,7 @@ import { pluginUiSnapshot, resolvePluginRoute, setPluginUi } from "./lib/pluginU
 import { PluginScreen } from "./components/PluginScreen";
 import { LogsTabs } from "./components/LogsTabs";
 import { Dock } from "./components/pieces/Dock";
+import { DemoChatWindow } from "./components/pieces/DemoChatWindow";
 import { WindowLayer, WindowsProvider } from "./components/pieces/windows";
 import { DeployTabs } from "./components/DeployTabs";
 import { ShellWallpaper } from "./components/pieces/WallpaperView";
@@ -310,6 +312,7 @@ export const routeLoaders = {
   payments: () => import("./routes/Payments").then(({ Payments }) => Payments),
   myBudget: () => import("./routes/MyBudget").then(({ MyBudget }) => MyBudget),
   myKeys: () => import("./routes/MyKeys").then(({ MyKeys }) => MyKeys),
+  providers: () => import("./routes/Providers").then(({ Providers }) => Providers),
   adminAuthority: () => import("./routes/AdminAuthority").then(({ AdminAuthority }) => AdminAuthority),
   trustAnchor: () => import("./routes/TrustAnchor").then(({ TrustAnchor }) => TrustAnchor),
   networkSharing: () => import("./routes/NetworkSharing").then(({ NetworkSharing }) => NetworkSharing),
@@ -335,6 +338,7 @@ function lazyRoute<T extends React.ComponentType<any>>(loader: () => Promise<T>)
 const PublicNetworks = lazyRoute(routeLoaders.publicNetworks);
 const Chat = lazyRoute(routeLoaders.chat);
 const MyKeys = lazyRoute(routeLoaders.myKeys);
+const Providers = lazyRoute(routeLoaders.providers);
 const Dashboard = lazyRoute(routeLoaders.dashboard);
 const LogsConsole = lazyRoute(routeLoaders.logsConsole);
 const Pieces = lazyRoute(routeLoaders.pieces);
@@ -584,6 +588,7 @@ function RouteContent() {
                 <Route path="/config/payments" element={<Page><DevOnly><Payments /></DevOnly></Page>} />
                 <Route path="/config/usage" element={<Page><MyBudget /></Page>} />
                 <Route path="/config/my-keys" element={<Page><MyKeys /></Page>} />
+                <Route path="/config/providers" element={<Page><Providers /></Page>} />
                 <Route path="/config/budget" element={<Navigate to="/config/usage" replace />} />
                 <Route path="/config/administration" element={<Page><AdminAuthority /></Page>} />
                 <Route path="/config/sharing" element={<Page><NetworkSharing /></Page>} />
@@ -617,6 +622,34 @@ function RouteViewport() {
     <div className={isChat || isFullBleed ? "h-full min-h-0 overflow-hidden" : "h-full min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain"}>
       <RouteContent />
     </div>
+  );
+}
+
+/**
+ * A dock window's screen drawn inline (`windows.tsx`, `INLINE_ROUTES`): the
+ * same content an iframe window draws (`isWindowFrame` below), under a router
+ * of its own so a link inside moves only this window. The page's router is
+ * hidden from it (`UNSAFE_LocationContext` reset), since React Router refuses
+ * a router inside another. Its box is a size container, so the screen's
+ * breakpoints read the window (`lib/inlineWindow.tsx`).
+ */
+function InlineWindowScreen({ path, appKey }: { path: string; appKey: string }) {
+  const root = useRef<HTMLDivElement>(null);
+  return (
+    <UNSAFE_LocationContext.Provider value={null as unknown as ContextType<typeof UNSAFE_LocationContext>}>
+      <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <InlineWindowProvider appKey={appKey} root={root}>
+          <ChatSessionProvider>
+            <div ref={root} className="h-full min-h-0 w-full overflow-hidden" style={{ containerType: "inline-size" }}>
+              <WindowLeadInset root={root} />
+              <SettingsWindow>
+                <RouteViewport />
+              </SettingsWindow>
+            </div>
+          </ChatSessionProvider>
+        </InlineWindowProvider>
+      </MemoryRouter>
+    </UNSAFE_LocationContext.Provider>
   );
 }
 
@@ -704,8 +737,9 @@ export default function App() {
     wasQueued.current = demoQueued;
   }, [demoQueued]);
 
-  // A demonstration visit opens on the Chat, not on the Dashboard: the sign-in
-  // lands on `/`, and only that first landing is moved.
+  // A demonstration visit opens on Pieces (with the Chat in a window,
+  // `DemoChatWindow`), not on the Dashboard: the sign-in lands on `/`, and
+  // only that first landing is moved.
   const navigate = useNavigate();
   useEffect(() => {
     if (!sessionKnown || !isDemoUser() || demoSeat?.state !== "active") return;
@@ -716,7 +750,7 @@ export default function App() {
     } catch {
       /* without storage, every visit to `/` stays where it is after the first */
     }
-    if (!landed && location.pathname === "/") navigate("/chat", { replace: true });
+    if (!landed && location.pathname === "/") navigate("/pieces", { replace: true });
     // Only when the seat is first known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionKnown, demoSeat?.state]);
@@ -791,8 +825,9 @@ export default function App() {
   }
 
   // The POM's "operating system" (Pieces and the dock over every screen) is the
-  // operator's: not a person signed in through a provider, not a demo visit.
-  const piecesEnabled = !isUserSession() && !isDemoUser();
+  // operator's, and a demo visitor's too, read-only: not a person signed in
+  // through a provider on a node that is not a demonstration.
+  const piecesEnabled = !isUserSession() || isDemoUser();
   const shell = (
       <div className="flex h-full min-h-0 w-full overflow-hidden">
         {/*
@@ -850,7 +885,12 @@ export default function App() {
           </SettingsWindow>
           {piecesEnabled && (
             <ErrorBoundary fallback={null}>
-              <WindowLayer />
+              <WindowLayer renderInline={InlineWindowScreen} />
+            </ErrorBoundary>
+          )}
+          {piecesEnabled && isDemoUser() && (
+            <ErrorBoundary fallback={null}>
+              <DemoChatWindow />
             </ErrorBoundary>
           )}
           </div>

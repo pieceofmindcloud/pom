@@ -26,6 +26,10 @@
  * cluster console and the Logs screen draw): `lines` are strings or
  * `{ source, time, level, text }`, with follow and copy built in, so a plugin
  * showing its engine's output never draws a terminal of its own.
+ * Version 10 adds `plugin(code).window.setActions(actions, onAction)`: up to
+ * four icon buttons on the right of the screen's window title bar (or of the
+ * top bar in full screen mode), so a screen's preferences never float over
+ * its content (`lib/windowActions.ts`). It returns the function that removes them.
  */
 import * as React from "react";
 import * as ReactDOM from "react-dom";
@@ -53,7 +57,7 @@ import {
 } from "./pluginEvents";
 import { signalPluginReady } from "./pluginReady";
 
-export const PLUGIN_HOST_VERSION = 9;
+export const PLUGIN_HOST_VERSION = 10;
 
 /**
  * Compatibility for plugins built against host version 2, which rendered the

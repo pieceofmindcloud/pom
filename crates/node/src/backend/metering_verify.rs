@@ -154,6 +154,26 @@ pub(crate) async fn reexecute(state: &GatewayState, params: &Value) -> Result<Va
             None => json!(void("the verifier does not hold this model".into())),
             Some((model_path, total)) => {
                 let _permit = ONE_AT_A_TIME.acquire().await;
+                // Beside the serving slice, never in its place (single-network
+                // workers spec, decision 9.3): a model that does not fit the
+                // free memory voids the sample, and the ledger hands it to
+                // another validator.
+                let size = std::fs::metadata(&model_path).map(|m| m.len()).unwrap_or(0);
+                let system = crate::sysmon::sample().await;
+                let free_mb = free_memory_mb(
+                    system.ram.available_mb,
+                    system
+                        .gpus
+                        .iter()
+                        .map(|g| (g.vram_total_mb, g.vram_used_mb)),
+                );
+                if let Some(reason) = does_not_fit(size, free_mb) {
+                    let verdict = json!(void(reason));
+                    if let Ok(mut jobs) = jobs().lock() {
+                        jobs.insert(job, (std::time::Instant::now(), Some(verdict)));
+                    }
+                    return;
+                }
                 tokio::task::spawn_blocking(move || {
                     json!(run(&request, &tokens, &model_path, total))
                 })
@@ -737,6 +757,28 @@ fn failed(reason: &str, chunks: Vec<toploc::Verdict>) -> ReexecuteVerdict {
     }
 }
 
+/// The memory a re-execution may take now: free RAM plus free VRAM, in MiB.
+fn free_memory_mb(
+    ram_available_mb: f64,
+    gpus: impl Iterator<Item = (Option<f64>, Option<f64>)>,
+) -> f64 {
+    let vram: f64 = gpus
+        .filter_map(|(total, used)| Some((total? - used.unwrap_or(0.0)).max(0.0)))
+        .sum();
+    ram_available_mb.max(0.0) + vram
+}
+
+/// Why a model of `bytes` cannot be re-run now, when it does not fit the
+/// free memory (with a tenth of headroom for the KV cache and buffers).
+fn does_not_fit(bytes: u64, free_mb: f64) -> Option<String> {
+    let needed_mb = bytes as f64 / 1_048_576.0 * 1.1;
+    (needed_mb > free_mb).then(|| {
+        format!(
+            "does_not_fit: the model needs about {needed_mb:.0} MiB and {free_mb:.0} MiB are free beside what this machine serves"
+        )
+    })
+}
+
 fn void(reason: String) -> ReexecuteVerdict {
     tracing::warn!("metering re-execution void: {reason}");
     ReexecuteVerdict {
@@ -1180,5 +1222,21 @@ mod tests {
         assert!(validate(&r).is_err());
         r.chunks.clear();
         assert!(validate(&r).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod fits_tests {
+    #[test]
+    fn a_reexecution_runs_only_in_the_free_memory() {
+        let free = super::free_memory_mb(
+            4096.0,
+            [(Some(16384.0), Some(12288.0)), (None, None)].into_iter(),
+        );
+        assert_eq!(free, 8192.0);
+        assert!(super::does_not_fit(6 << 30, free).is_none());
+        assert!(super::does_not_fit(8 << 30, free)
+            .unwrap()
+            .starts_with("does_not_fit"));
     }
 }

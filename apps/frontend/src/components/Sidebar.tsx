@@ -174,6 +174,11 @@ const ABOUT_ROUTE = "/config/about";
  * in the wrong language. The language name stays in the `aria-label` and in the `title`,
  * because a flag is not a language for a screen reader.
  */
+/** Pieces, the desktop, leads the menu, like it leads the dock. */
+function piecesFirst(sections: NavSection[]): NavSection[] {
+  return [...sections.filter((section) => section.to === "/pieces"), ...sections.filter((section) => section.to !== "/pieces")];
+}
+
 function SidebarUtilityControls({ collapsed }: { collapsed: boolean }) {
   const { t } = useI18n();
   const { profile, known } = useProfile();
@@ -834,7 +839,7 @@ export function SidebarContent({
       ) : (
         <nav className="flex min-h-0 flex-1 flex-col">
           <ScrollableNav className={clsx("pb-4 pt-[5px]", collapsed ? "px-2" : "px-3")}>
-            {(known ? navForProfile(profile, true, { networkChat, devMode: node?.pom_dev_mode === true }) : []).map((s) => (
+            {piecesFirst(known ? navForProfile(profile, true, { networkChat, devMode: node?.pom_dev_mode === true }) : []).map((s) => (
               <Section
                 key={s.labelKey}
                 section={s}

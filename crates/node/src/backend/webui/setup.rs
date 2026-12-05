@@ -545,6 +545,16 @@ pub struct SaveSetupRequest {
 }
 
 /// A name a network can carry, from this machine's hostname.
+/// The cluster id of a new own network: its name plus a random suffix. The
+/// name alone came from the hostname, and machines that share one (`ubuntu`,
+/// two nodes in one container) got the same cluster id, so an announce of one
+/// network read as the other's (`registry::context_for_message`).
+fn unique_cluster_id(name: &str) -> String {
+    let mut suffix = [0u8; 4];
+    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut suffix);
+    format!("{name}-{}", hex::encode(suffix))
+}
+
 fn local_network_name(hostname: &str) -> String {
     let name: String = hostname
         .trim()
@@ -593,7 +603,7 @@ pub async fn bootstrap_local_network(
     crate::config::validate_network_settings(&network)?;
     let metadata = trust_metadata_from_network(&network, &[], &[])?;
     let (document, _fingerprint, _public_key) =
-        crate::admin_trust::local_primary_document(name, Some(metadata))?;
+        crate::admin_trust::local_primary_document(unique_cluster_id(&name), Some(metadata))?;
     let password_hash = tokio::task::spawn_blocking(|| {
         crate::auth::hash_admin_password(crate::auth::DEFAULT_ADMIN_PASSWORD)
     })
@@ -1032,6 +1042,34 @@ pub(super) async fn delete_model(
         .unwrap_or(0);
     let mut warnings = Vec::new();
 
+    // Files a remote membership brought (plan task 5.3): that network's
+    // admins delete only their own; this machine's operator is warned.
+    let root = crate::config::project_root();
+    let target_text = path.to_string_lossy().to_string();
+    let serving = state.auth.read().await.serving_network.clone();
+    let members: Vec<crate::memberships::NetworkId> = match crate::registry::get() {
+        Some(registry) => registry.remote_ids(),
+        None => Vec::new(),
+    };
+    let owner = crate::memberships::owner_of_in(&root, &members, &target_text);
+    if let Some(network) = &serving {
+        if owner.as_ref() != Some(network) {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "reason": "not_owned",
+                    "error": "this network may delete only the files it brought to this machine",
+                })),
+            )
+                .into_response();
+        }
+    } else if let Some(network) = &owner {
+        warnings.push(json!({
+            "kind": "membership_file",
+            "message": format!("this file belongs to network {}, which may still use it", network.short()),
+        }));
+    }
+
     // Serving now: deleting the model, one of its multipart files or one of
     // its active sidecars must never be silent.
     if let Some(cfg) = state.runtime.config().await {
@@ -1088,6 +1126,9 @@ pub(super) async fn delete_model(
             Json(json!({ "error": format!("could not delete: {e}") })),
         )
             .into_response();
+    }
+    if let Some(network) = &owner {
+        let _ = crate::memberships::untag_file_in(&root, network, &target_text);
     }
     info!("🗑️  deleted from disk: {}", path.display());
     Json(json!({ "deleted": true, "path": target, "freed_bytes": size })).into_response()
@@ -1333,5 +1374,16 @@ mod tests {
         assert_eq!(metadata.relay_hints, vec!["https://relay.example.org/"]);
         let json = serde_json::to_string(&metadata).unwrap();
         assert!(!json.contains("198.51.100.1"), "{json}");
+    }
+}
+
+#[cfg(test)]
+mod unique_cluster_id_tests {
+    #[test]
+    fn two_machines_with_one_hostname_get_two_cluster_ids() {
+        let a = super::unique_cluster_id("ubuntu");
+        let b = super::unique_cluster_id("ubuntu");
+        assert_ne!(a, b);
+        assert!(a.starts_with("ubuntu-") && a.len() == "ubuntu-".len() + 8);
     }
 }

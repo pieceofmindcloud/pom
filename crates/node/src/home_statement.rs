@@ -180,9 +180,8 @@ pub(crate) fn own(state: &crate::gateway::GatewayState) -> Option<String> {
             }
         }
     }
-    // Visiting: the home network is in standby. Otherwise the live chain is home.
-    let document = crate::webui::standby::standby_trust_document()
-        .unwrap_or_else(|| state.admin_trust.document());
+    // The own network is always live (plan 3.4): its chain is home.
+    let document = state.admin_trust.document();
     if let Ok(token) = issue_for(
         &document,
         &state.authority_signing_key,
@@ -333,37 +332,6 @@ fn fresh_enough(state: &crate::gateway::GatewayState) -> bool {
         .is_some_and(|c| c.exp - now() > MEMBER_TTL_SECS / 2)
 }
 
-async fn renew_through_lobby(
-    state: &crate::gateway::GatewayState,
-    home: &crate::admin_trust::AdminTrustDocument,
-) {
-    let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&home.primary.pubkey)
-    else {
-        return;
-    };
-    let Ok(client) = crate::network_lobby::client().await else {
-        return;
-    };
-    let request = crate::network_lobby::LobbyRequest::HomeStatement {
-        identity: client.proof(),
-    };
-    match client.request(&key, request).await {
-        Ok(answer) => match answer.statement {
-            Some(token) if verify(&token, &state.network.node_id, now()).is_ok() => {
-                let _ = state.database.save_local_setting(STORED, &token);
-                tracing::info!("home statement: renewed from the home principal's lobby");
-            }
-            _ => tracing::warn!(
-                "home statement: the home principal refused: {:?}",
-                answer.error
-            ),
-        },
-        Err(error) => {
-            tracing::debug!("home statement: the home principal is out of reach: {error:#}")
-        }
-    }
-}
-
 /// Keeps a member's statement from its home principal while it is home:
 /// checked every minute (the principal may not be in sight yet at start),
 /// asked for only when missing or past half its life.
@@ -372,13 +340,6 @@ pub(crate) fn spawn_keeper(state: crate::gateway::GatewayState) {
         let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             ticker.tick().await;
-            // Visiting: the home principal is reached through its lobby.
-            if let Some(home) = crate::webui::standby::standby_trust_document() {
-                if home.primary.node_id != state.network.node_id && !fresh_enough(&state) {
-                    renew_through_lobby(&state, &home).await;
-                }
-                continue;
-            }
             let document = state.admin_trust.document();
             if document.primary.node_id == state.network.node_id {
                 continue;

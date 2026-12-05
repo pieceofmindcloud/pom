@@ -78,10 +78,21 @@ fn truthy(value: &str) -> bool {
     )
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test on this thread runs as an authorized demonstration. Tokio's
+    /// test runtime is single-threaded, so it stays with that test.
+    pub(crate) static TEST_DEMO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `DEMO_MODE=1` (or the brand's `POM_DEMO_MODE`), read once per process:
 /// this node asks to run as a demonstration. It runs as one only while the
 /// network's principal allows it (`demo_mode`).
 pub fn demo_requested() -> bool {
+    #[cfg(test)]
+    if TEST_DEMO.with(|demo| demo.get()) {
+        return true;
+    }
     static DEMO: OnceLock<bool> = OnceLock::new();
     *DEMO.get_or_init(|| {
         let on = std::env::var("DEMO_MODE")
@@ -125,9 +136,27 @@ pub fn demo_mode_active_env() -> bool {
     })
 }
 
+/// What decides a demonstration's authorization, or `None` to keep waiting
+/// for an answer. A demonstration belongs to the network it serves: the
+/// node's worker membership (`served`, that network's last known
+/// `demo_mode_active`) when it has one, else its own network, where only the
+/// principal answers from its environment. `DEMO_MODE_ACTIVE` on the node
+/// itself (`env`) always allows it.
+pub fn demo_authorization(env: bool, served: Option<bool>, own_principal: bool) -> Option<bool> {
+    match served {
+        Some(allowed) => Some(env || allowed),
+        None if own_principal => Some(env),
+        None => env.then_some(true),
+    }
+}
+
 /// A demonstration is running: this node asked for one (`DEMO_MODE`) and the
 /// network's principal allows it (`DEMO_MODE_ACTIVE`).
 pub fn demo_mode() -> bool {
+    #[cfg(test)]
+    if TEST_DEMO.with(|demo| demo.get()) {
+        return true;
+    }
     demo_requested() && DEMO_AUTHORIZED.load(Ordering::Acquire)
 }
 
@@ -242,7 +271,8 @@ fn demo_plugin_allowlist() -> &'static Option<BTreeSet<String>> {
 }
 
 fn agent_plugin_set() -> &'static std::sync::Mutex<BTreeSet<String>> {
-    static SET: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> = std::sync::OnceLock::new();
+    static SET: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
+        std::sync::OnceLock::new();
     SET.get_or_init(Default::default)
 }
 
@@ -264,7 +294,8 @@ pub(crate) fn note_agent_plugins<'a>(codes: impl IntoIterator<Item = &'a str>) {
 }
 
 fn seen_plugin_set() -> &'static std::sync::Mutex<BTreeSet<String>> {
-    static SET: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> = std::sync::OnceLock::new();
+    static SET: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
+        std::sync::OnceLock::new();
     SET.get_or_init(Default::default)
 }
 
@@ -958,8 +989,18 @@ pub fn user_may_call(method: &Method, path: &str, demo: bool) -> bool {
             "/api/ui/model-sidecar-links",
             // The image models the network serves, on the Dashboard.
             "/api/ui/image-deployments",
+            // Pieces' wallpaper, read-only (the Unsplash key is redacted);
+            // saving it and the uploads stay refused.
+            "/api/ui/appearance",
         ];
         if demo_get.contains(&path) || path.starts_with("/api/ui/plugin-catalog/") {
+            return true;
+        }
+        // An uploaded wallpaper image, by id.
+        if path
+            .strip_prefix("/api/ui/appearance/images/")
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
+        {
             return true;
         }
     }
@@ -1006,6 +1047,15 @@ pub fn user_may_call(method: &Method, path: &str, demo: bool) -> bool {
     if !demo && path == "/api/ui/my-keys" && (get || post) {
         return true;
     }
+    // A business pack user's own provider keys (`crate::provider_settings`).
+    if !demo
+        && ((get && path == "/api/ui/providers")
+            || (method == Method::PUT && path == "/api/ui/providers-fallback")
+            || ((method == Method::PUT || method == Method::DELETE)
+                && path.starts_with("/api/ui/providers/")))
+    {
+        return true;
+    }
     if !demo && method == Method::DELETE && path.starts_with("/api/ui/my-keys/") {
         return true;
     }
@@ -1029,6 +1079,7 @@ fn redacted_path(path: &str, demo: bool) -> bool {
                 | "/api/ui/deploy/plan"
                 | "/api/ui/model-sidecar-links"
                 | "/api/ui/image-deployments"
+                | "/api/ui/appearance"
         )
     {
         return true;
@@ -1059,6 +1110,8 @@ const SECRET_KEYS: &[&str] = &[
     "password",
     "token",
     "relay_pass",
+    // The operator's Unsplash key (Pieces' random wallpaper).
+    "unsplash_key",
 ];
 
 fn address_key(key: &str) -> bool {
@@ -1240,6 +1293,9 @@ async fn redact_response(response: Response, path: &str, demo: bool) -> Response
             map.insert("lobbyGuests".into(), Value::Array(Vec::new()));
         }
     }
+    if demo && path == "/api/ui/deployments" {
+        keep_latest_deployment(&mut value);
+    }
     if path == "/api/ui/plugins/ui" {
         keep_user_plugins(&mut value, demo);
         // Manifests name no machine, and their screenshots are https URLs.
@@ -1251,6 +1307,36 @@ async fn redact_response(response: Response, path: &str, demo: bool) -> Response
     parts.headers.remove(header::CONTENT_LENGTH);
     parts.headers.remove(header::ETAG);
     Response::from_parts(parts, Body::from(bytes))
+}
+
+/// A demonstration visit's Deploy > History: only the deployment on screen
+/// (the one serving, else the last activated) with its active version, never
+/// the earlier deployments or versions.
+fn keep_latest_deployment(value: &mut Value) {
+    let Some(lines) = value.get_mut("deployments").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let rank = |line: &Value| {
+        (
+            line["serving"].as_bool().unwrap_or(false),
+            line["deployment"]["activated_at"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        )
+    };
+    let Some(latest) = lines.iter().max_by_key(|line| rank(line)).cloned() else {
+        return;
+    };
+    let mut latest = latest;
+    let active = latest["deployment"]["active_version"].clone();
+    if let Some(versions) = latest["deployment"]
+        .get_mut("versions")
+        .and_then(Value::as_array_mut)
+    {
+        versions.retain(|version| version["version"] == active);
+    }
+    *lines = vec![latest];
 }
 
 /// `GET /api/ui/me`. On a demonstration node a person's answer carries their
@@ -1481,6 +1567,9 @@ pub(crate) async fn after_gate(
     if path.starts_with("/api/ui/my-keys") {
         return crate::user_keys::handle(state, user, request).await;
     }
+    if !demo && path.starts_with("/api/ui/providers") {
+        return crate::provider_settings::handle_user(state, user, request).await;
+    }
     if demo && path == "/api/ui/network-chat" && method == Method::POST {
         return demo_network_chat_post(state, request).await;
     }
@@ -1616,21 +1705,49 @@ mod tests {
     #[test]
     fn user_sessions_never_reach_a_plugin_proxy() {
         for demo in [false, true] {
-            assert!(!user_may_call(&Method::POST, "/api/ui/plugins/goose/open", demo));
-            assert!(!user_may_call(&Method::POST, "/api/ui/plugins/goose/close", demo));
+            assert!(!user_may_call(
+                &Method::POST,
+                "/api/ui/plugins/goose/open",
+                demo
+            ));
+            assert!(!user_may_call(
+                &Method::POST,
+                "/api/ui/plugins/goose/close",
+                demo
+            ));
         }
         // Outside demo mode no plugin proxy is on the user surface.
         note_seen_plugins(["editor"]);
-        assert!(!user_may_call(&Method::GET, "/api/ui/plugins/editor/proxy/", false));
+        assert!(!user_may_call(
+            &Method::GET,
+            "/api/ui/plugins/editor/proxy/",
+            false
+        ));
         // On a demonstration node a seen plugin without an agent is reachable...
-        assert!(user_may_call(&Method::GET, "/api/ui/plugins/editor/proxy/", true));
+        assert!(user_may_call(
+            &Method::GET,
+            "/api/ui/plugins/editor/proxy/",
+            true
+        ));
         // ...one never seen yet is not (its services may announce an agent)...
-        assert!(!user_may_call(&Method::GET, "/api/ui/plugins/unseen/proxy/acp", true));
+        assert!(!user_may_call(
+            &Method::GET,
+            "/api/ui/plugins/unseen/proxy/acp",
+            true
+        ));
         // ...and one that serves an ACP agent never is.
         note_seen_plugins(["goose"]);
         note_agent_plugins(["goose"]);
-        assert!(!user_may_call(&Method::GET, "/api/ui/plugins/goose/proxy/acp", true));
-        assert!(!user_may_call(&Method::POST, "/api/ui/plugins/goose/proxy/acp", true));
+        assert!(!user_may_call(
+            &Method::GET,
+            "/api/ui/plugins/goose/proxy/acp",
+            true
+        ));
+        assert!(!user_may_call(
+            &Method::POST,
+            "/api/ui/plugins/goose/proxy/acp",
+            true
+        ));
         // The agent list answers a user (empty), so the Chat needs no special case.
         assert!(user_may_call(&Method::GET, "/api/ui/chat/agents", false));
     }
@@ -1652,11 +1769,75 @@ mod tests {
         assert!(!user_may_call(&Method::POST, "/api/ui/deploy", false));
         assert!(!user_may_call(&Method::POST, "/api/ui/cluster", false));
         assert!(!user_may_call(&Method::GET, "/api/ui/network/relay", false));
+        // Pieces' wallpaper: a demo visitor reads it, never writes it.
+        assert!(user_may_call(&Method::GET, "/api/ui/appearance", true));
+        assert!(user_may_call(
+            &Method::GET,
+            "/api/ui/appearance/images/abc",
+            true
+        ));
+        assert!(!user_may_call(&Method::GET, "/api/ui/appearance", false));
+        assert!(!user_may_call(
+            &Method::GET,
+            "/api/ui/appearance/images/abc",
+            false
+        ));
+        assert!(!user_may_call(
+            &Method::GET,
+            "/api/ui/appearance/images/a/b",
+            true
+        ));
+        assert!(!user_may_call(&Method::POST, "/api/ui/appearance", true));
+        assert!(!user_may_call(
+            &Method::POST,
+            "/api/ui/appearance/images",
+            true
+        ));
+        assert!(!user_may_call(
+            &Method::DELETE,
+            "/api/ui/appearance/images/abc",
+            true
+        ));
+        assert!(redacted_path("/api/ui/appearance", true));
         assert!(!user_may_call(
             &Method::POST,
             "/api/ui/plugins/base/rpc/x",
             false
         ));
+    }
+
+    #[test]
+    fn a_demo_visit_reads_only_the_latest_deployment_and_its_active_version() {
+        let line = |id: &str, at: &str, serving: bool| {
+            serde_json::json!({
+                "serving": serving,
+                "deployment": {
+                    "deploy_id": id,
+                    "activated_at": at,
+                    "active_version": 2,
+                    "versions": [{"version": 1}, {"version": 2}],
+                },
+            })
+        };
+        let mut value = serde_json::json!({ "deployments": [
+            line("old", "2026-11-01T00:00:00Z", false),
+            line("live", "2026-10-01T00:00:00Z", true),
+            line("newer", "2026-11-20T00:00:00Z", false),
+        ]});
+        keep_latest_deployment(&mut value);
+        let lines = value["deployments"].as_array().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["deployment"]["deploy_id"], "live");
+        assert_eq!(
+            lines[0]["deployment"]["versions"],
+            serde_json::json!([{"version": 2}])
+        );
+        let mut none = serde_json::json!({ "deployments": [
+            line("a", "2026-11-01T00:00:00Z", false),
+            line("b", "2026-11-20T00:00:00Z", false),
+        ]});
+        keep_latest_deployment(&mut none);
+        assert_eq!(none["deployments"][0]["deployment"]["deploy_id"], "b");
     }
 
     #[test]
@@ -1880,6 +2061,39 @@ mod tests {
         assert!(throttled(ip, now).is_some());
         note_success(ip);
         assert!(throttled(ip, now).is_none());
+    }
+
+    /// A demonstration belongs to the network it serves: that network's
+    /// principal decides it, the own network's principal does not override
+    /// it, and `DEMO_MODE_ACTIVE` on the node itself still allows it.
+    #[test]
+    fn demo_authorization_follows_the_served_network() {
+        // Worker membership: its principal's answer, whatever the own says.
+        assert_eq!(demo_authorization(false, Some(true), true), Some(true));
+        assert_eq!(demo_authorization(false, Some(false), true), Some(false));
+        assert_eq!(demo_authorization(true, Some(false), false), Some(true));
+        // No membership: the own principal answers from its environment.
+        assert_eq!(demo_authorization(false, None, true), Some(false));
+        assert_eq!(demo_authorization(true, None, true), Some(true));
+        // A plain member waits for its principal, unless overridden.
+        assert_eq!(demo_authorization(false, None, false), None);
+        assert_eq!(demo_authorization(true, None, false), Some(true));
+    }
+
+    /// A demo visitor's writes stay refused whichever network it reads.
+    #[test]
+    fn demo_visitor_writes_stay_refused() {
+        for (method, path) in [
+            (Method::POST, "/api/ui/network/settings"),
+            (Method::POST, "/api/ui/deploy"),
+            (Method::POST, "/api/ui/model-provider/downloads"),
+            (Method::DELETE, "/api/ui/memberships/abcd"),
+            (Method::POST, "/api/ui/network/leave"),
+            (Method::POST, "/api/ui/plugins/activate"),
+            (Method::POST, "/admin/regenerate-key"),
+        ] {
+            assert!(!user_may_call(&method, path, true), "{method} {path}");
+        }
     }
 
     #[test]

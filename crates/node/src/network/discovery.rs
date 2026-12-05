@@ -132,6 +132,50 @@ pub(crate) async fn direct_announce_targets(
     targets.into_iter().collect()
 }
 
+/// The remote membership an announce built here belongs to: the context the
+/// registry routes its claimed cluster to, when that is not the own network.
+async fn membership_of_announce(own: &Arc<Network>, data: &[u8]) -> Option<Arc<Network>> {
+    let registry = crate::registry::get()?;
+    if !Arc::ptr_eq(registry.own(), own) || registry.remote_ids().is_empty() {
+        return None;
+    }
+    let message = serde_json::from_slice::<P2PMessage>(data).ok()?;
+    let unspecified = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
+    let context = registry
+        .context_for_message(&message, unspecified, None)
+        .await;
+    (!Arc::ptr_eq(&context.network, own)).then_some(context.network)
+}
+
+/// Where a remote membership's announce goes directly: the peers that
+/// network's context knows, and its admins (principal and latest secondary)
+/// that pkarr already dialed - the way in before any member admitted it.
+pub(crate) async fn membership_announce_targets(
+    remote: &Network,
+    own: EndpointId,
+    dialed: &std::collections::HashMap<EndpointId, Vec<String>>,
+) -> Vec<(EndpointId, Vec<String>)> {
+    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> =
+        std::collections::HashMap::new();
+    if let Some((_, trust)) = remote.admission_parts() {
+        let admins = std::iter::once(trust.current_primary()).chain(trust.latest_secondary());
+        for admin in admins {
+            let id = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&admin.pubkey)
+                .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri));
+            if let Some(id) = id {
+                targets.insert(id, dialed.get(&id).cloned().unwrap_or_default());
+            }
+        }
+    }
+    for peer in remote.alive_peers().await {
+        if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
+            targets.insert(id, peer.endpoint_dialable_addrs());
+        }
+    }
+    targets.remove(&own);
+    targets.into_iter().collect()
+}
+
 fn topic_id() -> TopicId {
     TopicId::from_bytes(Sha256::digest(GOSSIP_TOPIC.as_bytes()).into())
 }
@@ -821,6 +865,10 @@ impl Discovery {
         let mut policy_tick = tokio::time::interval(POLICY_INTERVAL);
         policy_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let network = ctx.network.clone();
+        // The remote memberships' Chats (spec 2026-11-28, plan task 4.5):
+        // each queued action goes to that network's principal.
+        let (remote_chat_tx, mut remote_chat_rx) = tokio::sync::mpsc::channel(32);
+        network_chat::install_remote_outbound(remote_chat_tx);
         loop {
             tokio::select! {
                 event = gossip_events.next() => {
@@ -850,6 +898,36 @@ impl Discovery {
                 msg = announce_rx.recv() => {
                     let Some(data) = msg else { break };
                     let sealed = seal_announce(&secret, &data);
+                    // A remote membership's announce (it claims that network's
+                    // cluster) also goes straight to that network's peers and
+                    // admins over this endpoint. Over gossip alone it only
+                    // reached this node's neighbors on the shared topic, which
+                    // the other network's nodes often are not: they never
+                    // admitted the membership, refused its signed calls as an
+                    // unknown principal ("invalid control signature") and the
+                    // network showed it as connecting with 0 machines.
+                    if let Some(remote) = membership_of_announce(&network, &data).await {
+                        let targets = membership_announce_targets(&remote, endpoint.id(), &policy.dialed).await;
+                        debug!(
+                            "membership announce for {}: {} target(s)",
+                            remote.cluster_id().unwrap_or_default(),
+                            targets.len()
+                        );
+                        for (peer_id, addrs) in targets {
+                            if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
+                                debug!("membership announce to {}: backing off", peer_id.fmt_short());
+                                continue;
+                            }
+                            let transport = ctx.p2p.clone();
+                            let sealed = sealed.clone();
+                            tokio::spawn(async move {
+                                match transport.call(AnnounceCodec, peer_id, &addrs, sealed).await {
+                                    Ok(_) => debug!("membership announce to {}: delivered", peer_id.fmt_short()),
+                                    Err(error) => debug!("membership announce to {}: {error}", peer_id.fmt_short()),
+                                }
+                            });
+                        }
+                    }
                     if network.is_visitor() || network.is_direct_only() {
                         // The topic is shared by every network: a visitor's
                         // announce goes only to its admins and workers. A
@@ -1053,6 +1131,38 @@ impl Discovery {
                         let _ = reply.send(response);
                     });
                 }
+                out = remote_chat_rx.recv() => {
+                    let Some((network_id, ChatOutbound { request, reply })) = out else { continue };
+                    let Some(context) = crate::registry::get().and_then(|registry| registry.get(&network_id)) else {
+                        let _ = reply.send(ChatResponse::rejected("network_unreachable"));
+                        continue;
+                    };
+                    let Some((peer_id, addr_candidates)) = context.principal_peer().await else {
+                        let _ = reply.send(ChatResponse::rejected("principal_unavailable"));
+                        continue;
+                    };
+                    let transport = ctx.p2p.clone();
+                    tokio::spawn(async move {
+                        let action = request.action.clone();
+                        let response = match transport
+                            .call(NetworkChatCodec, peer_id, &addr_candidates, request)
+                            .await
+                        {
+                            Ok(response) => response,
+                            Err(error) => ChatResponse::rejected(error.to_string()),
+                        };
+                        // As for the own network: the principal relays to
+                        // everyone but the sender, which keeps its own copy.
+                        if response.accepted {
+                            if let Some(chat) = network_chat::remote_chat(&network_id) {
+                                if let Err(error) = chat.accept(action) {
+                                    debug!("network-chat: could not keep the sent action: {error}");
+                                }
+                            }
+                        }
+                        let _ = reply.send(response);
+                    });
+                }
                 out = audit_rx.recv() => {
                     let Some(AuditOutbound { peer_id, addr_candidates, event }) = out else { break };
                     let transport = ctx.p2p.clone();
@@ -1204,7 +1314,19 @@ async fn apply_policy(
     let direct_only = network.is_direct_only();
     let dedicated: &[RelayUrl] = if direct_only { &[] } else { dedicated };
     let public: &[(RelayUrl, Arc<iroh::RelayConfig>)] = if direct_only { &[] } else { public };
-    let relay_policy = gate.policy();
+    // The endpoint serves the own network and every remote membership: its
+    // map holds what the most permissive of them allows, and each connection
+    // is checked against its own network's policy (`tunnel_destination_for`).
+    let mut relay_policy = gate.policy();
+    if let Some(registry) = crate::registry::get() {
+        if Arc::ptr_eq(registry.own(), network) {
+            for id in registry.remote_ids() {
+                if let Some(remote) = registry.get(&id) {
+                    relay_policy = relay_policy.most_permissive(remote.relay_gate().policy());
+                }
+            }
+        }
+    }
     apply_relay_policy(endpoint, relay_policy, dedicated, public, policy).await;
     gate.set_members(peers.iter().filter_map(|peer| peer.endpoint_id.clone()));
 
@@ -1316,12 +1438,6 @@ async fn apply_policy(
 
 /// An `Announce` that came over gossip.
 async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
-    let network = &ctx.network;
-    // Off the network (discovery off, or taken off by its operator): nothing
-    // a peer says is heard, and nobody is dialed because of it.
-    if network.is_detached() {
-        return;
-    }
     // The author is the endpoint the announce declares; its signature has to
     // verify before anything in it is believed.
     const SIGNATURE_LEN: usize = 64;
@@ -1331,6 +1447,24 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
     let Ok(message) = serde_json::from_slice::<P2PMessage>(payload) else {
         return;
     };
+    // The announce belongs to the own network or to a remote membership
+    // sharing this endpoint, by the cluster it claims (`registry`).
+    let routed = match crate::registry::get() {
+        Some(registry) if Arc::ptr_eq(registry.own(), &ctx.network) => {
+            let unspecified = std::net::SocketAddr::from(([0, 0, 0, 0], 0));
+            registry
+                .context_for_message(&message, unspecified, None)
+                .await
+                .network
+        }
+        _ => ctx.network.clone(),
+    };
+    let network = &routed;
+    // Off the network (discovery off, or taken off by its operator): nothing
+    // a peer says is heard, and nobody is dialed because of it.
+    if network.is_detached() {
+        return;
+    }
     let P2PMessage::Announce {
         node_id,
         deploy_id,
@@ -1369,6 +1503,7 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
         trust_version,
         pom_version,
         pom_build,
+        protocol,
         relay,
         anon_tunnel,
         ..
@@ -1400,6 +1535,7 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
         trust_version,
         pom_version,
         pom_build,
+        protocol,
         relay,
         anon_tunnel,
         // The gossip path has no source address to rewrite, and the announced
@@ -1552,6 +1688,37 @@ async fn tunnel_destination_for(
     request: &infer_tunnel::TunnelRequest,
 ) -> Result<u16, (u16, String)> {
     let network = &ctx.network;
+    // A call for a remote membership is held to that network's relay policy:
+    // the endpoint's map may carry relays only another network allows.
+    if let (Some(registry), Some(connection)) = (crate::registry::get(), connection) {
+        let header = crate::registry::network_header();
+        if let Some((_, id)) = request
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(header))
+        {
+            let named =
+                crate::registry::CallNetwork(crate::memberships::NetworkId::new(id.clone()));
+            let allowed = match registry.for_call(Some(&named)) {
+                Some(context) => {
+                    context
+                        .path_allowed_by_relay_policy(p2p::selected_path(connection).as_ref())
+                        .await
+                }
+                None => false,
+            };
+            if !allowed {
+                debug!(
+                    "infer-tunnel: refused a call for network {id} from {}: its relay policy forbids this path",
+                    peer.fmt_short()
+                );
+                return Err((
+                    403u16,
+                    "this network's relay policy forbids this connection".to_string(),
+                ));
+            }
+        }
+    }
     // The destination is chosen by the sender and **resolved here**: the
     // remote peer names one of this node's two servers, never a port. On the
     // gateway, the closed list of routes is checked before forwarding - see
@@ -1740,6 +1907,11 @@ async fn answer_chat_request(ctx: &Ctx, peer: EndpointId, request: ChatRequest) 
         let source_is_principal = sender
             .as_ref()
             .is_some_and(|candidate| network.peer_is_principal(candidate));
+        if !source_is_principal {
+            if let Some(response) = accept_membership_relay(&peer_text, &request).await {
+                return response;
+            }
+        }
         if !source_is_principal || !chat.enabled() {
             return ChatResponse::rejected("relay_not_authorized");
         }
@@ -1770,6 +1942,31 @@ async fn answer_chat_request(ctx: &Ctx, peer: EndpointId, request: ChatRequest) 
         Some(_) => ChatResponse::rejected("sender_not_member"),
         None => ChatResponse::rejected("sender_unknown"),
     }
+}
+
+/// A message a remote membership's principal relays to its members (plan
+/// task 4.5): kept in that membership's Chat, never the own one, and never
+/// relayed on - this node is no principal there. `None` when no membership
+/// knows the sender as its principal.
+async fn accept_membership_relay(peer: &str, request: &ChatRequest) -> Option<ChatResponse> {
+    let registry = crate::registry::get()?;
+    for (id, chat) in network_chat::remote_chats() {
+        let Some(context) = registry.get(&id) else {
+            continue;
+        };
+        let from_principal = context.alive_peers().await.into_iter().any(|candidate| {
+            candidate.endpoint_id.as_deref() == Some(peer) && context.peer_is_principal(&candidate)
+        });
+        if !from_principal {
+            continue;
+        }
+        return Some(match chat.accept(request.action.clone()) {
+            Ok(true) => ChatResponse::accepted(),
+            Ok(false) => ChatResponse::rejected("network_chat_disabled"),
+            Err(error) => ChatResponse::rejected(error.to_string()),
+        });
+    }
+    None
 }
 
 async fn accept_original_chat(
@@ -2095,6 +2292,11 @@ async fn answer_lobby_request(
         if !chat.accepts_role(*role).await {
             return LobbyResponse::rejected("role_not_accepted");
         }
+        // A build on another protocol could join but never work with this
+        // network: refuse before any admin spends a decision on it.
+        if let Some(refusal) = protocol_refusal(&card) {
+            return LobbyResponse::rejected(refusal);
+        }
         let status = chat.request_admission(&node_id, card.clone(), *role);
         crate::home_statement::note_admission(chat, &node_id, home.as_deref());
         chat.set_admission_validator(
@@ -2249,6 +2451,28 @@ async fn relay_chat(
 
 #[cfg(test)]
 mod tests {
+    /// A tunneled call keeps the network it names (spec 2026-11-28): the
+    /// header reaches the loopback server, which checks membership in that
+    /// network (`registry::take_call_network`).
+    #[test]
+    fn a_tunneled_call_keeps_its_network_header() {
+        let header = crate::registry::network_header().to_string();
+        let request = infer_tunnel::TunnelRequest {
+            method: "POST".into(),
+            target: infer_tunnel::TunnelTarget::Inference,
+            path: "/v1/step".into(),
+            body: vec![],
+            headers: vec![(header.clone(), "b".into())],
+        };
+        let peer =
+            crate::p2p::secret_key(&ed25519_dalek::SigningKey::from_bytes(&[5; 32])).public();
+        let stamped = stamp_tunnel_peer(request, peer);
+        assert!(stamped
+            .headers
+            .iter()
+            .any(|(name, value)| name == &header && value == "b"));
+    }
+
     use super::*;
 
     fn key(seed: u8) -> SecretKey {
@@ -2557,5 +2781,26 @@ mod tests {
         let http = p2p::relay_url("http://203.0.113.7:52777").unwrap();
         assert!(relay_config(&https).quic.is_some());
         assert!(relay_config(&http).quic.is_none());
+    }
+}
+
+/// Why an admission request is refused for its build: a candidate on
+/// another network protocol could be approved and never work here.
+fn protocol_refusal(card: &crate::network_lobby::LobbyCard) -> Option<&'static str> {
+    (crate::network::protocol_of(card.protocol) != crate::network::NETWORK_PROTOCOL)
+        .then_some("incompatible_protocol")
+}
+
+#[cfg(test)]
+mod protocol_refusal_tests {
+    #[test]
+    fn a_candidate_on_another_protocol_is_refused_before_any_decision() {
+        let mut card = crate::network_lobby::LobbyCard::default();
+        assert_eq!(
+            super::protocol_refusal(&card),
+            Some("incompatible_protocol")
+        );
+        card.protocol = crate::network::NETWORK_PROTOCOL;
+        assert_eq!(super::protocol_refusal(&card), None);
     }
 }

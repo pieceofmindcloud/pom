@@ -11,6 +11,7 @@ describe("plugin sandbox", () => {
       { ...narrow, listen: "network" },
       { ...narrow, gpu: true },
       { ...narrow, read_paths: ["/opt/x"] },
+      { ...narrow, tmp: true },
     ];
     expect(sandboxWidens(null, null)).toBe(false);
     expect(sandboxWidens(null, wider[0])).toBe(false);
@@ -25,11 +26,12 @@ describe("plugin sandbox", () => {
   it("lists one line per permission", () => {
     const t = (key: string, values?: Record<string, string | number>) => `${key}${values ? JSON.stringify(values) : ""}`;
     expect(sandboxPermissions(narrow, t)).toEqual(["plugins.sandboxLoopback"]);
-    expect(sandboxPermissions({ network: "internet", listen: "network", gpu: true, read_paths: ["/a", "/b"] }, t)).toEqual([
+    expect(sandboxPermissions({ network: "internet", listen: "network", gpu: true, read_paths: ["/a", "/b"], tmp: true }, t)).toEqual([
       "plugins.sandboxInternet",
       "plugins.sandboxListenNetwork",
       "plugins.sandboxGpu",
       'plugins.sandboxReadPaths{"paths":"/a, /b"}',
+      "plugins.sandboxTmp",
     ]);
   });
 });

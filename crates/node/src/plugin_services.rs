@@ -128,7 +128,9 @@ fn parse_acp(entry: &Value) -> Option<AcpAgent> {
         && path.len() <= MAX_ACP_PATH
         && path.starts_with('/')
         && !path.starts_with("//")
-        && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
         && !path.split('/').any(|segment| segment == "..");
     let protocol_version = u32::try_from(entry["protocol_version"].as_u64()?).ok()?;
     (plain && protocol_version >= 1).then(|| AcpAgent {
@@ -931,7 +933,10 @@ mod tests {
         assert!(services[0].logs);
         assert_eq!(serde_json::to_value(&services[0]).unwrap()["logs"], true);
         assert!(!services[1].logs);
-        assert!(serde_json::to_value(&services[1]).unwrap().get("logs").is_none());
+        assert!(serde_json::to_value(&services[1])
+            .unwrap()
+            .get("logs")
+            .is_none());
     }
 
     #[test]
@@ -942,7 +947,10 @@ mod tests {
         );
         assert_eq!(
             services[0].acp,
-            Some(AcpAgent { path: "/acp".into(), protocol_version: 1 })
+            Some(AcpAgent {
+                path: "/acp".into(),
+                protocol_version: 1
+            })
         );
         let shown = serde_json::to_value(&services[0]).unwrap();
         assert_eq!(shown["acp"]["path"], "/acp");
@@ -963,7 +971,10 @@ mod tests {
             serde_json::json!({"path": "/acp", "protocol_version": 0}),
             serde_json::json!({"path": "/acp"}),
         ] {
-            assert!(parse_services("goose", &acp_entry(acp.clone())).is_empty(), "{acp}");
+            assert!(
+                parse_services("goose", &acp_entry(acp.clone())).is_empty(),
+                "{acp}"
+            );
         }
     }
 
@@ -1012,7 +1023,10 @@ mod tests {
         let services = parse_services("qdrant", &answer);
         assert_eq!(services.len(), 1);
         assert_eq!(services[0].acp, None);
-        assert!(serde_json::to_value(&services[0]).unwrap().get("acp").is_none());
+        assert!(serde_json::to_value(&services[0])
+            .unwrap()
+            .get("acp")
+            .is_none());
     }
 
     #[test]

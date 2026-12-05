@@ -5,11 +5,12 @@
  * centres on the screens and not on the window with the menu), like the macOS Dock. The POM's screens come
  * first, then a divider, the plugin apps that cannot be closed, another divider and the closable ones. A click goes to the app's
  * screen, a hover gear opens its settings, a hover X closes it, a right click
- * opens the system menu (`PiecesProvider`). On Pieces it always shows; on the
- * other screens it hides and comes up when the pointer reaches the bottom
- * edge, so it never sits on a screen's own content.
+ * opens the system menu (`PiecesProvider`). It is always shown, on every
+ * screen and size; a chevron at its end hides it, leaving a thin bar at the
+ * bottom edge that brings it back. The choice is kept in this browser.
  */
-import { Settings2, X } from "lucide-react";
+import { ChevronDown, Settings2, X } from "lucide-react";
+import { storageKey } from "../../lib/brand";
 import clsx from "clsx";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
@@ -22,6 +23,7 @@ import { useWindows } from "./windows";
 import { useChatUnread } from "../../lib/networkChatUnread";
 import { setActiveApp } from "../../lib/activeApp";
 import { removeFromDock, useDockPrefs, writeDockOrder } from "../../lib/dockPrefs";
+import { onLauncherRequest } from "../../lib/launcher";
 
 /** `items` in the saved order; an icon never placed keeps its turn after the placed ones. */
 function inOrder<T>(items: T[], keyOf: (item: T) => string, order: string[]): T[] {
@@ -34,6 +36,16 @@ function inOrder<T>(items: T[], keyOf: (item: T) => string, order: string[]): T[
 import { PIECES_ROUTE, SystemAppIcon, isInApp, systemApps, useMenuSections, type SystemApp } from "./systemApps";
 
 
+const HIDDEN_STORE = storageKey("dock-hidden");
+
+function loadHidden(): boolean {
+  try {
+    return localStorage.getItem(HIDDEN_STORE) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function Dock() {
   const { t } = useI18n();
   const { pathname } = useLocation();
@@ -44,7 +56,15 @@ export function Dock() {
     windows && windows.mode !== "full" ? windows.open({ key, title, path, icon }) : (setActiveApp(key), pieces.goTo(path));
   const windowed = (key: string) => (windows?.mode !== "full" && windows?.windows.some((w) => w.key === key)) ?? false;
   const { plugins, isOpen, routeOf, launching, busy, nameOf, entryOf, engines } = pieces;
-  const [shown, setShown] = useState(false);
+  const [dockHidden, setHiddenState] = useState(loadHidden);
+  const setHidden = (next: boolean) => {
+    setHiddenState(next);
+    try {
+      localStorage.setItem(HIDDEN_STORE, next ? "1" : "0");
+    } catch {
+      // Blocked storage: the choice lasts until the page reloads.
+    }
+  };
   // The same menu the Sidebar draws, so the dock opens nothing the menu hides.
   // The operator drags the icons into the order they want, within each group
   // (POM's screens, resident apps, closable apps); the order is saved here.
@@ -52,6 +72,8 @@ export function Dock() {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   const [launcher, setLauncher] = useState(false);
+  // The top bar's POM menu asks for it too (`lib/launcher.ts`).
+  useEffect(() => onLauncherRequest(() => setLauncher(true)), []);
   const dockRef = useRef<HTMLUListElement>(null);
   // The POM screens the operator took off the dock stay off (Settings > Appearance brings them back).
   const allSystem = systemApps(useMenuSections());
@@ -77,7 +99,30 @@ export function Dock() {
       else if (plugin) windows.setIcon(key, <AppIcon plugin={plugin} engine={engines.has(plugin.code)} dim={false} small storeIcon={entryOf(plugin.code)?.icon_url} />);
     }
   });
-  if (docked.length === 0 && system.length === 0 && !pinnedOpen) return null;
+  const gone = docked.length === 0 && system.length === 0 && !pinnedOpen;
+  const visible = !dockHidden && !gone;
+
+  // The room the dock takes over the bottom of the screens
+  // (`--pom-dock-space`), so a screen with a bar at its foot (the Chat's
+  // composer) keeps that bar above it; 0 while hidden or gone. Before the
+  // early return below, so the hooks run in the same order every render.
+  useEffect(() => {
+    const root = document.documentElement;
+    const dock = dockRef.current;
+    const set = () => {
+      const space = visible && dock ? Math.ceil(dock.getBoundingClientRect().height) + 16 : 0;
+      root.style.setProperty("--pom-dock-space", `${space}px`);
+    };
+    set();
+    const observer = dock && typeof ResizeObserver !== "undefined" ? new ResizeObserver(set) : undefined;
+    if (dock) observer?.observe(dock);
+    return () => {
+      observer?.disconnect();
+      root.style.setProperty("--pom-dock-space", "0px");
+    };
+  }, [visible]);
+
+  if (gone) return null;
   const pinned = inOrder(docked.filter((plugin) => !plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
   const closable = inOrder(docked.filter((plugin) => plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
   const groups = [system.map((app) => `system:${app.key}`), pinned.map((p) => `plugin:${p.code}`), closable.map((p) => `plugin:${p.code}`)];
@@ -115,7 +160,6 @@ export function Dock() {
       if (event.clientY > 0 && event.clientY < top - 48) removeFromDock(key);
     },
   });
-  const visible = pinnedOpen || shown;
 
   const systemTile = (app: SystemApp) => {
     const name = t(app.labelKey);
@@ -135,12 +179,13 @@ export function Dock() {
           type="button"
           data-dock-key={`system:${app.key}`}
           onClick={() =>
-            // Pieces opens the launcher with the closed apps, like the macOS Applications folder.
-            app.to === PIECES_ROUTE ? setLauncher((open) => !open) : openApp(`system:${app.key}`, name, app.to, <SystemAppIcon app={app} />)
+            // Pieces goes to the desktop and opens the launcher (the search of
+            // the apps), like the macOS Applications folder; again, it closes.
+            app.to === PIECES_ROUTE ? (launcher ? setLauncher(false) : (setActiveApp("system:pieces"), pieces.goTo(PIECES_ROUTE), setLauncher(true))) : openApp(`system:${app.key}`, name, app.to, <SystemAppIcon app={app} />)
           }
           aria-label={t("backgroundServices.goToSystem", { name })}
           aria-current={here ? "page" : undefined}
-          className="relative rounded-[0.7rem] transition-transform duration-200 ease-out hover:-translate-y-1 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aqua/70"
+          className="relative rounded-[0.7rem] transition-transform duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aqua/70"
         >
           <SystemAppIcon app={app} />
           {app.key === "public-networks" && unread > 0 && (
@@ -160,13 +205,13 @@ export function Dock() {
         >
           {name}
         </span>
-        <span className={clsx("h-1 w-1 rounded-full", here || windowed(`system:${app.key}`) ? "bg-white/80" : "bg-transparent")} aria-hidden="true" />
+        <span className={clsx("h-[3px] rounded-full transition-all duration-200", here ? "w-4 bg-iris" : windowed(`system:${app.key}`) ? "w-2 bg-fg/60" : "w-2 bg-transparent")} aria-hidden="true" />
       </li>
     );
   };
 
   const divider = (key: string) => (
-    <li key={key} aria-hidden="true" data-testid="dock-divider" className="mx-0.5 mb-1.5 h-9 w-px self-end bg-white/20" />
+    <li key={key} aria-hidden="true" data-testid="dock-divider" className="mx-0.5 mb-1.5 h-9 w-px self-end bg-fg/15" />
   );
 
   const tile = (plugin: ActivePluginUi) => {
@@ -198,7 +243,7 @@ export function Dock() {
           }
           aria-label={route ? t("backgroundServices.goTo", { name }) : t("backgroundServices.settingsNamed", { name })}
           className={clsx(
-            "relative rounded-[0.7rem] transition-transform duration-200 ease-out hover:-translate-y-1 hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aqua/70",
+            "relative rounded-[0.7rem] transition-transform duration-200 ease-out hover:-translate-y-0.5 hover:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-aqua/70",
             busy === plugin.code && "animate-pulse",
             launching === plugin.code && "animate-bounce",
           )}
@@ -235,47 +280,59 @@ export function Dock() {
         >
           {name}
         </span>
-        <span className={clsx("h-1 w-1 rounded-full", isOpen(plugin) ? "bg-white/80" : "bg-transparent")} aria-hidden="true" />
+        <span className={clsx("h-[3px] rounded-full transition-all duration-200", isOpen(plugin) ? "w-2 bg-fg/60" : "w-2 bg-transparent")} aria-hidden="true" />
       </li>
     );
   };
 
   return (
     <>
-      {/* The bottom edge that brings a hidden dock up. */}
-      {!pinnedOpen && (
-        <div
-          aria-hidden="true"
-          data-testid="dock-hot-edge"
-          onPointerEnter={() => setShown(true)}
-          className="absolute inset-x-0 bottom-0 z-40 h-2"
-        />
+      {/* A hidden dock leaves a thin bar at the bottom edge that brings it back. */}
+      {dockHidden && (
+        <button
+          type="button"
+          data-testid="dock-show"
+          aria-label={t("dock.show")}
+          title={t("dock.show")}
+          onClick={() => setHidden(false)}
+          className="group absolute bottom-0 left-1/2 z-40 flex h-4 w-40 -translate-x-1/2 items-end justify-center pb-1"
+        >
+          <span className="h-1 w-24 rounded-full bg-white/40 shadow-[0_0_6px_rgb(0_0_0/0.5)] transition-colors group-hover:bg-white/70" />
+        </button>
       )}
       <section
         aria-label={t("backgroundServices.running", { count: docked.length })}
-        onPointerEnter={() => setShown(true)}
-        onPointerLeave={() => setShown(false)}
-        onFocus={() => setShown(true)}
-        onBlur={() => setShown(false)}
+        aria-hidden={dockHidden || undefined}
         className={clsx(
-          "pointer-events-none absolute inset-x-0 bottom-3 z-40 flex justify-center px-4 transition-transform duration-300 ease-out",
+          "pointer-events-none absolute inset-x-0 bottom-3 z-40 flex items-end justify-center gap-1.5 px-4 transition-transform duration-300 ease-out",
           visible ? "translate-y-0" : "translate-y-[calc(100%+1rem)]",
         )}
       >
         <ul
           ref={dockRef}
           data-testid="services-dock"
-          className="pointer-events-auto flex max-w-full flex-wrap items-end justify-center gap-x-2 gap-y-2 rounded-2xl border border-white/15 bg-[#0d0a1a]/70 px-2.5 pb-1 pt-2 shadow-[0_18px_50px_rgb(0_0_0/0.5)] backdrop-blur-2xl"
+          className="pointer-events-auto flex max-w-full flex-nowrap items-end justify-start gap-x-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>li]:shrink-0 lg:flex-wrap lg:justify-center lg:gap-y-2 lg:overflow-visible rounded-[14px] bg-surface/45 px-2 pb-1 pt-1.5 shadow-[0_12px_36px_rgb(0_0_0/0.28)] backdrop-blur-2xl backdrop-saturate-150"
         >
           {system.map(systemTile)}
           {system.length > 0 && docked.length > 0 && divider("system-divider")}
           {docked.length === 0 && system.length === 0 && (
-            <li className="px-4 py-2 text-xs text-white/60">{t("backgroundServices.noneOpen")}</li>
+            <li className="px-4 py-2 text-xs text-muted">{t("backgroundServices.noneOpen")}</li>
           )}
           {pinned.map(tile)}
           {pinned.length > 0 && closable.length > 0 && divider("apps-divider")}
           {closable.map(tile)}
         </ul>
+        <button
+          type="button"
+          data-testid="dock-hide"
+          aria-label={t("dock.hide")}
+          title={t("dock.hide")}
+          tabIndex={dockHidden ? -1 : undefined}
+          onClick={() => setHidden(true)}
+          className="pointer-events-auto mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-[10px] bg-surface/45 text-muted shadow-lg backdrop-blur-2xl backdrop-saturate-150 hover:text-fg"
+        >
+          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        </button>
       </section>
       {launcher && (
         <Launcher

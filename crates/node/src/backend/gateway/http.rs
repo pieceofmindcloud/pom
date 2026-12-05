@@ -5,21 +5,13 @@ use super::*;
 /// Carries the port the gateway bound, which the native window loads.
 pub(crate) type GatewayReadySender = std::sync::mpsc::SyncSender<u16>;
 
-pub(crate) async fn start_gateway_with_ready(
-    state: GatewayState,
-    port: u16,
-    ready: Option<GatewayReadySender>,
-) -> Result<()> {
-    crate::config::validate_gateway_port(port)?;
-    let warm = state.clone();
-    let tls_server = state.tls_server.clone();
-    let quic_server = state.quic_server.clone();
-    let quic_port = state.quic_port;
-    crate::user_session::announce_operator_path();
-    let _ = crate::user_session::demo_mode();
+/// The whole HTTP surface over one state. The own network's and each remote
+/// membership's (`GatewayState::for_membership`) are built from it, so a
+/// call from network B meets exactly what a single-network member of B
+/// would serve.
+pub(crate) fn build_app(state: GatewayState) -> Router {
     let admin = admin::admin_routes().with_state(state.clone());
-    crate::gpu_arbiter::install(state.clone());
-    let app = Router::new()
+    Router::new()
         .route("/api/generate", post(handle_generate))
         .route("/generate", post(handle_generate)) // alias
         .route("/api/access", get(admin_access_status))
@@ -159,7 +151,261 @@ pub(crate) async fn start_gateway_with_ready(
         // browser, which then failed the whole stream with "network error".
         .layer(compression())
         // Every response says which node it came from; see `peer_client::answered_by_other_node`.
-        .layer(middleware::map_response(crate::peer_client::stamp_node_id));
+        .layer(middleware::map_response(crate::peer_client::stamp_node_id))
+}
+
+/// Each membership's router, built on its first call.
+fn membership_apps(
+) -> &'static std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Router>> {
+    static APPS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Router>>,
+    > = std::sync::OnceLock::new();
+    APPS.get_or_init(Default::default)
+}
+
+/// Drops a membership's router (leave or ban).
+pub(crate) fn forget_membership_app(id: &crate::memberships::NetworkId) {
+    membership_apps()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(id);
+}
+
+/// The network a demonstration visitor's browser call reads: a person's
+/// session (`SessionPrincipal::User`) on a demonstration node that works for
+/// another network (its worker membership) sees that network, as on a
+/// single-network member of it, never this node's own. The operator's own
+/// session and every node-to-node call keep their routing.
+#[cfg(test)]
+pub(crate) async fn demo_visitor_network_when(
+    demo_requested: bool,
+    state: &GatewayState,
+    request: &axum::extract::Request,
+) -> Option<crate::memberships::NetworkId> {
+    let session = demo_session_of(demo_requested, request)?;
+    demo_visitor_session_network(state, session).await
+}
+
+/// The session cookie of a browser call on a demonstration node; owned, so
+/// no reference to the request (not `Sync`) is held across an await.
+fn demo_session_of(demo_requested: bool, request: &axum::extract::Request) -> Option<String> {
+    if !demo_requested
+        || request
+            .extensions()
+            .get::<crate::serve::TransportPeer>()
+            .is_some()
+    {
+        return None;
+    }
+    let secure = request
+        .extensions()
+        .get::<crate::serve::TransportSecurity>()
+        .is_some_and(|transport| transport.0);
+    crate::auth::session_id_from_cookie(request.headers(), secure).map(str::to_owned)
+}
+
+async fn demo_visitor_session_network(
+    state: &GatewayState,
+    session: String,
+) -> Option<crate::memberships::NetworkId> {
+    let id = state
+        .auth
+        .read()
+        .await
+        .memberships
+        .worker()?
+        .network_id
+        .clone();
+    let principal = state.admin_sessions.lock().await.principal(&session, "")?;
+    matches!(principal, crate::user_session::SessionPrincipal::User(_)).then_some(id)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Membership states a test serves without the process-wide registry.
+    pub(crate) static TEST_MEMBER_STATES: std::cell::RefCell<
+        std::collections::HashMap<crate::memberships::NetworkId, GatewayState>,
+    > = Default::default();
+}
+
+fn member_state_for(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+) -> Option<GatewayState> {
+    #[cfg(test)]
+    if let Some(member) = TEST_MEMBER_STATES.with(|states| states.borrow().get(id).cloned()) {
+        return Some(member);
+    }
+    state.for_membership(id)
+}
+
+/// Sends a call that names a remote membership (the network header,
+/// `registry::CallNetwork`) to that membership's router. A call naming a
+/// network this node is not in is left to the own router, whose checks
+/// refuse it (`auth::caller_is_member_in`).
+pub(crate) async fn membership_dispatch(
+    State(state): State<GatewayState>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let mut request = request;
+    if request
+        .extensions()
+        .get::<crate::registry::CallNetwork>()
+        .is_none()
+    {
+        // A call from another network's node carries no header: its caller,
+        // as the transport proved it, says which network it is.
+        let caller = request
+            .extensions()
+            .get::<crate::serve::TransportPeer>()
+            .map(|peer| peer.node_id.clone());
+        if let (Some(caller), Some(registry)) = (caller, crate::registry::get()) {
+            if let Some(id) = registry.network_of_caller(&caller).await {
+                request
+                    .extensions_mut()
+                    .insert(crate::registry::CallNetwork(id));
+            }
+        }
+    }
+    if request
+        .extensions()
+        .get::<crate::registry::CallNetwork>()
+        .is_none()
+    {
+        // `demo_requested`, not `demo_mode`: a demonstration waiting for its
+        // principal must refuse the person on the member router too, and the
+        // member router's `after_gate` does that (503 `demo_not_authorized`),
+        // so routing early opens nothing; only a `User` session is routed.
+        let session = demo_session_of(crate::user_session::demo_requested(), &request);
+        let named = match session {
+            Some(session) => demo_visitor_session_network(&state, session).await,
+            None => None,
+        };
+        if let Some(id) = named {
+            request
+                .extensions_mut()
+                .insert(crate::registry::CallNetwork(id));
+            let own_profile = state.auth.read().await.profile;
+            request
+                .extensions_mut()
+                .insert(DemoVisitorSurface(own_profile));
+        }
+    }
+    let demo_surface = request.extensions().get::<DemoVisitorSurface>().copied();
+    let Some(named) = request
+        .extensions()
+        .get::<crate::registry::CallNetwork>()
+        .cloned()
+    else {
+        return next.run(request).await;
+    };
+    let cached = membership_apps()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&named.0)
+        .cloned();
+    let app = match cached {
+        Some(app) => app,
+        None => match member_state_for(&state, &named.0) {
+            Some(member_state) => {
+                let app = build_app(member_state);
+                membership_apps()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(named.0.clone(), app.clone());
+                app
+            }
+            None => return next.run(request).await,
+        },
+    };
+    use tower::ServiceExt;
+    use tracing::Instrument;
+    // Nothing logged while serving another network reaches the own
+    // network's admins (`cluster_logs::MEMBERSHIP_SPAN`, plan task 5.5).
+    let span = tracing::info_span!("membership");
+    let path = request.uri().path().to_owned();
+    let response = match app.oneshot(request).instrument(span).await {
+        Ok(response) => response,
+        Err(never) => match never {},
+    };
+    match demo_surface {
+        Some(surface) => demo_surface_profile(response, &path, surface.0).await,
+        None => response,
+    }
+}
+
+/// A demonstration visitor's call routed to the worker membership's router
+/// (`demo_visitor_session_network`) keeps the demonstration's surface: the
+/// screens follow this node's own profile, as before multi-network
+/// membership, not the role the node holds in the served network. It only
+/// widens which reads the session reaches; `user_session::after_gate` still
+/// keeps a person to `user_may_call`, so writes stay refused.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DemoVisitorSurface(pub crate::profile::NodeProfile);
+
+/// `/api/ui/node` (and the node inside `/api/ui/cluster`) answered by the
+/// member router reports the membership's role; the interface gates its
+/// screens on it, so the demonstration's own profile is reported instead.
+async fn demo_surface_profile(
+    response: Response,
+    path: &str,
+    profile: crate::profile::NodeProfile,
+) -> Response {
+    if !matches!(path, "/api/ui/node" | "/api/ui/cluster") || !response.status().is_success() {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 64 * 1024 * 1024).await else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "response too large").into_response();
+    };
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Response::from_parts(parts, axum::body::Body::from(bytes));
+    };
+    let profile = serde_json::Value::String(profile.to_string());
+    let node = if path == "/api/ui/node" {
+        Some(&mut value)
+    } else {
+        value.get_mut("node")
+    };
+    if let Some(object) = node.and_then(|node| node.as_object_mut()) {
+        if object.contains_key("profile") {
+            object.insert("profile".into(), profile);
+        }
+    }
+    let Ok(bytes) = serde_json::to_vec(&value) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "response not encoded").into_response();
+    };
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
+/// A call naming a remote membership runs through that membership's own
+/// router (plan task 5.0), whose state is that network's. The dispatch wraps
+/// the router from outside: as a `Router::layer` it ran after routing, so the
+/// member router matched the path a second time and every handler with a
+/// `Path` extractor failed with "Expected 1 but got 2" (the demo's
+/// `/admin-ui/*path` pages, for one).
+pub(crate) fn with_membership_dispatch(state: GatewayState, app: Router) -> Router {
+    Router::new()
+        .fallback_service(app)
+        .layer(middleware::from_fn_with_state(state, membership_dispatch))
+}
+
+pub(crate) async fn start_gateway_with_ready(
+    state: GatewayState,
+    port: u16,
+    ready: Option<GatewayReadySender>,
+) -> Result<()> {
+    crate::config::validate_gateway_port(port)?;
+    let warm = state.clone();
+    let tls_server = state.tls_server.clone();
+    let quic_server = state.quic_server.clone();
+    let quic_port = state.quic_port;
+    crate::user_session::announce_operator_path();
+    let _ = crate::user_session::demo_mode();
+    crate::gpu_arbiter::install(state.clone());
+    let app = with_membership_dispatch(state.clone(), build_app(state.clone()));
 
     // A visitor's delegated request runs through this same router.
     crate::delegation::install_router(app.clone());
@@ -228,6 +474,11 @@ pub(super) async fn network_chat_policy(
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PublicNetworkView {
     pub cluster_id: String,
+    /// The network protocol its principal speaks (`network::NETWORK_PROTOCOL`);
+    /// 0 from a build before the field. The directory marks a network on
+    /// another protocol as one this machine cannot join.
+    #[serde(default)]
+    pub protocol: u32,
     pub name: String,
     pub fingerprint: String,
     /// `pk:` key of the principal publishing the network. The network is found
@@ -311,10 +562,28 @@ fn directory_settings(state: &GatewayState) -> crate::public_directory::PublicDi
         .unwrap_or_default()
 }
 
+/// Adds `network` to a listing unless it is already there. A second
+/// description of the same network replaces the first when it reports a newer
+/// protocol: any member answers for its network, and one still on an earlier
+/// build describes it as that build would (protocol 0), which made the screen
+/// call a current network "older release" for as long as that answer came
+/// first.
+pub(crate) fn add_or_upgrade(networks: &mut Vec<PublicNetworkView>, network: PublicNetworkView) {
+    match networks
+        .iter_mut()
+        .find(|known| known.fingerprint == network.fingerprint)
+    {
+        Some(known) if network.protocol > known.protocol => *known = network,
+        Some(_) => {}
+        None => networks.push(network),
+    }
+}
+
 fn directory_network_from_view(
     view: &PublicNetworkView,
 ) -> crate::public_directory::PublicDirectoryNetwork {
     crate::public_directory::PublicDirectoryNetwork {
+        protocol: view.protocol,
         cluster_id: view.cluster_id.clone(),
         name: view.name.clone(),
         fingerprint: view.fingerprint.clone(),
@@ -345,6 +614,7 @@ fn view_from_directory_record(
             .unwrap_or_default();
     let network = record.network;
     PublicNetworkView {
+        protocol: network.protocol,
         cluster_id: network.cluster_id,
         name: network.name,
         fingerprint: network.fingerprint,
@@ -427,13 +697,7 @@ pub(crate) async fn directory_public_networks(
     let (records, _) = merge_directory_replicas(database, client, replicas).await;
     let mut networks: Vec<PublicNetworkView> = Vec::new();
     for record in records {
-        let network = view_from_directory_record(record);
-        if !networks
-            .iter()
-            .any(|known| known.fingerprint == network.fingerprint)
-        {
-            networks.push(network);
-        }
+        add_or_upgrade(&mut networks, view_from_directory_record(record));
     }
     networks
 }
@@ -782,6 +1046,7 @@ pub(crate) async fn local_network_view(state: &GatewayState) -> Option<PublicNet
     let directory_replicas = directory_settings(state).replicas;
     let relay_hints = crate::webui::relay_hint_keys(&state.auth.read().await.relay_peers);
     Some(PublicNetworkView {
+        protocol: crate::network::NETWORK_PROTOCOL,
         cluster_id: document.anchor.cluster_id.clone(),
         name: network.public_name.clone(),
         fingerprint,
@@ -1003,12 +1268,8 @@ pub(super) async fn public_networks(
         futures::future::join_all(relay_keys.iter().map(|key| relay_directory(key))),
     );
     for network in from_relays.into_iter().flatten() {
-        if matches_geo_label(&network.geo_label, &query)
-            && !networks
-                .iter()
-                .any(|known| known.fingerprint == network.fingerprint)
-        {
-            networks.push(network);
+        if matches_geo_label(&network.geo_label, &query) {
+            add_or_upgrade(&mut networks, network);
         }
     }
     remember_listed_publishers(&networks);
@@ -1163,12 +1424,7 @@ async fn collect_public_networks(
         if has_geo_filter && !matches_geo_label(&network.geo_label, query) {
             continue;
         }
-        if !networks
-            .iter()
-            .any(|known: &PublicNetworkView| known.fingerprint == network.fingerprint)
-        {
-            networks.push(network);
-        }
+        add_or_upgrade(&mut networks, network);
     }
 
     let mut geo_cache = state
@@ -1269,12 +1525,7 @@ async fn collect_public_networks(
                 fingerprint: network.fingerprint.clone(),
                 observed_at: chrono::Utc::now().to_rfc3339(),
             });
-            if !networks
-                .iter()
-                .any(|known: &PublicNetworkView| known.fingerprint == network.fingerprint)
-            {
-                networks.push(network);
-            }
+            add_or_upgrade(&mut networks, network);
             listed = true;
             break;
         }
@@ -1287,12 +1538,8 @@ async fn collect_public_networks(
         });
         if !listed && !known_cluster && !members.contains(&peer.node_id) {
             if let Some(network) = describe_by_key(&peer.pubkey).await {
-                if (!has_geo_filter || matches_geo_label(&network.geo_label, query))
-                    && !networks
-                        .iter()
-                        .any(|known: &PublicNetworkView| known.fingerprint == network.fingerprint)
-                {
-                    networks.push(network);
+                if !has_geo_filter || matches_geo_label(&network.geo_label, query) {
+                    add_or_upgrade(&mut networks, network);
                 }
             }
         }
@@ -1719,6 +1966,7 @@ pub(super) async fn handle_health(State(state): State<GatewayState>) -> Json<Hea
         pipeline_peers,
         default_model: state.active_model().await,
         runtime_capacity: state.network.runtime_capacity(),
+        network_protocol: crate::network::NETWORK_PROTOCOL,
     })
 }
 

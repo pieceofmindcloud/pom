@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   toast: { error: vi.fn(), fromError: vi.fn(), success: vi.fn() },
   admissions: { data: [] as unknown[], refetch: vi.fn() },
   decide: vi.fn(),
+  memberships: undefined as unknown,
+  chatArgs: [] as unknown[][],
 }));
 
 vi.mock("../lib/admissions", () => ({
@@ -26,7 +28,9 @@ vi.mock("../lib/api", () => ({
 vi.mock("../lib/queries", () => ({
   useNode: () => ({ data: { node_id: "node-local" } }),
   useCluster: () => ({ data: { peers: [{ node_id: "node-peer", short_id: "node-peer", node: { hostname: "salem" } }] } }),
-  useNetworkChat: () => {
+  useMemberships: () => ({ data: mocks.memberships }),
+  useNetworkChat: (...args: unknown[]) => {
+    mocks.chatArgs.push(args);
     const [data, setData] = useState<unknown>(null);
     const [isLoading, setIsLoading] = useState(true);
     const refetch = useCallback(async () => {
@@ -72,6 +76,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  mocks.memberships = undefined;
+  mocks.chatArgs = [];
   cleanup();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -88,6 +94,28 @@ function mount(path = "/network-chat") {
 }
 
 describe("NetworkChat", () => {
+  it("opens a membership's Chat and sends there (plan task 6.3)", async () => {
+    mocks.memberships = {
+      own: { network_id: "own1", name: "Casa", role: "admin", state: "connected", peers: 1 },
+      remote: [{ network_id: "lab1", label: "Lab" }],
+      delegation_limited: false,
+    };
+    mount("/network-chat?network_id=lab1");
+    expect(await screen.findByText("Olá da rede")).toBeTruthy();
+    expect((screen.getByTestId("network-chat-network") as HTMLSelectElement).value).toBe("lab1");
+    expect(mocks.chatArgs.at(-1)?.[2]).toBe("lab1");
+    fireEvent.change(screen.getByPlaceholderText("Escreva para a rede…"), { target: { value: "oi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.anything(), "lab1"));
+  });
+
+  it("draws no network choice without memberships", async () => {
+    mount();
+    expect(await screen.findByText("Olá da rede")).toBeTruthy();
+    expect(screen.queryByTestId("network-chat-network")).toBeNull();
+    expect(mocks.chatArgs.at(-1)?.[2]).toBeNull();
+  });
+
   it("loads the history, participants and sends text with the identified action", async () => {
     mount();
 

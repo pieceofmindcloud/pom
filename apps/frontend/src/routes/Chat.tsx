@@ -25,7 +25,10 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  Leaf,
   Paperclip,
+  Puzzle,
+  Wrench,
   Pencil,
   Plus,
   Square,
@@ -35,18 +38,22 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { PluginEventCard } from "../components/PluginEventCard";
-import { PluginChips, PluginMentionList, mentionQuery, withoutMention } from "../components/PluginMention";
+import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
+import { ChatNoticeQuestion, noticeOf } from "../components/ChatNoticeQuestion";
+import { storageKey } from "../lib/brand";
+import { useWindowFrame } from "../lib/inlineWindow";
+import { MentionText, PluginChips, PluginMentionList, mentionMatches, mentionQuery, withMention } from "../components/PluginMention";
 import { Confirm } from "../components/Confirm";
 import { useChatMcp } from "../lib/chatMcp";
 import { CLOSE_TOOL, OPEN_TOOL, openAiTools, type McpTool, type PluginEvent } from "../lib/mcpClient";
-import { applyPluginOps, type ChatToolRun, type PluginOps, type ToolRoundResult } from "../lib/chatStore";
-import { AgentChat } from "../components/chat/AgentChat";
-import { AgentPicker } from "../components/chat/AgentPicker";
+import { applyPluginOps, type AgentTurnContext, type ChatToolRun, type PluginOps, type ToolRoundResult } from "../lib/chatStore";
 import { chatAgentKey } from "../lib/types";
+import type { AcpSessionInfo } from "../lib/acp/connection";
+import { agentPrompt, listAgentSessions, loadAgentTranscript, runAgentTurn, setPermissionAsker } from "../lib/acp/agentChat";
 import { ChatSessionList } from "../components/ChatSessionList";
 import { ChatHero } from "../components/ChatHero";
 import { MissingPiece } from "../components/MissingPiece";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { canAccessRoute } from "../lib/access";
 import { modelSearchRoute } from "../lib/modelSearch";
 import { ChatWaitingLine } from "../components/ChatWaitingLine";
@@ -100,7 +107,7 @@ import {
 import { useStableRecord } from "../lib/stableRecord";
 import { awaitingModels, connectionStuck, isConnecting } from "../lib/connection";
 import type { ChatImageWorkflow, ConnectionStatus } from "../lib/types";
-import { chatModelOptions } from "../lib/chatModels";
+import { chatModelOptions, providerModels, remoteLabel, remoteModels, type RemoteModel } from "../lib/chatModels";
 import { useToast } from "../lib/toast";
 import { ChatImageGrid } from "../components/ChatImageGrid";
 import { startChatImage } from "../lib/chatImage";
@@ -201,10 +208,172 @@ function EventMark({ message }: { message: ChatMessage }) {
 }
 
 /** The plugin tools the model called for this answer, each foldable to its arguments and result. */
+/** Event turns the Chat may send in a row before it waits for the person again. */
+const MAX_EVENT_TURNS = 4;
+
+/** How many of the conversation's last user turns were the Chat's own event turns. */
+function eventTurnsInARow(messages: ChatMessage[]): number {
+  let count = 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.role !== "user") continue;
+    if (!message.eventTurn) break;
+    count += 1;
+  }
+  return count;
+}
+
+type ActivityKey = "thinking" | "tools" | "events";
+
+/**
+ * What happened behind an answer, closed above it: the model's thinking, the
+ * tools it called and the plugin events it answered, one chip each, drawn only
+ * when there is something in it. A chip opens its panel below the row.
+ */
+function AnswerActivity({ message, live }: { message: ChatMessage; live: boolean }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState<ActivityKey | null>(null);
+  const runs = message.toolRuns ?? [];
+  const events = message.pluginEvents ?? [];
+  const thinking = Boolean(message.reasoning);
+  if (!thinking && runs.length === 0 && events.length === 0) return null;
+  const toggle = (key: ActivityKey) => setOpen((current) => (current === key ? null : key));
+  const thinkingLive = live && !message.content && runs.length === 0;
+  const failed = runs.some((run) => run.isError);
+  return (
+    <div className="mb-3" data-testid="answer-activity">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {thinking && (
+          <ActivityChip active={open === "thinking"} onClick={() => toggle("thinking")} testId="chat-thinking" live={thinkingLive}>
+            <span>{t(thinkingLive ? "chat.thinkingLive" : "chat.thinkingDone")}</span>
+            {(message.reasoningTokens ?? 0) > 0 && (
+              <span className="font-mono text-[0.68rem] opacity-80" data-testid="chat-thinking-tokens">{t("chat.thinkingTokens", { count: message.reasoningTokens ?? 0 })}</span>
+            )}
+          </ActivityChip>
+        )}
+        {runs.length > 0 && (
+          <ActivityChip active={open === "tools"} onClick={() => toggle("tools")} testId="chat-tool-calls" live={live && !message.content} warn={failed}>
+            <Wrench className="h-3 w-3" aria-hidden="true" />
+            <span>{t("chatPlugins.toolCalls", { count: runs.length })}</span>
+          </ActivityChip>
+        )}
+        {events.length > 0 && (
+          <ActivityChip active={open === "events"} onClick={() => toggle("events")} testId="chat-events">
+            <Puzzle className="h-3 w-3" aria-hidden="true" />
+            <span>{t("chatPlugins.events", { count: events.length })}</span>
+          </ActivityChip>
+        )}
+      </div>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key={open}
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.2 }}
+            className="overflow-hidden"
+          >
+            <div className="mt-2 rounded-xl border border-iris/20 bg-iris/[0.04] px-3 py-2.5 text-sm text-muted">
+              {open === "thinking" && <Markdown>{message.reasoning ?? ""}</Markdown>}
+              {open === "tools" && <ToolRuns runs={runs} />}
+              {open === "events" && (
+                <div className="flex flex-col gap-1.5">
+                  {events.map((event, index) => <PluginEventCard key={index} event={event} />)}
+                </div>
+              )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+/** The questions among these events (an agent's ask_user), answered with buttons in the conversation. */
+function NoticeQuestions({ events }: { events: PluginEvent[] }) {
+  return (
+    <>
+      {events.map((event, index) => {
+        const notice = noticeOf(event);
+        return notice ? <ChatNoticeQuestion key={notice.id ?? index} event={event} notice={notice} /> : null;
+      })}
+    </>
+  );
+}
+
+const CALM_KEY = storageKey("chat.calm");
+
+/** Calm mode: only the conversation - no thinking, tools, events or telemetry. Kept per browser. */
+function useCalmMode(): [boolean, (next: boolean) => void] {
+  const [calm, setCalm] = useState(() => {
+    try {
+      return window.localStorage.getItem(CALM_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const change = (next: boolean) => {
+    setCalm(next);
+    try {
+      window.localStorage.setItem(CALM_KEY, next ? "1" : "0");
+    } catch {
+      /* the choice lasts for this page only */
+    }
+  };
+  return [calm, change];
+}
+
+/** Plugin events that answer nothing: one closed Events chip in the conversation. */
+function EventsGroup({ events, calm }: { events: PluginEvent[]; calm?: boolean }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  if (calm) return events.some((event) => noticeOf(event)) ? <div><NoticeQuestions events={events} /></div> : null;
+  return (
+    <div data-testid="chat-events-group">
+      <ActivityChip active={open} onClick={() => setOpen((value) => !value)} testId="chat-events">
+        <Puzzle className="h-3 w-3" aria-hidden="true" />
+        <span>{t("chatPlugins.events", { count: events.length })}</span>
+      </ActivityChip>
+      {open && (
+        <div className="mt-2 flex flex-col gap-1.5 rounded-xl border border-iris/20 bg-iris/[0.04] px-3 py-2.5">
+          {events.map((event, index) => <PluginEventCard key={index} event={event} />)}
+        </div>
+      )}
+      <NoticeQuestions events={events} />
+    </div>
+  );
+}
+
+function ActivityChip({ active, onClick, testId, live, warn, children }: { active: boolean; onClick: () => void; testId: string; live?: boolean; warn?: boolean; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-expanded={active}
+      onClick={onClick}
+      data-testid={testId}
+      className={clsx(
+        "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-iris",
+        warn ? "border-rose/30 bg-rose/[0.05] text-rose hover:bg-rose/[0.1]" : "border-iris/25 bg-iris/[0.05] text-iris hover:bg-iris/[0.1]",
+      )}
+    >
+      {live && (
+        <span className="flex gap-0.5" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className="h-1 w-1 rounded-full bg-current" style={{ animation: "pulse-soft 1.2s ease-in-out infinite", animationDelay: `${i * 0.16}s` }} />
+          ))}
+        </span>
+      )}
+      {children}
+      <ChevronDown className={clsx("h-3 w-3 transition-transform", active && "rotate-180")} aria-hidden="true" />
+    </button>
+  );
+}
+
 function ToolRuns({ runs }: { runs: ChatToolRun[] }) {
   const { t } = useI18n();
   return (
-    <div className="mt-2 flex flex-col gap-1" data-testid="tool-runs">
+    <div className="flex flex-col gap-1" data-testid="tool-runs">
       {runs.map((run, index) => (
         <details key={index} className={clsx("rounded-md border px-2 py-1 text-[0.7rem]", run.isError ? "border-rose/30 text-rose" : "border-line text-muted")}>
           <summary className="cursor-pointer font-mono">{t("chatPlugins.toolRun", { tool: run.name })}</summary>
@@ -220,6 +389,9 @@ function ModelIntroMark({ model }: { model: string }) {
   const { t } = useI18n();
   return <EventMark message={{ id: "model-at-start", role: "event", content: t("chat.modelAtStart", { model }), at: "" }} />;
 }
+
+/** The answer budget sent with a provider's model (`model@provider`). */
+const PROVIDER_MAX_TOKENS = 16384;
 
 export function ChatError({ message, kind }: { message: string; kind?: "payment_required" }) {
   const { t } = useI18n();
@@ -285,6 +457,7 @@ export function Bubble({
   message,
   streaming,
   onAsk,
+  calm = false,
   analysisDisabled = false,
   telemetryPlugin = null,
   telemetryEnvironment,
@@ -306,14 +479,18 @@ export function Bubble({
   telemetryTimings?: GenerationTimings;
   /** The final stream source can arrive with the trace before the transcript patch. */
   telemetrySource?: string;
+  /** Calm mode: the conversation only. */
+  calm?: boolean;
 }) {
   const { t } = useI18n();
   const { profile } = useProfile();
-  const showTelemetry = profile !== "visitor";
+  const showTelemetry = profile !== "visitor" && !calm;
   const trace = message.trace ?? telemetryTrace;
   const timings = message.timings ?? telemetryTimings;
   const source = message.source ?? telemetrySource;
   if (message.role === "event") return message.pluginEvent ? <PluginEventCard event={message.pluginEvent} /> : <EventMark message={message} />;
+  // The Chat's own turn that handed plugin events to the model: the answer shows them.
+  if (message.eventTurn) return null;
   const isUser = message.role === "user";
   return (
     <motion.div
@@ -326,7 +503,7 @@ export function Bubble({
         <div className="max-w-[min(42rem,85%)] rounded-2xl rounded-br-md border border-line bg-raised px-4 py-2.5">
           {message.content && (
             <p className="whitespace-pre-wrap text-[0.9rem] leading-relaxed text-fg">
-              {message.content}
+              <MentionText text={message.content} />
             </p>
           )}
           {message.attachments?.map((attachment) => attachment.kind === "image" ? (
@@ -354,15 +531,9 @@ export function Bubble({
         </div>
       ) : (
         <div className="min-w-0 flex-1">
-          {message.reasoning && (
-            <ThinkingBlock
-              reasoning={message.reasoning}
-              tokens={message.reasoningTokens}
-              // Still thinking: no answer text has arrived yet.
-              live={streaming && !message.content}
-            />
-          )}
+          {!calm && <AnswerActivity message={message} live={streaming} />}
           {message.content && <Markdown>{message.content}</Markdown>}
+          {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} />}
           {message.imageProgress && (
             <div className="py-2" data-testid="chat-image-progress">
               <MissingPiece
@@ -373,7 +544,6 @@ export function Bubble({
               />
             </div>
           )}
-          {message.toolRuns && message.toolRuns.length > 0 && <ToolRuns runs={message.toolRuns} />}
           {message.images && message.images.length > 0 && <ChatImageGrid images={message.images} />}
           {message.imagePrompt && (
             <details className="mt-1.5 text-[0.72rem] text-muted" data-testid="chat-image-prompt">
@@ -536,51 +706,6 @@ export function promptPlaceholderKey(sessionId: string): string {
   let hash = 0;
   for (const char of sessionId) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
   return `chat.prompt.${(hash % PROMPT_PLACEHOLDERS) + 1}`;
-}
-
-/**
- * A model's thinking, closed: one line saying it thought and for how many
- * tokens. The text opens only when the reader asks for it, while it is still
- * being written as well.
- */
-function ThinkingBlock({ reasoning, tokens, live }: { reasoning: string; tokens?: number; live: boolean }) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  const count = tokens ?? 0;
-  return (
-    <div className="mb-3" data-testid="chat-thinking">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex items-center gap-2 rounded-full border border-iris/25 bg-iris/[0.05] px-3 py-1 text-xs font-medium text-iris transition-colors hover:bg-iris/[0.1] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-iris"
-      >
-        {live && (
-          <span className="flex gap-0.5" aria-hidden="true">
-            {[0, 1, 2].map((i) => (
-              <span key={i} className="h-1 w-1 rounded-full bg-iris" style={{ animation: "pulse-soft 1.2s ease-in-out infinite", animationDelay: `${i * 0.16}s` }} />
-            ))}
-          </span>
-        )}
-        <span>{t(live ? "chat.thinkingLive" : "chat.thinkingDone")}</span>
-        {count > 0 && <span className="font-mono text-[0.68rem] text-iris/80" data-testid="chat-thinking-tokens">{t("chat.thinkingTokens", { count })}</span>}
-        <ChevronDown className={clsx("h-3 w-3 transition-transform", open && "rotate-180")} aria-hidden="true" />
-      </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
-          >
-            <div className="mt-2 rounded-xl border border-iris/20 bg-iris/[0.04] px-3 py-2.5 text-sm text-muted"><Markdown>{reasoning}</Markdown></div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
 }
 
 /**
@@ -881,10 +1006,12 @@ function RagMenu({
 function ModelPicker({
   value,
   options,
+  remote,
   onChange,
 }: {
   value: string;
   options: string[];
+  remote: ReadonlyMap<string, RemoteModel>;
   onChange: (next: string) => void;
 }) {
   const { t } = useI18n();
@@ -907,11 +1034,15 @@ function ModelPicker({
         // platform one, which sat outside this border on every OS.
         className="h-8 w-full min-w-0 max-w-[18rem] cursor-pointer appearance-none truncate bg-transparent pl-8 pr-7 text-[0.78rem] text-fg focus:outline-none"
       >
-        {options.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
+        {options.map((m) => {
+          const unreachable = remote.get(m)?.status === "unreachable";
+          return (
+            <option key={m} value={m} disabled={unreachable && m !== value}>
+              {remoteLabel(m, remote)}
+              {unreachable ? ` (${t("chat.networkUnreachable")})` : ""}
+            </option>
+          );
+        })}
       </select>
       <ChevronDown className="pointer-events-none absolute right-2 h-3.5 w-3.5 text-faint transition-colors duration-150 group-hover:text-muted" />
     </div>
@@ -919,6 +1050,9 @@ function ModelPicker({
 }
 
 function ChatScreen() {
+  // The router's address, not the browser's: inline in a dock window the screen has a router of its own.
+  const location = useLocation();
+  const navigate = useNavigate();
   const { t, locale } = useI18n();
   const { profile } = useProfile();
   const showTelemetry = profile !== "visitor";
@@ -942,7 +1076,10 @@ function ChatScreen() {
   // Plugin tools through MCP: the conversation's `@` picks, events as cards.
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const [calm, setCalm] = useCalmMode();
+  const windowFrame = useWindowFrame();
   const pendingEvents = useRef<PluginEvent[]>([]);
+  const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<void>) | null>(null);
   const [eventTick, setEventTick] = useState(0);
   const onPluginEvent = useCallback((event: PluginEvent) => {
     if (!(sessionRef.current.openPlugins ?? []).includes(event.plugin)) return;
@@ -957,6 +1094,8 @@ function ChatScreen() {
   const node = useNode();
   const toast = useToast();
 
+  const remote = useMemo(() => remoteModels(models.data ?? []), [models.data]);
+  const providers = useMemo(() => providerModels(models.data ?? []), [models.data]);
   const available = useMemo(
     // `/v1/models` is the source of the servable names (a deployment by its
     // `deployment_name`); the node's and the cluster's model labels are only
@@ -968,8 +1107,9 @@ function ChatScreen() {
             ...(node.data?.active_model ? [node.data.active_model] : []),
             ...(cluster.data?.model_inventory.filter((entry) => entry.complete).map((entry) => entry.model_id) ?? []),
           ],
+      remote,
     ),
-    [cluster.data?.model_inventory, models.data, node.data?.active_model],
+    [cluster.data?.model_inventory, models.data, node.data?.active_model, remote],
   );
 
   const [draft, setDraft] = useState("");
@@ -1099,20 +1239,42 @@ function ChatScreen() {
     if (streamingSessionId || pendingEvents.current.length === 0) return;
     const events = pendingEvents.current.splice(0);
     const current = sessionRef.current;
-    const updated: ChatSession = {
-      ...current,
-      messages: [
-        ...current.messages,
-        ...events.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
-      ],
-    };
+    // Events of what this conversation started go back to the model, which
+    // answers the person; a chain of them stops after a few unanswered turns.
+    const ours = events.some((event) => eventBelongsTo(event, current.messages));
+    if (ours && eventTurnsInARow(current.messages) < MAX_EVENT_TURNS && sendRef.current) {
+      void sendRef.current({ events });
+      return;
+    }
+    // The rest only join the last answer's Events block.
+    const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
+    const messages = lastAnswer >= 0
+      ? current.messages.map((message, index) => index === lastAnswer ? { ...message, pluginEvents: [...(message.pluginEvents ?? []), ...events] } : message)
+      : [
+          ...current.messages,
+          ...events.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
+        ];
+    const updated: ChatSession = { ...current, messages };
     setSession(updated);
     upsert(updated);
   }, [eventTick, streamingSessionId, setSession, upsert]);
 
-  const mention = mentionQuery(draft);
+  // `@` lists the plugins with tools: arrows move, Enter or Tab picks, Esc closes.
+  const typedMention = mentionQuery(draft);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionClosed, setMentionClosed] = useState<string | null>(null);
+  const mention = typedMention !== null && mentionClosed !== draft ? typedMention : null;
+  const mentionShown = mention === null ? [] : mentionMatches(mcp.plugins, mention);
+  const mentionOpen = mention !== null;
+  useEffect(() => setMentionIndex(0), [mention]);
+  // Opening the list reads it again (and reconnects a Chat whose MCP session failed).
+  const { refresh: refreshMcp } = mcp;
+  useEffect(() => {
+    if (mentionOpen) refreshMcp();
+  }, [mentionOpen, refreshMcp]);
   function pickPlugin(code: string) {
-    setDraft(withoutMention(draft));
+    // The `@code` stays in the text, so the message says which plugin it called.
+    setDraft(withMention(draft, code));
     const open = session.openPlugins ?? [];
     if (!open.includes(code)) changeOpenPlugins({ open: [code] });
     composer.current?.focus();
@@ -1205,7 +1367,12 @@ function ChatScreen() {
     }
     return { messages };
   }
-  const headQuery = useInferenceHeads(model, Boolean(model));
+  // Another network's model (plan task 6.3) is planned there: this network's
+  // heads and coverage say nothing about it.
+  const remoteModel = remote.has(model);
+  // A provider's model has no head on this network: nothing to choose or to deploy.
+  const offNetworkModel = remoteModel || providers.has(model);
+  const headQuery = useInferenceHeads(model, Boolean(model) && !offNetworkModel);
   // the machine the person pinned; none (Auto, the default) leaves the gateway to balance the heads
   const selectedInferenceHead = headQuery.data?.candidates.some(
     (candidate) => candidate.node_id === headChoice.nodeId && headChoice.model === model,
@@ -1231,7 +1398,9 @@ function ChatScreen() {
     el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
   }, []);
 
-  const visionAvailable = chatCapabilities.data?.vision === "supported";
+  // A provider's model reads the images itself (OpenAI's `image_url` parts);
+  // a model that cannot see them is refused by the provider, with its message.
+  const visionAvailable = providers.has(model) || chatCapabilities.data?.vision === "supported";
   const thinkingAvailable = chatCapabilities.data?.thinking === "supported";
   const thinkingEnabled = session.thinkingEnabled ?? thinkingAvailable;
   // The switch only exists while the network has a RAG server; without one
@@ -1252,11 +1421,47 @@ function ChatScreen() {
   const offerImageTool = imageMode === "auto" && imageWorkflow != null;
   const [imageBusy, setImageBusy] = useState(false);
   const [formWorkflow, setFormWorkflow] = useState<ChatImageWorkflow | null>(null);
-  // Talking to an ACP agent a plugin serves instead of the model (`AgentChat`).
-  const [agentKey, setAgentKey] = useState<string | null>(null);
-  const chatAgents = useChatAgents(agentKey !== null);
-  const agents = profile === "visitor" ? [] : chatAgents.data?.agents ?? [];
-  const chosenAgent = agentKey ? agents.find((agent) => chatAgentKey(agent) === agentKey) ?? null : null;
+  // An ACP agent of this machine (Goose) answers the Chat when a plugin serves
+  // one: the same composer, its sessions in the conversation list. The
+  // operator's only - an agent runs commands on the machine.
+  const chatAgents = useChatAgents();
+  const agent = profile === "visitor" ? null : chatAgents.data?.agents?.[0] ?? null;
+  const agentKey = agent ? chatAgentKey(agent) : null;
+  const agentReady = agent?.status === "ready";
+  const [agentSessions, setAgentSessions] = useState<AcpSessionInfo[]>([]);
+  useEffect(() => {
+    if (!agent || !agentReady) {
+      setAgentSessions([]);
+      return;
+    }
+    let alive = true;
+    listAgentSessions(agent)
+      .then((listed) => alive && setAgentSessions(listed))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // The list is read again when a turn ends (it may have made a session).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentKey, agentReady, streamingSessionId]);
+  // The agent's permission requests use the Chat's tool confirmation.
+  useEffect(
+    () =>
+      setPermissionAsker(
+        (request) =>
+          new Promise<string | null>((resolve) =>
+            setToolConfirm({
+              tool: request.toolCall.title ?? "",
+              args: JSON.stringify((request.toolCall as { rawInput?: unknown }).rawInput ?? {}, null, 2),
+              resolve: (ok) => {
+                const option = request.options.find((entry) => entry.kind.startsWith(ok ? "allow" : "reject"));
+                resolve(option?.optionId ?? null);
+              },
+            }),
+          ),
+      ),
+    [],
+  );
   // A collection that no longer exists is not asked for.
   const ragCollection =
     session.ragCollection && ragCollections.includes(session.ragCollection) ? session.ragCollection : "";
@@ -1645,14 +1850,29 @@ function ChatScreen() {
     }
   }
 
-  async function send(options?: { visibleText?: string; requestContent?: string }) {
+  async function send(options?: { visibleText?: string; requestContent?: string; events?: PluginEvent[] }) {
+    const events = options?.events;
+    if (events) {
+      if (streaming || (!model && !agent)) return;
+      const text = eventTurnText(events);
+      return startTurn({
+        user: { id: newId(), role: "user", content: "", requestContent: text, eventTurn: true, at: new Date().toISOString() },
+        reply: { id: newId(), role: "assistant", content: "", pluginEvents: events, at: new Date().toISOString() },
+        titleText: text,
+        sentAttachments: [],
+        // No tools on an event turn: the person may have caused the event
+        // (closed an agent's tab), and a model that could act would redo the
+        // task on its own. It only tells the person; acting waits for them.
+        withoutTools: true,
+      });
+    }
     const text = options?.visibleText ?? draft.trim();
     if (imageMode === "always" && imageWorkflow && !options) {
       if (!text || imageBusy) return;
       await sendImage(text, imageWorkflow);
       return;
     }
-    if ((!text && attachments.length === 0) || streaming || !model || pdfProgress) return;
+    if ((!text && attachments.length === 0) || streaming || (!model && !agent) || pdfProgress) return;
     if (listening) stopDictation();
     // In Automatic mode an image the LLM cannot see is still the base the
     // tool may use: it is described to the LLM in text instead.
@@ -1699,7 +1919,13 @@ function ChatScreen() {
       content: "",
       at: new Date().toISOString(),
     };
+    setDraft("");
+    setAttachments([]);
+    await startTurn({ user, reply, titleText, sentAttachments: attachments });
+  }
 
+  /** Streams one turn: the user message (typed, or the Chat's own event turn) and the reply placeholder. */
+  async function startTurn({ user, reply, titleText, sentAttachments, withoutTools = false }: { user: ChatMessage; reply: ChatMessage; titleText: string; sentAttachments: ChatAttachment[]; withoutTools?: boolean }) {
     // Snapshot the turns before this one: the request carries the conversation,
     // and the placeholder reply must not travel with it.
     const history = [...session.messages, user];
@@ -1717,14 +1943,11 @@ function ChatScreen() {
       messages: [...history, reply],
     };
     setSession(live);
-    setDraft("");
-    setAttachments([]);
     setTelemetryCapture(null);
-    const sentAttachments = attachments;
     // Plugin tools: the built-in `pom.*` ones plus the tools of the plugins
     // this conversation opened with `@` (the server lists exactly those).
     let mcpTools: McpTool[] = [];
-    if (mcp.client && mcp.plugins.length > 0) {
+    if (!agent && mcp.client && mcp.plugins.length > 0) {
       try {
         mcpTools = await mcp.currentTools();
       } catch {
@@ -1735,7 +1958,7 @@ function ChatScreen() {
     const holder = { byName: mcpSet.byName };
     const toolRuns: ChatToolRun[] = [];
     const imageTools: unknown[] = offerImageTool && imageWorkflow ? [generateImageTool, ...workflowTools(imageWorkflows)] : [];
-    const allTools = [...imageTools, ...mcpSet.tools];
+    const allTools = withoutTools ? [] : [...imageTools, ...mcpSet.tools];
     autoFollow.current = true;
     window.requestAnimationFrame(grow);
 
@@ -1747,8 +1970,12 @@ function ChatScreen() {
       // The answer's whole budget is the model's output capacity (`/v1/models`);
       // the deployment's `max_new_tokens` is only the size of one backend leg,
       // and as the total it cut a reasoning model off before it answered.
-      maxTokens:
-        models.data?.find((entry) => entry.id === model)?.max_tokens ?? node.data?.config?.max_new_tokens,
+      // A provider's model gets a long answer's budget of its own: the node's
+      // leg size cut its answers short, and no limit at all made OpenRouter
+      // reserve the model's whole output against the account's credits (402).
+      maxTokens: providers.has(model)
+        ? PROVIDER_MAX_TOKENS
+        : models.data?.find((entry) => entry.id === model)?.max_tokens ?? node.data?.config?.max_new_tokens,
       // Sent only when the user picked a head: the default shown above is not a pin, so the planner
       // chooses among the heads by their cost and queue.
       inferenceHead: headChoice.model === model ? headChoice.nodeId ?? undefined : undefined,
@@ -1767,12 +1994,31 @@ function ChatScreen() {
             },
           }
         : {}),
-      emptyResponseMessage: t("chat.emptyResponse"),
+      emptyResponseMessage: providers.has(model) ? t("chat.emptyProviderResponse") : t("chat.emptyResponse"),
       interruptedMessage: t("chat.interrupted"),
       cluster: cluster.data ?? null,
       onUnauthorized: () => toast.error(t("chat.keyRejected"), t("chat.keyRejectedDetail")),
+      ...(agent
+        ? {
+            agentTurn: async ({ signal, patch, update }: AgentTurnContext) => {
+              const key = chatAgentKey(agent);
+              await runAgentTurn({
+                agent,
+                sessionId: live.agent?.key === key ? live.agent.sessionId : undefined,
+                prompt: agentPrompt(user, live.openPlugins ?? []),
+                model,
+                thinking: thinkingAvailable ? thinkingEnabled : undefined,
+                signal,
+                onSession: (sessionId) => update((current) => ({ ...current, agent: { key, sessionId } })),
+                onReply: (reply) => patch(reply),
+              });
+            },
+          }
+        : {}),
     });
   }
+
+  sendRef.current = send;
 
   function askAboutTelemetry(question: ChatTelemetryQuestion) {
     void send(question);
@@ -1812,10 +2058,55 @@ function ChatScreen() {
     if (updated.messages.length > 0) upsert(updated);
   }
 
+  // `/chat?model=` (POM Cloud's "Use in Chat"): picks that model once it is
+  // servable, then leaves the address. A remote pick may name the network
+  // only by its label (`model@label`), so an exact id wins, else the first
+  // servable id of that network.
+  const [askedModel, setAskedModel] = useState(() => new URLSearchParams(location.search).get("model"));
+  // A window already open on the Chat moves to `?model=` (`useOpenScreen`): pick it up.
+  useEffect(() => {
+    const asked = new URLSearchParams(location.search).get("model");
+    if (asked) setAskedModel(asked);
+  }, [location.search]);
+  useEffect(() => {
+    if (!askedModel || available.length === 0) return;
+    const at = askedModel.lastIndexOf("@");
+    const label = at > 0 ? askedModel.slice(at + 1) : null;
+    const pick = available.includes(askedModel)
+      ? askedModel
+      : label
+        ? available.find((id) => remote.get(id)?.network === label)
+        : undefined;
+    if (pick) chooseModel(pick);
+    setAskedModel(null);
+    const params = new URLSearchParams(location.search);
+    if (params.has("model")) {
+      params.delete("model");
+      const search = params.toString();
+      navigate({ pathname: location.pathname, search: search ? `?${search}` : "" }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [askedModel, available]);
+
   function rename(next: string) {
     const updated: ChatSession = { ...session, title: next, titled: true };
     setSession(updated);
     if (updated.messages.length > 0) upsert(updated);
+  }
+
+  /** An agent session not held here is read from the agent (its replayed history) first. */
+  function pickSession(picked: ChatSession) {
+    if (!agent || !picked.agent || picked.messages.length > 0) {
+      selectSession(picked);
+      return;
+    }
+    loadAgentTranscript(agent, picked.agent.sessionId)
+      .then((messages) => {
+        const loaded: ChatSession = { ...picked, model: model || null, messages };
+        upsert(loaded);
+        selectSession(loaded);
+      })
+      .catch((reason: unknown) => toast.error(t("chat.agent.loadFailed", { name: agent.name }), reason instanceof Error ? reason.message : String(reason)));
   }
 
   function deleteChatSession(id: string) {
@@ -1950,8 +2241,8 @@ function ChatScreen() {
                 dragActive ? "border-iris bg-iris/[0.08] ring-2 ring-iris/30" : "border-line",
               )}
             >
-              {mention !== null && mcp.plugins.length > 0 && (
-                <PluginMentionList plugins={mcp.plugins} query={mention} onPick={pickPlugin} />
+              {mention !== null && (
+                <PluginMentionList plugins={mcp.plugins} query={mention} active={mentionIndex} onPick={pickPlugin} />
               )}
               {dragActive && (
                 <div
@@ -1994,13 +2285,23 @@ function ChatScreen() {
                   grow();
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && mention !== null) {
-                    const first = mcp.plugins.find((plugin) => plugin.code.toLowerCase().startsWith(mention.toLowerCase()));
-                    if (first) {
+                  if (mention !== null && mentionShown.length > 0) {
+                    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                       e.preventDefault();
-                      pickPlugin(first.code);
+                      const step = e.key === "ArrowDown" ? 1 : -1;
+                      setMentionIndex((index) => (index + step + mentionShown.length) % mentionShown.length);
                       return;
                     }
+                    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                      e.preventDefault();
+                      pickPlugin(mentionShown[Math.min(mentionIndex, mentionShown.length - 1)].code);
+                      return;
+                    }
+                  }
+                  if (mention !== null && e.key === "Escape") {
+                    e.preventDefault();
+                    setMentionClosed(draft);
+                    return;
                   }
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
@@ -2073,8 +2374,7 @@ function ChatScreen() {
                 how to send on the right. */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <div className="flex min-w-0 items-center gap-2">
-                <AgentPicker agents={agents} value={agentKey} onChange={setAgentKey} />
-                <ModelPicker value={model} options={available} onChange={chooseModel} />
+                <ModelPicker value={model} options={available} remote={remote} onChange={chooseModel} />
                 {chatCapabilities.data?.image === "supported" && (
                   <ImageMenu
                     mode={imageMode}
@@ -2109,7 +2409,7 @@ function ChatScreen() {
               </div>
               <p className="text-[0.7rem] text-faint">{t("chat.composerHint")}</p>
             </div>
-            {model && (
+            {model && !offNetworkModel && (
               <InferenceHeadChoice
                 model={model}
                 response={headQuery.data}
@@ -2122,7 +2422,24 @@ function ChatScreen() {
     </motion.div>
   );
   const empty = session.messages.length === 0;
-  const showHistory = hasConversations(sessions);
+  // The agent's sessions this browser does not hold yet join the list.
+  const listed = useMemo(() => {
+    if (!agent || agentSessions.length === 0) return sessions;
+    const key = chatAgentKey(agent);
+    const held = new Set(sessions.flatMap((entry) => (entry.agent ? [entry.agent.sessionId] : [])));
+    const extra: ChatSession[] = agentSessions
+      .filter((info) => !held.has(info.sessionId))
+      .map((info) => ({
+        id: `agent:${info.sessionId}`,
+        title: info.title || agent.name,
+        model: null,
+        agent: { key, sessionId: info.sessionId },
+        messages: [],
+        updatedAt: info.updatedAt ?? new Date(0).toISOString(),
+      }));
+    return [...sessions, ...extra].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }, [sessions, agentSessions, agent]);
+  const showHistory = listed.length > sessions.length || hasConversations(sessions);
   // The composer remounts in its new place; the focus follows it there.
   const wasEmpty = useRef(empty);
   useEffect(() => {
@@ -2142,19 +2459,15 @@ function ChatScreen() {
       )}
       {!historyLivesInMainMenu && showHistory && (
         <ChatSessionList
-          sessions={sessions}
+          sessions={listed}
           activeId={session.id}
-          onPick={selectSession}
+          onPick={pickSession}
+          agentName={agent?.name}
           onNew={startNewChat}
           onDelete={deleteChatSession}
         />
       )}
 
-      {agentKey !== null ? (
-        <div className="flex min-w-0 flex-1 flex-col">
-          <AgentChat agent={chosenAgent} onLeave={() => setAgentKey(null)} />
-        </div>
-      ) : (
       <div className="flex min-w-0 flex-1 flex-col">
         {/* An empty conversation has no title to show: the opening screen is the page. */}
         {!empty && (
@@ -2166,14 +2479,28 @@ function ChatScreen() {
               title={session.messages.length ? session.title : t("chat.title")}
               onRename={rename}
             />
-            {chatCapabilities.data?.coverage === "incomplete" && (
+            {!offNetworkModel && chatCapabilities.data?.coverage === "incomplete" && (
               <Badge tone="amber">{t("chat.incomplete")}</Badge>
             )}
-            {chatCapabilities.data?.coverage === "unavailable" && (
+            {!offNetworkModel && chatCapabilities.data?.coverage === "unavailable" && (
               <Badge tone="amber">{t("chat.coverageUnavailable")}</Badge>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              aria-pressed={calm}
+              onClick={() => setCalm(!calm)}
+              title={t(calm ? "chat.calmOff" : "chat.calmOn")}
+              data-testid="chat-calm-toggle"
+              className={clsx(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-iris",
+                calm ? "border-iris/40 bg-iris/[0.1] text-iris" : "border-line text-muted hover:text-fg",
+              )}
+            >
+              <Leaf className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("chat.calm")}</span>
+            </button>
             {!historyLivesInMainMenu && showHistory && (
               <Button
                 size="sm"
@@ -2232,7 +2559,15 @@ function ChatScreen() {
               <div className="space-y-6">
                 <AnimatePresence initial={false}>
                   {modelAtStart && <ModelIntroMark model={modelAtStart} />}
-                  {session.messages.map((m) => {
+                  {session.messages.map((m, index, all) => {
+                    // Plugin event rows (events with no answer to join, or
+                    // saved by an earlier release) fold into one Events chip.
+                    if (m.pluginEvent) {
+                      if (all[index - 1]?.pluginEvent) return null;
+                      const run: PluginEvent[] = [];
+                      for (let next = index; next < all.length && all[next].pluginEvent; next += 1) run.push(all[next].pluginEvent!);
+                      return <EventsGroup key={m.id} events={run} calm={calm} />;
+                    }
                     const telemetry = telemetryCapture?.messageId === m.id
                       ? { ...telemetrySnapshots[m.id], ...telemetryCapture, environment: telemetryEnvironment }
                       : telemetrySnapshots[m.id];
@@ -2242,6 +2577,7 @@ function ChatScreen() {
                         message={m}
                         streaming={streaming && m.id === session.messages[session.messages.length - 1]?.id}
                         onAsk={askAboutTelemetry}
+                        calm={calm}
                         analysisDisabled={streaming || !model}
                         telemetryPlugin={showTelemetry ? telemetryPlugin : null}
                         telemetryTrace={telemetry?.trace}
@@ -2262,7 +2598,11 @@ function ChatScreen() {
           </div>
         </div>
 
-        <div className="shrink-0 border-t border-line bg-surface/80 px-4 py-3 backdrop-blur-md sm:px-6">
+        <div
+          className="shrink-0 border-t border-line bg-surface/80 px-4 py-3 backdrop-blur-md sm:px-6"
+          // In full screen the dock floats over the screen's foot: the bar keeps above it.
+          style={windowFrame.framed ? undefined : { paddingBottom: "calc(0.75rem + var(--pom-dock-space, 0px))" }}
+        >
           {noModel ? (
             <p className="mx-auto w-full max-w-3xl text-center text-sm text-muted" data-testid="chat-no-model-bar">{t(connecting ? "connection.badge" : "chat.noModel")}</p>
           ) : composerBox}
@@ -2270,7 +2610,6 @@ function ChatScreen() {
           </>
         )}
       </div>
-      )}
     </div>
   );
 }

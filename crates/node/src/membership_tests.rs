@@ -214,3 +214,35 @@ fn a_vouch_from_an_admin_the_chain_demotes_holds_nothing() {
     // The check is against the chain as it stands now.
     assert!(verify_vouch(&vouch, &chain.trust.document(), NOW).is_err());
 }
+
+/// An expiry carries its reason under the signature: it verifies, a reason
+/// stripped or swapped does not, and a ban without one signs as before.
+#[test]
+fn an_expiry_signs_its_reason() {
+    let chain = chain();
+    let document = chain.trust.document();
+    let expiry = revoke_for(
+        &chain.primary_key,
+        &chain.primary,
+        &document,
+        "visitor",
+        NOW,
+        Some(REASON_EXPIRED),
+    )
+    .unwrap();
+    assert!(verify_revocation(&expiry, &document).is_ok());
+    let mut stripped = expiry.clone();
+    stripped.reason = None;
+    assert!(verify_revocation(&stripped, &document).is_err());
+    let ban = revoke(
+        &chain.primary_key,
+        &chain.primary,
+        &document,
+        "visitor",
+        NOW,
+    )
+    .unwrap();
+    assert!(ban.reason.is_none());
+    let json = serde_json::to_value(&ban).unwrap();
+    assert!(json.get("reason").is_none(), "a ban serializes as it did");
+}

@@ -1085,6 +1085,20 @@ pub(super) async fn require_inference_auth(
         )
             .into_response();
     }
+    // On a remote membership's runtime a call naming no network is that
+    // network's: its other nodes send no header (plan task 5.0).
+    let mut parts = parts;
+    if parts
+        .extensions
+        .get::<crate::registry::CallNetwork>()
+        .is_none()
+    {
+        if let Some(network) = config.read().await.serving_network.clone() {
+            parts
+                .extensions
+                .insert(crate::registry::CallNetwork(network));
+        }
+    }
     let public_transport = {
         let cfg = config.read().await;
         cfg.network.visibility == crate::config::NetworkVisibility::Public
@@ -1112,7 +1126,7 @@ pub(super) async fn require_inference_auth(
             );
             return crate::auth::AuthRejection::InvalidKey.into_response();
         }
-        return next.run(Request::from_parts(parts, body)).await;
+        return run_in_session_network(parts, body, next).await;
     }
     match crate::auth::validate_internal_node_headers(
         &config,
@@ -1122,9 +1136,50 @@ pub(super) async fn require_inference_auth(
     )
     .await
     {
-        Ok(()) => next.run(Request::from_parts(parts, body)).await,
+        Ok(()) => run_in_session_network(parts, body, next).await,
         Err(rejection) => rejection.into_response(),
     }
+}
+
+/// Runs an authorized inference call after checking that the sessions it
+/// names belong to the network the call names (`session_networks`). Only the
+/// routes that carry a session read the body here; the handlers take it whole
+/// anyway, so nothing is copied.
+async fn run_in_session_network(
+    parts: axum::http::request::Parts,
+    body: axum::body::Body,
+    next: Next,
+) -> Response {
+    let path = parts.uri.path().to_string();
+    if super::session_networks::call_kind(&path) == super::session_networks::SessionCall::None {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+    let bytes = match axum::body::to_bytes(body, super::core::inference_frame_body_limit()).await {
+        Ok(bytes) => bytes,
+        Err(_) => return axum::http::StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+    };
+    if let Err(wrong) = super::session_networks::check_call(
+        super::session_networks::global(),
+        &path,
+        parts.extensions.get::<crate::registry::CallNetwork>(),
+        &bytes,
+    ) {
+        tracing::warn!(session = %wrong.session_id, route = %path, "inference call refused: the session belongs to another network");
+        return session_of_another_network();
+    }
+    next.run(Request::from_parts(parts, axum::body::Body::from(bytes)))
+        .await
+}
+
+pub(super) fn session_of_another_network() -> Response {
+    (
+        axum::http::StatusCode::FORBIDDEN,
+        axum::Json(serde_json::json!({
+            "error": "session_of_another_network",
+            "message": "this session belongs to another network",
+        })),
+    )
+        .into_response()
 }
 
 #[cfg(test)]

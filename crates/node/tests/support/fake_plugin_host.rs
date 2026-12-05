@@ -47,7 +47,9 @@ fn main() {
         .expect("open the fake host log");
     writeln!(log, "POM_PLUGIN_DB={database_path}").expect("write the plugin database path");
     // Whether the node started this host inside a sandbox policy.
-    let sandbox = std::env::var("POM_PLUGIN_SANDBOX").map(|_| "set").unwrap_or("unset");
+    let sandbox = std::env::var("POM_PLUGIN_SANDBOX")
+        .map(|_| "set")
+        .unwrap_or("unset");
     writeln!(log, "POM_PLUGIN_SANDBOX={sandbox}").expect("write the sandbox marker");
 
     loop {
@@ -113,9 +115,7 @@ fn main() {
                         json!({"id": id, "ok": true, "result": upstream, "error": null})
                     }
                     // A tool whose reply is larger than the node accepts.
-                    ("rpc.tools.call", _)
-                        if payload["params"]["name"] == "big_reply" =>
-                    {
+                    ("rpc.tools.call", _) if payload["params"]["name"] == "big_reply" => {
                         let text = "x".repeat(1024 * 1024 + 16);
                         json!({"id": id, "ok": true, "result": {"content": [{"type": "text", "text": text}]}, "error": null})
                     }

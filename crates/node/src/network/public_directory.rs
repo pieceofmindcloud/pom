@@ -90,6 +90,9 @@ impl PublicDirectorySettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct PublicDirectoryNetwork {
     pub cluster_id: String,
+    /// The network protocol its principal speaks; 0 from an older build.
+    #[serde(default)]
+    pub protocol: u32,
     pub name: String,
     pub fingerprint: String,
     pub trust_document: String,
@@ -356,6 +359,7 @@ pub(crate) fn next_sequence() -> Result<u64> {
 impl PublicDirectoryNetwork {
     fn test_fixture() -> Self {
         Self {
+            protocol: crate::network::NETWORK_PROTOCOL,
             cluster_id: "cluster-test".to_string(),
             name: "Public test network".to_string(),
             fingerprint: "a".repeat(64),

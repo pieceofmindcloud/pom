@@ -8,6 +8,8 @@ import { PiecesProvider } from "../components/pieces/PiecesProvider";
 import { keepInDock, removeFromDock } from "../lib/dockPrefs";
 import { BackgroundServicesWidget } from "../components/pieces/NotificationCenter";
 import { Dock } from "../components/pieces/Dock";
+import { openLauncher } from "../lib/launcher";
+import { useLocation } from "react-router-dom";
 import { ProfileProvider } from "../lib/profile";
 import type { Profile } from "../lib/profile";
 
@@ -52,7 +54,7 @@ function mount(profile?: Profile) {
     <MemoryRouter initialEntries={["/pieces"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <PiecesProvider>
         <Routes>
-          <Route path="/pieces" element={<Pieces />} />
+          <Route path="/pieces" element={<Pieces showClosedApps />} />
           <Route path="/hermes/main" element={<p>hermes screen</p>} />
           <Route path="/models" element={<p>models screen</p>} />
         </Routes>
@@ -246,10 +248,10 @@ describe("Services", () => {
     expect(items).toEqual([
       "dock-system-pieces",
       "dock-system-public-networks",
-      "dock-system-dashboard",
       "dock-system-chat",
       "dock-system-models",
       "dock-system-deploy",
+      "dock-system-dashboard",
       "dock-system-logs",
       "dock-system-statistics",
       "dock-system-plugins",
@@ -304,20 +306,20 @@ describe("Services", () => {
     const first = mount("admin");
     const dock = screen.getByTestId("services-dock");
     const ids = () => Array.from(dock.querySelectorAll(":scope > li[data-testid^='dock-system']")).map((li) => li.getAttribute("data-testid"));
-    expect(ids().slice(0, 3)).toEqual(["dock-system-pieces", "dock-system-public-networks", "dock-system-dashboard"]);
+    expect(ids().slice(0, 3)).toEqual(["dock-system-pieces", "dock-system-public-networks", "dock-system-chat"]);
     const dataTransfer = { setData: () => undefined, effectAllowed: "" };
     fireEvent.dragStart(screen.getByTestId("dock-system-pieces"), { dataTransfer });
-    // Past the middle of Dashboard (jsdom drops a drag event's clientX, so the box moves): Pieces lands after it.
-    const dashboard = screen.getByTestId("dock-system-dashboard");
-    dashboard.getBoundingClientRect = () => ({ left: -100, width: 40, top: 0, height: 40, right: -60, bottom: 40, x: -100, y: 0, toJSON: () => ({}) });
-    fireEvent.dragOver(dashboard, { dataTransfer });
+    // Past the middle of Chat (jsdom drops a drag event's clientX, so the box moves): Pieces lands after it.
+    const chat = screen.getByTestId("dock-system-chat");
+    chat.getBoundingClientRect = () => ({ left: -100, width: 40, top: 0, height: 40, right: -60, bottom: 40, x: -100, y: 0, toJSON: () => ({}) });
+    fireEvent.dragOver(chat, { dataTransfer });
     fireEvent.dragEnd(screen.getByTestId("dock-system-pieces"), { dataTransfer });
-    expect(ids().slice(0, 3)).toEqual(["dock-system-public-networks", "dock-system-dashboard", "dock-system-pieces"]);
+    expect(ids().slice(0, 3)).toEqual(["dock-system-public-networks", "dock-system-chat", "dock-system-pieces"]);
     first.unmount();
     mount("admin");
     expect(ids().length).toBeGreaterThan(0);
     const again = Array.from(screen.getByTestId("services-dock").querySelectorAll(":scope > li[data-testid^='dock-system']")).map((li) => li.getAttribute("data-testid"));
-    expect(again.slice(0, 3)).toEqual(["dock-system-public-networks", "dock-system-dashboard", "dock-system-pieces"]);
+    expect(again.slice(0, 3)).toEqual(["dock-system-public-networks", "dock-system-chat", "dock-system-pieces"]);
     window.localStorage.removeItem("pom.dock.order");
   });
 
@@ -417,6 +419,47 @@ describe("Services", () => {
     mount();
     fireEvent.click(screen.getByRole("button", { name: "Settings of Logs" }));
     expect(screen.queryByTestId("lifecycle-on_demand")).toBeNull();
+  });
+
+  it("hides the closed apps' icons on the desktop by default", () => {
+    mocks.plugins = [{ code: "hermes", version: "0.2.0", manifest: manifest("hermes"), on_demand: true, running: false }];
+    render(
+      <LocaleProvider initialLocale="en">
+        <MemoryRouter initialEntries={["/pieces"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <PiecesProvider>
+            <Routes><Route path="/pieces" element={<Pieces />} /></Routes>
+          </PiecesProvider>
+        </MemoryRouter>
+      </LocaleProvider>,
+    );
+    expect(screen.getByTestId("services-desk").querySelectorAll("[data-testid^='background-service-']")).toHaveLength(0);
+    expect(screen.queryByText("hermes")).toBeNull();
+  });
+
+  it("goes to the desktop with the launcher open from another screen, and from the top bar's menu", () => {
+    mocks.plugins = [{ code: "hermes", version: "0.2.0", manifest: manifest("hermes"), on_demand: true, running: false }];
+    function Where() {
+      return <p data-testid="where">{useLocation().pathname}</p>;
+    }
+    render(
+      <LocaleProvider initialLocale="en">
+        <ProfileProvider initialProfile="admin">
+          <MemoryRouter initialEntries={["/models"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+            <PiecesProvider>
+              <Where />
+              <Dock />
+            </PiecesProvider>
+          </MemoryRouter>
+        </ProfileProvider>
+      </LocaleProvider>,
+    );
+    fireEvent.click(within(screen.getByTestId("dock-system-pieces")).getByRole("button"));
+    expect(screen.getByTestId("where").textContent).toBe("/pieces");
+    expect(screen.getByTestId("pieces-launcher")).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId("dock-system-pieces")).getByRole("button"));
+    expect(screen.queryByTestId("pieces-launcher")).toBeNull();
+    act(() => openLauncher());
+    expect(screen.getByTestId("pieces-launcher")).toBeTruthy();
   });
 
   it("opens the launcher from the Pieces icon, searches the closed apps and starts one", async () => {

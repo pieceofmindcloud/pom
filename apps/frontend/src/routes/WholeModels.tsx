@@ -1,4 +1,5 @@
-import { FolderSearch, RefreshCw, Trash2 } from "lucide-react";
+import clsx from "clsx";
+import { ChevronRight, FolderSearch, RefreshCw, Trash2 } from "lucide-react";
 import { SendToSelect } from "../components/SendToSelect";
 import { Transfers } from "./Transfers";
 import { isActiveTransfer } from "../lib/transferStatus";
@@ -28,10 +29,11 @@ import {
 } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 import { isDemoUser } from "../lib/session";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Confirm, Modal } from "../components/Confirm";
 import { SidecarLinkEditor } from "../components/SidecarLinkEditor";
 import { useClusterCatalog } from "../lib/queries";
+import { networkCatalogOf } from "../lib/wholeModels";
 
 const SOURCE_TONE: Record<string, "sky" | "amber" | "neutral"> = {
   lmstudio: "sky",
@@ -119,16 +121,19 @@ export function ModelRow({
   const { t } = useI18n();
   const mmprojName = optionalBasename(model.mmproj_path);
   const [linkOpen, setLinkOpen] = useState(false);
+  // A multipart model's files fold under its row until asked for.
+  const [partsOpen, setPartsOpen] = useState(false);
+  const partCount = model.multipart_parts?.length ?? 0;
   // A Hugging Face folder runs whole on a plugin engine: no projector link,
   // no GGUF transfer, and deleting a folder is left to the operator.
   const folder = model.format === "safetensors";
 
   return (
     <>
-    <tr className="border-t border-line align-top transition-colors duration-150 hover:bg-raised">
-      <td className="min-w-[16rem] px-5 py-3.5">
+    <tr className="group border-t border-line align-top transition-colors duration-150 hover:bg-raised">
+      <td className="min-w-[11rem] px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate font-medium text-fg" title={model.name}>
+          <span className="min-w-0 break-all font-medium text-fg" title={model.name}>
             {model.name}
           </span>
           {model.quant && (
@@ -141,19 +146,33 @@ export function ModelRow({
               safetensors
             </Badge>
           )}
+          {model.multipart && (
+            <button
+              type="button"
+              data-testid={`multipart-toggle-${model.id}`}
+              aria-expanded={partsOpen}
+              aria-label={t(partsOpen ? "models.multipartCollapse" : "models.multipartExpand", { name: model.name })}
+              title={t(partsOpen ? "models.multipartCollapse" : "models.multipartExpand", { name: model.name })}
+              onClick={() => setPartsOpen((open) => !open)}
+              className="inline-flex items-center gap-1 rounded-md border border-line px-1.5 py-0.5 text-[0.68rem] text-muted transition-colors hover:border-iris/60 hover:text-fg"
+            >
+              <ChevronRight className={clsx("h-3 w-3 transition-transform duration-150", partsOpen && "rotate-90")} aria-hidden="true" />
+              {t("models.multipartToggle", { count: partCount })}
+            </button>
+          )}
         </div>
         <p className="break-path mt-1 font-mono text-[0.7rem] text-faint">{model.path}</p>
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="hidden whitespace-nowrap px-5 py-3.5 md:table-cell">
         <Badge tone={SOURCE_TONE[model.source] ?? "neutral"}>{model.source_label}</Badge>
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="hidden whitespace-nowrap px-5 py-3.5 md:table-cell">
         <Mono>{model.total_layers != null ? num(model.total_layers) : "—"}</Mono>
       </td>
       <td className="hidden whitespace-nowrap px-5 py-3.5 text-fg sm:table-cell">
         {model.architecture ?? "—"}
       </td>
-      <td className="min-w-[10rem] px-5 py-3.5">
+      <td className="hidden min-w-[10rem] px-5 py-3.5 lg:table-cell">
         {mmprojName ? (
           <span className="break-path font-mono text-[0.78rem] text-fg" title={model.mmproj_path ?? undefined}>
             {mmprojName}
@@ -171,7 +190,7 @@ export function ModelRow({
       <td className="whitespace-nowrap px-5 py-3.5">
         <Mono>{bytes(model.size_bytes)}</Mono>
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="sticky right-0 whitespace-nowrap bg-surface px-3 py-3.5 transition-colors duration-150 group-hover:bg-raised sm:px-5">
         {/* A demonstration visitor sees the catalog, not its actions. */}
         <div className={isDemoUser() || folder ? "hidden" : "flex shrink-0 items-center gap-2"}>
           {!model.multipart && <SendToSelect path={model.path} name={model.name} />}
@@ -182,12 +201,12 @@ export function ModelRow({
             aria-label={t("models.deleteAria", { name: model.name })}
             onClick={() => void onDelete(model.path, model.name)}
           >
-            {t("models.deleteButton")}
+            <span className="hidden sm:inline">{t("models.deleteButton")}</span>
           </Button>
         </div>
       </td>
     </tr>
-    {model.multipart && <MultipartFiles model={model} onDelete={onDelete} />}
+    {model.multipart && partsOpen && <MultipartFiles model={model} onDelete={onDelete} />}
     </>
   );
 }
@@ -263,9 +282,9 @@ export function ImageModelRow({
   const { t } = useI18n();
 
   return (
-    <tr className="border-t border-line align-top transition-colors duration-150 hover:bg-raised">
-      <td className="min-w-[16rem] px-5 py-3.5">
-        <span className="truncate font-medium text-fg" title={file.name}>
+    <tr className="group border-t border-line align-top transition-colors duration-150 hover:bg-raised">
+      <td className="min-w-[11rem] px-5 py-3.5">
+        <span className="break-all font-medium text-fg" title={file.name}>
           {file.name}
         </span>
         <p className="break-path mt-1 font-mono text-[0.7rem] text-faint">{file.path}</p>
@@ -275,10 +294,10 @@ export function ImageModelRow({
           </p>
         )}
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="hidden whitespace-nowrap px-5 py-3.5 md:table-cell">
         <Badge tone={SOURCE_TONE[file.source] ?? "neutral"}>{file.source_label}</Badge>
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="hidden whitespace-nowrap px-5 py-3.5 md:table-cell">
         <Badge tone={file.category === "other" ? "neutral" : "iris"}>
           {t(`models.category.${file.category}`)}
         </Badge>
@@ -290,7 +309,7 @@ export function ImageModelRow({
       <td className="whitespace-nowrap px-5 py-3.5">
         <Mono>{bytes(file.size_bytes)}</Mono>
       </td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="sticky right-0 whitespace-nowrap bg-surface px-3 py-3.5 transition-colors duration-150 group-hover:bg-raised sm:px-5">
         {!isDemoUser() && <div className="flex shrink-0 items-center gap-2">
         <SendToSelect path={file.path} name={file.name} />
         <Button
@@ -300,7 +319,7 @@ export function ImageModelRow({
           aria-label={t("models.deleteAria", { name: file.name })}
           onClick={() => void onDelete(file.path, file.name)}
         >
-          {t("models.deleteButton")}
+          <span className="hidden sm:inline">{t("models.deleteButton")}</span>
         </Button>
         </div>}
       </td>
@@ -318,17 +337,17 @@ function SidecarRow({
   const { t } = useI18n();
 
   return (
-    <tr className="border-t border-line align-top transition-colors duration-150 hover:bg-raised">
-      <td className="min-w-[16rem] px-5 py-3.5">
+    <tr className="group border-t border-line align-top transition-colors duration-150 hover:bg-raised">
+      <td className="min-w-[11rem] px-5 py-3.5">
         <span className="break-path font-mono text-xs text-fg">{sidecar.file_name}</span>
         <p className="break-path mt-1 font-mono text-[0.68rem] text-faint">{sidecar.path}</p>
       </td>
-      <td className="min-w-[12rem] px-5 py-3.5 text-sm text-fg">{sidecar.general_name ?? "—"}</td>
-      <td className="whitespace-nowrap px-5 py-3.5 text-sm text-fg">{sidecar.architecture ?? "—"}</td>
-      <td className="whitespace-nowrap px-5 py-3.5"><Mono>{sidecar.dim != null ? num(sidecar.dim) : "—"}</Mono></td>
+      <td className="hidden min-w-[12rem] px-5 py-3.5 text-sm text-fg md:table-cell">{sidecar.general_name ?? "—"}</td>
+      <td className="hidden whitespace-nowrap px-5 py-3.5 text-sm text-fg lg:table-cell">{sidecar.architecture ?? "—"}</td>
+      <td className="hidden whitespace-nowrap px-5 py-3.5 lg:table-cell"><Mono>{sidecar.dim != null ? num(sidecar.dim) : "—"}</Mono></td>
       <td className="whitespace-nowrap px-5 py-3.5">{sidecar.quant ?? "—"}</td>
       <td className="whitespace-nowrap px-5 py-3.5"><Mono>{bytes(sidecar.size_bytes)}</Mono></td>
-      <td className="whitespace-nowrap px-5 py-3.5">
+      <td className="sticky right-0 whitespace-nowrap bg-surface px-3 py-3.5 transition-colors duration-150 group-hover:bg-raised sm:px-5">
         {!isDemoUser() && (
           <div className="flex shrink-0 items-center gap-2">
             <SendToSelect path={sidecar.path} name={sidecar.file_name} />
@@ -339,7 +358,7 @@ function SidecarRow({
               aria-label={t("models.deleteAria", { name: sidecar.file_name })}
               onClick={() => void onDelete(sidecar.path, sidecar.file_name)}
             >
-              {t("models.deleteButton")}
+              <span className="hidden sm:inline">{t("models.deleteButton")}</span>
             </Button>
           </div>
         )}
@@ -373,16 +392,16 @@ function SidecarTable({
 
   return (
     <ScrollX>
-      <table className="w-full min-w-[64rem] text-sm">
+      <table className="w-full text-sm lg:min-w-[64rem]">
         <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-sm">
           <tr className="text-left text-xs text-faint">
             <th className="px-5 py-2">{t("models.columnName")}</th>
-            <th className="px-5 py-2">{t("models.columnFamily")}</th>
-            <th className="px-5 py-2">{t("models.sidecarArchitecture")}</th>
-            <th className="px-5 py-2">{t("models.sidecarDimension")}</th>
+            <th className="hidden px-5 py-2 md:table-cell">{t("models.columnFamily")}</th>
+            <th className="hidden px-5 py-2 lg:table-cell">{t("models.sidecarArchitecture")}</th>
+            <th className="hidden px-5 py-2 lg:table-cell">{t("models.sidecarDimension")}</th>
             <th className="px-5 py-2">{t("models.quant")}</th>
             <th className="px-5 py-2">{t("models.size")}</th>
-            <th className="px-5 py-2">{t("models.columnActions")}</th>
+            <th className="sticky right-0 bg-surface/95 px-3 py-2 sm:px-5">{t("models.columnActions")}</th>
           </tr>
         </thead>
         <tbody>{files.map((sidecar) => <SidecarRow key={sidecar.path} sidecar={sidecar} onDelete={onDelete} />)}</tbody>
@@ -408,16 +427,16 @@ function ImageModelTable({
   }
   return (
     <ScrollX>
-      <table className="w-full min-w-[56rem] text-sm">
+      <table className="w-full text-sm lg:min-w-[56rem]">
         <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-sm">
           <tr className="text-left text-xs text-faint">
             <th className="px-5 py-2">{t("models.columnName")}</th>
-            <th className="px-5 py-2">{t("models.columnSource")}</th>
-            <th className="px-5 py-2">{t("models.columnCategory")}</th>
+            <th className="hidden px-5 py-2 md:table-cell">{t("models.columnSource")}</th>
+            <th className="hidden px-5 py-2 md:table-cell">{t("models.columnCategory")}</th>
             <th className="hidden px-5 py-2 sm:table-cell">{t("models.columnFamily")}</th>
             <th className="px-5 py-2">{t("models.columnDtype")}</th>
             <th className="px-5 py-2">{t("models.size")}</th>
-            <th className="px-5 py-2">{t("models.columnActions")}</th>
+            <th className="sticky right-0 bg-surface/95 px-3 py-2 sm:px-5">{t("models.columnActions")}</th>
           </tr>
         </thead>
         <tbody>
@@ -461,7 +480,13 @@ export function ScannedRoots({
 
 export function WholeModels() {
   const { t } = useI18n();
-  const catalog = useLocalCatalog();
+  // A demonstration visitor sees the network's files, not the demo node's
+  // own (usually empty) disk.
+  const demo = isDemoUser();
+  const local = useLocalCatalog(!demo);
+  const network = useClusterCatalog(demo);
+  const networkData = useMemo(() => (network.data ? networkCatalogOf(network.data.peers) : undefined), [network.data]);
+  const catalog = demo ? { ...network, data: networkData } : local;
   const deletion = useModelFileDeletion(() => void catalog.refetch());
 
   // Slices have `shard_range` filled in and stay out of the list of whole
@@ -555,16 +580,16 @@ export function WholeModels() {
 
         {catalog.data && kind === "llm" && models.length > 0 && (
           <ScrollX>
-            <table className="w-full min-w-[64rem] text-sm">
+            <table className="w-full text-sm lg:min-w-[64rem]">
               <thead className="sticky top-0 z-10 bg-surface/95 backdrop-blur-sm">
                 <tr className="text-left text-xs text-faint">
                   <th className="px-5 py-2">{t("models.columnName")}</th>
-                  <th className="px-5 py-2">{t("models.columnSource")}</th>
-                  <th className="px-5 py-2">{t("models.layers")}</th>
+                  <th className="hidden px-5 py-2 md:table-cell">{t("models.columnSource")}</th>
+                  <th className="hidden px-5 py-2 md:table-cell">{t("models.layers")}</th>
                   <th className="hidden px-5 py-2 sm:table-cell">{t("models.architecture")}</th>
-                  <th className="px-5 py-2">{t("models.mmproj")}</th>
+                  <th className="hidden px-5 py-2 lg:table-cell">{t("models.mmproj")}</th>
                   <th className="px-5 py-2">{t("models.size")}</th>
-                  <th className="px-5 py-2">{t("models.columnActions")}</th>
+                  <th className="sticky right-0 bg-surface/95 px-3 py-2 sm:px-5">{t("models.columnActions")}</th>
                 </tr>
               </thead>
               <tbody>

@@ -435,6 +435,15 @@ pub(super) async fn handle_link(
                     .await
                     .map_err(|_| anyhow::anyhow!("invalid peer credential"))?;
             }
+            super::session_networks::check_call(
+                super::session_networks::global(),
+                &path,
+                extensions.get::<crate::registry::CallNetwork>(),
+                &bytes,
+            )
+            .map_err(|wrong| {
+                anyhow::anyhow!("session {} belongs to another network", wrong.session_id)
+            })?;
             use crate::relay::InProcessInference;
             state.app.dispatch(&path, bytes).await
         }

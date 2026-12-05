@@ -46,7 +46,7 @@ import { networkStats } from "../lib/networkStats";
 import { delegationLabel } from "../lib/adminDelegation";
 import { admissionsApi, useAdmissions } from "../lib/admissions";
 import { useToast } from "../lib/toast";
-import type { AdminNode, ClusterView, EnrollmentRole, NetworkInfoView, NetworkSettings as NetworkSettingsData, PeerRoute, TraversalView, WindowsFirewallStatus } from "../lib/types";
+import type { AdminNode, ClusterView, EnrollmentRole, IncompatiblePeer, NetworkInfoView, NetworkSettings as NetworkSettingsData, PeerRoute, TraversalView, WindowsFirewallStatus } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 
 export function NetworkSettings({ participantsOnly = false }: { participantsOnly?: boolean }) {
@@ -119,6 +119,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
       <>
         <PageHeader title={t("network.participantsTitle")} subtitle={t("network.participantsSubtitle")} />
         <ParticipantsPanel nodes={nodes} cluster={cluster.data} isAdmin={isAdmin} devMode={node.data?.pom_dev_mode === true} setPending={setPending} setBlocked={setBlocked} t={t} />
+        {(cluster.data?.incompatible_peers?.length ?? 0) > 0 && <IncompatiblePeersPanel peers={cluster.data!.incompatible_peers!} t={t} />}
         <Confirm
           open={pending !== null}
           title={t("network.blockTitle", { hostname: pending?.hostname ?? "" })}
@@ -323,12 +324,32 @@ export function NetworkParticipants() {
   return <NetworkSettings participantsOnly />;
 }
 
+/**
+ * Machines announcing another network protocol: the network admits none of
+ * them, and listing them here is what tells an un-updated machine from a
+ * missing one (`Network::incompatible_peers`).
+ */
+function IncompatiblePeersPanel({ peers, t }: { peers: IncompatiblePeer[]; t: (key: string, values?: Record<string, string | number>) => string }) {
+  return (
+    <Panel data-testid="incompatible-peers">
+      <PanelHeader title={t("participants.incompatibleTitle")} subtitle={t("participants.incompatibleDetail")} />
+      <ul className="divide-y divide-line">
+        {peers.map((peer) => (
+          <li key={peer.node_id} className="px-5 py-2.5 text-xs text-muted">
+            {t("participants.incompatibleRow", { name: peer.hostname || peer.node_id.slice(0, 12), version: peer.pom_version || "?", protocol: peer.protocol })}
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  );
+}
+
 function NetworkMetricsPanel({ metrics, t }: { metrics: ReturnType<typeof networkStats>; t: (key: string, values?: Record<string, string | number>) => string }) {
   return (
     <Panel>
       <PanelHeader eyebrow={t("network.metricsEyebrow")} title={t("network.metricsTitle")} subtitle={t("network.metricsSubtitle")} />
       <dl className="grid gap-x-6 gap-y-4 px-5 py-4 sm:grid-cols-4">
-        <KeyValue label={t("network.metricsNodes")}><Mono>{metrics.nodeCount}</Mono></KeyValue>
+        <KeyValue label={t("network.metricsNodes")}><Mono>{metrics.nodeCount}</Mono>{(metrics.visitorCount ?? 0) > 0 && <span data-testid="metrics-visitors" className="ml-2 text-[0.72rem] text-muted">{t("network.metricsVisitors", { count: metrics.visitorCount ?? 0 })}</span>}</KeyValue>
         <KeyValue label={t("network.metricsLatency")}><Mono>{metrics.averageLatencyMs == null ? t("network.notAvailable") : `${metrics.averageLatencyMs.toFixed(1)} ms`}</Mono></KeyValue>
         <KeyValue label={t("network.metricsVram")}><Mono>{metrics.vramTotalMb == null ? t("network.notAvailable") : `${(metrics.vramTotalMb / 1024).toFixed(1)} GB`}</Mono></KeyValue>
         <KeyValue label={t("network.metricsModels")}><span className="break-words">{metrics.models.length ? metrics.models.join(", ") : t("network.notAvailable")}</span></KeyValue>
@@ -429,6 +450,10 @@ function ParticipantsPanel({ nodes, cluster, isAdmin, devMode, setPending, setBl
   // The version this node holds; a machine showing another one is out of step.
   const ownVersion = nodes.data?.find((n) => n.is_self)?.trust_version;
   const ownPomVersion = nodes.data?.find((n) => n.is_self)?.pom_version;
+  // Visitors are not part of the cluster: they get a list of their own.
+  const members = (nodes.data ?? []).filter((n) => n.profile !== "visitor");
+  const visitorNodes = (nodes.data ?? []).filter((n) => n.profile === "visitor");
+  const nodeRow = (n: AdminNode) => <div key={n.node_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5"><MachineIcon system={systemOf(n.node_id)} size="sm" /><div className="min-w-[12rem] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="font-medium text-fg">{n.hostname || n.short_id}</span>{n.is_self && <Badge tone="neutral" className="px-1.5 py-0 text-[0.62rem]">{t("network.here")}</Badge>}{n.blocked && <Badge tone="rose">{t("network.blockedLabel")}</Badge>}{n.verified && <Badge tone="aqua">{t("network.verified")}</Badge>}<PomVersionBadge node={n} ownVersion={ownPomVersion} devMode={devMode} t={t} />{!n.is_self && <RouteBadge route={n.route} t={t} />}</div><p className="mt-0.5 font-mono text-[0.7rem] text-faint" title={n.addr ? t("network.routeAdvertised", { addr: n.addr }) : undefined}>{n.short_id} · {n.is_self ? n.addr || t("network.noAddress") : routeAddress(n.route, t)}{n.trust_version ? <span className={n.trust_version !== ownVersion ? "text-amber" : undefined} title={t(n.trust_version !== ownVersion ? "network.clusterVersionDiffers" : "network.clusterVersionSame")}> · {t("network.clusterVersionShort", { version: formatClusterVersion(n.trust_version) })}</span> : null}</p></div>{n.total_layers ? <Mono className="shrink-0 text-iris">{layerRange(n.start_layer ?? 0, n.end_layer ?? 0)}</Mono> : null}<span className="flex shrink-0 items-center gap-1.5 text-[0.78rem] text-muted"><Dot tone={n.connected ? "aqua" : "neutral"} />{n.connected ? t("network.connected") : t("network.away")}</span>{isAdmin && !n.is_self && <Button size="sm" variant={n.blocked ? "outline" : "danger"} icon={n.blocked ? <Undo2 className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />} onClick={() => n.blocked ? void setBlocked(n.node_id, false) : setPending({ id: n.node_id, hostname: n.hostname || n.short_id })}>{n.blocked ? t("network.unblock") : t("network.block")}</Button>}</div>;
   const systemOf = (id: string) => cluster?.peers.find((peer) => peer.node_id === id)?.node?.system ?? null;
   return (
     <>
@@ -436,7 +461,11 @@ function ParticipantsPanel({ nodes, cluster, isAdmin, devMode, setPending, setBl
       {nodes.isLoading && <Skeleton className="h-48 w-full" />}
       {nodes.data && <Panel>
         <PanelHeader title={t("network.knownCount", { count: nodes.data.length })} subtitle={t("network.knownDetail")} />
-        {nodes.data.length === 0 ? <Empty icon={<Network className="h-5 w-5" />} title={t("network.noNodes")}>{t("network.noNodesDetail")}</Empty> : <div className="divide-y divide-line">{nodes.data.map((n: AdminNode) => <div key={n.node_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5"><MachineIcon system={systemOf(n.node_id)} size="sm" /><div className="min-w-[12rem] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="font-medium text-fg">{n.hostname || n.short_id}</span>{n.is_self && <Badge tone="neutral" className="px-1.5 py-0 text-[0.62rem]">{t("network.here")}</Badge>}{n.blocked && <Badge tone="rose">{t("network.blockedLabel")}</Badge>}{n.verified && <Badge tone="aqua">{t("network.verified")}</Badge>}<PomVersionBadge node={n} ownVersion={ownPomVersion} devMode={devMode} t={t} />{!n.is_self && <RouteBadge route={n.route} t={t} />}</div><p className="mt-0.5 font-mono text-[0.7rem] text-faint" title={n.addr ? t("network.routeAdvertised", { addr: n.addr }) : undefined}>{n.short_id} · {n.is_self ? n.addr || t("network.noAddress") : routeAddress(n.route, t)}{n.trust_version ? <span className={n.trust_version !== ownVersion ? "text-amber" : undefined} title={t(n.trust_version !== ownVersion ? "network.clusterVersionDiffers" : "network.clusterVersionSame")}> · {t("network.clusterVersionShort", { version: formatClusterVersion(n.trust_version) })}</span> : null}</p></div>{n.total_layers ? <Mono className="shrink-0 text-iris">{layerRange(n.start_layer ?? 0, n.end_layer ?? 0)}</Mono> : null}<span className="flex shrink-0 items-center gap-1.5 text-[0.78rem] text-muted"><Dot tone={n.connected ? "aqua" : "neutral"} />{n.connected ? t("network.connected") : t("network.away")}</span>{isAdmin && !n.is_self && <Button size="sm" variant={n.blocked ? "outline" : "danger"} icon={n.blocked ? <Undo2 className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />} onClick={() => n.blocked ? void setBlocked(n.node_id, false) : setPending({ id: n.node_id, hostname: n.hostname || n.short_id })}>{n.blocked ? t("network.unblock") : t("network.block")}</Button>}</div>)}</div>}
+        {members.length === 0 ? <Empty icon={<Network className="h-5 w-5" />} title={t("network.noNodes")}>{t("network.noNodesDetail")}</Empty> : <div className="divide-y divide-line">{members.map(nodeRow)}</div>}
+      {visitorNodes.length > 0 && <Panel data-testid="participants-visitors">
+        <PanelHeader title={t("network.visitorsCount", { count: visitorNodes.length })} subtitle={t("network.visitorsDetail")} />
+        <div className="divide-y divide-line">{visitorNodes.map(nodeRow)}</div>
+      </Panel>}
         <Footnote className="border-t border-line px-5 py-3" icon={<ShieldOff className="h-3.5 w-3.5" />}>{t("network.identityNote")}</Footnote>
       </Panel>}
     </>

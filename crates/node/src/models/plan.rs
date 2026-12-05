@@ -1170,7 +1170,11 @@ mod tests {
         let plan = plan_split(
             "/m/inkling2-loop.gguf",
             &l,
-            &[budget("prelude", 1500.0), budget("core", 1500.0), budget("tail", 1500.0)],
+            &[
+                budget("prelude", 1500.0),
+                budget("core", 1500.0),
+                budget("tail", 1500.0),
+            ],
             0.0,
         )
         .unwrap();

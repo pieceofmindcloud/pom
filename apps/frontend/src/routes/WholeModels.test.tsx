@@ -171,13 +171,18 @@ describe("WholeModels", () => {
     renderScreen();
     const table = screen.getByRole("table");
     expect(table).toBeTruthy();
-    expect(screen.getAllByRole("row")).toHaveLength(5); // header + 3 models + one multipart card row
+    // header + 3 models; the multipart files stay folded
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "Show the files of multipart.gguf" }));
+    expect(screen.getAllByRole("row")).toHaveLength(5);
     expect(screen.queryByRole("button", { name: "Slice" })).toBeNull();
   });
 
   it("shows each physical multipart file and asks in a dialog before deleting one", async () => {
     renderScreen();
     expect(screen.getByText("multipart.gguf")).toBeTruthy();
+    expect(screen.queryByText("multipart-00001-of-00002.gguf")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show the files of multipart.gguf" }));
     expect(screen.getByText("multipart-00001-of-00002.gguf")).toBeTruthy();
     expect(screen.getByText("multipart-00002-of-00002.gguf")).toBeTruthy();
     expect(screen.getByText("977 KB")).toBeTruthy();

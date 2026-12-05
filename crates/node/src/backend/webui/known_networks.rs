@@ -343,8 +343,25 @@ mod tests {
         assert_eq!(query.page, Some(1));
     }
 
+    #[test]
+    fn a_newer_description_of_a_network_replaces_an_older_members_answer() {
+        let mut old = network("a", "Alfa", "Curitiba", -25.0);
+        old.protocol = 0;
+        let mut listing = vec![old];
+        crate::gateway::add_or_upgrade(&mut listing, network("a", "Alfa", "Curitiba", -25.0));
+        assert_eq!(listing.len(), 1);
+        assert_eq!(listing[0].protocol, crate::network::NETWORK_PROTOCOL);
+        let mut older = network("a", "Alfa", "Curitiba", -25.0);
+        older.protocol = 0;
+        crate::gateway::add_or_upgrade(&mut listing, older);
+        assert_eq!(listing[0].protocol, crate::network::NETWORK_PROTOCOL);
+        crate::gateway::add_or_upgrade(&mut listing, network("b", "Beta", "Curitiba", -25.0));
+        assert_eq!(listing.len(), 2);
+    }
+
     fn network(fingerprint: &str, name: &str, city: &str, latitude: f64) -> PublicNetworkView {
         PublicNetworkView {
+            protocol: crate::network::NETWORK_PROTOCOL,
             cluster_id: format!("cluster-{fingerprint}"),
             name: name.to_string(),
             fingerprint: fingerprint.to_string(),

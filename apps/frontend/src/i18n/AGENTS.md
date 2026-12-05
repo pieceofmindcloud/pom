@@ -234,6 +234,13 @@ gets a translated zero or false incomplete alarm.
   layer; new Chat copy should be added to the CSV rather than hard-coded in the
   route.
 
+## Product name in messages
+
+`formatMessage` (`locales.ts`) passes `{brand}` (the `brand.json` name) to
+every message, so a message names the product without a literal; `nav.cloud`
+("{brand} Cloud", the menu and dock entry of the Networks screen, plan task
+6.4) is the first one.
+
 ## Maintaining this file
 
 Keep this file for knowledge useful to almost every future agent session in this project.

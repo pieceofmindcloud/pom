@@ -4,6 +4,10 @@ use axum::http::Method;
 
 /// Tokens `/api/generate` will produce before stopping on its own.
 pub const DEFAULT_MAX_TOKENS: u32 = 512;
+/// What a `/v1` chat request that names no output ceiling asks for: "as much
+/// as the context leaves", as OpenAI does. `output_token_limit` turns it into
+/// the context left, or into `DEFAULT_MAX_TOKENS` while the context is unknown.
+pub const UNBOUNDED_MAX_TOKENS: u32 = u32::MAX;
 /// A peer that cannot answer its inference health endpoint is not eligible for
 /// a new pipeline. UDP discovery is deliberately lightweight and may still
 /// hear an isolated or old node, so it is not sufficient proof of a usable hop.
@@ -480,6 +484,9 @@ pub struct GatewayState {
     pub(crate) pom_core_update: Arc<crate::pom_core_update::PomCoreUpdater>,
     /// Single durable store for local operational state.
     pub database: Arc<crate::db::PomDb>,
+    /// Model providers with the owner's own API keys (`crate::providers`):
+    /// local to this node, never announced, never logged.
+    pub(crate) providers: Arc<crate::providers::Providers>,
     /// HTTP port this node serves the API and UI on.
     pub gateway_port: u16,
     /// Setup-level configuration (profile, connection key, bootstrap nodes).
@@ -536,6 +543,54 @@ pub struct GatewayState {
 }
 
 impl GatewayState {
+    /// The state a remote membership's calls are served with (plan task
+    /// 5.0): that network's context, runtime, config, trust chain and Chat;
+    /// this machine's identity, store, plugins and clients. `None` when this
+    /// node has no running context for it.
+    pub(crate) fn for_membership(
+        &self,
+        id: &crate::memberships::NetworkId,
+    ) -> Option<GatewayState> {
+        let registry = crate::registry::get()?;
+        let network = registry.get(id)?;
+        let (auth, trust) = network.admission_parts()?;
+        let mut state = self.clone();
+        // Only the worker membership has a runtime (single-network workers
+        // spec): a visitor or validator membership still answers its
+        // network's calls, with no slice of its own.
+        match registry.runtime(id) {
+            Some(runtime) => {
+                state.local_assignment = runtime.assignment();
+                state.loads = runtime.load_tracker();
+                state.runtime = runtime;
+            }
+            None => {
+                state.local_assignment = Arc::new(tokio::sync::RwLock::new(None));
+            }
+        }
+        state.network = network;
+        state.auth = auth;
+        state.admin_trust = trust;
+        if let Some(chat) = crate::network_chat::remote_chat(id) {
+            state.network_chat = chat;
+        }
+        state.admission_health = Arc::new(AdmissionHealth::default());
+        state.cluster_cache = Arc::new(Mutex::new(ClusterSnapshotCache::default()));
+        state.session_pins = Default::default();
+        Some(state)
+    }
+
+    /// The remote membership this state serves, `None` for the own network.
+    pub(crate) fn membership_id(&self) -> Option<crate::memberships::NetworkId> {
+        let registry = crate::registry::get()?;
+        if Arc::ptr_eq(registry.own(), &self.network) {
+            return None;
+        }
+        Some(crate::memberships::NetworkId::of_document(
+            &self.admin_trust.document(),
+        ))
+    }
+
     pub(crate) fn signed_control_headers_for(
         signing_key: &ed25519_dalek::SigningKey,
         principal: crate::admin_trust::AuthorityPrincipal,
@@ -833,6 +888,10 @@ impl GatewayState {
                 reqwest::header::HeaderValue::from_static("application/json"),
             );
         }
+        // A remote membership's state (`for_membership`) names its network, so
+        // a peer that is itself only a member of it answers from that
+        // membership; the network's own principal ignores the header.
+        headers.extend(crate::registry::headers_for(self.membership_id().as_ref()));
         crate::peer_client::send_to_gateway_over(peer, bases, |base| {
             let request = client
                 .request(method.clone(), format!("{base}{path}"))
@@ -1349,7 +1408,16 @@ pub(crate) async fn require_admin_for_surface(
         crate::webui::RouteScope::AnyAdmin => local_authority.is_some(),
         _ => true,
     };
-    let profile_access = (crate::webui::profile_can_access(profile, scope) && authority_access)
+    // A demonstration visitor routed to the worker membership's router keeps
+    // the demonstration's own surface (`http::DemoVisitorSurface`); the
+    // session gate (`user_may_call`) still refuses every write.
+    let demo_surface = request
+        .extensions()
+        .get::<super::http::DemoVisitorSurface>()
+        .map(|surface| surface.0);
+    let profile_access = demo_surface
+        .is_some_and(|own| !internal_node_request && crate::webui::profile_can_access(own, scope))
+        || (crate::webui::profile_can_access(profile, scope) && authority_access)
         || (!internal_node_request
             && crate::user_session::demo_previews_deploy(profile, &method, &path));
     if !profile_access && !internal_node_request {
@@ -2039,6 +2107,7 @@ impl GatewayState {
                 trust_version: self.network.trust_version(),
                 pom_version: crate::pom_core_update::release_version().to_string(),
                 pom_build: crate::build_commit(),
+                protocol: crate::network::NETWORK_PROTOCOL,
                 relay: self.network.relay_gate().offer(),
                 anon_tunnel: None,
                 addr: format!("{}:{}", self_host, self.network.bind_addr.port()),

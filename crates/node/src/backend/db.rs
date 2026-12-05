@@ -449,6 +449,43 @@ impl PomDb {
         })
     }
 
+    /// The node-local `/mcp` credential handed only to one approved plugin
+    /// host. The key registry stores its hash; this vault stores the secret so
+    /// the same plugin can reconnect after a node restart.
+    pub fn plugin_mcp_api_key(&self, plugin_code: &str) -> Result<Option<(String, String)>> {
+        let secret_key = plugin_mcp_secret_key(plugin_code)?;
+        self.with_read("read plugin MCP API key", |connection| {
+            let value = connection
+                .query_row(
+                    "SELECT value_text FROM local_secrets WHERE secret_key = ?",
+                    params![secret_key],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten();
+            let Some(value) = value else { return Ok(None) };
+            let parsed: serde_json::Value =
+                serde_json::from_str(&value).context("parse plugin MCP API key")?;
+            Ok(parsed["id"]
+                .as_str()
+                .zip(parsed["secret"].as_str())
+                .map(|(id, secret)| (id.to_owned(), secret.to_owned())))
+        })
+    }
+
+    pub fn save_plugin_mcp_api_key(&self, plugin_code: &str, id: &str, secret: &str) -> Result<()> {
+        let secret_key = plugin_mcp_secret_key(plugin_code)?;
+        let value = serde_json::json!({ "id": id, "secret": secret }).to_string();
+        self.with_write("save plugin MCP API key", |connection| {
+            connection.execute(
+                "INSERT INTO local_secrets (secret_key, value_text) VALUES (?, ?)
+                 ON CONFLICT(secret_key) DO UPDATE SET value_text = excluded.value_text",
+                params![secret_key, value],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Turn the `/mcp` permission of an existing active key on or off. Returns
     /// the updated row, or `None` for an unknown or revoked key.
     pub fn set_api_key_plugin_tools(&self, id: &str, enabled: bool) -> Result<Option<ApiKey>> {
@@ -1809,6 +1846,19 @@ fn ensure_schema(connection: &Connection) -> Result<()> {
             secret_key TEXT PRIMARY KEY,
             value_text TEXT
         );
+        -- Model providers (`crate::providers`): keys sealed with the node key.
+        CREATE TABLE IF NOT EXISTS provider_keys (
+            owner TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            sealed TEXT NOT NULL,
+            last4 TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (owner, provider)
+        );
+        CREATE TABLE IF NOT EXISTS provider_settings (
+            owner TEXT PRIMARY KEY,
+            fallback_model TEXT
+        );
         CREATE TABLE IF NOT EXISTS chat_conversations (
             id TEXT PRIMARY KEY,
             title TEXT NOT NULL,
@@ -2068,6 +2118,18 @@ const API_KEY_COLUMNS: &str =
 
 /// `local_secrets` row holding this node's own API key (`node_api_key`).
 const NODE_API_KEY_SECRET: &str = "node_api_key";
+
+fn plugin_mcp_secret_key(plugin_code: &str) -> Result<String> {
+    if plugin_code.is_empty()
+        || plugin_code.len() > 64
+        || !plugin_code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        anyhow::bail!("invalid plugin code for MCP secret")
+    }
+    Ok(format!("plugin_mcp_api_key:{plugin_code}"))
+}
 
 fn api_key_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiKey> {
     Ok(ApiKey {
@@ -2800,7 +2862,10 @@ mod tests {
                 .unwrap();
         }
         let db = PomDb::open(&path).expect("open and migrate");
-        let key = db.api_key_for_token(secret).unwrap().expect("the key survives");
+        let key = db
+            .api_key_for_token(secret)
+            .unwrap()
+            .expect("the key survives");
         assert!(!key.plugin_tools);
         db.insert_api_key(&ApiKey {
             id: "newer".into(),

@@ -109,14 +109,14 @@ describe("profile in the toolbar", () => {
     clusterPeers = [];
   });
 
-  it("shows the network this machine is in, linking to its settings", () => {
+  it("shows the network this machine is in, linking to POM Cloud", () => {
     nodeData = { ...fakeNode(), network_name: "POM-SALEM" };
     mountTopbar("worker");
 
     const network = screen.getByTestId("topbar-network");
     expect(network.textContent).toBe("POM-SALEM");
     expect(network.getAttribute("aria-label")).toBe("Rede: POM-SALEM");
-    expect(network.getAttribute("href")).toBe("/config/network");
+    expect(network.getAttribute("href")).toBe("/public-networks");
   });
 
   it("drops the machine and node-count badges for a machine alone in a network of its name", () => {
@@ -267,28 +267,17 @@ describe("NAT badge in the toolbar", () => {
   });
 });
 
-describe("Usage beside the bell", () => {
+describe("Notification Center on every screen", () => {
   afterEach(() => {
     cleanup();
     quotaData = undefined;
   });
 
-  it("shows only when this node has a budget set for it", () => {
+  it("opens from the time in the bar, with no separate usage icon or bell", () => {
     nodeData = fakeNode();
-    quotaData = { available: true, configured: false };
-    mountTopbar("visitor");
-    expect(screen.queryByTestId("topbar-usage")).toBeNull();
-    cleanup();
-
     quotaData = { available: true, configured: true };
     mountTopbar("visitor");
-    const usage = screen.getByTestId("topbar-usage");
-    expect(usage.getAttribute("aria-label")).toBe("Uso");
-    expect(usage.textContent).toBe("");
-    expect(screen.queryByTestId("usage-popover")).toBeNull();
-
-    fireEvent.click(usage);
-    expect(screen.getByTestId("usage-popover").textContent).toContain("Dentro do budget");
-    expect(screen.getByTestId("usage-open-screen").getAttribute("href")).toBe("/config/usage");
+    expect(screen.queryByTestId("topbar-usage")).toBeNull();
+    expect(screen.getByTestId("notification-center-button")).toBeTruthy();
   });
 });

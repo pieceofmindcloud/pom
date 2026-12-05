@@ -291,6 +291,18 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // Provider API keys (`crate::provider_settings`): this node's own, never
+    // another node's to read or set.
+    RouteRule {
+        prefix: "/api/ui/providers",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
+    RouteRule {
+        prefix: "/api/ui/providers-fallback",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     RouteRule {
         prefix: "/api/ui/chat-key",
         method: None,
@@ -449,6 +461,14 @@ const ROUTE_RULES: &[RouteRule] = &[
     RouteRule {
         prefix: "/api/ui/network/leave",
         method: Some(Method::POST),
+        scope: RouteScope::LocalOnly,
+    },
+    // The memberships (plan tasks 5.2, 6.1): listing, quotas, delegation,
+    // leaving and unloading are this machine's operator's call alone; no
+    // node of any network reaches them, whatever the method.
+    RouteRule {
+        prefix: "/api/ui/memberships",
+        method: None,
         scope: RouteScope::LocalOnly,
     },
     // Joining replaces the network this machine is in; like leaving, it is
@@ -876,7 +896,6 @@ mod policy_tests {
         profile: crate::profile::NodeProfile::Admin,
         admin_delegated: false,
     };
-
     #[test]
     fn another_node_needs_an_admin_to_download_or_rescan_here() {
         let post = |path: &str| {

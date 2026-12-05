@@ -639,3 +639,27 @@ mod profile_network_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod visitors_apart_tests {
+    use super::*;
+    use crate::gateway::testkit::{body_of, peer, state_with};
+
+    /// Visitors are not part of the cluster: the view lists them apart, and
+    /// `peers` (the map, the coverage, the routes) holds only the members.
+    #[tokio::test]
+    async fn the_cluster_view_lists_visitors_apart_from_its_peers() {
+        let worker = peer("worker-1", "gpu-box", 8091);
+        let mut visitor = peer("visitor-1", "laptop", 8092);
+        visitor.profile = crate::profile::NodeProfile::Visitor;
+        let state = state_with("eu", vec![worker, visitor]).await;
+        let body = body_of(cluster(HeaderMap::new(), State(state.clone())).await).await;
+        let peers: Vec<&str> = body["peers"].as_array().unwrap().iter().filter_map(|p| p["node_id"].as_str()).collect();
+        assert!(peers.contains(&"worker-1"));
+        assert!(!peers.contains(&"visitor-1"));
+        let visitors = body["visitors"].as_array().unwrap();
+        assert_eq!(visitors.len(), 1);
+        assert_eq!(visitors[0]["node_id"], "visitor-1");
+        assert_eq!(visitors[0]["hostname"], "laptop");
+    }
+}

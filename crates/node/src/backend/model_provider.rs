@@ -100,9 +100,16 @@ pub(crate) struct DownloadRequest {
 /// weights, the configuration, the tokenizer and the chat template.
 pub(crate) fn is_folder_file(filename: &str) -> bool {
     let lower = filename.to_ascii_lowercase();
-    [".safetensors", ".json", ".jinja", ".txt", ".model", ".tiktoken"]
-        .iter()
-        .any(|extension| lower.ends_with(extension))
+    [
+        ".safetensors",
+        ".json",
+        ".jinja",
+        ".txt",
+        ".model",
+        ".tiktoken",
+    ]
+    .iter()
+    .any(|extension| lower.ends_with(extension))
 }
 
 /// `?node_id=` on the download routes that name a download by id, and on the
@@ -141,12 +148,14 @@ impl DownloadRequest {
                 message: "only GGUF files can be added to the catalog".into(),
             });
         }
+        // Only a label (the job's name); a repository's folder quantizations
+        // read like `IQ2_XXS/QWEN4`.
         if let Some(quantization) = self.quantization.as_deref() {
             if quantization.is_empty()
                 || quantization.len() > 64
                 || !quantization
                     .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
             {
                 return Err(HfError::InvalidInput {
                     field: "quantization".into(),
@@ -765,6 +774,21 @@ async fn start_one(state: GatewayState, request: DownloadRequest) -> Response {
     } else {
         destination
     };
+    // A remote membership's download stays inside the disk quota its
+    // operator gave that network, and is tagged with it (plan task 5.3).
+    let (serving, quotas) = {
+        let config = state.auth.read().await;
+        (config.serving_network.clone(), config.serving_quotas)
+    };
+    let root = crate::config::project_root();
+    if let Some(network) = &serving {
+        let used = crate::memberships::owned_bytes_in(&root, network);
+        if let Some(refusal) =
+            crate::memberships::disk_quota_refusal(&quotas, used, file.size_bytes.unwrap_or(0))
+        {
+            return conflict("membership_quota_exceeded", refusal);
+        }
+    }
     if let (Some(size), Some(free)) = (file.size_bytes, folder_free_bytes(&destination).await) {
         if free < size {
             return conflict(
@@ -798,6 +822,13 @@ async fn start_one(state: GatewayState, request: DownloadRequest) -> Response {
             .to_string_lossy()
             .into_owned(),
     );
+    if let (Some(network), Some(path)) = (&serving, job.local_path.as_deref()) {
+        if let Err(error) =
+            crate::memberships::tag_file_in(&root, network, path, file.size_bytes.unwrap_or(0))
+        {
+            tracing::warn!("could not tag a membership's download: {error}");
+        }
+    }
     webui::jobs().write().await.insert(id.clone(), job);
 
     let cancel = CancellationToken::new();
@@ -1516,7 +1547,7 @@ async fn remove_cancellation(service: &ModelService, id: &str) {
 }
 
 fn provider_error(error: HfError) -> Response {
-    let (status, code) = match error {
+    let (status, code) = match &error {
         HfError::HfAuthenticationRequired => (StatusCode::UNAUTHORIZED, "authentication_required"),
         HfError::HfRepositoryNotFound => (StatusCode::NOT_FOUND, "repository_not_found"),
         HfError::HfFileNotFound => (StatusCode::NOT_FOUND, "file_not_found"),
@@ -1528,7 +1559,16 @@ fn provider_error(error: HfError) -> Response {
         HfError::HfInvalidResponse { .. } => (StatusCode::BAD_GATEWAY, "invalid_response"),
         HfError::Io { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "io_error"),
     };
-    let message = public_error_message_code(code);
+    // A local failure (a folder, a bad request) carries its own detail, which
+    // holds no token: say it, instead of the generic line nobody can act on.
+    let message = match &error {
+        HfError::Io { message } => format!("{}: {message}", public_error_message_code(code)),
+        HfError::InvalidInput { field, message } => {
+            format!("{} ({field}): {message}", public_error_message_code(code))
+        }
+        _ => public_error_message_code(code).to_string(),
+    };
+    tracing::warn!("model provider: {code}: {message}");
     (
         status,
         Json(json!({ "error": { "code": code, "message": message } })),
@@ -1584,6 +1624,8 @@ fn public_error_message_code(code: &str) -> &'static str {
         "model_installed" => "this model is already installed",
         "destination_unavailable" => "no models folder is available",
         "download_failed" => "could not complete the download; check the connection and try again",
+        "io_error" => "could not write the model on this machine",
+        "invalid_input" => "the download request is not valid",
         "invalid_response" => {
             "Hugging Face did not answer correctly; check the connection and try again"
         }
@@ -2309,12 +2351,13 @@ mod tests {
             destination: None,
             folder,
         };
-        assert!(request("model-00001-of-00002.safetensors", true).identity().is_ok());
+        assert!(request("model-00001-of-00002.safetensors", true)
+            .identity()
+            .is_ok());
         assert!(request("config.json", true).identity().is_ok());
         assert!(request("chat_template.jinja", true).identity().is_ok());
         assert!(request("pytorch_model.bin", true).identity().is_err());
         assert!(request("model.safetensors", false).identity().is_err());
         assert!(request("model.gguf", false).identity().is_ok());
     }
-
 }

@@ -7,6 +7,7 @@
  * refetching while the tab is hidden, which keeps an open panel from loading a
  * node nobody is watching.
  */
+import { useNetworkScope } from "./networkScope";
 import type { ActivePluginUi } from "./pluginUi";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
@@ -114,6 +115,7 @@ export const keys = {
   publicPluginCatalog: ["public-plugin-catalog"] as const,
   pomCoreUpdate: ["pom-core-update"] as const,
   myQuota: ["quota", "mine"] as const,
+  memberships: ["memberships"] as const,
   peerRuntime: (nodeId: string) => ["peer-runtime", nodeId] as const,
   chatTelemetry: (executionId: string | undefined, nodeIds: string[]) => ["chat-telemetry", executionId ?? "idle", ...nodeIds] as const,
   networkRtt: (nodeIds: string[]) => ["network-rtt", ...nodeIds] as const,
@@ -397,9 +399,11 @@ export function useNode(enabled = true) {
 }
 
 export function useCluster() {
+  // In a network scope (another network's Dashboard) the key and the read carry its id.
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.cluster,
-    queryFn: () => api.getConditional<ClusterView>("/api/ui/cluster", { auth: false }),
+    queryKey: network ? [...keys.cluster, network] : keys.cluster,
+    queryFn: () => api.getConditional<ClusterView>("/api/ui/cluster", { auth: false, network }),
     refetchInterval: 5000,
   });
 }
@@ -409,13 +413,20 @@ export function useCluster() {
  * Keeping one query source means a message received off the chat screen is
  * visible to the menu without mounting the chat route.
  */
-export function useNetworkChat(room: NetworkChatRoom = "network", enabled = true) {
+export function useNetworkChat(room: NetworkChatRoom = "network", enabled = true, networkId: string | null = null) {
   return useQuery({
     enabled: enabled && !isUserSession(),
     // The main room keeps the bare key: the menu's unread counter and the
-    // plugin bridge share that cache entry.
-    queryKey: room === "network" ? keys.networkChat : [...keys.networkChat, room],
-    queryFn: () => api.get<NetworkChatSnapshot>(room === "network" ? "/api/ui/network-chat" : `/api/ui/network-chat?room=${room}`),
+    // plugin bridge share that cache entry. A membership's Chat (plan task
+    // 6.3) is keyed by its network and has the main room only.
+    queryKey: networkId
+      ? [...keys.networkChat, "membership", networkId]
+      : room === "network" ? keys.networkChat : [...keys.networkChat, room],
+    queryFn: () => api.get<NetworkChatSnapshot>(
+      networkId
+        ? `/api/ui/network-chat?network_id=${encodeURIComponent(networkId)}`
+        : room === "network" ? "/api/ui/network-chat" : `/api/ui/network-chat?room=${room}`,
+    ),
     refetchInterval: 1200,
     retry: false,
   });
@@ -515,10 +526,11 @@ export function useChatTelemetryNetwork(nodeIds: string[], enabled: boolean, exe
 
 /** Last RTT observed on the inference edges, for the Panel's map. */
 export function useNetworkRtt(nodeIds: string[], enabled: boolean) {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.networkRtt(nodeIds),
+    queryKey: network ? [...keys.networkRtt(nodeIds), network] : keys.networkRtt(nodeIds),
     queryFn: () =>
-      api.post<ChatTelemetryNetwork>("/api/ui/chat/telemetry", { node_ids: nodeIds }),
+      api.post<ChatTelemetryNetwork>("/api/ui/chat/telemetry", { node_ids: nodeIds }, { network }),
     // A whole-model deployment can have one head and no graph edge. The
     // endpoint still needs to enumerate that route and its return RTT.
     enabled,
@@ -572,11 +584,12 @@ export function useSidecarLinks(enabled = true) {
 
 /** The image models this node deployed by component, with each one's status. */
 export function useImageDeployments() {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.imageDeployments,
+    queryKey: network ? [...keys.imageDeployments, network] : keys.imageDeployments,
     // A demonstration visitor sees what the network serves, read-only.
     enabled: !isUserSession() || isDemoUser(),
-    queryFn: () => api.get<{ deployments: ImageDeployment[] }>("/api/ui/image-deployments"),
+    queryFn: () => api.get<{ deployments: ImageDeployment[] }>("/api/ui/image-deployments", { network }),
     refetchInterval: 10_000,
   });
 }
@@ -647,9 +660,10 @@ export function useJobs(enabled = true) {
  * node to all the peers.
  */
 export function useDeployments() {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.deployments,
-    queryFn: () => optional(listDeployments(), { node_id: "", deployments: [] }),
+    queryKey: network ? [...keys.deployments, network] : keys.deployments,
+    queryFn: () => optional(listDeployments(network), { node_id: "", deployments: [] }),
     refetchInterval: 10000,
   });
 }
@@ -832,6 +846,9 @@ export function useServableModels(fast = false) {
           context_length?: number | null;
           max_input_tokens?: number | null;
           max_tokens?: number | null;
+          x_pom?: { network?: string; network_id?: string; status?: string } | null;
+          /** A model of a commercial provider (`model@provider`), sent from this node. */
+          pom?: { kind?: string; provider?: string } | null;
         }>;
       }>("/v1/models").then((r) => r.data ?? []),
     staleTime: fast ? 0 : 20_000,
@@ -921,5 +938,60 @@ export function useChatAgents(waking = false) {
     queryFn: () => optional(api.get<{ agents: import("./types").ChatAgent[] }>("/api/ui/chat/agents"), { agents: [] }),
     retry: false,
     refetchInterval: waking ? 2_000 : 15_000,
+  });
+}
+
+/** A network this machine joined besides its own (`GET /api/ui/memberships`). */
+export interface RemoteMembershipView {
+  network_id: string;
+  name: string;
+  label: string;
+  role: string;
+  state: "connected" | "connecting" | "unreachable";
+  /** Machines seen there; `null` for a visitor, who sees only the models. */
+  peers: number | null;
+  delegated: boolean;
+  /** Admitted as a validator there: re-runs sampled work, serves no slice. */
+  validator: boolean;
+  /** The one network this machine works for (serves its layers). */
+  serving: boolean;
+  quotas: { disk_bytes?: number };
+  inference_port: number | null;
+  joined_at: number;
+  metered: boolean;
+  loaded: string | null;
+  credit: { balance_micro: number | null; spent_micro: number };
+  earnings_micro: number | null;
+}
+
+export interface MembershipsView {
+  own: { network_id: string; name: string; role: string; state: "connected" | "alone"; peers: number };
+  remote: RemoteMembershipView[];
+  /** The network this machine works for, if any; then the own one serves no model. */
+  worker_network_id: string | null;
+  /** Memberships a network ended (banned, or a visitor's approval expired), until dismissed. */
+  ended?: EndedMembership[];
+}
+
+export interface EndedMembership {
+  network_id: string;
+  name: string;
+  reason: "banned" | "expired";
+  /** When this node learned it, unix seconds. */
+  at: number;
+}
+
+/** Dismisses the notice of a membership a network ended. */
+export function dismissEndedMembership(networkId: string) {
+  return api.del(`/api/ui/memberships/ended/${encodeURIComponent(networkId)}`);
+}
+
+/** The own network and the memberships; the operator's own view only. */
+export function useMemberships(enabled = true) {
+  return useQuery<MembershipsView>({
+    queryKey: keys.memberships,
+    queryFn: () => api.get<MembershipsView>("/api/ui/memberships"),
+    enabled,
+    refetchInterval: 15_000,
   });
 }

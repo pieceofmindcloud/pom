@@ -446,7 +446,7 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   several when the service declares `inference_role`), or
   slices on distinct machines for a service that publishes `stages`, each
   running the plugin's `inference` service. A slice's `engine.load` also gets
-  the `link` from `plugin_stage_link::prepare`. A stage whose file is the whole
+  the `link` from `plugin_stage_link::prepare`. The earlier stage is looked for in the own network and then in each remote membership's context (`earlier_stage`, `GatewayState::for_membership`), and the link secret, its watch and the relay speak in the network it was found in: a stage deployed on a network this machine joined sees the earlier stage only there. A stage whose file is the whole
   model (`file_is_whole_model`) also gets `range: {start_layer, end_layer}`;
   `runs_ranges` says whether a service's `stage_ranges` covers an
   architecture; `serves_whole_ranges` also accepts a slice-running service
@@ -759,6 +759,16 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   embeddings output on while metering is on, `meter_tail_rows` reads the row
   of the output token (`step_blocking.rs`, `step_batch_blocking`). See
   `docs/subsystems/inference.md` 10.1.
+- `infer_server/session_networks.rs` - which network each session belongs to
+  (multi-network membership, plan task 2.3). The inference auth layer
+  (`prefix.rs::run_in_session_network`) and the persistent link
+  (`step.rs::handle_link`) read the session ids a call names (batch frame
+  item headers or a JSON `session_id`, never the tensor) and check them
+  against the network the call named (`registry::CallNetwork`): a prefill
+  binds unknown sessions, every other session call must name the same
+  network, a release forgets. A mismatch is `403 session_of_another_network`.
+  Unbound sessions pass, so nothing older is refused. Bounded at 16384
+  bindings, oldest out. `frame/v1-batch` is unchanged.
 - `infer_server/ram_cache.rs` - the host-memory KV cache (`--cache-ram`):
   `KvRamCache` parks the serialized `prompt_seq` of a retained session that
   loses its sequence and `InferState::park_session`/`unpark_session`
@@ -1290,6 +1300,11 @@ row, the KV-cell versus logical-position split and the cause of a failed prefill
 `docs/subsystems/inference.md`, "Multimodal input".
 ## Defects noted
 
+- Two `prefix_reuse_lab` tests are timing-sensitive under load:
+  `mid_prefill_transport_failure_does_not_corrupt_recurrent_session` (panic at
+  `prefix_reuse_lab.rs:1390`) and `unknown_session_recovery_is_bounded` (at
+  1346) each failed once in a full `cargo test -p node` run (2026-11-29) and
+  passed three runs alone. Not yet traced.
 - `/health` can read a freed llama.cpp context during an unload: a node
   crashed with SIGSEGV at address 0x8 in `LlmEngine::n_ctx` called from
   `infer_server/server.rs` `health_body` right after "model memory returned",

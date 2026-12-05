@@ -7,7 +7,7 @@ import {
   Cpu,
   FolderTree,
   Gauge,
-  Globe2,
+  Cloud,
   History,
   Info,
   KeyRound,
@@ -76,7 +76,9 @@ export const USAGE_ROUTE = "/config/usage";
  * to it, then feed it models, move files, read what happened, and configure.
  */
 export const NAV: NavSection[] = [
-  { labelKey: "nav.publicNetworks", icon: Globe2, to: "/public-networks" },
+  // "<brand> Cloud" (plan task 6.4): the networks this machine can join, the
+  // ones it joined and leaving them.
+  { labelKey: "nav.cloud", icon: Cloud, to: "/public-networks" },
   { labelKey: "nav.dashboard", icon: Gauge, to: "/" },
   { labelKey: "nav.chat", icon: MessagesSquare, to: "/chat", chatPanelProfiles: ["visitor"] },
   // The network Chat is a tab of Networks (`routes/PublicNetworks.tsx`,
@@ -128,6 +130,8 @@ export const NAV: NavSection[] = [
     footerTo: "/config/preferences",
     children: [
       { labelKey: "nav.preferences", to: "/config/preferences", icon: SlidersHorizontal },
+      // Commercial model providers' API keys and the fallback model.
+      { labelKey: "nav.providers", to: "/config/providers", icon: KeyRound },
       { labelKey: "nav.storage", to: "/config/storage", icon: FolderTree },
       // The Pieces wallpaper, kept in this browser (`routes/Appearance.tsx`).
       { labelKey: "nav.appearance", to: "/config/appearance", icon: Palette },

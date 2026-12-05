@@ -11,9 +11,12 @@ import type { Wallpaper } from "../../lib/wallpaper";
 import { useWallpaper } from "../../lib/wallpaper";
 import { NetworkBackdrop } from "../NetworkBackdrop";
 import { PuzzleBackdrop } from "../PuzzleBackdrop";
+import { useTheme } from "../../lib/theme";
 
 export function WallpaperView({ wallpaper, credit = false }: { wallpaper: Wallpaper; credit?: boolean }) {
   const { t } = useI18n();
+  // The animations follow the theme: a night sky in the dark one, daybreak in the light one.
+  const light = useTheme().theme === "light";
   return (
     <>
     {!wallpaper.ready ? null : wallpaper.url ? (
@@ -38,8 +41,8 @@ export function WallpaperView({ wallpaper, credit = false }: { wallpaper: Wallpa
       </>
     ) : (
       <>
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_10%,#1a1035_0%,#0a0718_55%,#05030c_100%)]" />
-        {wallpaper.choice.kind === "default" && wallpaper.choice.animation === "network" ? <NetworkBackdrop /> : <PuzzleBackdrop />}
+        <div className={light ? "pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_10%,#ffffff_0%,#f1edfc_50%,#e2e6f6_100%)]" : "pointer-events-none absolute inset-0 bg-[radial-gradient(120%_90%_at_50%_10%,#1a1035_0%,#0a0718_55%,#05030c_100%)]"} />
+        {wallpaper.choice.kind === "default" && wallpaper.choice.animation === "network" ? <NetworkBackdrop light={light} /> : <PuzzleBackdrop light={light} />}
       </>
     )}
     </>
@@ -50,7 +53,7 @@ export function WallpaperView({ wallpaper, credit = false }: { wallpaper: Wallpa
 export function ShellWallpaper() {
   const wallpaper = useWallpaper();
   return (
-    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#06040f]">
+    <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 overflow-hidden bg-[#f1edfc] dark:bg-[#06040f]">
       <WallpaperView wallpaper={wallpaper} />
     </div>
   );

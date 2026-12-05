@@ -235,7 +235,9 @@ fn interface_addrs() -> Vec<LocalAddr> {
                 continue;
             }
             let interface = (!current.ifa_name.is_null()).then(|| {
-                std::ffi::CStr::from_ptr(current.ifa_name).to_string_lossy().into_owned()
+                std::ffi::CStr::from_ptr(current.ifa_name)
+                    .to_string_lossy()
+                    .into_owned()
             });
             let ip = match i32::from((*current.ifa_addr).sa_family) {
                 libc::AF_INET => {
@@ -248,7 +250,12 @@ fn interface_addrs() -> Vec<LocalAddr> {
                 }
                 _ => continue,
             };
-            out.push(LocalAddr { ip, interface, deprecated: false, temporary: false });
+            out.push(LocalAddr {
+                ip,
+                interface,
+                deprecated: false,
+                temporary: false,
+            });
         }
         libc::freeifaddrs(head);
     }
@@ -581,7 +588,11 @@ mod tests {
         let found = filter_candidates(local_addrs(), None);
         // Without this line the test would pass vacuously on a machine where the
         // enumeration did not work, which is exactly what it should catch.
-        assert!(!found.is_empty(), "the enumeration found no address at all: {:?}", local_addrs());
+        assert!(
+            !found.is_empty(),
+            "the enumeration found no address at all: {:?}",
+            local_addrs()
+        );
         assert!(found.len() <= 4, "cap of 2 per family: {found:?}");
         for ip in found {
             assert!(!disposable(&ip), "{ip} should not have passed");

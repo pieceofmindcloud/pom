@@ -26,6 +26,7 @@ describe("networkStats", () => {
 
     expect(networkStats({ ...fakeCluster([first, second]), model_inventory: [{ model_id: "inventory-model", total_layers: 1, covered_layers: 1, coverage: [true], complete: true, unreadable_nodes: [] }] })).toEqual({
       nodeCount: 2,
+      visitorCount: 0,
       averageLatencyMs: 10,
       vramTotalMb: 12288,
       models: ["inventory-model", "other-model", "qwen35"],

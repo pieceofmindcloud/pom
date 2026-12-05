@@ -79,6 +79,16 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/api/ui/release", post(release_slice))
         .route("/api/ui/release/candidate", get(release_candidate))
         .route("/api/ui/network/leave", post(leave_network_and_reset))
+        .route("/api/ui/memberships", get(list_memberships))
+        .route(
+            "/api/ui/memberships/:id",
+            axum::routing::put(update_membership).delete(delete_membership),
+        )
+        .route("/api/ui/memberships/:id/unload", post(unload_membership))
+        .route(
+            "/api/ui/memberships/ended/:id",
+            axum::routing::delete(dismiss_ended),
+        )
         .route("/api/ui/network/join", post(join_network))
         .route(
             "/api/ui/network/admissions",
@@ -169,4 +179,5 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(crate::deploy::routes())
         .merge(crate::model_provider_backend::routes())
         .merge(crate::devupdate::router())
+        .merge(crate::provider_settings::routes())
 }

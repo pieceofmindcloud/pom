@@ -160,6 +160,29 @@ fn valid_id(id: &str) -> bool {
 
 /// The earlier stage of `cfg` among the live peers: same deployment, the
 /// slice that ends just before this one, served by the same plugin.
+/// The earlier stage's machine and the gateway state of the network it was
+/// found in: the own network, else each remote membership's context. A stage
+/// deployed on a network this machine joined sees that stage only there.
+async fn earlier_stage(
+    state: &GatewayState,
+    cfg: &crate::runtime::NodeConfig,
+    code: &str,
+) -> Option<(GatewayState, crate::network::PeerInfo)> {
+    if let Some(peer) = earlier_peer(state, cfg, code).await {
+        return Some((state.clone(), peer));
+    }
+    let registry = crate::registry::get()?;
+    for id in registry.remote_ids() {
+        let Some(membership) = state.for_membership(&id) else {
+            continue;
+        };
+        if let Some(peer) = earlier_peer(&membership, cfg, code).await {
+            return Some((membership, peer));
+        }
+    }
+    None
+}
+
 async fn earlier_peer(
     state: &GatewayState,
     cfg: &crate::runtime::NodeConfig,
@@ -236,10 +259,10 @@ fn watch_secret(
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(WATCH_SECRET).await;
-            let Some(peer) = earlier_peer(&state, &cfg, &code).await else {
+            let Some((context, peer)) = earlier_stage(&state, &cfg, &code).await else {
                 continue;
             };
-            match link_secret(&state, &peer, &code, &cfg.deploy_id).await {
+            match link_secret(&context, &peer, &code, &cfg.deploy_id).await {
                 Ok(current) if current != token => {
                     warn!(plugin = %code, peer = %peer.node_id, "stage link: the earlier stage's link secret changed; restarting this stage");
                     stale.fire("the earlier stage restarted: its link secret changed".to_owned());
@@ -271,13 +294,14 @@ pub(crate) async fn prepare(
     }
     let deadline = Instant::now() + WAIT_EARLIER;
     let mut announced = false;
-    let token = loop {
+    // The relay below speaks in the network the earlier stage was found in.
+    let (state, token) = loop {
         if stopped() {
             anyhow::bail!("stopped while waiting for the earlier stage");
         }
-        if let Some(peer) = earlier_peer(&state, cfg, code).await {
-            match link_secret(&state, &peer, code, &cfg.deploy_id).await {
-                Ok(token) => break token,
+        if let Some((context, peer)) = earlier_stage(&state, cfg, code).await {
+            match link_secret(&context, &peer, code, &cfg.deploy_id).await {
+                Ok(token) => break (context, token),
                 Err(error) if !announced => {
                     info!(plugin = %code, peer = %peer.node_id, %error, "waiting for the earlier stage's link");
                     announced = true;

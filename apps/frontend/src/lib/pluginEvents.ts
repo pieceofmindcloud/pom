@@ -17,6 +17,7 @@
  * comes back as the `notification.response` event, with the request's `request_id`.
  * See `docs/subsystems/plugins-ui.md`, section "Events and notifications".
  */
+import { setPluginWindowActions, type WindowAction } from "./windowActions";
 import { randomId as newId } from "./id";
 import { api } from "./api";
 
@@ -440,6 +441,10 @@ export function scopedPluginApi(code: string) {
      * The plugin's own API: `POST /api/ui/plugins/<code>/rpc/<op>`, answered
      * by the plugin's `rpc.<op>` operation (see `docs/subsystems/plugins-ui.md`).
      */
+    /** Buttons on the right of this screen's window title bar (host version 10, `lib/windowActions.ts`). */
+    window: {
+      setActions: (actions: WindowAction[], onAction: (id: string) => void) => setPluginWindowActions(code, actions, onAction),
+    },
     rpc: <T = unknown>(op: string, params?: unknown) =>
       api.post<T>(`/api/ui/plugins/${encodeURIComponent(code)}/rpc/${encodeURIComponent(op)}`, params ?? {}),
   };

@@ -105,20 +105,41 @@ pub(crate) struct Revocation {
     pub(crate) iss: String,
     pub(crate) iss_key: String,
     pub(crate) signature: String,
+    /// Why, when it is not a ban: `expired` is a visitor not seen for
+    /// [`VISITOR_EXPIRY_SECS`]. Signed when present; a revocation without it
+    /// signs exactly as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) reason: Option<String>,
 }
+
+/// The reason of a visitor's revocation for inactivity.
+pub(crate) const REASON_EXPIRED: &str = "expired";
+
+/// How long an approved visitor may go unseen before its approval expires:
+/// the principal revokes it with [`REASON_EXPIRED`] and only a new approval by
+/// an admin lets it back. Workers do not expire.
+pub(crate) const VISITOR_EXPIRY_SECS: i64 = 24 * 60 * 60;
 
 fn revocation_bytes(revocation: &Revocation) -> Vec<u8> {
     let mut bytes = REVOCATION_LABEL.to_vec();
-    bytes.extend(
-        serde_json::to_vec(&(
+    let fields = match &revocation.reason {
+        None => serde_json::to_vec(&(
             &revocation.net,
             &revocation.sub,
             revocation.revoked_at,
             &revocation.iss,
             &revocation.iss_key,
-        ))
-        .unwrap_or_default(),
-    );
+        )),
+        Some(reason) => serde_json::to_vec(&(
+            &revocation.net,
+            &revocation.sub,
+            revocation.revoked_at,
+            &revocation.iss,
+            &revocation.iss_key,
+            reason,
+        )),
+    };
+    bytes.extend(fields.unwrap_or_default());
     bytes
 }
 
@@ -131,6 +152,18 @@ pub(crate) fn revoke(
     subject_node_id: &str,
     now: i64,
 ) -> Result<Revocation> {
+    revoke_for(signing_key, issuer, document, subject_node_id, now, None)
+}
+
+/// [`revoke`] with a reason (`expired`), signed with it.
+pub(crate) fn revoke_for(
+    signing_key: &SigningKey,
+    issuer: &AuthorityPrincipal,
+    document: &AdminTrustDocument,
+    subject_node_id: &str,
+    now: i64,
+    reason: Option<&str>,
+) -> Result<Revocation> {
     if issuer.pubkey != hex::encode(signing_key.verifying_key().as_bytes()) {
         bail!("the signing key is not the issuer's");
     }
@@ -141,6 +174,7 @@ pub(crate) fn revoke(
         iss: issuer.node_id.clone(),
         iss_key: issuer.pubkey.clone(),
         signature: String::new(),
+        reason: reason.map(str::to_string),
     };
     revocation.signature = hex::encode(signing_key.sign(&revocation_bytes(&revocation)).to_bytes());
     verify_revocation(&revocation, document)?;

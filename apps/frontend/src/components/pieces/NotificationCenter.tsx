@@ -218,7 +218,7 @@ export function NotificationCenter() {
           open ? "bg-fg/15 text-fg" : "text-fg/90 hover:bg-fg/10",
         )}
       >
-        <span>{date.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" })}</span>
+        <span className="hidden sm:inline">{date.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" })}</span>
         <span>{date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" })}</span>
         {count > 0 && (
           <span className="flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-[#ff3b30] px-[3px] text-[0.55rem] font-semibold leading-none text-white">{count}</span>
@@ -236,7 +236,7 @@ export function NotificationCenter() {
             exit={{ opacity: 0, x: 24 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             ref={panelRef}
-            className="fixed bottom-24 right-2 top-9 z-50 flex w-[20rem] flex-col gap-2.5 [&>*]:shrink-0 overflow-y-auto overscroll-y-contain pb-2"
+            className="fixed bottom-24 left-2 right-2 top-9 z-50 flex flex-col sm:left-auto sm:w-[20rem] gap-2.5 [&>*]:shrink-0 overflow-y-auto overscroll-y-contain pb-2"
           >
             <PreferencesWidget />
             <QuotaWidget />

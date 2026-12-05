@@ -668,6 +668,27 @@ impl NetworkChat {
         }
     }
 
+    /// Notes `now` as the last time each approved visitor in `seen` was live
+    /// (`membership::VISITOR_EXPIRY_SECS`). Saved only when something moved
+    /// by a minute or more, so a tick writes nothing while nothing changed.
+    pub fn note_visitors_seen(&self, seen: &std::collections::HashSet<String>, now: i64) {
+        let mut records = self.admissions.lock().expect("admissions lock");
+        let mut changed = false;
+        for record in records.iter_mut() {
+            if record.status == crate::network_lobby::AdmissionStatus::Approved
+                && record.role == crate::config::EnrollmentRole::Visitor
+                && seen.contains(&record.node_id)
+                && record.last_seen_at.is_none_or(|at| now - at >= 60)
+            {
+                record.last_seen_at = Some(now);
+                changed = true;
+            }
+        }
+        if changed {
+            self.store_admissions(&records);
+        }
+    }
+
     pub fn admissions(&self) -> Vec<crate::network_lobby::AdmissionRecord> {
         self.admissions.lock().expect("admissions lock").clone()
     }
@@ -813,6 +834,7 @@ impl NetworkChat {
             account: None,
             validator: false,
             admin_delegated: false,
+            last_seen_at: None,
             node_id: node_id.to_string(),
             card: crate::network_lobby::LobbyCard {
                 hostname: hostname.to_string(),
@@ -873,6 +895,10 @@ impl NetworkChat {
             Some(status) => {
                 records[index].status = status;
                 records[index].decided_at = Some(chrono::Utc::now().to_rfc3339());
+                // An approval starts the visitor's inactivity clock anew.
+                if status == crate::network_lobby::AdmissionStatus::Approved {
+                    records[index].last_seen_at = Some(chrono::Utc::now().timestamp());
+                }
                 // Approved or declined, the conversation was about a request
                 // that no longer waits: the thread goes for every admin.
                 if status != crate::network_lobby::AdmissionStatus::Pending {
@@ -1260,4 +1286,108 @@ impl ChatQueue {
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
+}
+
+// ── Remote memberships ───────────────────────────────────────────────────────
+//
+// Spec 2026-11-28, plan task 4.5: each remote membership has a Chat of its
+// own, kept in `networks/<id>/chat.db`. This node is never a remote
+// network's principal, so its Chat there only sends to that principal
+// (`discovery`'s remote outbound) and keeps what that principal relays
+// (`accept_membership_relay`).
+
+type RemoteOutbound = (crate::memberships::NetworkId, ChatOutbound);
+
+static REMOTE_CHATS: std::sync::LazyLock<
+    std::sync::RwLock<HashMap<crate::memberships::NetworkId, Arc<NetworkChat>>>,
+> = std::sync::LazyLock::new(Default::default);
+static REMOTE_OUTBOUND: std::sync::OnceLock<mpsc::Sender<RemoteOutbound>> =
+    std::sync::OnceLock::new();
+
+/// Set once by the endpoint's loop, which sends each queued action to its
+/// network's principal.
+pub(crate) fn install_remote_outbound(sender: mpsc::Sender<RemoteOutbound>) {
+    let _ = REMOTE_OUTBOUND.set(sender);
+}
+
+pub(crate) fn remote_chat(id: &crate::memberships::NetworkId) -> Option<Arc<NetworkChat>> {
+    REMOTE_CHATS.read().ok()?.get(id).cloned()
+}
+
+pub(crate) fn remote_chats() -> Vec<(crate::memberships::NetworkId, Arc<NetworkChat>)> {
+    REMOTE_CHATS
+        .read()
+        .map(|map| {
+            map.iter()
+                .map(|(id, chat)| (id.clone(), chat.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Opens a membership's Chat: its own store, that network's config (its
+/// Chat policy), its queue forwarded to the endpoint tagged with the network.
+pub(crate) fn start_membership_chat(
+    id: &crate::memberships::NetworkId,
+    auth: Arc<RwLock<crate::config::Config>>,
+) -> anyhow::Result<Arc<NetworkChat>> {
+    if let Some(existing) = remote_chat(id) {
+        return Ok(existing);
+    }
+    let path = crate::memberships::membership_dir(id).join("chat.db");
+    let database = Arc::new(crate::db::PomDb::open(path)?);
+    let (chat, mut queue) = NetworkChat::new(database, auth, true);
+    let network = id.clone();
+    tokio::spawn(async move {
+        while let Some(outbound) = queue.recv().await {
+            match REMOTE_OUTBOUND.get() {
+                Some(sender) => {
+                    if let Err(error) = sender.send((network.clone(), outbound)).await {
+                        let (_, outbound) = error.0;
+                        let _ = outbound
+                            .reply
+                            .send(ChatResponse::rejected("endpoint_unavailable"));
+                    }
+                }
+                None => {
+                    let _ = outbound
+                        .reply
+                        .send(ChatResponse::rejected("endpoint_unavailable"));
+                }
+            }
+        }
+    });
+    if let Ok(mut map) = REMOTE_CHATS.write() {
+        map.insert(id.clone(), chat.clone());
+    }
+    Ok(chat)
+}
+
+/// Closes a membership's Chat (leave or ban). Its store stays on disk.
+pub(crate) fn stop_membership_chat(id: &crate::memberships::NetworkId) {
+    if let Ok(mut map) = REMOTE_CHATS.write() {
+        map.remove(id);
+    }
+}
+
+impl NetworkChat {
+    /// The store this Chat keeps its messages and files in.
+    pub(crate) fn store(&self) -> &Arc<crate::db::PomDb> {
+        &self.database
+    }
+}
+
+/// Test hook: a membership Chat on a store of the test's own.
+#[cfg(test)]
+pub(crate) fn insert_remote_chat_for_test(
+    id: &crate::memberships::NetworkId,
+    database: Arc<crate::db::PomDb>,
+    auth: Arc<RwLock<crate::config::Config>>,
+) -> Arc<NetworkChat> {
+    let (chat, _queue) = NetworkChat::new(database, auth, true);
+    REMOTE_CHATS
+        .write()
+        .unwrap()
+        .insert(id.clone(), chat.clone());
+    chat
 }

@@ -18,7 +18,9 @@ import { setActiveApp } from "../../lib/activeApp";
 import { PIECES_ROUTE, SystemAppIcon, useSettingsApp, type SystemApp } from "./systemApps";
 import { BookOpen, Info, Puzzle, RefreshCw, Settings } from "lucide-react";
 import { useUpdatesCheck } from "../UpdatesCheck";
+import { openLauncher } from "../../lib/launcher";
 import { PuzzleIcon } from "../icons/PuzzleIcon";
+import { useNode, usePomCoreUpdateStatus } from "../../lib/queries";
 
 type Entry = { key: string; labelKey: string; to: string; app: SystemApp; separatorBefore?: boolean };
 
@@ -34,6 +36,11 @@ export function PomMenu() {
   const settings = useSettingsApp();
   const updates = useUpdatesCheck();
   const [open, setOpen] = useState(false);
+  // About carries the release (and, in development mode, the commit) as a badge.
+  const { data: node } = useNode();
+  const { data: coreUpdate } = usePomCoreUpdateStatus();
+  const version = node?.pom_version || coreUpdate?.current_version || "";
+  const build = node?.pom_dev_mode && node.build_commit ? node.build_commit : "";
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,7 +69,10 @@ export function PomMenu() {
     setOpen(false);
     if (entry.to === PIECES_ROUTE || !windows || windows.mode === "full") {
       setActiveApp(`system:${entry.key}`);
-      return navigate(entry.to);
+      navigate(entry.to);
+      // Pieces lands on the desktop with the search of the apps open, like the dock's icon.
+      if (entry.to === PIECES_ROUTE) openLauncher();
+      return;
     }
     windows.open({ key: `system:${entry.key}`, title: t(entry.labelKey), path: entry.to, icon: <SystemAppIcon app={entry.app} /> });
   };
@@ -102,10 +112,19 @@ export function PomMenu() {
                 type="button"
                 role="menuitem"
                 onClick={() => choose(entry)}
-                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[0.82rem] text-fg hover:bg-iris hover:text-white"
+                className="group flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[0.82rem] text-fg hover:bg-iris hover:text-white"
               >
                 <entry.app.icon className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
-                {t(entry.labelKey)}
+                <span className="flex-1">{t(entry.labelKey)}</span>
+                {entry.key === "about" && version && (
+                  <span
+                    data-testid="pom-menu-version"
+                    className="ml-3 shrink-0 rounded-full bg-fg/10 px-1.5 py-px font-mono text-[0.68rem] leading-4 text-muted group-hover:bg-white/20 group-hover:text-white"
+                  >
+                    {version}
+                    {build ? ` · ${build}` : null}
+                  </span>
+                )}
               </button>
             </div>
           ))}

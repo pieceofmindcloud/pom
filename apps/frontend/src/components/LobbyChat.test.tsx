@@ -110,8 +110,31 @@ describe("LobbyChat", () => {
     expect(screen.queryByRole("button", { name: "Entrar agora" })).toBeNull();
 
     // One click: no second confirmation in between.
-    fireEvent.click(screen.getByRole("button", { name: "Trocar para esta rede" }));
+    fireEvent.click(screen.getByRole("button", { name: "Entrar nesta rede" }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/join", { key: "pk:curitiba" }));
+    expect(screen.queryByRole("dialog", { name: /Entrar em/ })).toBeNull();
+  });
+  it("asks before unloading the own slice when the own network serves", async () => {
+    mocks.get.mockResolvedValue({
+      ...exchange,
+      admission: { key: "pk:curitiba", name: "Rede Curitiba", role: "worker", status: "approved", standing: true },
+    });
+    mocks.post.mockImplementation(async (_path: string, body: { unload_own?: boolean }) => {
+      if (!body.unload_own) throw Object.assign(new Error("serving"), { body: { reason: "own_network_serving" } });
+      return { joined: true };
+    });
+    mount();
+
+    expect(await screen.findByText(/já foi admitida nesta rede como Worker/)).toBeTruthy();
+    // No request to make and nothing to wait for.
+    expect(screen.queryByRole("button", { name: "Pedir admissão" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Entrar agora" })).toBeNull();
+
+    // One click: no second confirmation in between.
+    fireEvent.click(screen.getByRole("button", { name: "Entrar nesta rede" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Descarregar e entrar" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Descarregar e entrar" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/join", { key: "pk:curitiba", unload_own: true }));
     expect(screen.queryByRole("dialog", { name: /Entrar em/ })).toBeNull();
   });
 

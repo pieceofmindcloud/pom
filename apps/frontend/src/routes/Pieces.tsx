@@ -6,7 +6,9 @@
  * selected like any desktop's (a click, Ctrl/Cmd, a box drawn on the empty
  * desktop; dragging moves the whole selection; a double click opens), and
  * the running apps with no screen of their own (inference engines) as system
- * notifications at the top right. The open apps are on the dock, which floats
+ * notifications at the top right. The closed apps' icons are hidden for now
+ * (`showClosedApps`, off): they are reached from the launcher, which the
+ * Pieces icon opens. The open apps are on the dock, which floats
  * over every screen (`components/pieces/Dock.tsx`). A double click on a closed app
  * launches it (it bounces on the dock, then its screen opens); a hover gear
  * opens its settings; a right click opens the system menu.
@@ -55,7 +57,7 @@ function writePositions(positions: Record<string, DeskPosition>) {
   }
 }
 
-export function Pieces() {
+export function Pieces({ showClosedApps = false }: { showClosedApps?: boolean } = {}) {
   const { t } = useI18n();
   const pieces = usePieces();
   const { plugins, isOpen, busy, nameOf, entryOf, engines } = pieces;
@@ -233,12 +235,12 @@ export function Pieces() {
   };
 
   return (
-    <div data-testid="services-desktop" className="relative h-full min-h-[34rem] overflow-hidden bg-[#06040f]">
+    <div data-testid="services-desktop" className="relative h-full min-h-[34rem] overflow-hidden bg-[#f1edfc] dark:bg-[#06040f]">
       {/* Until the wallpaper is known and loaded, a plain dark desk with a
           spinner, so the puzzle never flashes before a photo. */}
       {!wallpaper.ready && (
-        <div data-testid="pieces-loading" className="absolute inset-0 z-30 flex items-center justify-center bg-[#06040f]">
-          <span className="h-6 w-6 animate-spin rounded-full border-2 border-white/20 border-t-white/70" />
+        <div data-testid="pieces-loading" className="absolute inset-0 z-30 flex items-center justify-center bg-[#f1edfc] dark:bg-[#06040f]">
+          <span className="h-6 w-6 animate-spin rounded-full border-2 border-fg/20 border-t-fg/70" />
         </div>
       )}
       {/* The wallpaper chosen on Settings > Appearance (kept on the node), or
@@ -264,7 +266,8 @@ export function Pieces() {
             }}
             className="absolute inset-0 top-8 outline-none"
           >
-            {stopped.map(deskIcon)}
+            {/* Kept for later: the closed apps live in the launcher today. */}
+            {showClosedApps && stopped.map(deskIcon)}
             {marquee && (
               <div
                 data-testid="desk-marquee"

@@ -32,6 +32,13 @@ describe("ConnectionBadge", () => {
     expect(badge.textContent).toMatch(/2/);
   });
 
+  it("counts visitors apart from the machines of the network", () => {
+    status = { phase: "connected", since: 0, last_error: null, peers: 2, visitors: 3, admin_in_sight: true };
+    mount();
+    expect(screen.getByTestId("connection-badge").textContent).toMatch(/2/);
+    expect(screen.getByTestId("connection-visitors").textContent).toMatch(/3/);
+  });
+
   it("warns when a connected member sees no machine of its network", () => {
     status = { phase: "connected", since: 0, last_error: null, peers: 0, admin_in_sight: false };
     mount();

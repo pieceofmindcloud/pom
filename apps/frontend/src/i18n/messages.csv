@@ -103,6 +103,7 @@ key,en,pt-BR
 "chat.agent.earlier","Earlier sessions","Sessões anteriores"
 "chat.agent.failed","{name} could not start.","O {name} não conseguiu iniciar."
 "chat.agent.gone","This agent is no longer available on this machine.","Este agente não está mais disponível nesta máquina."
+"chat.agent.loadFailed","Could not open this {name} session.","Não foi possível abrir esta sessão do {name}."
 "chat.agent.lost","The connection to {name} was lost.","A conexão com o {name} caiu."
 "chat.agent.message","Message {name}","Mensagem para {name}"
 "chat.agent.model","Model","Modelo"
@@ -112,6 +113,7 @@ key,en,pt-BR
 "chat.agent.pickerLabel","Talk to","Conversar com"
 "chat.agent.retry","Try again","Tentar de novo"
 "chat.agent.send","Send","Enviar"
+"chat.agent.session","{name} session","Sessão do {name}"
 "chat.agent.starting","Starting {name}...","Iniciando {name}..."
 "chat.agent.tool.completed","done","concluído"
 "chat.agent.tool.failed","failed","falhou"
@@ -137,6 +139,9 @@ key,en,pt-BR
 "credit.subtitle","Your network's credit on the network you visit.","O crédito da sua rede na rede que você visita."
 "credit.title","Credit","Crédito"
 "credit.unavailable","No credit information","Sem informação de crédito"
+"dashboard.networkPicker","Network","Rede"
+"dashboard.ownNetwork","This machine's network","Rede desta máquina"
+"dashboard.remoteReadOnly","Read-only: this machine works for this network but is not its admin.","Somente leitura: esta máquina trabalha para esta rede, mas não é admin dela."
 "dashboard.serviceStatusStopped","stopped","parado"
 "deployStudio.instanceAddShort","Instance","Instância"
 "deployStudio.instanceConfirm","Add instance","Adicionar instância"
@@ -151,6 +156,8 @@ key,en,pt-BR
 "deploymentLogs.collectionOffLink","Turn it on in Administrative preferences","Ligue nas Preferências administrativas"
 "deploymentLogs.collectionOffPrincipal","Collection of the cluster process logs is off on this network, so no new line arrives. An admin turns it on in Administrative preferences.","A coleta dos logs de processo do cluster está desligada nesta rede, então nenhuma linha nova chega. Um admin liga nas Preferências administrativas."
 "deploymentLogs.paused","Collection off","Coleta desligada"
+"dock.hide","Hide the dock","Ocultar o dock"
+"dock.show","Show the dock","Mostrar o dock"
 "engineFailure.close","Close","Fechar"
 "engineFailure.copied","Copied","Copiado"
 "engineFailure.copy","Copy the error","Copiar o erro"
@@ -248,6 +255,9 @@ key,en,pt-BR
 "metering.verifier","Verifier","Verificador"
 "metering.verifierHint","The machine that re-executes samples; it needs the model on its disk.","A máquina que reexecuta as amostras; precisa do modelo no seu disco."
 "metering.verifierLedger","The ledger's admin","O admin do livro"
+"models.multipartCollapse","Hide the files of {name}","Ocultar os arquivos de {name}"
+"models.multipartExpand","Show the files of {name}","Mostrar os arquivos de {name}"
+"models.multipartToggle","{count} files","{count} arquivos"
 "myMachine.delegationDetail","This machine enforces the choice itself: without delegation it refuses any other node's request to download a model or touch its plugins, an admin's included. The change applies at once.","Esta máquina aplica a escolha ela mesma: sem delegação, recusa o pedido de qualquer outro nó para baixar um modelo ou mexer nos seus plugins, inclusive de um admin. A mudança vale na hora."
 "myMachine.delegationGive","Delegate to admins","Delegar aos admins"
 "myMachine.delegationGiven","Management delegated to the admins","Gerenciamento delegado aos admins"
@@ -626,6 +636,7 @@ chat.dictationUnavailable,Speech recognition is not available right now.,O recon
 chat.dropHint,Drop a file,Solte um ficheiro
 chat.dropRejectedDetail,No file was found in the drop.,Nenhum ficheiro foi encontrado no descarte.
 chat.emptyResponse,The network replied without any tokens. Check the Dashboard to make sure layer coverage is complete.,A rede respondeu sem nenhum token. Confira no Painel se a cobertura de camadas está fechada.
+chat.emptyProviderResponse,The provider replied without any text. Try again or pick another model.,O provedor respondeu sem nenhum texto. Tente de novo ou escolha outro modelo.
 chat.errorCopied,Copied,Copiado
 chat.filePrompt,"File {name}:\n{content}","Arquivo {name}:\n{content}"
 chat.fileRejected,File rejected,Ficheiro recusado
@@ -1970,7 +1981,7 @@ lobby.errorRejected,This network declined this machine recently. Try again later
 lobby.errorRole,This network is not accepting that role right now.,Esta rede não está aceitando esse papel no momento.
 lobby.errorText,The message is empty or too long (2 KB at most).,A mensagem está vazia ou longa demais (no máximo 2 KB).
 lobby.errorUnreachable,Could not reach the admin of this network. It may be offline or unreachable from here.,Não foi possível alcançar o administrador desta rede. Ele pode estar offline ou inalcançável daqui.
-lobby.joinDetail,"Joining replaces the network this machine is in now: its current network and deployments stop, and the node restarts as a member of the new one.","Entrar substitui a rede em que esta máquina está agora: a rede atual e as implantações param, e o nó reinicia como membro da nova."
+lobby.joinDetail,Joining adds this network beside yours: your own network keeps running and nothing restarts. A machine works for one network at a time; visiting and validating have no limit.,Entrar acrescenta esta rede ao lado da sua: a sua rede continua e nada reinicia. Uma máquina trabalha para uma rede por vez; visitar e validar não têm limite.
 lobby.joinFailed,Could not join the network,Não foi possível entrar na rede
 lobby.joinNow,Join now,Entrar agora
 lobby.joinTitle,Join {name}?,Entrar em {name}?
@@ -1986,7 +1997,7 @@ lobby.ramTotal,{value} RAM,{value} de RAM
 lobby.roomLobby,Lobby,Lobby
 lobby.roomNetwork,Network,Rede
 lobby.rooms,Rooms,Salas
-lobby.switchNow,Switch to this network,Trocar para esta rede
+lobby.switchNow,Join this network,Entrar nesta rede
 lobby.threadAsks,Asks to join,Pede para entrar
 lobby.threadNoRequest,no admission request yet,ainda sem pedido de admissão
 lobby.threadRequest,asks to join as {role},pede para entrar como {role}
@@ -2518,6 +2529,8 @@ notifications.admissionRejected,Admission declined,Admissão recusada
 notifications.admissionTalk,Open the conversation,Abrir a conversa
 notifications.admissionTitle,{name} asks to join this network,{name} pede para entrar nesta rede
 notifications.allTransfers,View all transfers,Ver todas as transferências
+notifications.clearAll,Clear all notifications,Limpar todas as notificações
+notifications.downloads,Model downloads,Downloads de modelos
 notifications.defaultPasswordTitle,Default administrative password,Senha administrativa padrão
 notifications.downloadProgress,"{done} of {total} · {rate}{__truthy_remaining, select, false {} other { · {remaining} remaining}}","{done} de {total} · {rate}{__truthy_remaining, select, false {} other { · faltam {remaining}}}"
 notifications.empty,Nothing happening,Nada acontecendo
@@ -2693,6 +2706,7 @@ plugins.sandboxInternet,Network: internet,Rede: internet
 plugins.sandboxListenNetwork,Accepts connections from other machines,Aceita conexões de outras máquinas
 plugins.sandboxGpu,Uses the GPU,Usa a GPU
 plugins.sandboxReadPaths,Also reads: {paths},Também lê: {paths}
+plugins.sandboxTmp,"Writes in the machine's temporary folder (/tmp), shared with other programs unless the system gives it its own","Escreve na pasta temporária da máquina (/tmp), compartilhada com outros programas quando o sistema não lhe dá uma própria"
 plugins.sandboxAsks,This plugin asks for:,Este plugin pede:
 plugins.sandboxWidens,Asks for more permissions,Pede mais permissões
 plugins.sandboxWidensTitle,This update asks for more than the installed version:,Esta atualização pede mais que a versão instalada:
@@ -3537,7 +3551,9 @@ undeploy.released,released,liberada
 undeploy.reportTitle,What each machine answered,O que cada máquina respondeu
 undeploy.stillLoaded,still loaded,ainda carregada
 undeploy.title,Take {group} out of service everywhere?,Tirar {group} do ar em todas as máquinas?
+"windows.backToWindows","Back to windows ({name})","Voltar para janelas ({name})"
 "windows.close","Close {name}","Fechar {name}"
+"windows.fullscreen","Full screen {name}","Tela cheia {name}"
 "windows.minimize","Minimize {name}","Minimizar {name}"
 "windows.restore","Restore {name}","Restaurar {name}"
 "windows.zoom","Zoom {name}","Ampliar {name}"
@@ -3868,3 +3884,157 @@ appearance.category.abstract,Abstract,Abstrato
 appearance.category.forest,Forest,Floresta
 appearance.category.minimal,Minimal,Minimalista
 appearance.saveFailed,Could not save the appearance,Não foi possível salvar o visual
+memberships.title,Networks,Redes
+memberships.ownNetwork,My network,Minha rede
+memberships.role.admin,Admin,Admin
+memberships.role.worker,Worker,Worker
+memberships.role.visitor,Visitor,Visitante
+memberships.state.connected,connected,conectada
+memberships.state.alone,alone,sozinha
+memberships.state.connecting,connecting,conectando
+memberships.state.unreachable,unreachable,inacessível
+memberships.peers,"{count, plural, one {# machine} other {# machines}}","{count, plural, one {# máquina} other {# máquinas}}"
+memberships.leave,Leave,Sair
+memberships.leaveTitle,Leave {name}?,Sair de {name}?
+memberships.leaveDetail,This machine stops serving that network and its slice there is unloaded. Your own network and the other networks keep running. Joining again needs a new approval.,Esta máquina deixa de servir essa rede e a fatia dela é descarregada. A sua rede e as outras redes continuam. Entrar de novo exige uma nova aprovação.
+chat.networkUnreachable,network unreachable,rede inacessível
+networkChat.network,Network,Rede
+nav.cloud,{brand} Cloud,{brand} Cloud
+myMachine.membershipsTitle,Other networks,Outras redes
+myMachine.membershipsSubtitle,"What each network this machine joined may use here, and the credit it holds there.","O que cada rede em que esta máquina entrou pode usar aqui, e o crédito que ela tem lá."
+myMachine.quotaDisk,Disk limit (GiB),Limite de disco (GiB)
+myMachine.quotaNone,No limit,Sem limite
+myMachine.membershipDelegated,Let this network's admins manage this machine,Deixar os admins desta rede gerenciarem esta máquina
+myMachine.membershipSave,Save,Salvar
+myMachine.membershipSaved,{name} updated,{name} atualizada
+myMachine.membershipSaveFailed,Could not save the network's limits,Não deu para salvar os limites da rede
+myMachine.creditBalance,Credit left,Crédito restante
+myMachine.creditSpent,Spent,Gasto
+myMachine.earnings,Earned,Ganho
+myMachine.earningsUnknown,not recorded here,não registrado aqui
+myMachine.creditTotal,"Total across networks: {balance} left, {spent} spent.","Total entre as redes: {balance} restantes, {spent} gastos."
+publicNetworks.needsNewer,Needs a newer POM,Precisa de um POM mais novo
+publicNetworks.runsOlder,Runs an older POM,Roda um POM mais antigo
+publicNetworks.protocolTip,"This machine speaks network protocol {ours}; this network speaks protocol {theirs}.","Esta máquina fala o protocolo de rede {ours}; esta rede fala o protocolo {theirs}."
+publicNetworks.protocolUnknownTip,"Protocol unknown: this network was listed by a machine on an older POM, which leaves the number out. This machine speaks protocol {ours}; asking to join tells for sure.","Protocolo desconhecido: esta rede foi listada por uma máquina com um POM mais antigo, que omite o número. Esta máquina fala o protocolo {ours}; pedir para entrar tira a dúvida."
+publicNetworks.protocolUnknown,Version unknown,Versão desconhecida
+publicNetworks.incompatibleDetail,This network speaks another network protocol than this machine: they cannot work together until both run compatible releases.,Esta rede fala outro protocolo de rede que esta máquina: elas não funcionam juntas até as duas rodarem versões compatíveis.
+lobby.errorProtocol,"This network runs a release that cannot work with this machine's. Update the older side, then ask again.",Esta rede roda uma versão que não funciona com a desta máquina. Atualize o lado mais antigo e peça de novo.
+participants.incompatibleTitle,Machines on another release,Máquinas em outra versão
+participants.incompatibleDetail,"They announce another network protocol, so this network does not admit them until they update.","Elas anunciam outro protocolo de rede, então esta rede não as admite até que atualizem."
+participants.incompatibleRow,{name} · {version} · protocol {protocol},{name} · {version} · protocolo {protocol}
+lobby.errorAlreadyWorker,"This machine already works for another network. A machine works for one network at a time: leave that one first, or ask to join as a visitor or validator.","Esta máquina já trabalha para outra rede. Uma máquina trabalha para uma rede por vez: saia daquela primeiro, ou peça para entrar como visitante ou validador."
+lobby.errorOwnMembers,"Your own network has other members, so this machine keeps serving it and cannot work for another network. You can still join as a visitor or validator.","A sua rede tem outros membros, então esta máquina continua servindo-a e não pode trabalhar para outra rede. Ainda dá para entrar como visitante ou validador."
+lobby.unloadOwnTitle,Stop serving your own network?,Parar de servir a sua rede?
+lobby.unloadOwnDetail,Your own network is serving a model on this machine. Working for {name} unloads it: your network stays on but serves no model until you leave {name}.,"A sua rede está servindo um modelo nesta máquina. Trabalhar para {name} o descarrega: a sua rede continua ligada, mas não serve modelo até você sair de {name}."
+lobby.unloadOwnConfirm,Unload and join,Descarregar e entrar
+memberships.serving,serving,servindo
+memberships.role.validator,Validator,Validador
+myMachine.membershipsSubtitleWorking,This machine works for one of these networks: your own network serves no model until you leave it.,Esta máquina trabalha para uma destas redes: a sua rede não serve modelo até você sair dela.
+deploy.servingElsewhereTitle,This machine works for {name},Esta máquina trabalha para {name}
+deploy.servingElsewhereDetail,"A machine serves one network at a time, so your own network deploys no model while this machine works for {name}. Leave {name} from the networks icon to deploy here again.","Uma máquina serve uma rede por vez, então a sua rede não implanta modelo enquanto esta máquina trabalha para {name}. Saia de {name} pelo ícone de redes para implantar aqui de novo."
+cloudMap.label,"Map of {count, plural, one {# public network} other {# public networks}}","Mapa de {count, plural, one {# rede pública} other {# redes públicas}}"
+cloudMap.dotLabel,"{name}, {place}","{name}, {place}"
+cloudMap.you,You · {name},Você · {name}
+cloudMap.setLocation,Set your location to see where you are,Defina sua localização para ver onde você está
+cloudMap.notMeasured,not measured,não medida
+cloudMap.slower,slower,mais lenta
+cloudMap.open,open to join,aberta para entrar
+cloudMap.otherRelease,other release,outra versão
+cloudMap.sizeHint,Dot size is the machine count; a halo is a city-level location.,O tamanho do ponto é o número de máquinas; um halo é localização só da cidade.
+cloudMap.hide,Hide map,Ocultar mapa
+cloudMap.show,Show map,Mostrar mapa
+cloudTotals.label,Public network totals,Totais das redes públicas
+cloudTotals.networks,Networks,Redes
+cloudTotals.publishing,{count} publish their numbers,{count} publicam seus números
+cloudTotals.machines,Machines,Máquinas
+cloudTotals.published,as published,como publicado
+cloudTotals.vram,Total VRAM,VRAM total
+cloudTotals.models,Models,Modelos
+cloudTotals.modelsNote,served right now,servidos agora
+cloudTotals.joinable,Open to join,Abertas para entrar
+cloudTotals.filterOn,filter on - press to clear,filtro ligado - pressione para limpar
+cloudTotals.filterOff,press to show only these,pressione para mostrar só estas
+cloudTotals.nearest,Nearest,Mais próxima
+cloudTotals.measureHint,measure latency to see,meça a latência para ver
+cloudMap.cluster,{count} networks here - zoom in,{count} redes aqui - aproxime
+cloudMap.zoomIn,Zoom in,Aproximar
+cloudMap.zoomOut,Zoom out,Afastar
+cloudMap.fit,Whole world,Mundo inteiro
+cloudList.yours,Your networks,Suas redes
+cloudList.own,own,própria
+cloudList.ownServing,Serving here,Servindo aqui
+cloudList.ownIdle,Not serving - this machine works for {name},Sem servir - esta máquina trabalha para {name}
+cloudList.chat,Chat,Chat
+cloudList.public,Public networks,Redes públicas
+cloudList.publicCount,"{count, plural, one {# network} other {# networks}}","{count, plural, one {# rede} other {# redes}}"
+cloudList.sortMachines,Most machines,Mais máquinas
+cloudList.sortVram,Most VRAM,Mais VRAM
+cloudList.cached,seen earlier,vista antes
+cloudList.updateToJoin,Update to join,Atualize para entrar
+cloudList.olderRelease,Older release,Versão anterior
+cloudList.join,Join,Entrar
+cloudList.lobby,Lobby,Lobby
+cloudModels.tab,Models,Modelos
+cloudModels.empty,No network has published its models yet.,Nenhuma rede publicou seus modelos ainda.
+cloudModels.label,Models served,Modelos servidos
+cloudModels.title,Where can I run a model?,Onde posso rodar um modelo?
+cloudModels.search,Find a model,Buscar um modelo
+cloudModels.model,Model,Modelo
+cloudModels.networks,Networks,Redes
+cloudModels.machines,Machines,Máquinas
+cloudModels.best,Best latency,Melhor latência
+cloudModels.reachableVia,ready through {name},disponível via {name}
+cloudModels.joinToUse,join a network to use it,entre numa rede para usar
+cloudModels.use,Use in Chat,Usar no Chat
+cloudModels.join,Join {name},Entrar em {name}
+cloudModels.servedBy,"{count, plural, one {Served by # network} other {Served by # networks}}","{count, plural, one {Servido por # rede} other {Servido por # redes}}"
+cloudModels.yourNetwork,your network,sua rede
+cloudModels.open,open to visitors,aberta a visitantes
+cloudModels.byRequest,admission by request,admissão por pedido
+cloudModels.hint,Use in Chat goes through a network you are already in; otherwise it opens the best network's lobby to ask to join.,Usar no Chat passa por uma rede em que você já está; senão abre o lobby da melhor rede para pedir para entrar.
+dashboard.visitorsApart,"{count, plural, one {# visitor apart} other {# visitors apart}}","{count, plural, one {# visitante à parte} other {# visitantes à parte}}"
+topbar.visitorCount,"{count, plural, one {# visitor} other {# visitors}}","{count, plural, one {# visitante} other {# visitantes}}"
+network.visitorsCount,"{count, plural, one {# visitor} other {# visitors}}","{count, plural, one {# visitante} other {# visitantes}}"
+network.visitorsDetail,"Machines that use this network's models through an admin. They serve nothing and are not part of the cluster, so no count, total or map of the network includes them.","Máquinas que usam os modelos desta rede por meio de um admin. Elas não servem nada e não fazem parte do cluster, então nenhuma contagem, total ou mapa da rede as inclui."
+network.metricsVisitors,"+ {count, plural, one {# visitor} other {# visitors}}, apart","+ {count, plural, one {# visitante} other {# visitantes}}, à parte"
+notifications.membershipExpired,Your access to {name} expired,Seu acesso a {name} expirou
+notifications.membershipExpiredDetail,This machine went a day without using the network. An admin must approve it again.,Esta máquina ficou um dia sem usar a rede. Um admin precisa aprová-la de novo.
+notifications.membershipBanned,Removed from {name},Removida de {name}
+notifications.membershipBannedDetail,The network's admins removed this machine.,Os admins da rede removeram esta máquina.
+notifications.membershipAskAgain,Ask again,Pedir de novo
+notifications.dismiss,Dismiss,Dispensar
+notifications.endedDismissFailed,Could not dismiss the notice,Não foi possível dispensar o aviso
+chatPlugins.toolCalls,"{count, plural, one {# tool call} other {# tool calls}}","{count, plural, one {# chamada de ferramenta} other {# chamadas de ferramentas}}"
+chatPlugins.events,"{count, plural, one {# event} other {# events}}","{count, plural, one {# evento} other {# eventos}}"
+chat.calm,Calm mode,Modo calmo
+chat.calmOn,"Show only the conversation: hide thinking, tool calls, events and telemetry","Mostrar só a conversa: ocultar pensamento, chamadas de ferramentas, eventos e telemetria"
+chat.calmOff,"Show thinking, tool calls, events and telemetry again","Mostrar de novo pensamento, chamadas de ferramentas, eventos e telemetria"
+chatPlugins.asks,{name} asks,{name} pergunta
+chatPlugins.answered,Answered: {option},Respondido: {option}
+chatPlugins.answerClosed,This question no longer takes an answer (answered elsewhere or expired).,Esta pergunta não aceita mais resposta (respondida em outro lugar ou expirou).
+nav.providers,Providers,Provedores
+providers.title,AI providers,Provedores de IA
+providers.subtitle,"Keys for the models you use in POM. Only this node uses them, and requests to providers are never logged.","Chaves para os modelos que você usa no POM. Só este nó usa estas chaves, e as requisições aos provedores nunca são registradas."
+providers.paste,Paste your key,Cole sua chave
+providers.getKey,Get a key,Obter uma chave
+providers.save,Save,Salvar
+providers.change,Change,Trocar
+providers.remove,Remove,Remover
+providers.reentry,Paste the key again,Cole a chave de novo
+providers.failed,Could not save. Try again.,Não foi possível salvar. Tente de novo.
+providers.fallback,Fallback model,Modelo de fallback
+providers.fallbackHint,Used when the POM network serves no model.,Usado quando a rede POM não serve nenhum modelo.
+providers.none,None,Nenhum
+providers.desc.openai,"OpenAI models, response reading and live calls","Modelos da OpenAI, leitura das respostas e chamadas ao vivo"
+providers.desc.anthropic,"Claude models, billed per token","Modelos do Claude, cobrados por token"
+providers.desc.xai,Grok models and xAI images,Modelos do Grok e imagens da xAI
+providers.desc.openrouter,Hundreds of models with one key,Centenas de modelos com uma só chave
+providers.desc.mistral,Models served by Mistral AI,Modelos fornecidos pela Mistral AI
+providers.desc.cerebras,Open models on very fast chips,Modelos abertos em chips muito rápidos
+providers.desc.groq,Open models at Groq's speed,Modelos abertos com a velocidade da Groq
+providers.desc.greenference,Open models running on solar power in Europe,Modelos abertos que rodam com energia solar na Europa
+providers.desc.modelgo,"One API key, every model","Uma chave de API, todos os modelos"
+providers.desc.meta,Meta's Muse models,Modelos Muse da Meta
+providers.desc.deepseek,DeepSeek models,Modelos da DeepSeek
+providers.desc.opencode,OpenCode Zen and Go,OpenCode Zen e Go

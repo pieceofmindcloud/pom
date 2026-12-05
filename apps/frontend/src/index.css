@@ -100,6 +100,10 @@ html[data-window-frame] body {
 
 body {
   @apply bg-ink text-fg font-sans antialiased;
+  /* The size container every screen measures: the build turns the width
+     breakpoints into container queries (`postcss-container-screens.js`), so
+     here they read the viewport and in an inline dock window the window. */
+  container-type: inline-size;
   /* This is a full-screen app: scroll belongs to internal panels, never the
      document. Keep wheel input at a pane's boundary from moving the whole UI. */
   overflow: hidden;

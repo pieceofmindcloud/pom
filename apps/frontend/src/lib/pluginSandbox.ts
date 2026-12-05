@@ -21,6 +21,7 @@ export function sandboxWidens(installed: PluginSandbox | null | undefined, next:
   return (NETWORK_ORDER[next.network] ?? 0) > (NETWORK_ORDER[installed.network] ?? 0)
     || (LISTEN_ORDER[next.listen] ?? 0) > (LISTEN_ORDER[installed.listen] ?? 0)
     || (next.gpu && !installed.gpu)
+    || (Boolean(next.tmp) && !installed.tmp)
     || (next.read_paths ?? []).some((path) => !(installed.read_paths ?? []).includes(path));
 }
 
@@ -30,6 +31,7 @@ export function sandboxPermissions(sandbox: PluginSandbox, t: Translate): string
   if (sandbox.listen === "network") lines.push(t("plugins.sandboxListenNetwork"));
   if (sandbox.gpu) lines.push(t("plugins.sandboxGpu"));
   if (sandbox.read_paths?.length) lines.push(t("plugins.sandboxReadPaths", { paths: sandbox.read_paths.join(", ") }));
+  if (sandbox.tmp) lines.push(t("plugins.sandboxTmp"));
   return lines;
 }
 

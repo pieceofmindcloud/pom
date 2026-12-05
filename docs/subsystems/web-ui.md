@@ -208,7 +208,46 @@ screen itself. The operator drags the icons into any order within each group
 `localStorage` (`<slug>.dock.order`). On a desktop the top bar ends with the date and time, which open the
 Notification Center (`components/pieces/NotificationCenter.tsx`): translucent
 widgets for the language and theme, this node's usage, the bell's activity and the apps running in the
-background; a phone keeps the usage popover and the bell. Settings > Appearance (`routes/Appearance.tsx`, `/config/appearance`, every
+background; a phone keeps the usage popover and the bell. Before them, on
+every width, a machine in at least one network besides its own gets a networks
+icon (`components/pieces/NetworksMenu.tsx`, plan task 6.2): a wifi icon, crossed
+with an amber dot while a membership is not connected, whose popover lists the
+own network and each membership (`GET /api/ui/memberships`) with its role, link
+state (connected, connecting, unreachable) and peers, and Leave behind a
+confirmation (`DELETE /api/ui/memberships/{id}`). The Chat's model picker
+lists other networks' models as `<network> - <model>` (unreachable ones
+disabled) and sends `model@network`; the network Chat gets a network choice
+that reads and posts with `?network_id=` (plan task 6.3). The Networks
+screen's menu and dock entry is "<brand> Cloud" (`nav.cloud`, plan task 6.4).
+Over its list sit a totals strip and a world map of the public networks
+(`components/CloudTotals.tsx`, `components/CloudMap.tsx`): the outline is
+bundled (`lib/worldOutline.ts`, Natural Earth 1:110m, public domain), so it
+draws with no tiles; dots are sized by machines, coloured by the latency the
+node measured, and this machine is a "You" pin linked to its memberships.
+The map zooms (wheel, +/-) and pans, and merges close networks into a
+numbered cluster. On a wide screen the list stands beside it - your networks
+first, then compact rows of the others, sortable - and a row and its dot mark
+each other; hiding the map brings back the full table. A Models tab
+(`components/CloudModels.tsx`) answers "where can I run this model?":
+models grouped with the networks serving them, machines and best latency;
+"Use in Chat" opens `/chat?model=` through the own network or a membership,
+or the best network's lobby. The Chat takes `?model=` once and clears it.
+Joining, the joined networks and leaving them live on that screen too. My Machine lists
+the joined networks (`components/MembershipsPanel.tsx`, plan task 6.5): disk
+limit for the worker and validator memberships, delegation for the one
+network the machine works for (marked "serving", also in the networks icon),
+credit left and spent per network and a total; earnings are not recorded
+locally and show as unknown. A machine serves one network: while it works for
+another, the Deploy screen shows a notice instead of the studio, and a worker
+join that would unload the own slice asks first (spec
+`2026-11-29-single-network-workers-design.md`). Visitors are not part of the cluster: the node lists them apart in
+`/api/ui/cluster` (`visitors`) and `/api/ui/connection` (`visitors`), and
+`lib/visitors.ts` keeps an older node's stray ones apart too. The Dashboard's
+map, details, coverage and machine count, the top bar's count,
+`lib/networkStats.ts` (the network's machines and VRAM) and the numbers a
+network publishes to the directory (`webui::lobby::network_info_from_cluster`)
+leave them out; the Dashboard and the top bar count them apart, and
+Participants lists them in a panel of their own. Settings > Appearance (`routes/Appearance.tsx`, `/config/appearance`, every
 profile) picks the Pieces wallpaper: the puzzle animation, an Unsplash photo
 by category (searched from the browser with the operator's own Unsplash
 Access Key, credited on the desktop), a random photo of a category
@@ -247,17 +286,23 @@ menu, like the macOS System Settings, and turns the list into a picker in a
 narrow window. A divider separates them from the plugin apps.
 A click on the dock opens the app in a window over the current screen
 (`components/pieces/windows.tsx`): the screen fills it and its translucent title bar only shows while
-the pointer is near the top edge (the traffic lights stay, faint until the pointer comes their way, and the
+the pointer is near the top edge (the window controls stay, faint until the pointer comes their way, and the
 frame's `WindowLeadInset` pads the screen's top tab row or header past them);
 it drags by its title bar, resizes by any
-edge or corner, has the macOS close, minimize and zoom lights and comes to the front
+edge or corner, has close, minimize and full screen controls of its own (three separate puzzle pieces at the top left, in traffic-light colours; green turns full screen mode on with the window's screen as the page, and the top bar then shows the same pieces beside the PoM menu to go back to windows) and comes to the front
 when clicked; one window per app, several open at once. The window draws the
 same screen the shell draws in `<main>` (`RouteContent` in `App.tsx`, with the
-profile guard and the plugin routes) in an iframe of the panel opened with
-`?pom-window=1` (`lib/windowFrame.ts`), where the shell draws that screen alone.
-The iframe is the window's size, so the screen's layout responds to the window
-and not the browser, and a link inside it moves only that window. Each window
-loads the panel again (its files come from the browser cache) and keeps its own
+profile guard and the plugin routes). POM's main screens (Cloud, Dashboard, Chat,
+Models, Deploy, Deployments, Logs, Statistics: `INLINE_ROUTES` in
+`windows.tsx`) are drawn inline, in the same page and query cache, under a
+router of their own so a link inside moves only that window. The build turns
+every width media query into a container query (`postcss-container-screens.js`,
+with the media query kept under `@supports` for browsers without container
+queries), `body` and each inline window are size containers, so a screen's
+breakpoints read the window it is in. The other screens, and every window in a
+browser without container queries, are an iframe of the panel opened with
+`?pom-window=1` (`lib/windowFrame.ts`), where the shell draws that screen alone;
+the iframe is the window's size, and each loads the panel again with its own
 query cache. The right-click menu's "Go to screen" still
 navigates the page.
 
@@ -527,7 +572,9 @@ local-only notice. Routes:
   "First access wizard" below.
 - `/config/network` -> NetworkSettings; `/config/network/participants` -> the
   participant list for `admin` and `worker`; `/config/preferences` ->
-  Preferences; `/config/preferences/admin` -> administrative preferences;
+  Preferences; `/config/providers` -> Providers (`routes/Providers.tsx`: the
+  commercial model providers' API keys and the fallback model, open to every
+  profile and to a signed-in user outside demo mode, `crate::providers`); `/config/preferences/admin` -> administrative preferences;
   `/config/about` -> About, the last item of Settings, with links to the
   repository's MIT `LICENSE` and the Open Source Initiative page, an LGPD
   privacy/security notice and site links, a contact form
@@ -1286,24 +1333,42 @@ attempts, the whole message, the engine's last log lines and a copy button
 ### Talking to an ACP agent
 
 When a plugin of this machine serves an ACP agent (`GET /api/ui/chat/agents`,
-polled every 15 s, every 2 s while a chosen agent wakes up), the Chat shows an
-agent picker (`components/chat/AgentPicker.tsx`) beside the model picker:
-"Model" keeps today's conversation, an agent swaps the column for
-`components/chat/AgentChat.tsx`. That one opens a stopped on-demand plugin
-(`POST /api/ui/plugins/<code>/open`) and shows "Starting <name>" until the
-agent reports `ready`, then speaks ACP with the generic SDK
-(`@agentclientprotocol/sdk` 1.5.0, `lib/acp/connection.ts`) over a WebSocket on
-the node's own origin through the plugin proxy (the session cookie
-authenticates it; no token in the URL). Sessions start in the machine's
-workspace (`cwd` of the agent entry). It draws streamed text (Markdown),
-thoughts, plans, each tool call as a card (title, status, input and output on
-demand) and each permission request as a card with the agent's options; the
-earlier sessions come from `session/list` and reopen with `session/load`, and
-the agent's own model option (`configOptions`, category `model`) shows as a
-picker only when offered. A lost connection shows "Try again"; an agent that
-disappears says so and offers going back to the model. The conversation state
-is a pure reducer (`lib/acp/session.ts`). User sessions and the `visitor`
-profile get no picker. POM stores no agent transcript.
+polled every 15 s), the Chat answers through that agent - the first one listed -
+with no picker and no screen of its own: the same composer, attachments, `@`
+plugins, dictation, Think toggle and conversation list. The `visitor` profile
+and user sessions get no agent (the list is empty for them), so they keep the
+model.
+
+`lib/acp/agentChat.ts` keeps one ACP connection per agent, shared by every
+conversation: it opens a stopped on-demand plugin
+(`POST /api/ui/plugins/<code>/open`) and waits for `ready`, then speaks ACP with
+the generic SDK (`@agentclientprotocol/sdk`, `lib/acp/connection.ts`) over a
+WebSocket on the node's own origin through the plugin proxy (the session cookie
+authenticates it; no token in the URL). A turn runs under the Chat's stream
+controller (`StartChatStreamOptions.agentTurn` in `lib/chatStore.ts`), so Stop
+sends `session/cancel` and the reply is persisted like a model's. The
+conversation keeps the agent's session id (`ChatSession.agent`); a turn on a
+connection that has not seen it loads it first (`session/load`, the replay
+ignored) or starts a new one in the machine's workspace (`cwd` of the agent
+entry).
+
+What the turn sends (`agentPrompt`): the text, images as image blocks, files
+already inlined as text, and - when the conversation opened plugins with `@` - a
+first text block naming them. The agent reaches those plugins' tools through
+its own MCP connection to the node's `/mcp` (the Goose plugin registers it as the
+`pom` extension with the node's per-plugin MCP key): `pom.plugin_tools` and
+`pom.call`, which need no MCP session (Goose speaks the sessionless revision). The Chat's model is set as the agent's model when the agent
+offers it (`configOptions`, category `model`), and Think maps to a
+`thought_level` option when the agent offers one.
+
+What comes back is folded by the pure reducer (`lib/acp/session.ts`) and
+written into the reply (`replyOf`): the agent's text as the answer, thoughts
+and plans as reasoning, tool calls as tool runs. A permission request uses the
+Chat's tool confirmation dialog (allow picks the first `allow*` option, refuse
+the first `reject*`). The agent's earlier sessions (`session/list`) that this
+browser does not hold appear in the conversation list as "<agent> session";
+opening one loads its replayed history into a local conversation
+(`messagesOf`).
 
 
 `src/routes/Chat.tsx` talks to the cluster through `POST /v1/chat/completions`
@@ -1846,9 +1911,10 @@ cards. `SetupWizard.tsx` is still only the visual prototype and takes no part in
 these calls.
 
 The panel also exposes `Forget network`, with a destructive confirmation. That
-action calls `POST /api/ui/network/leave`, which revokes the local trust,
-empties `pom.json` of the network and restarts this node, which comes back in
-its own network (restored from standby, or a fresh local one). It is deliberately different from `Leave network`, in the
+action calls `POST /api/ui/network/leave`, which ends this node's remote
+membership without a restart (the own network keeps serving; with several
+memberships the route needs a `network_id`, which the screen does not send
+until the memberships interface lands). It is deliberately different from `Leave network`, in the
 `This machine` panel, which calls `POST /api/ui/leave` and only takes the
 machine out of the cluster without erasing its local configuration. That action
 is also available to a node profile without administrative authority and does

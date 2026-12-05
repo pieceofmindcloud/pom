@@ -41,7 +41,8 @@ pub(crate) struct MenuItem {
     /// section; the parent's `to` stays required so that hosts without submenu
     /// support show at least the main destination.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<MenuChild>,    /// Where a leaf goes in POM's menu: `"settings"` puts it inside the Settings
+    pub children: Vec<MenuChild>,
+    /// Where a leaf goes in POM's menu: `"settings"` puts it inside the Settings
     /// section. Dropping it sent such an entry to the root of the menu.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub section: Option<String>,
@@ -330,7 +331,9 @@ impl PluginUiManifest {
         if !manifest.display_name.is_empty()
             && (!manifest.display_name.contains_key("en")
                 || manifest.display_name.iter().any(|(locale, text)| {
-                    !valid_locale(locale) || text.trim().is_empty() || text.len() > MAX_DISPLAY_NAME_TEXT
+                    !valid_locale(locale)
+                        || text.trim().is_empty()
+                        || text.len() > MAX_DISPLAY_NAME_TEXT
                 }))
         {
             return Err("display_name needs en and short names per language".into());
@@ -710,13 +713,13 @@ pub(crate) async fn plugin_lifecycle_set(
         None => None,
         Some("on_demand") => Some(true),
         Some("resident") => Some(false),
-        Some(other) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(json!({ "error": format!("unknown lifecycle {other:?}: on_demand or resident") })),
-            )
-                .into_response()
-        }
+        Some(other) => return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(
+                json!({ "error": format!("unknown lifecycle {other:?}: on_demand or resident") }),
+            ),
+        )
+            .into_response(),
     };
     match state.plugins.set_lifecycle(&code, choice).await {
         Ok(()) => {
@@ -1261,9 +1264,15 @@ mod tests {
         let mut value = manifest();
         value["display_name"] = json!({ "en": "Business Pack", "pt-BR": "Business Pack" });
         value["app_icon"] = json!("ui/icon.png");
-        value["assets"].as_array_mut().unwrap().push(json!("ui/icon.png"));
+        value["assets"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("ui/icon.png"));
         let parsed = PluginUiManifest::parse("logs", value.clone()).expect("valid manifest");
-        assert_eq!(parsed.display_name.get("en").map(String::as_str), Some("Business Pack"));
+        assert_eq!(
+            parsed.display_name.get("en").map(String::as_str),
+            Some("Business Pack")
+        );
         let shown = serde_json::to_value(&parsed).unwrap();
         assert_eq!(shown["display_name"]["en"], "Business Pack");
         assert_eq!(shown["app_icon"], "ui/icon.png");

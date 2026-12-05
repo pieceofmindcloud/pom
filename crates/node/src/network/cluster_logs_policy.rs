@@ -278,6 +278,7 @@ mod tests {
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),
+                protocol: crate::network::NETWORK_PROTOCOL,
                 relay: None,
                 anon_tunnel: None,
                 addr: format!("[::1]:{gateway_port}"),

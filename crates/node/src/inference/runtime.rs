@@ -954,6 +954,79 @@ impl NodeRuntime {
         Self::build(net, assignment, None, None, None, last_slice_path)
     }
 
+    /// A remote worker membership's runtime (spec 2026-11-28, plan task
+    /// 5.0): its own inference server on that network's context, checked
+    /// with that network's config, journaled at `last_slice_path`.
+    pub(crate) fn for_membership(
+        net: Arc<Network>,
+        assignment: Arc<RwLock<Option<LayerAssignment>>>,
+        tls: Option<crate::serve::TlsServer>,
+        auth: crate::auth::AuthState,
+        last_slice_path: std::path::PathBuf,
+    ) -> Arc<Self> {
+        Self::build(net, assignment, tls, None, Some(auth), last_slice_path)
+    }
+
+    /// The assignment this runtime publishes.
+    pub(crate) fn assignment(&self) -> Arc<RwLock<Option<LayerAssignment>>> {
+        self.assignment.clone()
+    }
+
+    /// Brings back the slice its journal recorded, as a start after a
+    /// restart: serving, idle or a pending attempt within its budget.
+    pub(crate) async fn restore_recorded_slice(&self) {
+        let path = self.last_slice_path.clone();
+        if crate::lastslice::auto_resume_disabled_at(&path) {
+            warn!("automatic resume blocked by the undeploy command");
+            return;
+        }
+        match crate::lastslice::inspect_at(&path) {
+            crate::lastslice::LastSlice::Serving(cfg) => {
+                let label = cfg.model_label.clone();
+                let (a, b) = (cfg.start_layer, cfg.end_layer);
+                match crate::lastslice::resume_attempt_at(&path, &cfg) {
+                    Ok(attempt) if crate::lastslice::should_resume(attempt) => {
+                        match self.apply_after_restart(cfg).await {
+                            Ok(()) => info!(
+                                "↩️  slice restored after restart: {label} {a}-{b} (attempt {attempt})"
+                            ),
+                            Err(e) => warn!("could not restore the recorded slice: {e}"),
+                        }
+                    }
+                    Ok(attempt) => self.note_unloadable_slice(&cfg, attempt).await,
+                    Err(e) => warn!("could not restore the recorded slice: {e}"),
+                }
+            }
+            crate::lastslice::LastSlice::Idle(cfg) => {
+                let label = cfg.model_label.clone();
+                let (a, b) = (cfg.start_layer, cfg.end_layer);
+                self.restore_idle(cfg).await;
+                info!("↩️  idle slice restored after restart: {label} {a}-{b}");
+            }
+            crate::lastslice::LastSlice::Pending { cfg, attempts } => {
+                if attempts >= crate::lastslice::MAX_PROCESS_RESUMES {
+                    self.note_unloadable_slice(&cfg, attempts).await;
+                } else {
+                    match crate::lastslice::resume_attempt_at(&path, &cfg) {
+                        Ok(attempt) if crate::lastslice::should_resume(attempt) => {
+                            match self.apply_after_restart(cfg).await {
+                                Ok(()) => {
+                                    info!(
+                                        "↩️  resuming the pending deployment on attempt {attempt}"
+                                    )
+                                }
+                                Err(e) => warn!("could not resume the pending deployment: {e}"),
+                            }
+                        }
+                        Ok(attempt) => self.note_unloadable_slice(&cfg, attempt).await,
+                        Err(e) => warn!("could not persist the deployment resume: {e}"),
+                    }
+                }
+            }
+            crate::lastslice::LastSlice::Nothing => {}
+        }
+    }
+
     fn build(
         net: Arc<Network>,
         assignment: Arc<RwLock<Option<LayerAssignment>>>,
@@ -1385,6 +1458,18 @@ impl NodeRuntime {
     ) -> Result<()> {
         if let Some(auth) = &self.auth {
             let installation = auth.read().await;
+            // A machine serves one network (single-network workers spec): the
+            // own runtime loads nothing while a worker membership exists. A
+            // membership runtime's config keeps no memberships, so this never
+            // refuses it. Every load path ends here, so none goes around it.
+            if installation.serving_network.is_none() {
+                if let Some(worker) = installation.memberships.worker() {
+                    anyhow::bail!(
+                        "serving_elsewhere: this machine works for network '{}' and serves no model of its own network; leave that network first",
+                        worker.display_name
+                    );
+                }
+            }
             cfg.cache_type_k = installation.cache_type_k;
             cfg.cache_type_v = installation.cache_type_v;
             // Precedence: what already came in `cfg` wins; otherwise
@@ -2561,6 +2646,42 @@ mod tests {
         );
     }
 
+    /// A machine working for another network loads nothing for its own,
+    /// whichever path asks (single-network workers spec, section 2).
+    #[tokio::test]
+    async fn the_own_runtime_loads_nothing_while_working_for_another_network() {
+        let net = Arc::new(
+            Network::testkit("own".into(), "pk".into(), vec![], None, None)
+                .await
+                .expect("UDP socket on an ephemeral port"),
+        );
+        let mut config: crate::config::Config =
+            serde_json::from_value(serde_json::json!({"profile": "admin"})).unwrap();
+        config
+            .memberships
+            .remote
+            .push(crate::memberships::RemoteMembership {
+                network_id: crate::memberships::NetworkId::new("c"),
+                display_name: "Cnet".into(),
+                role: crate::memberships::RemoteRole::Worker,
+                connection_key: "c-key".into(),
+                network: Default::default(),
+                bootstrap_nodes: vec![],
+                relay_peers: vec![],
+                delegated: false,
+                quotas: Default::default(),
+                joined_at: 0,
+                inference_port: Some(8182),
+                validator: false,
+            });
+        let auth = Arc::new(RwLock::new(config));
+        let rt =
+            NodeRuntime::new_with_tls_and_auth(net, Arc::new(RwLock::new(None)), None, Some(auth));
+        let error = rt.apply(cfg()).await.unwrap_err().to_string();
+        assert!(error.starts_with("serving_elsewhere"), "{error}");
+        assert!(rt.config().await.is_none());
+    }
+
     fn cfg() -> NodeConfig {
         NodeConfig {
             deploy_id: String::new(),
@@ -2948,7 +3069,11 @@ mod tests {
         assert_eq!(status.state, ServerState::Failed);
         let failure = status.failure.expect("the failure is recorded");
         assert_eq!(failure.engine, "llama.cpp");
-        assert!(failure.message.contains("CUDA error: out of memory"), "{}", failure.message);
+        assert!(
+            failure.message.contains("CUDA error: out of memory"),
+            "{}",
+            failure.message
+        );
         assert_eq!(failure.log_tail.len(), 2);
     }
 

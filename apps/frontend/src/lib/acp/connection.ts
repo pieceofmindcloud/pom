@@ -6,6 +6,7 @@
  * plugin announces speaks through this one client.
  */
 import {
+  type ContentBlock,
   ClientSideConnection,
   PROTOCOL_VERSION,
   type RequestPermissionRequest,
@@ -37,10 +38,14 @@ export interface AcpSessionInfo {
 export interface AcpConnection {
   canLoad: boolean;
   canList: boolean;
-  newSession(cwd: string): Promise<{ sessionId: string; model: ModelChoice | null }>;
-  loadSession(sessionId: string, cwd: string): Promise<{ model: ModelChoice | null }>;
+  /** The agent takes image blocks in a prompt (`promptCapabilities.image`). */
+  promptImages: boolean;
+  /** `thought`: the agent's reasoning level (`configOptions`, category `thought_level`), when it offers one. */
+  newSession(cwd: string): Promise<{ sessionId: string; model: ModelChoice | null; thought?: ModelChoice | null }>;
+  loadSession(sessionId: string, cwd: string): Promise<{ model: ModelChoice | null; thought?: ModelChoice | null }>;
   listSessions(cwd: string): Promise<AcpSessionInfo[]>;
-  prompt(sessionId: string, text: string): Promise<string>;
+  /** A string is one text block. */
+  prompt(sessionId: string, content: string | ContentBlock[]): Promise<string>;
   setModel(sessionId: string, configId: string, value: string): Promise<void>;
   cancel(sessionId: string): Promise<void>;
   /** Settles when the connection ends (the agent stopped, the socket closed). */
@@ -53,8 +58,8 @@ export function wsUrl(proxyPath: string, location: { protocol: string; host: str
   return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${proxyPath}`;
 }
 
-export function modelChoice(options: SessionConfigOption[] | null | undefined): ModelChoice | null {
-  const option = (options ?? []).find((entry) => entry.category === "model" && entry.type === "select") as
+export function modelChoice(options: SessionConfigOption[] | null | undefined, category = "model"): ModelChoice | null {
+  const option = (options ?? []).find((entry) => entry.category === category && entry.type === "select") as
     | (SessionConfigOption & { type: "select"; currentValue: string; options: unknown[] })
     | undefined;
   if (!option) return null;
@@ -88,21 +93,27 @@ export async function connectAcp(stream: Stream, handlers: AcpHandlers, onClose?
   return {
     canLoad: Boolean(capabilities.loadSession),
     canList,
+    promptImages: Boolean(capabilities.promptCapabilities?.image),
     async newSession(cwd) {
       const response = await connection.newSession({ cwd, mcpServers: [] });
-      return { sessionId: response.sessionId, model: modelChoice(response.configOptions) };
+      return {
+        sessionId: response.sessionId,
+        model: modelChoice(response.configOptions),
+        thought: modelChoice(response.configOptions, "thought_level"),
+      };
     },
     async loadSession(sessionId, cwd) {
       const response = await connection.loadSession({ sessionId, cwd, mcpServers: [] });
-      return { model: modelChoice(response?.configOptions) };
+      return { model: modelChoice(response?.configOptions), thought: modelChoice(response?.configOptions, "thought_level") };
     },
     async listSessions(cwd) {
       if (!canList) return [];
       const response = await connection.listSessions({ cwd });
       return response.sessions.map(({ sessionId, title, updatedAt }) => ({ sessionId, title: title ?? null, updatedAt: updatedAt ?? null }));
     },
-    async prompt(sessionId, text) {
-      const response = await connection.prompt({ sessionId, prompt: [{ type: "text", text }] });
+    async prompt(sessionId, content) {
+      const prompt: ContentBlock[] = typeof content === "string" ? [{ type: "text", text: content }] : content;
+      const response = await connection.prompt({ sessionId, prompt });
       return response.stopReason;
     },
     async setModel(sessionId, configId, value) {

@@ -11,6 +11,8 @@ order: 30
 O Chat conversa com o modelo que a sua rede serve, pela mesma rota compatível com a OpenAI que qualquer outro aplicativo usaria. Cada resposta pode mostrar quais máquinas trabalharam nela e quanto durou cada etapa.
 :::
 
+![O seletor de modelo com um modelo de outra rede escolhido, com o nome daquela rede.](../images/pt-BR/chat-network-models.webp)
+
 ![O Chat numa rede que ainda não serve nenhum modelo: a peça que falta e os três passos para chegar lá.](../images/pt-BR/chat.webp)
 
 ## Embaixo da caixa
@@ -19,7 +21,7 @@ O Chat conversa com o modelo que a sua rede serve, pela mesma rota compatível c
 ### Agentes
 Quando um plugin desta máquina serve um agente (o plugin do Goose), um seletor ao lado do modelo permite conversar com ele. O agente trabalha na pasta de projetos da máquina, mostra cada ferramenta que executa e pede permissão antes de algo arriscado; feche-o em Configurações > Serviços.
 ### Modelo
-Qual modelo responde. Só aparecem aqui os modelos que alguma máquina da rede está servindo.
+Qual modelo responde. Só aparecem aqui os modelos que alguma máquina da rede está servindo. Quando esta máquina está em outras redes, os modelos delas vêm depois dos seus, com o nome **rede - modelo**; um cuja rede não responde agora aparece apagado. Perguntar a um deles passa por aquela rede, e é cobrado lá quando aquela rede cobra visitantes.
 ### Cabeça de inferência
 Quando mais de uma máquina tem a primeira camada, este seletor escolhe por qual delas a pergunta entra. **Auto** balanceia pela fila de cada uma.
 ### Think

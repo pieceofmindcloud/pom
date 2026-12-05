@@ -112,7 +112,9 @@ impl MeterTable {
     /// `METERS_PER_SLOT` per session slot; the oldest is dropped past it.
     fn open(&mut self, sid: &str, max_sessions: u32) -> Option<&mut SessionMeter> {
         if !self.meters.contains_key(sid) {
-            crate::metering::context()?;
+            crate::metering::context_for(
+                super::session_networks::global().network_of(sid).as_ref(),
+            )?;
             let cap = (max_sessions as usize).max(1) * METERS_PER_SLOT;
             if self.meters.len() >= cap {
                 if let Some(oldest) = self
@@ -294,7 +296,9 @@ impl MeterTable {
     ) -> Option<(String, Vec<i32>)> {
         let mut m = self.meters.remove(sid)?;
         let bnd = bnd?;
-        let ctx = crate::metering::context()?;
+        let ctx = crate::metering::context_for(
+            super::session_networks::global().network_of(sid).as_ref(),
+        )?;
         m.computed.verify_accepted += std::mem::take(&mut m.pending_verify);
         let (summ, chunks) = m.proofs.finish(&ctx);
         // The frames really forwarded to the next hop win over the replies
@@ -396,8 +400,7 @@ impl InferState {
     /// otherwise. Changed only when it differs; a context that cannot give
     /// per-token rows stays off and its receipts carry no proofs, as before.
     pub(crate) fn meter_tail_ready(&mut self) {
-        let want =
-            crate::metering::context().is_some() && self.engine.output_embeddings_supported();
+        let want = crate::metering::any_context() && self.engine.output_embeddings_supported();
         if want != self.tail_embeddings {
             match self.engine.set_output_embeddings(want) {
                 Ok(()) => self.tail_embeddings = want,

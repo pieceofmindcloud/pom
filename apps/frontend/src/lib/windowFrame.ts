@@ -45,3 +45,22 @@ export function windowFrameUrl(path: string, appKey?: string, basename = "/admin
 
 // Marks the document so `index.css` makes the frame see-through.
 if (typeof document !== "undefined" && isWindowFrame()) document.documentElement.dataset.windowFrame = "";
+
+/**
+ * Reloads the whole panel, not the dock window it is called from. Inside a
+ * window the screen is an iframe, and reloading the iframe to the app's root
+ * drew the full shell - the Pieces desktop included - inside the window (it
+ * happened after joining a network from POM Cloud opened as a window).
+ */
+export function reloadPanel(path = "/admin-ui/"): void {
+  let target: Window = window;
+  if (framed) {
+    try {
+      // Same origin: the panel that holds the window.
+      if (window.top && window.top.location.origin === window.location.origin) target = window.top;
+    } catch {
+      target = window;
+    }
+  }
+  target.location.assign(path);
+}

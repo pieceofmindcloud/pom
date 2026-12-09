@@ -355,7 +355,10 @@ dedicated or member, with iroh's hole punching), are in
   its old record stops resolving: at startup when the mode came up, and from
   `POST /api/ui/network/transport` when the switch turns iroh off mid-run. The
   live publisher is `gateway::PkarrPublishHandle`, whose `publish_if_changed`
-  skips a direct-only node the same way it skips a detached one.
+  skips a direct-only node the same way it skips a detached one. Its
+  `record_addrs` drops detected private addresses but publishes the operator's
+  pin as typed (`Network::pinned_endpoint_addr`), so a node pinned to a
+  Tailscale or LAN address stays dialable by key.
 - `public_directory.rs` - the federated protocol of the public catalog. Complete
   records are signed by the network's principal, have a 16 bit proof of work, a
   monotonic sequence, a TTL of seven days and a deterministic merge. The local

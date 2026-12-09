@@ -241,7 +241,8 @@ impl PkarrPublishHandle {
 
     /// The record this node should have published right now.
     pub(crate) fn desired_record(&self) -> crate::pkarr_node::PkarrRecord {
-        let (addrs, relays) = record_addrs(&self.network.endpoint_addrs());
+        let pinned = self.network.pinned_endpoint_addr();
+        let (addrs, relays) = record_addrs(&self.network.endpoint_addrs(), pinned.as_deref());
         let geo_label = self.geo_label.lock().expect("geo label lock").clone();
         crate::pkarr_node::PkarrRecord {
             addrs,
@@ -378,14 +379,17 @@ impl PublishBackoff {
 /// The DHT is public: a private address (LAN, CGNAT, Tailscale, loopback) never
 /// goes to it, even when it is the operator's pin. That path stays in the
 /// `Announce`, which only admitted members read.
-pub(crate) fn record_addrs(addrs: &[String]) -> (Vec<String>, Vec<String>) {
+pub(crate) fn record_addrs(addrs: &[String], pinned: Option<&str>) -> (Vec<String>, Vec<String>) {
     let mut direct = Vec::new();
     let mut relays = Vec::new();
     for addr in addrs {
         if let Ok(socket) = addr.parse::<std::net::SocketAddr>() {
             let ip = socket.ip();
+            // A detected address goes to the public DHT only when it is
+            // public; the operator's pin goes as typed, private or not.
+            let manual = pinned == Some(addr.as_str());
             if !ip.is_unspecified()
-                && !crate::addrs::is_private_or_local(&ip.to_string())
+                && (manual || !crate::addrs::is_private_or_local(&ip.to_string()))
                 && !direct.contains(addr)
             {
                 direct.push(addr.clone());
@@ -2433,14 +2437,17 @@ mod pkarr_record_tests {
     /// DHT, and a direct public address passes as is.
     #[test]
     fn the_record_keeps_public_addrs_and_relay_urls() {
-        let (direct, relays) = record_addrs(&[
-            "203.0.113.7:52777".into(),
-            "192.168.0.10:52777".into(),
-            "100.122.132.97:52777".into(),
-            "[2001:db8::1]:52777".into(),
-            "https://relay.example.org/".into(),
-            "not an address".into(),
-        ]);
+        let (direct, relays) = record_addrs(
+            &[
+                "203.0.113.7:52777".into(),
+                "192.168.0.10:52777".into(),
+                "100.122.132.97:52777".into(),
+                "[2001:db8::1]:52777".into(),
+                "https://relay.example.org/".into(),
+                "not an address".into(),
+            ],
+            None,
+        );
         assert_eq!(
             direct,
             vec![
@@ -2449,6 +2456,27 @@ mod pkarr_record_tests {
             ]
         );
         assert_eq!(relays, vec!["https://relay.example.org/".to_string()]);
+    }
+
+    /// The operator's pinned address is published even when it is private
+    /// (a Tailscale or LAN address); the detected private ones still are not.
+    #[test]
+    fn the_record_keeps_a_pinned_private_addr() {
+        let (direct, _) = record_addrs(
+            &[
+                "100.117.187.102:52778".into(),
+                "192.168.0.10:52778".into(),
+                "203.0.113.7:52778".into(),
+            ],
+            Some("100.117.187.102:52778"),
+        );
+        assert_eq!(
+            direct,
+            vec![
+                "100.117.187.102:52778".to_string(),
+                "203.0.113.7:52778".to_string(),
+            ]
+        );
     }
 }
 

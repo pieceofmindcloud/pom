@@ -932,8 +932,12 @@ one record in the DHT, so the two would overwrite each other.
   deployment - an idle admin is exactly who a new node needs to find.
   `desired_record` comes from `Network::endpoint_addrs` on the spot;
   `record_addrs` keeps the relay URLs and the public direct addresses and
-  **leaves out every private address** (LAN, CGNAT, Tailscale, loopback): the
-  DHT is public. `spawn_republisher` checks every 15 s and republishes when the
+  **leaves out every detected private address** (LAN, CGNAT, Tailscale,
+  loopback): the DHT is public. The operator's pinned address
+  (`advertise_addr`, with the endpoint port, `Network::pinned_endpoint_addr`)
+  is the exception: it is published as typed, private or not, so a node pinned
+  to a Tailscale or LAN address is still dialable by key from machines that
+  reach that address. `spawn_republisher` checks every 15 s and republishes when the
   record changed (home relay changed, public address observed, pin changed) or
   every 30 min (`PKARR_REFRESH`) so it does not vanish from the DHT.
   `set_geo_label` republishes immediately when the admin edits the network.

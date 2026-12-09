@@ -212,7 +212,7 @@ pub(crate) struct PkarrPublishHandle {
     last: tokio::sync::Mutex<Option<(crate::pkarr_node::PkarrRecord, Instant)>>,
 }
 
-/// Republish even without changes: the Mainline DHT forgets old records.
+/// Republish even without changes, because the Mainline DHT forgets old records.
 pub(crate) const PKARR_REFRESH: Duration = Duration::from_secs(30 * 60);
 /// How often the publisher checks whether the record changed.
 pub(crate) const PKARR_CHECK_INTERVAL: Duration = Duration::from_secs(15);

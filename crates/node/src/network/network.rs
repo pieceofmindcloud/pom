@@ -2653,6 +2653,17 @@ impl Network {
     /// endpoint publishes (its home relay, public direct addresses). Read on
     /// the spot, so changing the pin in the UI reaches the next `Announce`
     /// and the pkarr record without waiting for the policy round.
+    /// The operator's pinned address as an endpoint address (`advertise_addr`
+    /// with the endpoint port), or `None` without a pin. The pkarr record
+    /// publishes it even when it is private: the operator chose it.
+    pub fn pinned_endpoint_addr(&self) -> Option<String> {
+        self.advertise_addr
+            .read()
+            .expect("advertise_addr lock")
+            .as_deref()
+            .and_then(pinned_endpoint_addr)
+    }
+
     pub fn endpoint_addrs(&self) -> Vec<String> {
         let mut addrs = Vec::new();
         let pinned = self

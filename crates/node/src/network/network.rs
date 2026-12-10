@@ -1280,13 +1280,19 @@ fn announce_addresses(
     observed: Option<String>,
     local: Vec<crate::addrs::LocalAddr>,
     port: u16,
+    only_pinned: bool,
 ) -> (String, Vec<String>) {
     // The operator's pinned address is a priority hint, not an exclusive
     // contract: it goes first (with the port the operator gave), and the
     // automatic candidates stay behind it. Whoever dials measures and chooses
     // (`RouteTable`, `route_plan`); a stale pin does not isolate the node.
+    // Held to the pin (`Config.advertise_only`), it is the only candidate,
+    // as it is the only direct address of the endpoint (`endpoint_addrs`).
     let addr = choose_announce_addr(pinned.clone(), observed.clone(), local.clone(), port);
     let mut candidates: Vec<String> = pinned.iter().cloned().collect();
+    if only_pinned && !candidates.is_empty() {
+        return (addr, candidates);
+    }
     for candidate in local_candidates_by_preference(observed.as_deref(), local)
         .into_iter()
         .map(|ip| host_port(&ip, port))
@@ -2750,6 +2756,7 @@ impl Network {
             self.observed_addr(),
             crate::addrs::local_addrs(),
             self.bind_addr.port(),
+            self.advertise_only(),
         )
         .1
     }
@@ -2929,8 +2936,13 @@ impl Network {
             .expect("advertise_addr lock")
             .clone();
         let observed = addresses.observed_addr();
-        let (addr, addr_candidates) =
-            announce_addresses(pinned, observed, local, self.bind_addr.port());
+        let (addr, addr_candidates) = announce_addresses(
+            pinned,
+            observed,
+            local,
+            self.bind_addr.port(),
+            addresses.advertise_only(),
+        );
         let endpoint_addrs = addresses.endpoint_addrs();
         P2PMessage::Announce {
             node_id: self.node_id.clone(),
@@ -5917,6 +5929,7 @@ mod tests {
                 temporary: true,
             }],
             42777,
+            false,
         );
         let second = announce_addresses(
             None,
@@ -5928,6 +5941,7 @@ mod tests {
                 temporary: true,
             }],
             42777,
+            false,
         );
 
         assert_ne!(first.0, second.0);
@@ -6012,8 +6026,13 @@ mod tests {
             },
         ];
 
-        let (addr, candidates) =
-            announce_addresses(Some("100.122.132.97:42777".into()), None, local, 42777);
+        let (addr, candidates) = announce_addresses(
+            Some("100.122.132.97:42777".into()),
+            None,
+            local.clone(),
+            42777,
+            false,
+        );
 
         assert_eq!(addr, "100.122.132.97:42777");
         assert_eq!(
@@ -6021,6 +6040,17 @@ mod tests {
             vec!["100.122.132.97:42777", "192.168.100.210:42777"],
             "docker0 stays filtered; the pin does not hide the LAN"
         );
+
+        // Held to the pin (`advertise_only`), the pin is the only candidate.
+        let (addr, candidates) = announce_addresses(
+            Some("100.122.132.97:42777".into()),
+            None,
+            local,
+            42777,
+            true,
+        );
+        assert_eq!(addr, "100.122.132.97:42777");
+        assert_eq!(candidates, vec!["100.122.132.97:42777"]);
     }
 
     /// What the peer published comes first and whole (a relay URL is usually

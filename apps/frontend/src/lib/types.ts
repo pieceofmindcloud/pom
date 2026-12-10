@@ -867,6 +867,8 @@ export interface PluginService {
   draft_architectures?: string[];
   /** Kind `inference`: the Hugging Face `model_type`s whose model folders its engine runs whole. */
   hf_architectures?: string[];
+  /** Kind `inference`: the `format`s of model package folders (the descriptor's `format`) its engine runs whole. */
+  folder_formats?: string[];
   /** Kind `inference`: the source GGUF architectures whose Basalt packs (`*.basalt`) its engine runs whole. */
   basalt_architectures?: string[];
   /** Kind `inference`: the NVIDIA compute capabilities its engine runs on; absent: any GPU. */
@@ -1228,7 +1230,8 @@ export interface MultipartPart {
 export interface DiscoveredModel {
   id: string;
   /** `"safetensors"` for a Hugging Face model folder (`path` is the folder,
-   *  `architecture` its `model_type`); absent for a GGUF. */
+   *  `architecture` its `model_type`); a package's own `format` for a model
+   *  package folder (`architecture` from its descriptor); absent for a GGUF. */
   format?: string | null;
   name: string;
   source: ModelSource;

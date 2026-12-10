@@ -17,6 +17,7 @@ import {
 } from "../components/ui";
 import { bytes, num, optionalBasename } from "../lib/format";
 import { deleteModel } from "../lib/deleteModel";
+import { defaultEngineRunsModel } from "../lib/inferenceServices";
 import { useLocalCatalog, useOffers, useTransfers } from "../lib/queries";
 import { useProfile } from "../lib/profile";
 import { AudioModelTable } from "../components/AudioDeployStudio";
@@ -126,9 +127,9 @@ export function ModelRow({
   // A multipart model's files fold under its row until asked for.
   const [partsOpen, setPartsOpen] = useState(false);
   const partCount = model.multipart_parts?.length ?? 0;
-  // A Hugging Face folder or a Basalt pack runs whole on a plugin engine: no projector link,
-  // no GGUF transfer, and deleting a folder is left to the operator.
-  const folder = model.format === "safetensors" || model.format === "basalt";
+  // A model folder (Hugging Face, or a package) or a Basalt pack runs whole on a plugin engine:
+  // no projector link, no GGUF transfer, and deleting a folder is left to the operator.
+  const folder = !defaultEngineRunsModel(model.format ?? null);
 
   return (
     <>

@@ -13,6 +13,7 @@ by the plugin code.
  "version": "<runtime version>", "detail": "<= 190 chars, no secret>",
  "architectures": ["<GGUF general.architecture>", "..."],
  "hf_architectures"?: ["<Hugging Face config.json model_type>", "..."],
+ "folder_formats"?: ["<format of a model package folder (pom-model.json)>", "..."],
  "basalt_architectures"?: ["<general.architecture of a .basalt pack>", "..."],
  "gpu_compute_capabilities"?: ["12.0", "12.1"],
  "settings": [{"key", "type": "number|integer|boolean|select", "label": {"en","pt-BR"},
@@ -27,7 +28,11 @@ listed and only on machines that publish it. `hf_architectures` opts the
 engine into Hugging Face model folders (`config.json` + `*.safetensors`,
 cataloged with `format: "safetensors"` and `architecture` = the folder's
 `model_type`): `engine.load.model_path` is then the folder. llama.cpp never
-gets a folder. `basalt_architectures` does the same for Basalt packs
+gets a folder. `folder_formats` does the same for a model package, a folder of
+the engine's own files that carries a `pom-model.json` descriptor
+(`{"format", "architecture", "total_layers"?, "context_length"?, "hidden_size"?}`,
+`deployment.md` 1.6.3; `total_layers` defaults to 1; the engine refuses an external data reference, like ONNX `location`, that leaves the folder); the catalog lists it with that `format`, and
+`engine.load.model_path` is the folder. `basalt_architectures` does the same for Basalt packs
 (`*.basalt`, `format: "basalt"`): `model_path` is the pack file.
 `gpu_compute_capabilities` names the NVIDIA compute capabilities the engine
 runs on: the deploy screen offers only those cards (from the node's

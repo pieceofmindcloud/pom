@@ -27,7 +27,7 @@ export interface WholeModelEntry {
   size_bytes: number;
   quant: string | null;
   architecture: string | null;
-  /** `"safetensors"` for a Hugging Face folder, `"basalt"` for a Basalt pack; `null` for a GGUF. */
+  /** `"safetensors"` for a Hugging Face folder, `"basalt"` for a Basalt pack, a package's own `format` for a model package folder; `null` for a GGUF. */
   format: string | null;
   /** `<arch>.context_length` from the header: the largest `n_ctx` the model takes. */
   context_length: number | null;

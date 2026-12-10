@@ -26,6 +26,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { bytes, layerRange, num } from "../lib/format";
+import { defaultEngineRunsModel } from "../lib/inferenceServices";
 import { useInvalidate, useLocalCatalog, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { isWholeModel, type TpSlicePlan } from "../lib/types";
@@ -54,8 +55,8 @@ export function SliceModels() {
   const invalidate = useInvalidate();
   const pomDevMode = node.data?.pom_dev_mode === true;
 
-  // Only GGUF files are sliced; a Hugging Face folder runs whole.
-  const models = (catalog.data?.models ?? []).filter((model) => isWholeModel(model) && model.format == null);
+  // Only GGUF files are sliced; a model folder (Hugging Face, or a package) or a Basalt pack runs whole.
+  const models = (catalog.data?.models ?? []).filter((model) => isWholeModel(model) && defaultEngineRunsModel(model.format ?? null));
   const [path, setPath] = useState(params.get("path") ?? "");
   const [tpSize, setTpSize] = useState("2");
   const [plan, setPlan] = useState<TpSlicePlan | null>(null);

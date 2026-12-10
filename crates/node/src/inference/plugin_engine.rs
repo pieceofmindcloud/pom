@@ -423,11 +423,11 @@ pub(crate) fn load_params(
 }
 
 /// Whether the GGUF at `path` is a whole model rather than a POM slice (its header has no slice range), or `path` is a
-/// Hugging Face model folder. An unreadable file is not taken for a whole model.
+/// Hugging Face model folder or a model package folder. An unreadable file is not taken for a whole model.
 pub(crate) fn file_is_whole_model(path: &str) -> bool {
     let path = std::path::Path::new(path);
-    // A Hugging Face model folder is always the whole model.
-    if path.join("config.json").is_file() {
+    // A Hugging Face model folder, or a package folder (its descriptor), is always the whole model.
+    if path.join("config.json").is_file() || path.join(crate::brand::package_filename()).is_file() {
         return true;
     }
     crate::gguf::read_info(path).is_ok_and(|info| info.shard_range.is_none())

@@ -18,7 +18,7 @@ describe("inferenceServicesOf", () => {
     ]);
     expect(services).toEqual([
       { code: "strata", name: "Strata", architectures: ["qwen4exp"], settings: [], pomSettings: [], nodeIds: ["a", "c"], stages: false, stageArchitectures: [], stageRanges: [], draftArchitectures: [],
-        hfArchitectures: [], basaltArchitectures: [], gpuComputeCapabilities: [], vision: false },
+        hfArchitectures: [], folderFormats: [], basaltArchitectures: [], gpuComputeCapabilities: [], vision: false },
     ]);
     expect(serviceRunsModel(services[0], "qwen4exp")).toBe(true);
     expect(serviceRunsModel(services[0], "llama")).toBe(false);
@@ -108,6 +108,25 @@ describe("serviceRunsModel and Hugging Face folders", () => {
     expect(defaultEngineRunsModel("safetensors")).toBe(false);
     expect(defaultEngineRunsModel("basalt")).toBe(false);
     expect(defaultEngineRunsModel(null)).toBe(true);
+  });
+});
+
+describe("serviceRunsModel and model package folders", () => {
+  const service = { architectures: ["qwen35"], hfArchitectures: ["qwen3_5"], folderFormats: ["s1s2"] } as unknown as InferenceServiceEntry;
+  it("matches a package by its format, whatever its architecture says", () => {
+    expect(serviceRunsModel(service, "s1s2", "s1s2")).toBe(true);
+    expect(serviceRunsModel(service, "qwen35", "s1s2")).toBe(true);
+    expect(serviceRunsModel(service, "s1s2", "other")).toBe(false);
+    expect(serviceRunsModel(service, "s1s2", null)).toBe(false);
+    expect(defaultEngineRunsModel("s1s2")).toBe(false);
+  });
+
+  it("collects the formats of every machine that runs the service", () => {
+    const [entry] = inferenceServicesOf([
+      peer("a", [{ plugin_code: "s1s2", id: "s1s2", kind: "inference", name: "S1S2", status: "ready", folder_formats: ["s1s2"] }]),
+      peer("b", [{ plugin_code: "s1s2", id: "s1s2", kind: "inference", name: "S1S2", status: "ready" }]),
+    ]);
+    expect(entry.folderFormats).toEqual(["s1s2"]);
   });
 });
 

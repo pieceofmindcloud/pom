@@ -79,6 +79,12 @@ pub(crate) struct PluginService {
     /// Empty: it runs GGUF files only (`architectures`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hf_architectures: Vec<String>,
+    /// Kind `inference`: the `format`s of model package folders (the descriptor's `format`,
+    /// `catalog::describe_package_folder`) its engine runs whole. A package is a folder of the engine's own
+    /// files (graphs, a tokenizer, head files) that is neither a GGUF nor a Hugging Face `config.json` folder.
+    /// Empty: it runs no package.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_formats: Vec<String>,
     /// Kind `inference`: the architectures (`general.architecture` of the
     /// source GGUF) whose Basalt packs (`*.basalt`,
     /// `catalog::describe_basalt`) its engine runs whole.
@@ -324,6 +330,7 @@ impl PluginService {
             stage_ranges: Vec::new(),
             draft_architectures: Vec::new(),
             hf_architectures: Vec::new(),
+            folder_formats: Vec::new(),
             basalt_architectures: Vec::new(),
             gpu_compute_capabilities: Vec::new(),
             vision: false,
@@ -768,6 +775,15 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
                 .unwrap_or_default(),
             settings: parse_settings(&entry["settings"]),
             hf_architectures: entry["hf_architectures"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(slug)
+                        .take(MAX_ARCHITECTURES)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            folder_formats: entry["folder_formats"]
                 .as_array()
                 .map(|list| {
                     list.iter()
@@ -1453,5 +1469,26 @@ mod tests {
         ]});
         let workflow = &parse_services("imagestudio", &older)[0].workflows[0];
         assert!(workflow.params.is_empty() && workflow.description.is_none());
+    }
+
+    #[test]
+    fn an_inference_service_lists_the_package_formats_it_runs() {
+        let answer = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready", "folder_formats": ["s1s2", "Bad Name", 3, "onnx-pack"]}]});
+        let service = &parse_services("s1s2", &answer)[0];
+        assert_eq!(service.folder_formats, ["s1s2", "onnx-pack"]);
+        // the saved form of an on-demand engine is read back by `parse_services`
+        let shown = serde_json::to_value(service).unwrap();
+        assert_eq!(shown["folder_formats"], json!(["s1s2", "onnx-pack"]));
+        let again = parse_services("s1s2", &json!({"services": [shown]}));
+        assert_eq!(again[0].folder_formats, service.folder_formats);
+        let plain = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready"}]});
+        let service = &parse_services("s1s2", &plain)[0];
+        assert!(service.folder_formats.is_empty());
+        assert!(serde_json::to_value(service)
+            .unwrap()
+            .get("folder_formats")
+            .is_none());
     }
 }

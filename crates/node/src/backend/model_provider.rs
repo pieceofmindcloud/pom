@@ -96,8 +96,10 @@ pub(crate) struct DownloadRequest {
     pub folder: bool,
 }
 
-/// The files of a Hugging Face model folder the downloader accepts: the
-/// weights, the configuration, the tokenizer and the chat template.
+/// The files of a model folder the downloader accepts: a Hugging Face folder's
+/// weights, configuration, tokenizer and chat template, and the graphs (`.onnx`,
+/// `.onnx_data`) of a model package folder, whose descriptor and heads are
+/// `.json` and `.safetensors`. A PyTorch `.bin` stays refused.
 pub(crate) fn is_folder_file(filename: &str) -> bool {
     let lower = filename.to_ascii_lowercase();
     [
@@ -107,6 +109,8 @@ pub(crate) fn is_folder_file(filename: &str) -> bool {
         ".txt",
         ".model",
         ".tiktoken",
+        ".onnx",
+        ".onnx_data",
     ]
     .iter()
     .any(|extension| lower.ends_with(extension))
@@ -2356,6 +2360,8 @@ mod tests {
             .is_ok());
         assert!(request("config.json", true).identity().is_ok());
         assert!(request("chat_template.jinja", true).identity().is_ok());
+        assert!(request("onnx/model.onnx", true).identity().is_ok());
+        assert!(request("onnx/model.onnx_data", true).identity().is_ok());
         assert!(request("pytorch_model.bin", true).identity().is_err());
         assert!(request("model.safetensors", false).identity().is_err());
         assert!(request("model.gguf", false).identity().is_ok());

@@ -164,6 +164,11 @@ pub struct DiscoveredModel {
     pub capabilities: Option<ModelCapabilityEvidence>,
     /// `Some("safetensors")` for a Hugging Face model folder (`path` is the
     /// folder: `config.json` and its `*.safetensors`), which only a plugin
+    /// engine that names the format runs; the descriptor's own `format` for a
+    /// model package folder (`describe_package_folder`), which only a service
+    /// that lists it in `folder_formats` runs; absent for a GGUF, every other
+    /// entry. `architecture` is then the folder's `model_type` (or the
+    /// descriptor's `architecture`).
     /// engine that names the format runs; absent for a GGUF, every other
     /// entry. `architecture` is then the folder's `model_type`.
     /// `Some("basalt")` for a Basalt pack (one `*.basalt` file), described
@@ -1540,6 +1545,192 @@ fn scan_hf_dir(dir: &Path, out: &mut Vec<DiscoveredModel>) {
     }
 }
 
+/// Model package folders under `dir`: a folder holding the descriptor
+/// (`brand::package_filename()`, `pom-model.json`), whatever else it holds.
+/// The package is the folder: the search does not go into it.
+fn scan_package_dir(dir: &Path, out: &mut Vec<DiscoveredModel>) {
+    let mut folders = Vec::new();
+    find_package_folders(dir, 0, &mut folders);
+    for folder in folders {
+        let path = folder.display().to_string();
+        if out.iter().any(|model| model.path == path) {
+            continue;
+        }
+        if let Some(model) = describe_package_folder(dir, &folder) {
+            out.push(model);
+        }
+    }
+}
+
+fn find_package_folders(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
+    if depth > MAX_WALK_DEPTH {
+        return;
+    }
+    if root.join(crate::brand::package_filename()).is_file() {
+        out.push(root.to_path_buf());
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if matches!(entry.file_type(), Ok(kind) if kind.is_dir()) && !name.starts_with('.') {
+            find_package_folders(&entry.path(), depth + 1, out);
+        }
+    }
+}
+
+/// The largest model package descriptor read (`pom-model.json`).
+const MAX_PACKAGE_DESCRIPTOR_BYTES: u64 = 64 * 1024;
+
+/// Whether every symbolic link under a package folder resolves inside it. A
+/// model format with external references (ONNX external data `location`)
+/// is the engine's to check when it loads; the catalog refuses a folder whose
+/// links already leave it.
+fn package_stays_inside(folder: &Path) -> bool {
+    let Ok(root) = std::fs::canonicalize(folder) else {
+        return false;
+    };
+    fn walk(dir: &Path, root: &Path, depth: usize) -> bool {
+        if depth > MAX_WALK_DEPTH {
+            return true;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return true;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                match std::fs::canonicalize(entry.path()) {
+                    Ok(target) if target.starts_with(root) => {}
+                    _ => return false,
+                }
+            } else if kind.is_dir() && !walk(&entry.path(), root, depth + 1) {
+                return false;
+            }
+        }
+        true
+    }
+    walk(&root, &root, 0)
+}
+
+/// The size of every file under a model package folder (the folder's own
+/// files and its subfolders', which hold graphs and head files).
+fn folder_bytes(folder: &Path, depth: usize) -> u64 {
+    if depth > MAX_WALK_DEPTH {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => folder_bytes(&entry.path(), depth + 1),
+            Ok(kind) if kind.is_file() => entry.metadata().map(|meta| meta.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// A model package folder read from its descriptor: `{"format", "architecture",
+/// "total_layers"?, "context_length"?, "hidden_size"?}`. `format` and
+/// `architecture` are plain names (lowercase letters, digits, `.`, `_`, `-`);
+/// `format` is the one a service lists in `folder_formats`, and may not be
+/// `gguf` or `safetensors`, which keep their meaning. A package is never sliced;
+/// `total_layers` is the author's count when given, else 1, so the planner
+/// places it and the Dashboard reads its coverage. A descriptor over 64 KiB, or
+/// a folder with a link that leaves it, is not listed. A descriptor that
+/// does not read this way leaves the folder to the other scans. The descriptor
+/// wins over a `config.json` in the same folder.
+pub(crate) fn describe_package_folder(library: &Path, folder: &Path) -> Option<DiscoveredModel> {
+    let descriptor_path = folder.join(crate::brand::package_filename());
+    // The descriptor is small: a larger file is not one, and is never read whole.
+    let meta = std::fs::symlink_metadata(&descriptor_path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_PACKAGE_DESCRIPTOR_BYTES {
+        return None;
+    }
+    // Every file of a package lives inside its folder: a link that leaves it
+    // (to a key, another model, a system file) refuses the package.
+    if !package_stays_inside(folder) {
+        return None;
+    }
+    let text = std::fs::read_to_string(&descriptor_path).ok()?;
+    let descriptor: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let plain = |key: &str| {
+        descriptor
+            .get(key)
+            .and_then(|value| value.as_str())
+            .filter(|text| {
+                !text.is_empty()
+                    && text.len() <= 64
+                    && text.bytes().all(|byte| {
+                        byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit()
+                            || matches!(byte, b'.' | b'_' | b'-')
+                    })
+            })
+            .map(str::to_string)
+    };
+    let number = |key: &str| {
+        descriptor
+            .get(key)
+            .and_then(|value| value.as_u64())
+            .and_then(|value| u32::try_from(value).ok())
+    };
+    let format =
+        plain("format").filter(|format| !matches!(format.as_str(), "gguf" | "safetensors"))?;
+    let architecture = plain("architecture")?;
+    let name = folder
+        .strip_prefix(library)
+        .ok()
+        .filter(|relative| !relative.as_os_str().is_empty())
+        .unwrap_or(folder)
+        .display()
+        .to_string();
+    let path = folder.display().to_string();
+    Some(DiscoveredModel {
+        id: format!("package:{path}"),
+        name,
+        source: ModelSource::Folder,
+        source_label: ModelSource::Folder.label(),
+        path,
+        mmproj_path: None,
+        mmproj_candidates: Vec::new(),
+        mmproj_reason: None,
+        identity_names: Vec::new(),
+        size_bytes: folder_bytes(folder, 0),
+        multipart: false,
+        multipart_parts: Vec::new(),
+        multipart_error: None,
+        metadata_error: None,
+        metadata_identity: None,
+        architecture: Some(architecture),
+        embedding_length: number("hidden_size"),
+        context_length: number("context_length"),
+        is_moe: false,
+        // A package is never sliced, but every screen that reads coverage needs a count:
+        // the author's, else one indivisible unit.
+        total_layers: number("total_layers")
+            .filter(|layers| *layers > 0)
+            .or(Some(1)),
+        quant: None,
+        shard_range: None,
+        shard_group: None,
+        sha256: None,
+        model_label: None,
+        pom_id: None,
+        tensor_parallel: false,
+        tp_rank: None,
+        tp_size: None,
+        capabilities: None,
+        format: Some(format),
+    })
+}
+
 fn find_hf_folders(root: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     if depth > MAX_WALK_DEPTH {
         return;
@@ -2334,6 +2525,8 @@ pub fn discover_fast(model_dirs: &[PathBuf], shard_dir: &Path) -> Catalog {
             ModelSource::Ollama => scan_ollama_dir(dir, &mut models, &mut scanned),
             source => scan_gguf_dir(dir, source, &mut models, &mut scanned),
         }
+        // A package folder first: its descriptor wins over a `config.json` beside it.
+        scan_package_dir(dir, &mut models);
         scan_hf_dir(dir, &mut models);
         scan_basalt_dir(dir, &mut models);
     }
@@ -3863,5 +4056,162 @@ mod part_naming_tests {
         let mut found = Vec::new();
         scan_basalt_dir(library.path(), &mut found);
         assert!(found.is_empty());
+    }
+
+    fn package(library: &Path, relative: &str, descriptor: &str) -> PathBuf {
+        let folder = library.join(relative);
+        std::fs::create_dir_all(folder.join("onnx")).unwrap();
+        std::fs::write(folder.join(crate::brand::package_filename()), descriptor).unwrap();
+        std::fs::write(folder.join("onnx/model.onnx"), vec![0u8; 1000]).unwrap();
+        std::fs::write(folder.join("onnx/model.onnx_data"), vec![0u8; 5000]).unwrap();
+        std::fs::write(folder.join("tokenizer.json"), vec![0u8; 24]).unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_package_folder_is_a_model_read_from_its_descriptor() {
+        let library = tempfile::tempdir().unwrap();
+        let descriptor = r#"{"format":"s1s2","architecture":"s1s2","total_layers":36,"context_length":8192,"hidden_size":2560}"#;
+        package(library.path(), "org/Pack-q4", descriptor);
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert_eq!(found.len(), 1);
+        let model = &found[0];
+        assert_eq!(model.format.as_deref(), Some("s1s2"));
+        assert_eq!(model.name, "org/Pack-q4");
+        assert_eq!(model.architecture.as_deref(), Some("s1s2"));
+        assert_eq!(model.total_layers, Some(36));
+        assert_eq!(model.context_length, Some(8192));
+        assert_eq!(model.embedding_length, Some(2560));
+        assert_eq!(
+            model.size_bytes,
+            6024 + descriptor.len() as u64,
+            "every file counts, not the safetensors only"
+        );
+        let mut enriched = found[0].clone();
+        assert!(matches!(enrich_model(&mut enriched), EnrichResult::Ready));
+        assert!(metadata_is_current(&enriched));
+    }
+
+    #[test]
+    fn a_descriptor_that_does_not_read_leaves_the_folder_unlisted() {
+        let library = tempfile::tempdir().unwrap();
+        for (index, descriptor) in [
+            "not json",
+            r#"{"architecture":"s1s2"}"#,
+            r#"{"format":"s1s2"}"#,
+            r#"{"format":"S1S2","architecture":"s1s2"}"#,
+            r#"{"format":"gguf","architecture":"llama"}"#,
+            r#"{"format":"safetensors","architecture":"llama"}"#,
+        ]
+        .iter()
+        .enumerate()
+        {
+            package(library.path(), &format!("bad{index}"), descriptor);
+        }
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn the_descriptor_wins_over_a_config_json_in_the_same_folder() {
+        let library = tempfile::tempdir().unwrap();
+        let folder = package(
+            library.path(),
+            "Both",
+            r#"{"format":"s1s2","architecture":"s1s2","total_layers":36}"#,
+        );
+        std::fs::write(
+            folder.join("config.json"),
+            r#"{"model_type":"qwen3","num_hidden_layers":36}"#,
+        )
+        .unwrap();
+        std::fs::write(folder.join("heads.safetensors"), vec![0u8; 100]).unwrap();
+        let catalog = discover_fast(
+            &[library.path().to_path_buf()],
+            &library.path().join("shards"),
+        );
+        let listed: Vec<_> = catalog
+            .models
+            .iter()
+            .filter(|model| model.path == folder.display().to_string())
+            .collect();
+        assert_eq!(listed.len(), 1, "the folder is one model");
+        assert_eq!(listed[0].format.as_deref(), Some("s1s2"));
+    }
+
+    #[test]
+    fn a_package_folder_is_not_searched_inside() {
+        let library = tempfile::tempdir().unwrap();
+        let outer = package(
+            library.path(),
+            "Outer",
+            r#"{"format":"s1s2","architecture":"s1s2"}"#,
+        );
+        let inner = outer.join("nested");
+        std::fs::create_dir_all(&inner).unwrap();
+        std::fs::write(
+            inner.join(crate::brand::package_filename()),
+            r#"{"format":"s1s2","architecture":"s1s2"}"#,
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Outer");
+    }
+
+    #[test]
+    fn a_package_without_a_layer_count_is_one_unit() {
+        let library = tempfile::tempdir().unwrap();
+        package(
+            library.path(),
+            "p",
+            r#"{"format":"s1s2","architecture":"s1s2"}"#,
+        );
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert_eq!(found[0].total_layers, Some(1));
+    }
+
+    #[test]
+    fn a_large_descriptor_is_not_read() {
+        let library = tempfile::tempdir().unwrap();
+        let padding = " ".repeat(70 * 1024);
+        package(
+            library.path(),
+            "p",
+            &format!(r#"{{"format":"s1s2","architecture":"s1s2"}}{padding}"#),
+        );
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert!(found.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_package_with_a_link_outside_its_folder_is_not_listed() {
+        let library = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.key"), b"k").unwrap();
+        let folder = package(
+            library.path(),
+            "p",
+            r#"{"format":"s1s2","architecture":"s1s2"}"#,
+        );
+        std::os::unix::fs::symlink(
+            outside.path().join("secret.key"),
+            folder.join("onnx/data.bin"),
+        )
+        .unwrap();
+        let mut found = Vec::new();
+        scan_package_dir(library.path(), &mut found);
+        assert!(found.is_empty());
+        std::fs::remove_file(folder.join("onnx/data.bin")).unwrap();
+        std::os::unix::fs::symlink(folder.join("tokenizer.json"), folder.join("onnx/tok.json"))
+            .unwrap();
+        scan_package_dir(library.path(), &mut found);
+        assert_eq!(found.len(), 1, "a link inside the folder is fine");
     }
 }

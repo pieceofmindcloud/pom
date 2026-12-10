@@ -941,8 +941,11 @@ Per-file list:
 - `NetworkDeployments.tsx` - a member's list of a network's deployments
   (`GET /api/ui/network-deployments?network=`), as that network's admin
   answers by its privacy settings: those this machine serves a part of, with
-  its layers, or every one when the admin opened the list to its role. Never
-  where they run. Drawn on the Dashboard for non-admins.
+  its layers, or every one when the admin opened the list to its role. A
+  worker the list is open to also gets each deployment's `parts`, drawn as a
+  strip of node name and layers in layer order (`PartsStrip`, its own part
+  highlighted); never an address or the hardware. Drawn on the Dashboard for
+  non-admins. Test: `NetworkDeployments.test.tsx`.
 - `NetworkQuickSetup.tsx` - also edits `workers_consume` ("Workers can use
   the network's models"), `privacy` and, with privacy off,
   `deployments_visible_to` (need-to-know workers spec, 12.2-12.3). A

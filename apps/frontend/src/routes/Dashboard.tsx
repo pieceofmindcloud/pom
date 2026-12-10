@@ -438,8 +438,9 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {!detailed || view === "minima" ? (
           <>
-            {/* A member that is not an admin sees no topology: the network's
-                deployments come from an admin, by its privacy settings. */}
+            {/* A member that is not an admin gets the network's deployments
+                from an admin, by its privacy settings: a worker the list is
+                open to also sees each part's node and layers. */}
             {!isAdmin && <NetworkDeployments network={network} />}
             {mixedEngineModels.length > 0 && (
               <p role="status" className="mx-3 mt-2 rounded-md border border-amber/40 bg-amber/10 px-3 py-1.5 text-[0.7rem] text-amber">

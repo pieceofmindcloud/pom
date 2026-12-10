@@ -2702,6 +2702,7 @@ networkChat.unread,{count} unread network chat messages,{count} mensagens não l
 "networkDeployments.noneHere","This machine serves no part of a deployment yet.","Esta máquina ainda não serve parte de nenhuma implantação."
 "networkDeployments.noneInNetwork","Nothing is deployed in this network yet.","Nada está implantado nesta rede ainda."
 "networkDeployments.notReady","Not ready","Não está pronta"
+"networkDeployments.partLayers","L{start}-{end}","C{start}-{end}"
 "networkDeployments.ready","Ready","Pronta"
 "networkDeployments.unavailable","No admin of this network answered, so its deployments are unknown for now.","Nenhum administrador desta rede respondeu, então as implantações estão desconhecidas por enquanto."
 "networkDeployments.yourLayers","Your layers {ranges} of {total}","Suas camadas {ranges} de {total}"

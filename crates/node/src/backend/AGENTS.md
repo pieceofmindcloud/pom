@@ -873,7 +873,8 @@ boundary.
   (`tap_payment`). See `docs/subsystems/payments.md`.
 - `network_view.rs` - what a member sees of a network's deployments (need-to-know
   workers spec 12.2): an admin answers `POST /api/internal/network-deployments`
-  by `NetworkSettings.privacy` / `deployments_visible_to`, and the operator's
+  by `NetworkSettings.privacy` / `deployments_visible_to` (a worker the list is
+  open to also gets each part's node name and layers, `shows_topology`), and the operator's
   `GET /api/ui/network-deployments?network=` asks the own network's or a
   membership's admins. On a node that is not an admin `webui/cluster.rs` lists
   only itself. See `http-api.md`.

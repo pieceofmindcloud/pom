@@ -171,6 +171,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   It is what the Flow's miniature card shows - before it read only `gpus[0]` and
   half the hardware of a box with two cards vanished from the screen. Tests in
   `gpu.test.ts`.
+- `deploymentParts.ts` - `withDeploymentParts`: on a member that is not an admin, which knows only itself, adds each part of the admin's deployments answer (`parts`, node name and layers, given to a worker the list is open to) that is not this machine's own as a canvas entry with no address, route, load or hardware, so the Flow draws the machines by name. Test: `deploymentParts.test.ts`.
 - `networkGraph.ts` - flattens `ClusterView` into per-model layer-range lists for the canvas; `canvasModelIds`/`selectedCanvasModel` are the Flow bar's model list and choice, shared with the Dashboard so its actions hit the model on screen.
 - `networkLayout.ts` - canvas node positions persisted by deployment
   fingerprint (the dragged gateway enters as `GATEWAY_LAYOUT_ID`);

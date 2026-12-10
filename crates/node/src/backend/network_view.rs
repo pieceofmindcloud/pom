@@ -13,10 +13,14 @@
 //! - **Privacy off:** the roles in `deployments_visible_to` get every
 //!   deployment, as the admin sees them. The others stay on their own parts.
 //!
-//! Never topology: no node, address, hardware or route crosses, only the
-//! model, the deployment's name, its layer count, whether it is ready and the
-//! caller's own layer ranges. The admin decides at each answer, so a change
-//! of the settings applies to the next read, with no redeploy or rejoin.
+//! No address, hardware or route crosses, only the model, the deployment's
+//! name, its layer count, whether it is ready and the caller's own layer
+//! ranges. A worker the admin opened the whole list to (privacy off, workers
+//! in `deployments_visible_to`) also gets the reduced topology its dashboard
+//! draws: each part's node name, layer range and readiness, in layer order
+//! (`DeploymentPart`). A visitor never does. The admin decides at each
+//! answer, so a change of the settings applies to the next read, with no
+//! redeploy or rejoin.
 //!
 //! - `POST /api/internal/network-deployments`: the admin's answer to a signed
 //!   member call.
@@ -58,6 +62,24 @@ pub(crate) struct DeploymentEntry {
     /// The layer ranges the caller serves in it, `[start, end]` inclusive.
     #[serde(default)]
     pub own_parts: Vec<[u32; 2]>,
+    /// The reduced topology, in layer order: only for a viewer allowed it
+    /// (`shows_topology`), empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<DeploymentPart>,
+}
+
+/// One part of a deployment, as the reduced topology shows it: the node's
+/// name and the layers it serves, never its id, address or hardware.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DeploymentPart {
+    pub node_name: String,
+    pub start_layer: u32,
+    pub end_layer: u32,
+    #[serde(default)]
+    pub ready: bool,
+    /// This part is the caller's own.
+    #[serde(default)]
+    pub own: bool,
 }
 
 /// The answer: `full` when the caller sees every deployment.
@@ -82,9 +104,27 @@ pub(crate) fn sees_all(settings: &crate::config::NetworkSettings, viewer: Viewer
     }
 }
 
+/// Whether `viewer` gets the reduced topology: an admin, or a worker that
+/// sees every deployment. A visitor uses the models through the admin and
+/// never learns where they run.
+pub(crate) fn shows_topology(settings: &crate::config::NetworkSettings, viewer: Viewer) -> bool {
+    match viewer {
+        Viewer::Admin => true,
+        Viewer::Member(role) => {
+            role == crate::config::EnrollmentRole::Worker && sees_all(settings, viewer)
+        }
+    }
+}
+
 /// The deployments in `peers`, as `viewer_node` may see them: every one when
-/// `full`, else only those it serves a part of.
-pub(crate) fn deployments_in(peers: &[PeerInfo], viewer_node: &str, full: bool) -> Vec<DeploymentEntry> {
+/// `full`, else only those it serves a part of; with `topology`, each with
+/// its parts.
+pub(crate) fn deployments_in(
+    peers: &[PeerInfo],
+    viewer_node: &str,
+    full: bool,
+    topology: bool,
+) -> Vec<DeploymentEntry> {
     let mut keys: Vec<(String, String)> = peers
         .iter()
         .filter(|p| p.is_alive() && !p.model.is_empty())
@@ -108,6 +148,21 @@ pub(crate) fn deployments_in(peers: &[PeerInfo], viewer_node: &str, full: bool) 
         if !full && own_parts.is_empty() {
             continue;
         }
+        let mut parts: Vec<DeploymentPart> = if topology {
+            group
+                .iter()
+                .map(|p| DeploymentPart {
+                    node_name: p.hostname.clone(),
+                    start_layer: p.start_layer,
+                    end_layer: p.end_layer,
+                    ready: p.runtime_capacity.is_some() || p.idle,
+                    own: p.node_id == viewer_node,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        parts.sort_by_key(|part| (part.start_layer, part.end_layer, part.node_name.clone()));
         out.push(DeploymentEntry {
             deployment_name: group
                 .iter()
@@ -119,6 +174,7 @@ pub(crate) fn deployments_in(peers: &[PeerInfo], viewer_node: &str, full: bool) 
             model,
             deploy_id,
             own_parts,
+            parts,
         });
     }
     out
@@ -129,7 +185,7 @@ async fn own_admin_view(state: &GatewayState) -> DeploymentsView {
     let peers = state.all_peers().await;
     DeploymentsView {
         full: true,
-        deployments: deployments_in(&peers, &state.network.node_id, true),
+        deployments: deployments_in(&peers, &state.network.node_id, true, true),
     }
 }
 
@@ -165,11 +221,14 @@ pub(crate) async fn network_deployments_route(
             return refuse(StatusCode::FORBIDDEN, "not_a_member", "this node does not know the caller as a member");
         }
     };
-    let full = sees_all(&state.auth.read().await.network, viewer);
+    let (full, topology) = {
+        let settings = &state.auth.read().await.network;
+        (sees_all(settings, viewer), shows_topology(settings, viewer))
+    };
     let peers = state.all_peers().await;
     Json(DeploymentsView {
         full,
-        deployments: deployments_in(&peers, &principal.node_id, full),
+        deployments: deployments_in(&peers, &principal.node_id, full, topology),
     })
     .into_response()
 }
@@ -267,13 +326,13 @@ mod tests {
             serving("w2", "m1", "d1", 15, 29),
             serving("w3", "m2", "d2", 0, 29),
         ];
-        let own = deployments_in(&peers, "w1", false);
+        let own = deployments_in(&peers, "w1", false, false);
         assert_eq!(own.len(), 1);
         assert_eq!(own[0].model, "m1");
         assert_eq!(own[0].own_parts, vec![[0, 14]]);
-        assert_eq!(deployments_in(&peers, "w1", true).len(), 2);
-        assert!(deployments_in(&peers, "visitor", false).is_empty());
-        let text = serde_json::to_string(&deployments_in(&peers, "w1", true)).unwrap();
+        assert_eq!(deployments_in(&peers, "w1", true, false).len(), 2);
+        assert!(deployments_in(&peers, "visitor", false, false).is_empty());
+        let text = serde_json::to_string(&deployments_in(&peers, "w1", true, false)).unwrap();
         assert!(!text.contains("w2") && !text.contains("w3"));
 
         let mut settings = NetworkSettings::default();
@@ -286,5 +345,38 @@ mod tests {
         settings.privacy = false;
         assert!(sees_all(&settings, Viewer::Member(EnrollmentRole::Worker)));
         assert!(!sees_all(&settings, Viewer::Member(EnrollmentRole::Visitor)));
+    }
+
+    /// A worker the admin opened the list to gets each part's node name and
+    /// layers, in layer order, with its own marked; the ids stay out. A
+    /// visitor never gets the topology, even with the list open to it.
+    #[test]
+    fn an_opened_list_gives_a_worker_the_reduced_topology() {
+        let mut second = serving("w2-id", "m1", "d1", 15, 29);
+        second.hostname = "gpu-b".into();
+        let mut first = serving("w1-id", "m1", "d1", 0, 14);
+        first.hostname = "gpu-a".into();
+        let peers = vec![second, first];
+        let view = deployments_in(&peers, "w1-id", true, true);
+        let parts = &view[0].parts;
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].node_name, "gpu-a");
+        assert_eq!((parts[0].start_layer, parts[0].end_layer), (0, 14));
+        assert!(parts[0].own);
+        assert_eq!(parts[1].node_name, "gpu-b");
+        assert_eq!(parts[1].start_layer, 15);
+        assert!(!parts[1].own);
+        let text = serde_json::to_string(&view).unwrap();
+        assert!(!text.contains("w2-id"), "no node id crosses");
+
+        let worker = Viewer::Member(EnrollmentRole::Worker);
+        let visitor = Viewer::Member(EnrollmentRole::Visitor);
+        let mut settings = NetworkSettings::default();
+        assert!(!shows_topology(&settings, worker));
+        settings.privacy = false;
+        settings.deployments_visible_to = vec![EnrollmentRole::Worker, EnrollmentRole::Visitor];
+        assert!(shows_topology(&settings, worker));
+        assert!(!shows_topology(&settings, visitor));
+        assert!(shows_topology(&settings, Viewer::Admin));
     }
 }

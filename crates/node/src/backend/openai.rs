@@ -642,10 +642,31 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
     if memberships.is_empty() {
         return Vec::new();
     }
+    let registry = crate::registry::get();
+    // A worker of a network lists its models only when its own roster vouch
+    // there carries the consume right (the network's `workers_consume`); a
+    // worker that only serves never sees them (need-to-know workers, 3.3).
+    let now = chrono::Utc::now().timestamp();
+    let consumable: std::collections::HashSet<crate::memberships::NetworkId> = memberships
+        .remote
+        .iter()
+        .filter(|m| match m.role {
+            crate::memberships::RemoteRole::Visitor => true,
+            crate::memberships::RemoteRole::Worker => registry
+                .and_then(|registry| registry.get(&m.network_id))
+                .and_then(|context| context.admission_parts())
+                .is_some_and(|(_, trust)| trust.vouched_consumer(&state.network.node_id, now)),
+        })
+        .map(|m| m.network_id.clone())
+        .collect();
     let mut live = Vec::new();
     let mut peers_of = std::collections::HashMap::new();
-    if let Some(registry) = crate::registry::get() {
-        for m in &memberships.remote {
+    if let Some(registry) = registry {
+        for m in memberships
+            .remote
+            .iter()
+            .filter(|m| consumable.contains(&m.network_id))
+        {
             if let Some(context) = registry.get(&m.network_id) {
                 let peers = context.alive_peers().await;
                 live.push(RemoteModels {
@@ -669,6 +690,7 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
     };
     listings
         .into_iter()
+        .filter(|listing| consumable.contains(&listing.network))
         .map(|listing| {
             let context_length = peers_of
                 .get(&listing.network)

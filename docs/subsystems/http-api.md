@@ -923,6 +923,13 @@ messages). A deployment from earlier-version peers keeps its model label and
 `<model>@<deploy_id>`. The model label of a named deployment is no longer listed
 but is still accepted, so a client pinned to it keeps working.
 
+**Other networks' models in `/v1/models`** (`openai::remote_model_objects`):
+each membership's models are listed as `<model>@<network>` with
+`x_pom.network`, only for a network this machine may use. A visitor always
+may; a worker only when its own roster vouch there carries the consume right
+(`AdminTrust::vouched_consumer`, set by the network's `workers_consume`), so a
+worker that only serves sees none of them, in the Chat model list included.
+
 **Which network serves a model** (spec 2026-11-28, `openai::pick_network`,
 `resolve_target`). On a node with remote memberships a name the own network
 serves stays there. `<model>@<network>` (a membership's name, or its 4-character

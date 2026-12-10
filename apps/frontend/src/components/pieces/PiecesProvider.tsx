@@ -45,6 +45,11 @@ export interface PiecesState {
   /** Opens a closed app like a system: on the dock, bouncing, then its screen. */
   launch: (plugin: ActivePluginUi) => void;
   goTo: (route: string) => void;
+  /**
+   * Opens the app's own screen (a window outside full screen mode), starting
+   * it first when it is stopped; nothing for an app with no screen.
+   */
+  openScreen: (plugin: ActivePluginUi) => void;
   openSettings: (code: string) => void;
   askClose: (plugin: ActivePluginUi) => void;
   /** The right-click handler for an app's icon. */
@@ -158,6 +163,12 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     busy,
     launch,
     goTo: (route) => navigate(route),
+    openScreen: (plugin) => {
+      const route = routeOf(plugin.code);
+      if (!route) return;
+      if (isOpen(plugin)) show(plugin, route);
+      else launch(plugin);
+    },
     openSettings: setSettingsCode,
     // Only an engine serving a model right now asks first; anything else just closes.
     askClose: (plugin) => (serving === plugin.code && servedModel ? setConfirming(plugin) : act(plugin, false)),

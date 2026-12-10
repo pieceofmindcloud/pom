@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setPluginUi, type ActivePluginUi } from "../../lib/pluginUi";
 
 const openSettings = vi.fn();
 const askClose = vi.fn();
+const openScreen = vi.fn();
 
 const servicePlugin: ActivePluginUi = {
   code: "whisper.cpp",
@@ -68,6 +69,7 @@ vi.mock("./PiecesProvider", () => ({
     serving: null,
     servedModel: null,
     openSettings,
+    openScreen,
     askClose,
     openMenu: () => (event: { preventDefault: () => void }) => event.preventDefault(),
     launch: vi.fn(),
@@ -82,6 +84,7 @@ afterEach(() => {
   setPluginUi([]);
   openSettings.mockClear();
   askClose.mockClear();
+  openScreen.mockClear();
 });
 
 describe("BackgroundServicesWidget", () => {
@@ -99,8 +102,35 @@ describe("BackgroundServicesWidget", () => {
     setPluginUi([servicePlugin]);
     render(<BackgroundServicesWidget />);
     const row = screen.getByTestId("background-service-whisper.cpp");
-    fireEvent.click(row.querySelector<HTMLButtonElement>("button")!);
+    fireEvent.click(within(row).getByRole("button", { name: "backgroundServices.settingsNamed" }));
     expect(openSettings).toHaveBeenCalledWith("whisper.cpp");
     expect(askClose).not.toHaveBeenCalled();
+    expect(openScreen).not.toHaveBeenCalled();
+  });
+
+  it("opens a service plugin's screen from its row and closes the center", () => {
+    setPluginUi([servicePlugin]);
+    const onOpenScreen = vi.fn();
+    render(<BackgroundServicesWidget onOpenScreen={onOpenScreen} />);
+    fireEvent.click(screen.getByTestId("background-service-open-whisper.cpp"));
+    expect(openScreen).toHaveBeenCalledWith(servicePlugin);
+    expect(onOpenScreen).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no open action for an app with no screen", () => {
+    setPluginUi([servicePlugin]);
+    render(<BackgroundServicesWidget />);
+    const row = screen.getByTestId("background-service-vllm");
+    expect(within(row).queryByRole("button", { name: "backgroundServices.openNamed" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "backgroundServices.settingsNamed" })).toBeTruthy();
+  });
+
+  it("keeps a long name inside the widget: the column and the row can shrink", () => {
+    setPluginUi([servicePlugin]);
+    render(<BackgroundServicesWidget />);
+    const list = screen.getByTestId("background-service-whisper.cpp").parentElement!;
+    expect(list.className).toContain("grid-cols-1");
+    expect(list.className).toContain("min-w-0");
+    expect(screen.getByTestId("background-service-whisper.cpp").className).toContain("min-w-0");
   });
 });

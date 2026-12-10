@@ -236,8 +236,12 @@ Per-file list:
   apps, a divider and the closable ones; plugins with `surface: "service"`
   (`pluginSurface` from `lib/pluginUi.ts`) never appear on the dock: the
   Notification Center's `BackgroundServicesWidget` lists them (with or without
-  a route of their own) and its gear opens their settings window, while `app`
-  plugins remain as before; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
+  a route of their own): a click on the row of one with a screen, or its
+  window button, opens that screen (`PiecesState.openScreen`: a window outside
+  full screen mode, launching it first when stopped) and closes the center,
+  and its gear opens their settings window; a long name or description is
+  truncated inside the row (one shrinkable grid column), never widening the
+  widget past its buttons, while `app` plugins remain as before; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
   dock apps: the menu's sections from `navForProfile`, so the dock follows the
   menu's permissions, less Pieces and a plugin's single entry, with My Network
   and Settings gathered into one Settings app whose `panes` list both menus;

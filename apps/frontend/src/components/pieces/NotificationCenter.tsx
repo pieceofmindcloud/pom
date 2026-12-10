@@ -8,7 +8,7 @@
  */
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowRight, Moon, Settings2, Sun, X } from "lucide-react";
+import { AppWindow, ArrowRight, Moon, Settings2, Sun, X } from "lucide-react";
 import { brand } from "../../lib/brand";
 import { useTheme } from "../../lib/theme";
 import { LANGUAGES } from "../LanguageFlags";
@@ -123,9 +123,12 @@ export function PreferencesWidget() {
  * The apps running in the background: the ones with no screen of their own
  * (an inference engine) and the `service` plugins, which keep their screen but
  * are not dock apps - the dock shows no tile for them, so this widget is where
- * their settings gear lives.
+ * their screen and their settings gear live. A click on the row of an app with
+ * a screen opens it (a window outside full screen mode); `onOpenScreen` lets
+ * the Notification Center close itself then. A long name or description is
+ * truncated: the row never grows past the widget, so its buttons stay inside.
  */
-export function BackgroundServicesWidget() {
+export function BackgroundServicesWidget({ onOpenScreen }: { onOpenScreen?: () => void } = {}) {
   const { t } = useI18n();
   const pieces = usePiecesOptional();
   if (!pieces) return null;
@@ -134,51 +137,89 @@ export function BackgroundServicesWidget() {
     (plugin) => isOpen(plugin) && launching !== plugin.code && (!routeOf(plugin.code) || pluginSurface(plugin.code) === "service"),
   );
   if (headless.length === 0) return null;
+  const action = "flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 hover:bg-fg/10 focus-visible:opacity-100 group-hover:opacity-100";
   return (
-    <section data-testid="services-notifications" className="pom-widget px-2 py-2">
+    <section data-testid="services-notifications" className="pom-widget min-w-0 px-2 py-2">
       <p className="px-1.5 pb-1 text-[0.72rem] font-semibold uppercase tracking-wide text-muted">{t("backgroundServices.centerTitle")}</p>
-      <ul className="grid gap-0.5">
-        {headless.map((plugin) => (
-          <li
-            key={plugin.code}
-            data-testid={`background-service-${plugin.code}`}
-            onContextMenu={pieces.openMenu(plugin)}
-            className="group flex items-center gap-2.5 rounded-xl px-1.5 py-1.5 hover:bg-fg/5"
-          >
-            <span className="scale-[0.8]">
-              <AppIcon plugin={plugin} engine={engines.has(plugin.code)} dim={false} small storeIcon={entryOf(plugin.code)?.icon_url} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[0.8rem] font-medium text-fg">{nameOf(plugin)}</div>
-              <div className="truncate text-[0.66rem] text-muted">
-                {serving === plugin.code && servedModel ? <span>{t("backgroundServices.serving", { model: servedModel })}</span> : plugin.memory_bytes == null && t("backgroundServices.runningNow")}
-                {serving === plugin.code && servedModel && plugin.memory_bytes != null && " · "}
-                {plugin.memory_bytes != null && (
-                  <span data-testid={`service-memory-${plugin.code}`}>{t("backgroundServices.ramUsed", { memory: formatMemory(plugin.memory_bytes) })}</span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => pieces.openSettings(plugin.code)}
-              aria-label={t("backgroundServices.settingsNamed", { name: nameOf(plugin) })}
-              className="flex h-6 w-6 items-center justify-center rounded-md text-muted opacity-0 hover:bg-fg/10 hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+      {/* One shrinkable column: an `auto` grid track grows to its widest
+          nowrap text and pushed the buttons out of the widget. */}
+      <ul className="grid min-w-0 grid-cols-1 gap-0.5">
+        {headless.map((plugin) => {
+          const name = nameOf(plugin);
+          const hasScreen = routeOf(plugin.code) !== null;
+          const servingText = serving === plugin.code && servedModel ? t("backgroundServices.serving", { model: servedModel }) : null;
+          const memoryText = plugin.memory_bytes != null ? t("backgroundServices.ramUsed", { memory: formatMemory(plugin.memory_bytes) }) : null;
+          const detail = [servingText, memoryText].filter(Boolean).join(" · ") || t("backgroundServices.runningNow");
+          const openScreen = () => {
+            pieces.openScreen(plugin);
+            onOpenScreen?.();
+          };
+          const body = (
+            <>
+              <span className="shrink-0 scale-[0.8]">
+                <AppIcon plugin={plugin} engine={engines.has(plugin.code)} dim={false} small storeIcon={entryOf(plugin.code)?.icon_url} />
+              </span>
+              <span className="block min-w-0 flex-1 text-left">
+                <span className="block truncate text-[0.8rem] font-medium text-fg">{name}</span>
+                <span className="block truncate text-[0.66rem] text-muted">
+                  {servingText && <span>{servingText}</span>}
+                  {servingText && memoryText && " · "}
+                  {memoryText && <span data-testid={`service-memory-${plugin.code}`}>{memoryText}</span>}
+                  {!servingText && !memoryText && t("backgroundServices.runningNow")}
+                </span>
+              </span>
+            </>
+          );
+          return (
+            <li
+              key={plugin.code}
+              data-testid={`background-service-${plugin.code}`}
+              onContextMenu={pieces.openMenu(plugin)}
+              title={`${name}\n${detail}`}
+              className="group flex min-w-0 items-center gap-1 rounded-xl px-1.5 py-1.5 hover:bg-fg/5"
             >
-              <Settings2 size={13} />
-            </button>
-            {plugin.on_demand && (
+              {hasScreen ? (
+                <button
+                  type="button"
+                  data-testid={`background-service-open-${plugin.code}`}
+                  onClick={openScreen}
+                  aria-label={t("backgroundServices.openNamed", { name })}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left"
+                >
+                  {body}
+                </button>
+              ) : (
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">{body}</div>
+              )}
+              {hasScreen && (
+                <button type="button" onClick={openScreen} aria-label={t("backgroundServices.openNamed", { name })} title={t("backgroundServices.openNamed", { name })} className={clsx(action, "hover:text-fg")}>
+                  <AppWindow size={13} />
+                </button>
+              )}
               <button
                 type="button"
-                disabled={busy === plugin.code}
-                onClick={() => pieces.askClose(plugin)}
-                aria-label={t("backgroundServices.closeNamed", { name: nameOf(plugin) })}
-                className="flex h-6 w-6 items-center justify-center rounded-md text-muted opacity-0 hover:bg-fg/10 hover:text-rose focus-visible:opacity-100 group-hover:opacity-100"
+                onClick={() => pieces.openSettings(plugin.code)}
+                aria-label={t("backgroundServices.settingsNamed", { name })}
+                title={t("backgroundServices.settingsNamed", { name })}
+                className={clsx(action, "hover:text-fg")}
               >
-                <X size={13} />
+                <Settings2 size={13} />
               </button>
-            )}
-          </li>
-        ))}
+              {plugin.on_demand && (
+                <button
+                  type="button"
+                  disabled={busy === plugin.code}
+                  onClick={() => pieces.askClose(plugin)}
+                  aria-label={t("backgroundServices.closeNamed", { name })}
+                  title={t("backgroundServices.closeNamed", { name })}
+                  className={clsx(action, "hover:text-rose")}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
@@ -244,12 +285,12 @@ export function NotificationCenter() {
             exit={{ opacity: 0, x: 24 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             ref={panelRef}
-            className="fixed bottom-24 left-2 right-2 top-9 z-50 flex flex-col sm:left-auto sm:w-[20rem] gap-2.5 [&>*]:shrink-0 overflow-y-auto overscroll-y-contain pb-2"
+            className="fixed bottom-24 left-2 right-2 top-9 z-50 flex flex-col sm:left-auto sm:w-[20rem] gap-2.5 [&>*]:shrink-0 overflow-y-auto overflow-x-hidden overscroll-y-contain pb-2"
           >
             <PreferencesWidget />
             <QuotaWidget />
             <Notifications variant="center" open />
-            <BackgroundServicesWidget />
+            <BackgroundServicesWidget onOpenScreen={() => setOpen(false)} />
           </motion.div>
         )}
       </AnimatePresence>,

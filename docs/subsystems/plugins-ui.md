@@ -196,6 +196,18 @@ runs on a click; the call returns the function that removes the buttons
 A screen in a dock window's iframe registers through the top window's store
 (`lib/windowActions.ts`). A screen's preferences go there instead of floating
 over its content; on an older host it keeps its own buttons.
+Version 16 adds `plugin(code).engine.call(engineCode, path, body, {signal?})`
+and `plugin(code).engine.models(engineCode)` (`lib/chatEngine.ts`). Calls post
+JSON through the node's `/v1/engines/:code/*path` with the panel's chat key;
+models lists the `/v1/models` ids whose `x_pom.engine` or `x_pom.engines`
+includes `engineCode`. Non-2xx route answers reject with the node's message.
+For a logged-in panel user, the server's live session chat key carries exact
+route scopes from installed plugin manifests; the chosen model must still be
+served by that engine, and the serving plugin must declare the route in its
+installed manifest and running service. Route limits, quota and audit remain
+server-enforced. Other inference API keys still require an explicit
+`engine_scopes` grant.
+
 The plugin's CSS uses the same color tokens (CSS variables) as POM.
 
 ## A plugin's log on the Logs screen
@@ -1052,6 +1064,20 @@ tab. `shell.overlay` (the slot table above) is where an assistant draws itself.
 blob (`lib/chatSpeech.ts`, this node's chat key); a refusal rejects with the
 node's reason. The voices come from the TTS plugin's `speech` service
 (`speech.md`).
+
+## Plugin inference engine routes (host version 16)
+
+`plugin(code).engine.call(engineCode, path, body, {signal?})` posts a JSON
+request to `POST /v1/engines/:code/*path` with the same chat key used by
+`plugin(code).audio` and `plugin(code).speech`. It resolves to parsed JSON;
+route refusals reject with an `Error` containing the server's message. The node
+checks that the model is served by `engineCode`, both the installed manifest
+and its running inference service declare `path`, and applies the route's body,
+media and timeout limits, quota and audit. `plugin(code).engine.models(engineCode)`
+returns the listed model ids whose `x_pom.engine` or `x_pom.engines` in
+`/v1/models` includes the engine code, for a settings picker. The route scopes
+on panel chat tokens and the unchanged route checks are described in
+`http-api.md` and `security-model.md`.
 
 ## Events and notifications (`pom-plugin-events/v1`)
 

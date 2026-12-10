@@ -634,7 +634,9 @@ boundary.
   the text up to the state is the prefix-cache key and the head's retain
   boundary (`retain_prefix_bytes`), so repeated questions over new states
   reuse the question's KV. See `docs/subsystems/inference.md` 3.9.
-- `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path; it also registers
+- `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path;
+  `/v1/models` marks local plugin-engine models with `x_pom.engine` or
+  `x_pom.engines` for the host SDK's engine picker; it also registers
   `POST /v1/engines/:code/*path` (`plugin_engine_route.rs`, a plugin engine's own routes);
   `max_tokens` of the request is `min(requested, n_ctx remaining)`, with
   a request that names no ceiling (`max_tokens`/`max_completion_tokens`
@@ -761,7 +763,8 @@ boundary.
   `/api/access.auth_providers`), the public `/auth/<code>/*` forwarder
   (`auth_http`), the operator path and its throttle (`before_gate`), the user
   surface allowlist, redaction and session chat tokens (`after_gate`, called
-  by `gateway::require_admin_for_surface`), `DEMO_MODE` (with the demo's
+  by `gateway::require_admin_for_surface`; its live chat token carries exact
+  engine-route scopes from installed manifests), `DEMO_MODE` (with the demo's
   network Chat post, `demo_network_chat_post`, the deploy survey a worker lets
   through, `demo_previews_deploy`, and `unalias_node` for the Chat's head
   choice, called by `openai.rs`), a person's quota

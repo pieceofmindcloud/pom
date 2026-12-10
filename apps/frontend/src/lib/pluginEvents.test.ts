@@ -245,10 +245,13 @@ describe("pom-plugin-events/v1", () => {
       expect(loaderState("base")).toBeNull();
     });
 
-    it("is host version 8, with api.post", () => {
-      expect(buildPluginHost().version).toBe(15);
+    it("is host version 16, with api.post and plugin engine helpers", () => {
+      expect(buildPluginHost().version).toBe(16);
       expect(typeof buildPluginHost().components.Terminal).toBe("function");
       expect(typeof buildPluginHost().api.post).toBe("function");
+      const engine = buildPluginHost().plugin("basalt").engine;
+      expect(typeof engine.call).toBe("function");
+      expect(typeof engine.models).toBe("function");
     });
 
     it("hands a plugin's audio and Chat helpers to its scoped API (version 11)", () => {

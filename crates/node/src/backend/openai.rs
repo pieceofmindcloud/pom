@@ -510,8 +510,9 @@ struct ModelObject {
     /// per token in the network's credits. Absent: free.
     #[serde(skip_serializing_if = "Option::is_none")]
     pricing: Option<serde_json::Value>,
-    /// POM extension. For a remote membership's model: `network`,
-    /// `network_id` and `status` (`available`, `unreachable`).
+    /// POM extension. For a plugin engine model this carries `engine` or
+    /// `engines`; for a remote membership's model it carries `network`, `network_id` and
+    /// `status` (`available`, `unreachable`).
     #[serde(skip_serializing_if = "Option::is_none")]
     x_pom: Option<serde_json::Value>,
 }
@@ -550,6 +551,7 @@ fn model_object(
     context_length: Option<u32>,
     max_completion_tokens: Option<u32>,
     vision: bool,
+    engine: Option<String>,
 ) -> ModelObject {
     ModelObject {
         display_name: id.clone(),
@@ -568,7 +570,7 @@ fn model_object(
             max_completion_tokens,
         },
         pricing: None,
-        x_pom: None,
+        x_pom: engine.map(|engine| json!({"engine": engine})),
     }
 }
 
@@ -674,8 +676,14 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
                         &lookup_id(peers, &listing.model),
                     )
                 });
-            let mut model =
-                model_object(listing.id, created, context_length, context_length, false);
+            let mut model = model_object(
+                listing.id,
+                created,
+                context_length,
+                context_length,
+                false,
+                None,
+            );
             // Vision and prices are that network's; this node does not know them yet.
             model.capabilities = Some(json!({ "vision": null }));
             model.x_pom = Some(json!({
@@ -867,7 +875,15 @@ pub(crate) async fn model_rows(
             .advertised_output_limits_from_peers(&peers, Some(&target))
             .await;
         let vision = crate::webui::model_vision_supported(state, &target).await;
-        let mut model = model_object(id, created, context_length, max_completion_tokens, vision);
+        let mut model = model_object(
+            id.clone(),
+            created,
+            context_length,
+            max_completion_tokens,
+            vision,
+            engine_for_model(&peers, &id),
+        );
+        add_engine_codes(&mut model, engine_codes_for_model(&peers, &id));
         model.pricing = pricing;
         data.push(model);
     }
@@ -905,6 +921,77 @@ pub(crate) fn lookup_id(peers: &[crate::network::PeerInfo], id: &str) -> String 
         .unwrap_or_else(|| id.to_owned())
 }
 
+/// The plugin engine shared by the live peers for a listed local model.
+/// Named deployment ids are resolved to their underlying model/deployment
+/// selector first; ambiguous or mixed engine announcements stay untagged.
+fn engine_for_model(peers: &[crate::network::PeerInfo], id: &str) -> Option<String> {
+    let mut engines = model_peers(peers, id)
+        .into_iter()
+        .map(crate::plugin_engine::engine_of_peer);
+    let engine = engines.next()??;
+    engines
+        .all(|candidate| candidate.as_deref() == Some(engine.as_str()))
+        .then_some(engine)
+}
+
+/// Plugin engines present among the live peers serving a listed model.
+fn engine_codes_for_model(peers: &[crate::network::PeerInfo], id: &str) -> Vec<String> {
+    model_peers(peers, id)
+        .into_iter()
+        .filter_map(crate::plugin_engine::engine_of_peer)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+/// The live peers for a listed model selector.
+fn model_peers<'a>(
+    peers: &'a [crate::network::PeerInfo],
+    id: &str,
+) -> Vec<&'a crate::network::PeerInfo> {
+    let target = lookup_id(peers, id);
+    let model = model_label_of(&target);
+    let deploy_id = target.rsplit_once('@').and_then(|(_, suffix)| {
+        peers
+            .iter()
+            .any(|peer| peer.deploy_id == suffix)
+            .then_some(suffix.to_owned())
+    });
+    let mut groups: std::collections::BTreeMap<String, Vec<&crate::network::PeerInfo>> =
+        std::collections::BTreeMap::new();
+    for peer in peers.iter().filter(|peer| {
+        peer.is_alive()
+            && peer.model == model
+            && deploy_id
+                .as_deref()
+                .is_none_or(|deploy_id| peer.deploy_id == deploy_id)
+    }) {
+        groups.entry(peer.deploy_id.clone()).or_default().push(peer);
+    }
+    groups
+        .into_values()
+        .filter(|group| group_ready(group))
+        .flatten()
+        .collect()
+}
+
+/// Expose every plugin engine serving the model. The singular `engine` field
+/// remains only for an unambiguous, uniform deployment; `engines` also covers
+/// alternatives when multiple engines serve the same model id.
+fn add_engine_codes(model: &mut ModelObject, engines: Vec<String>) {
+    if engines.is_empty() {
+        return;
+    }
+    let singular = model
+        .x_pom
+        .as_ref()
+        .and_then(|value| value["engine"].as_str());
+    if engines.len() == 1 && singular == engines.first().map(String::as_str) {
+        return;
+    }
+    model.x_pom.get_or_insert_with(|| json!({}))["engines"] = json!(engines);
+}
+
 /// The model label of an id, without a `@<deploy_id>` suffix (prices are per model).
 fn model_label_of(id: &str) -> String {
     crate::deployment::split_selector(id).0.to_owned()
@@ -927,12 +1014,14 @@ async fn get_model(
             &model_label_of(&target),
         );
         let mut model = model_object(
-            id,
+            id.clone(),
             chrono::Utc::now().timestamp(),
             context_length,
             max_completion_tokens,
             vision,
+            engine_for_model(&peers, &id),
         );
+        add_engine_codes(&mut model, engine_codes_for_model(&peers, &id));
         model.pricing = pricing;
         (cors_headers(), Json(model)).into_response()
     } else if let Some(model) = remote_model_objects(&state, chrono::Utc::now().timestamp())
@@ -3713,12 +3802,86 @@ mod tests {
             context_length,
             max_completion_tokens,
             false,
+            None,
         ))
         .unwrap();
 
         assert_eq!(value["context_length"], 100_000);
         assert_eq!(value["top_provider"]["context_length"], 100_000);
         assert_eq!(value["top_provider"]["max_completion_tokens"], 100_000);
+        assert!(value.get("x_pom").is_none());
+    }
+
+    #[test]
+    fn engine_metadata_identifies_a_model_served_by_plugin_engines() {
+        let mut peer = crate::gateway::testkit::peer("gpu", "gpu", 8080);
+        peer.model = "model.gguf".into();
+        peer.deploy_id = "d-aaaaaaaa".into();
+        peer.inference_frame_capabilities = vec![crate::plugin_engine::capability("basalt")];
+        let peers = vec![peer];
+        assert_eq!(
+            engine_for_model(&peers, "model.gguf"),
+            Some("basalt".into())
+        );
+        assert_eq!(
+            engine_for_model(&peers, "model.gguf@d-aaaaaaaa"),
+            Some("basalt".into())
+        );
+        let model = model_object(
+            "model.gguf".into(),
+            0,
+            None,
+            None,
+            false,
+            Some("basalt".into()),
+        );
+        assert_eq!(
+            serde_json::to_value(model).unwrap()["x_pom"]["engine"],
+            "basalt"
+        );
+
+        let mut other = crate::gateway::testkit::peer("cpu", "cpu", 8080);
+        other.model = "model.gguf".into();
+        other.deploy_id = "d-aaaaaaaa".into();
+        let mixed = vec![peers[0].clone(), other];
+        assert_eq!(engine_for_model(&mixed, "model.gguf"), None);
+        assert_eq!(
+            engine_codes_for_model(&mixed, "model.gguf"),
+            vec!["basalt".to_owned()]
+        );
+        let mut ambiguous = model_object("model.gguf".into(), 0, None, None, false, None);
+        add_engine_codes(&mut ambiguous, engine_codes_for_model(&mixed, "model.gguf"));
+        let value = serde_json::to_value(ambiguous).unwrap();
+        assert!(value["x_pom"].get("engine").is_none());
+        assert_eq!(value["x_pom"]["engines"][0], "basalt");
+    }
+
+    #[tokio::test]
+    async fn v1_models_tags_plugin_engine_models_and_alternatives() {
+        let mut basalt = crate::gateway::testkit::peer("basalt", "basalt", 8080);
+        basalt.model = "model.gguf".into();
+        basalt.deploy_id = "d-aaaaaaaa".into();
+        basalt.total_layers = 1;
+        basalt.inference_frame_capabilities = vec![crate::plugin_engine::capability("basalt")];
+        let mut llama = crate::gateway::testkit::peer("llama", "llama", 8081);
+        llama.model = "model.gguf".into();
+        llama.deploy_id = "d-bbbbbbbb".into();
+        llama.total_layers = 1;
+        llama.inference_frame_capabilities = vec![crate::pipeline::CAP_FRAME_BATCH.into()];
+        let state = crate::gateway::testkit::state_with("eu", vec![basalt, llama]).await;
+        let response = list_models(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            None,
+            State(state),
+        )
+        .await
+        .into_response();
+        let body = crate::gateway::testkit::body_of(response).await;
+        let entries = body["data"].as_array().unwrap();
+        let find = |id: &str| entries.iter().find(|model| model["id"] == id).unwrap();
+        assert_eq!(find("model.gguf")["x_pom"]["engines"][0], "basalt");
+        assert_eq!(find("model.gguf@d-aaaaaaaa")["x_pom"]["engine"], "basalt");
+        assert!(find("model.gguf@d-bbbbbbbb").get("x_pom").is_none());
     }
 
     #[tokio::test]
@@ -3737,6 +3900,7 @@ mod tests {
             context_length,
             max_completion_tokens,
             true,
+            None,
         ))
         .unwrap();
 

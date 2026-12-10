@@ -44,6 +44,10 @@
  * node's chat key (`lib/chatSpeech.ts`, the TTS plugin).
  * Version 14 adds the `shell.toolbar` and `shell.dock` slots
  * (`components/ShellSlots.tsx`) and `chat.ask`'s `system` instruction.
+ * Version 15 adds `chat.send`'s `said` and `onTool` options
+ * (`lib/chatInbox.ts`). Version 16 adds `plugin(code).engine.call` and
+ * `plugin(code).engine.models` for inference-engine routes and model pickers
+ * (`lib/chatEngine.ts`).
  */
 import * as React from "react";
 import * as ReactDOM from "react-dom";
@@ -71,7 +75,7 @@ import {
 } from "./pluginEvents";
 import { signalPluginReady } from "./pluginReady";
 
-export const PLUGIN_HOST_VERSION = 15;
+export const PLUGIN_HOST_VERSION = 16;
 
 /**
  * Compatibility for plugins built against host version 2, which rendered the

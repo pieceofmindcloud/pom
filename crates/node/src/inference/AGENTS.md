@@ -413,7 +413,9 @@ inference service runs a whole model instead through `plugin_engine.rs`.
 - `plugin_engine_route.rs` - the routes a plugin engine declares beyond generation: in its manifest
   (`engine_routes`, with limits) and in its running service (`routes`); both must declare one. The client
   route `engine_route` (`POST /v1/engines/:code/*path`, registered in `openai.rs`) checks the key's
-  `engine_scopes` (`scope_allows`, `clean_scopes`), reads the `model` (JSON body or `?model=` for media),
+  `engine_scopes` (`scope_allows`, `clean_scopes`; live panel chat tokens
+  carry exact scopes from installed manifests), reads the `model` (JSON body or
+  `?model=` for media),
   plans it and requires `plugin_of_plan` to name `:code`. `call_engine` (on the serving machine) checks the
   route's body size, media type and timeout and posts to the engine's `POST /pom/route/<path>` with the
   caller (`Identity`) in `x-pom-*` headers; on another machine the gateway posts an `Envelope`, signed, to

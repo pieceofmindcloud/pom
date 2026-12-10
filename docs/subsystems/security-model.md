@@ -269,9 +269,10 @@ session gate; another node goes through `caller_may_ask` (`gateway/state.rs`).
 
 An API key never leaves the node that minted it.
 
-- `POST /api/generate` and every `/v1/` route accept only an active key minted
-  by this node (`ApiKeyAuth`, local `pom.db`). Keys minted elsewhere are
-  forgotten at startup (`forget_foreign_api_keys`).
+- `POST /api/generate` and every `/v1/` route accept an active key minted by
+  this node (`ApiKeyAuth`, local `pom.db`) or a live session chat token minted
+  for a logged-in panel user. Keys minted elsewhere are forgotten at startup
+  (`forget_foreign_api_keys`).
 - Keys survive joining or leaving a network, so a client keeps its credential
   whichever cluster serves the inference.
 - The cluster authenticates the inference by the gateway node's membership,
@@ -286,10 +287,13 @@ An API key never leaves the node that minted it.
 ## Plugin engine routes
 
 A plugin engine's routes (`/v1/engines/:code/*path`) reach code the core does
-not know, on the gateway's origin, so they are opened deliberately: only a
+not know, on the gateway's origin, so they are opened deliberately: normally only a
 key whose `engine_scopes` names the engine or the route gets in (a key minted
-for the models opens none), only a route the release manifest declares (shown
-at install) and the running service repeats is served, the serving machine
+for the models opens none). A logged-in panel user's short-lived chat token
+carries exact `<code>/<path>` scopes for installed plugin manifests, not a
+blanket bypass. The requested model's resolved plan must use that plugin engine;
+the serving machine still requires the plugin to be installed and both its
+release manifest (shown at install) and running service to declare the route. The serving machine
 checks the body against the route's limits and proves the caller's role
 itself, and the answer can carry neither active content nor the engine's
 headers. Every call is audited with its input and answer (`inference.md`,

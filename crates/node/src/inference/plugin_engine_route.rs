@@ -14,9 +14,11 @@
 //!
 //! The node is the proxy of every call, and nothing passes unrecorded:
 //!
-//! - **Key scope.** Only a key whose `engine_scopes` names the engine or the
-//!   route (`*`, `<code>`, `<code>/<path>`) gets in; a key without scopes
-//!   reaches no engine route (`403 engine_scope_required`).
+//! - **Key scope.** An API key's `engine_scopes` must name the engine or the
+//!   route (`*`, `<code>`, `<code>/<path>`). A logged-in panel user's short-lived
+//!   chat token carries exact `<code>/<path>` scopes from installed manifests.
+//!   Neither credential without the required scope reaches a route
+//!   (`403 engine_scope_required`).
 //! - **Routing.** The node reads the `model` and nothing else of the body,
 //!   finds the machine that serves it, checks it is served by plugin `code`,
 //!   and hands the body to that machine's engine at `POST /pom/route/<path>`.
@@ -153,6 +155,28 @@ pub(crate) fn scope_allows(scopes: &[String], code: &str, path: &str) -> bool {
                 .split_once('/')
                 .is_some_and(|(scoped, route)| scoped == code && route == path)
     })
+}
+
+/// The installed manifest scopes a logged-in panel user's short-lived chat
+/// token may use. The serving engine still rechecks the manifest and runtime
+/// service, and all route limits, quota and audit handling below.
+pub(crate) async fn panel_chat_scopes(state: &GatewayState) -> Vec<String> {
+    let mut scopes = Vec::new();
+    for plugin in state.plugins.installed_summaries().await {
+        let Some(runtime) = state.plugins.runtime_for(&plugin.code) else {
+            continue;
+        };
+        let Some(routes) = runtime.installed_engine_routes().await else {
+            continue;
+        };
+        scopes.extend(
+            routes
+                .list
+                .into_iter()
+                .map(|route| format!("{}/{}", plugin.code, route.path)),
+        );
+    }
+    clean_scopes(&scopes)
 }
 
 /// Whether plugin `code` declares `path` as a route of an inference service of
@@ -597,12 +621,13 @@ pub(crate) async fn engine_route(
         .ok()
         .flatten()
         .map(|key| key.engine_scopes)
+        .or_else(|| crate::user_session::chat_token_engine_scopes(auth.token()))
         .unwrap_or_default();
     if !scope_allows(&scopes, &code, &path) {
         return error(
             StatusCode::FORBIDDEN,
             "engine_scope_required",
-            format!("this API key does not open the routes of engine '{code}'"),
+            format!("this credential does not open the routes of engine '{code}'"),
         );
     }
     if body.len() > MAX_ROUTE_BODY {
@@ -1011,13 +1036,32 @@ mod tests {
         content_type: &str,
         body: &'static [u8],
     ) -> Response {
+        call_with_auth(
+            state,
+            code,
+            path,
+            content_type,
+            body,
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+        )
+        .await
+    }
+
+    async fn call_with_auth(
+        state: &GatewayState,
+        code: &str,
+        path: &str,
+        content_type: &str,
+        body: &'static [u8],
+        auth: ApiKeyAuth,
+    ) -> Response {
         let mut headers = HeaderMap::new();
         headers.insert(
             axum::http::header::CONTENT_TYPE,
             HeaderValue::from_str(content_type).unwrap(),
         );
         engine_route(
-            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            auth,
             State(state.clone()),
             Path((code.to_owned(), path.to_owned())),
             Query(ModelQuery::default()),
@@ -1075,6 +1119,75 @@ mod tests {
         assert_eq!(body["error"]["code"], "engine_scope_required");
         open_key(&state, &["other"]);
         let response = call(&state, "s1s2", "decide", r#"{"model":"m"}"#).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn a_panel_chat_token_without_a_route_scope_is_refused() {
+        let state = testkit::state_with("eu", vec![]).await;
+        let user = crate::user_session::UserIdentity {
+            user_id: "user-1".into(),
+            label: "Panel user".into(),
+            email: None,
+            provider: "test".into(),
+            plugin: "test".into(),
+        };
+        let token = crate::user_session::issue_chat_token_for_test(&user, vec![]);
+        let auth = ApiKeyAuth::for_test_token(crate::user_session::caller_for(&user), &token);
+        let response = call_with_auth(
+            &state,
+            "basalt",
+            "turn",
+            "application/json",
+            br#"{"model":"not-served"}"#,
+            auth,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            testkit::body_of(response).await["error"]["code"],
+            "engine_scope_required"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_scoped_live_panel_chat_token_passes_the_engine_scope_gate() {
+        let state = testkit::state_with("eu", vec![]).await;
+        let user = crate::user_session::UserIdentity {
+            user_id: "user-1".into(),
+            label: "Panel user".into(),
+            email: None,
+            provider: "test".into(),
+            plugin: "test".into(),
+        };
+        let token =
+            crate::user_session::issue_chat_token_for_test(&user, vec!["basalt/turn".into()]);
+        let auth = ApiKeyAuth::for_test_token(crate::user_session::caller_for(&user), &token);
+        let response = call_with_auth(
+            &state,
+            "basalt",
+            "turn",
+            "application/json",
+            br#"{"model":"not-served"}"#,
+            auth,
+        )
+        .await;
+        assert_ne!(response.status(), StatusCode::FORBIDDEN);
+        let body = testkit::body_of(response).await;
+        assert_ne!(body["error"]["code"], "engine_scope_required");
+
+        let token =
+            crate::user_session::issue_chat_token_for_test(&user, vec!["basalt/turn".into()]);
+        let auth = ApiKeyAuth::for_test_token(crate::user_session::caller_for(&user), &token);
+        let response = call_with_auth(
+            &state,
+            "basalt",
+            "other",
+            "application/json",
+            br#"{"model":"not-served"}"#,
+            auth,
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 

@@ -32,6 +32,10 @@ relative path (`api.ts`) and the browser never learns a peer's address.
 - `chatSpeech.ts` - the network's voices: `speechVoices` and `speakText` (a WAV
   blob) over `/api/ui/chat/voices` and `/api/ui/chat/speak` with the chat key;
   host SDK 13 `plugin(code).speech` (`docs/subsystems/speech.md`).
+- `chatEngine.ts` - host SDK 16 `plugin(code).engine.call` and `.models`:
+  declared plugin-engine routes and `/v1/models` entries tagged with
+  `x_pom.engine` or `x_pom.engines`, all through the same chat key and node
+  enforcement as the audio/speech helpers.
 - `chatInbox.ts` - text a plugin hands to the Chat (`plugin(code).chat.send`, host
   version 11): a queue on the panel's top window that `routes/Chat.tsx` drains while
   mounted (`subscribeChatInbox`), sending a turn or filling the composer; with no
@@ -566,8 +570,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   while running or 10s idle, `useTransfers(enabled)` 2s, `useOffers(enabled)` 2s while
   waiting or 10s idle, `useAdminNodes()` 8s, `usePluginUi()` 30s (the active
   plugins' `pom-plugin-ui/v1` manifests),
-  `useServableModels()` 30s. The latter preserves `context_length` and
-  `max_input_tokens` from `/v1/models` for the Chat attachment guard. A refusal
+  `useServableModels()` 30s. The latter preserves `context_length`,
+  `max_input_tokens` and `x_pom.engine`/`x_pom.engines` from `/v1/models` (the
+  Chat attachment guard and host SDK engine model picker). A refusal
   or transport failure in the capability read becomes the explicit
   `unavailable` state, never an empty capability.
 - `useCluster()` 5s with conditional GET, `useLocalCatalog()` 30s (stale 15s), `useClusterCatalog(enabled)` 60s, `usePaths()` (stale 30s), `useCacheTypes()` (stale 30s), `useJobs()` 2s while running or 10s idle, `useTransfers()` 2s, `useOffers()` 2s while waiting or 10s idle, `useAdminNodes()` 8s, `useRequestLog({node_id, user, api_key, model, prompt, from, to, limit, offset})` 3s, `useRequestStats({node_id, user, api_key, model, prompt, from, to}, enabled)` 30s while the statistics tab is open, `useServableModels()` 30s. The two catalogs switch to 2s polling while `metadata_complete` is false, so the quick inventory is replaced by the headers without waiting for the normal interval.
@@ -795,7 +800,7 @@ would go.
 - `components/Notifications.tsx` and `routes/Transfers.tsx` use `transferStatus` and `transferLabel`.
 - `components/Sidebar.tsx` uses `theme`.
 - `i18n/locales.ts` is imported by `api.ts` and `chatStore.ts` (`getActiveLocale`) for non-React localized strings.
-- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`. The queries accept `user` and `model` besides the period and identity filters.
+- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`, `/v1/engines/:code/*path` (host SDK 16). The queries accept `user` and `model` besides the period and identity filters.
 - The Chat of any profile with a model selected reads
   `/api/ui/infer/heads?model=...`, which `AnyMember` authorizes and which
   returns only the layer-zero candidates, the chosen node, load and RTT with
@@ -840,7 +845,7 @@ The mechanism lives in `docs/subsystems/plugins-ui.md`; these are the files that
 - `pluginEvents.ts` - the `pom-plugin-events/v1` protocol: envelope, bus, delivery to
   `iframe[data-pom-plugin]`, the `notification.notify`/`confirm` commands, the `loader.*` commands
   (executed by `pluginLoader.ts` without the bridge) and `publishLoaderRetry`, `forwardNodeEvent`
-  for the node's own envelopes, and `scopedPluginApi(code).rpc`/`.loader`. The one that executes is the
+  for the node's own envelopes, and `scopedPluginApi(code).rpc`/`.loader`/`.engine`. The one that executes is the
   `PluginBridge` (`components/`).
 - `pluginInbox.ts` - the plugins' inbox in the bell: `notification.confirm` questions with
   Accept/Decline (this tab only) and `notification.notify` warnings without buttons, unread until

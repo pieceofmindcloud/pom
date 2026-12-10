@@ -148,7 +148,7 @@ Valid menu icons (`apps/frontend/src/components/nav.ts`, `PLUGIN_ICONS`):
 `folder-tree`, `send`, `messages-square`, `cpu`, `activity`, `search`. Anything else
 falls back to `blocks`.
 
-## 4. Browser SDK (`globalThis.__POM_HOST__`, `PLUGIN_HOST_VERSION = 9`)
+## 4. Browser SDK (`globalThis.__POM_HOST__`, `PLUGIN_HOST_VERSION = 16`)
 
 `React`, `ReactDOM`, `jsxRuntime`, `reactQuery`, `ui` (the design kit:
 `Panel`, `PanelHeader`, `PageHeader`, `FullBleedHeader`, `FullBleedToolbar`,
@@ -160,8 +160,14 @@ panel's log terminal, `lines` as strings or `{source?, time?, level?, text}`; us
 engine or service output instead of drawing a terminal),
 `hooks{useI18n, useTheme, useCluster}`, `api.get`, `api.post` (v8), `storageKey`,
 `context()` (v2), `events{subscribe, last}` (v2), `protocol` (v2),
-`plugin(code)` -> `{events, notifications{notify, confirm}, rpc, loader}` (v2,
-`rpc` v4, `loader` v7), `ready()` (v6).
+`plugin(code)` -> `{events, notifications{notify, confirm}, rpc, loader, window,
+audio, chat, voice, speech, engine}` (v2, with `rpc` v4, `loader` v7,
+`window` v10, `audio`/`chat.send` v11, `chat.ask`/`voice` v12, `speech` v13,
+`engine` v16), `ready()` (v6). Later additions include
+`plugin(code).audio`/`.chat.send` (v11), `.chat.ask`/`.voice` (v12),
+`.speech` (v13), `.window` (v10), `.chat.send`'s `said`/`onTool` options
+(v15), and `.engine.call(engineCode, path, body, {signal?})` plus
+`.engine.models(engineCode)` (v16).
 
 Rules the existing plugins follow:
 
@@ -185,6 +191,14 @@ Rules the existing plugins follow:
   2048 characters; `error` shows "Try again" unless `retry: false`, which
   sends `loader.retry` to the plugin. Contract: POM
   `docs/subsystems/plugins-ui.md`, "POM's loader and installer".
+- `plugin(code).engine.call(engineCode, path, body, {signal?})` posts JSON to
+  `/v1/engines/<engineCode>/<path>` with the panel chat key and resolves the
+  parsed answer; `plugin(code).engine.models(engineCode)` lists `/v1/models`
+  ids whose `x_pom.engine` or `x_pom.engines` includes the code. A logged-in
+  panel user's live session chat key carries exact route scopes from installed
+  manifests; the requested model must still be served by that engine, and all
+  route declarations, limits, quota and audit remain enforced by the node.
+  Other API keys need explicit `engine_scopes`.
 - Same-origin URLs: assets `/api/ui/plugins/<code>/assets/<path>`, RPC
   `/api/ui/plugins/<code>/rpc/<op>`, upstream `/api/ui/plugins/<code>/proxy/<path>`.
   `api.get` and `api.post` (v8) also reach the node's own `/api/ui/*` routes

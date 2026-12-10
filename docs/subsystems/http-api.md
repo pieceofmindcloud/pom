@@ -369,9 +369,12 @@ last):
 - **Engine routes** (`plugin_engine_route.rs`): `POST /v1/engines/:code/*path`,
   the routes a plugin engine declares in its release manifest
   (`engine_routes`, shown at install) and repeats in its running service
-  (`routes`). Only an API key whose `engine_scopes` opens the engine
-  (`*`, `<code>` or `<code>/<path>`; `403 engine_scope_required` otherwise)
-  gets in. Body: a JSON object whose `model` picks the machine, or a media
+  (`routes`). An API key whose `engine_scopes` opens the engine (`*`, `<code>`
+  or `<code>/<path>`) gets in. A logged-in panel user's short-lived chat token
+  carries exact `<code>/<path>` scopes from installed manifests, not a blanket
+  bypass; the requested model must still be served by that engine, and the
+  serving node checks the manifest and running service declaration. Other unscoped keys receive
+  `403 engine_scope_required`. Body: a JSON object whose `model` picks the machine, or a media
   body (`audio/*`, `image/*`, `video/*` from the route's `accept`) with
   `?model=`; at most 4 MiB, each route's `max_body_kb` checked on the serving
   machine (413), an undeclared media type 415. The answer has a listed status
@@ -384,7 +387,10 @@ last):
   `model_required` / `invalid_json` (400), `model_not_found` and
   `model_not_served` (404), `engine_mismatch` (409, the model is not served by
   plugin `:code`), `route_not_declared` (404), `engine_unavailable` (503),
-  `quota` (429). See `inference.md` 7.1.
+  `quota` (429). `/v1/models` marks local plugin-engine models with
+  `x_pom.engine` (or `x_pom.engines` for alternatives), which the host SDK 16
+  `plugin(code).engine.models(code)` uses for engine-specific model pickers.
+  See `inference.md` 7.1.
 - **Anthropic** (`messages.rs`): `POST /v1/messages` + OPTIONS,
   `POST /v1/messages/count_tokens` + OPTIONS.
 - **Dashboard** (`webui/`): the `/api/ui/*` plane (see below).
@@ -1346,7 +1352,13 @@ tool-call loop against POM; the gateway never runs a tool inside
 A key's `engine_scopes` (`ApiKey.engine_scopes`, the `api_keys.engine_scopes`
 column, a JSON list, empty for keys from before it) are the plugin engine
 routes it opens at `/v1/engines/:code/*path`: `*`, `<code>` or
-`<code>/<path>`. Set them at creation (`POST /admin/api-keys {engine_scopes}`)
+`<code>/<path>`. A logged-in panel user's live chat token carries exact
+`<code>/<path>` scopes from installed manifests; it does not bypass scope
+checks. The serving machine still requires the requested model's resolved plan
+to use that engine and both its installed manifest and running service to
+declare the route. Limits, quota and request audit apply to both credential
+types; ordinary model API keys still need an explicit scope.
+Set scopes at creation (`POST /admin/api-keys {engine_scopes}`)
 or on an active key (`POST /admin/api-keys/:id/engine-scopes {scopes}` - an
 empty list closes them, 404 for an unknown or revoked key). The API keys
 screen offers one switch, "Engine routes", which sets `*`.

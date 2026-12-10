@@ -18,6 +18,7 @@
  * See `docs/subsystems/plugins-ui.md`, section "Events and notifications".
  */
 import { audioModels, transcribe } from "./chatAudio";
+import { callEngine, engineModels } from "./chatEngine";
 import { onChatReply, postToChat, type ChatReply } from "./chatInbox";
 import { askChat } from "./chatAsk";
 import { speakText, speechVoices } from "./chatSpeech";
@@ -534,6 +535,12 @@ export function scopedPluginApi(code: string) {
     speech: {
       voices: () => speechVoices(),
       speak: (text: string, options: { voice: string; speed?: number; signal?: AbortSignal }) => speakText(text, options),
+    },
+    /** Calls and lists the served models of plugin inference engines (host version 16). */
+    engine: {
+      call: <T = unknown>(engineCode: string, path: string, body: unknown, options: { signal?: AbortSignal } = {}) =>
+        callEngine<T>(engineCode, path, body, options),
+      models: (engineCode: string) => engineModels(engineCode),
     },
     voice: {
       leader: (onChange?: (leading: boolean) => void) => {

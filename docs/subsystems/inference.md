@@ -2689,8 +2689,15 @@ runs it through that plugin or fails.
   `plugin_engine_route::declares`). A client calls one at `POST
   /v1/engines/:code/*path` (`crates/node/src/inference/plugin_engine_route.rs`)
   with an API key whose `engine_scopes` opens it (403
-  `engine_scope_required`), a JSON body naming its `model` or a media body
-  with `?model=`. The gateway resolves the model as chat does (`model@network`,
+  `engine_scope_required`); a logged-in panel user's short-lived chat token
+  carries exact `<code>/<path>` scopes from installed manifests rather than
+  bypassing the scope check. The requested model plan must use that plugin
+  engine, and the serving machine still checks the installed plugin's manifest
+  and running service route declaration. `/v1/models` marks uniform plugin
+  engines with `x_pom.engine` and alternatives with `x_pom.engines` for the
+  host SDK 16 model picker. The body
+  names its `model`, or a media body supplies it with `?model=`. The gateway
+  resolves the model as chat does (`model@network`,
   `model_not_found`, `ambiguous_model`), plans it
   (`resolve_plan_for_model_from_head`) and requires that `plugin_of_plan`
   names `:code` (409 `engine_mismatch`). The serving machine (`call_engine`)

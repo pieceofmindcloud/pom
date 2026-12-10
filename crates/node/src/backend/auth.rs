@@ -1168,6 +1168,14 @@ impl ApiKeyAuth {
             token: "test-api-key".into(),
         }
     }
+
+    #[cfg(test)]
+    pub fn for_test_token(caller: crate::reqlog::Caller, token: &str) -> Self {
+        Self {
+            caller,
+            token: token.into(),
+        }
+    }
 }
 
 #[async_trait]

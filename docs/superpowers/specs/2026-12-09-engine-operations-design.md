@@ -1,6 +1,6 @@
 # Engine operations - design
 
-Date: 2026-12-09, revised 2026-12-10 with the operator's decisions. Status: proposed, design for review. It answers two outside
+Date: 2026-12-09, revised 2026-12-10 with the operator's decisions. Implemented on the two pull requests' branches with the contributor's names: the manifest section is `engine_routes` (a `list` of routes), the service field is `routes`, the engine path is `/pom/route/<path>`, the key field is `engine_scopes`, the package field is `folder_formats` (matched by the descriptor's `format`) and a package's count is `total_layers`. Not built yet: the per-route `roles`, the deployment's price per unit (Part 2, POM charging), the package `kind` and the per-file `sha256` list (Part 4). Status: proposed, design for review. It answers two outside
 pull requests (plugin engine routes, `/v1/engines/:code/*path`, and model
 package folders with a `pom-model.json` descriptor) and keeps their intent.
 

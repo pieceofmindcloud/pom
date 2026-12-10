@@ -331,6 +331,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   activate the license; apply a licensed update), `useMachinesPlugins` (each
   machine's plugins and repositories, query key `cluster-plugins`),
   and `runMachineAction`; releases come from `pluginReleases.ts`.
+- `pluginEngineRoutes.ts` - the `engine_routes` a plugin's release declares, for the install dialog:
+  `engineRoutePath`, `engineRouteDetail` (media, size, unit, whether the input is kept) and
+  `engineRoutesWiden` (an update that adds or widens a route).
 - `pluginCatalog.ts` - reads the public plugin catalog through this node
   (`/api/ui/plugin-catalog`, `api.ts`), so the page never leaves its own origin
   and the store's CORS policy does not matter; `fetchPublicPluginCatalog` takes an

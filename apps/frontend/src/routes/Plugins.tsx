@@ -19,6 +19,7 @@ import { navigateToPluginContact, navigateToPluginPurchase } from "../lib/plugin
 import { promotionEnd, promotionFor, salesByContact, termPrice, type PlanInterval } from "../lib/pluginPricing";
 import { pluginAssetUrl, pluginUiSnapshot } from "../lib/pluginUi";
 import { sandboxPermissions, sandboxSummary, sandboxWidens } from "../lib/pluginSandbox";
+import { engineRouteDetail, engineRoutePath, engineRoutesWiden } from "../lib/pluginEngineRoutes";
 import { useI18n } from "../i18n/provider";
 import { isDemoUser } from "../lib/session";
 
@@ -1219,6 +1220,29 @@ export function Plugins() {
     );
   }
 
+  /** The install dialog's routes: the public routes the release's engine registers, and whether an update adds to them. */
+  function installEngineRoutesNote(target: { repository: GithubRepository; update: boolean }) {
+    const code = target.repository.manifest.plugin_code;
+    const next = target.repository.manifest.engine_routes ?? null;
+    if (!next?.list.length) return null;
+    const widens = target.update && engineRoutesWiden(cardFor(code)?.status?.engine_routes ?? null, next);
+    return (
+      <div data-testid="install-engine-routes-note" className={`rounded-lg border px-3 py-2.5 text-xs text-fg ${widens ? "border-amber/40 bg-amber/10" : "border-line bg-raised/40"}`}>
+        <p className="font-medium">{t(widens ? "plugins.engineRoutesWidenTitle" : "plugins.engineRoutesTitle")}</p>
+        <p className="mt-0.5 text-muted">{t("plugins.engineRoutesHint")}</p>
+        <ul className="mt-1.5 space-y-1">
+          {next.list.map((route) => (
+            <li key={route.path}>
+              <code className="font-mono text-[0.7rem] text-fg">{engineRoutePath(code, route)}</code>
+              {route.description && <span className="ml-1.5 text-muted">{route.description}</span>}
+              <span className="block text-[0.68rem] text-faint">{engineRouteDetail(route, t)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
   /** Registers a catalog plugin's repository and installs its newest release
    * for this node; only an unverified plugin asks first. */
   async function installLatest(code: string, repositoryUrl: string, trusted: boolean) {
@@ -1236,8 +1260,8 @@ export function Plugins() {
         setGithubFailureMessage(t("plugins.githubNoCompatibleReleases"));
         return;
       }
-      // A plugin that declares a sandbox shows what it asks for first.
-      if (trusted && !repository.manifest.sandbox) {
+      // A plugin that declares a sandbox or engine routes shows what it asks for first.
+      if (trusted && !repository.manifest.sandbox && !repository.manifest.engine_routes?.list.length) {
         await api.post(`/api/ui/plugins/github-repositories/${encodeURIComponent(repository.id)}/install`, {
           release_id: newest.release_id,
         });
@@ -1312,7 +1336,7 @@ export function Plugins() {
           // A POM team plugin installs its latest release at once; anything
           // else (and every update) is confirmed first, and so is a plugin
           // that declares a sandbox, so the operator sees what it asks for.
-          if (trusted && !update && !target.manifest.sandbox) {
+          if (trusted && !update && !target.manifest.sandbox && !target.manifest.engine_routes?.list.length) {
             void runGithubAction(target.id, () => api.post(`/api/ui/plugins/github-repositories/${encodeURIComponent(target.id)}/install`, {
               release_id: release.release_id,
             }));
@@ -1626,6 +1650,7 @@ export function Plugins() {
           <div className="space-y-3">
             <p>{t(installTarget.update ? "plugins.githubInstallConfirmDescription" : "plugins.githubInstallLatestDescription", { version: installTarget.release.tag_name })}</p>
             {installSandboxNote(installTarget)}
+            {installEngineRoutesNote(installTarget)}
             {!installTarget.trusted && (
               <div role="alert" className="flex gap-2 rounded-lg border border-amber/40 bg-amber/10 px-3 py-2.5 text-xs text-fg">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />

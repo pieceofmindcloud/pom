@@ -3309,6 +3309,16 @@ pub(crate) async fn resolve_plan_for_model(
     state: &GatewayState,
     model: &str,
 ) -> Result<PipelinePlan, String> {
+    resolve_plan_for_model_from_head(state, model, None).await
+}
+
+/// [`resolve_plan_for_model`], with the head a `<deployment_name>@<node_id>`
+/// pins (`openai::resolve_model_and_head`).
+pub(crate) async fn resolve_plan_for_model_from_head(
+    state: &GatewayState,
+    model: &str,
+    preferred_head: Option<&str>,
+) -> Result<PipelinePlan, String> {
     let peers = state.all_peers().await;
     let total_layers = peers
         .iter()
@@ -3317,9 +3327,17 @@ pub(crate) async fn resolve_plan_for_model(
         .filter(|n| *n > 0)
         .ok_or_else(|| format!("no peer serves the model '{model}'"))?;
     let deploy_id = peers.iter().find(|p| p.deploy_id == model).map(|_| model);
-    crate::pipeline::plan_pipeline(&peers, model, deploy_id, total_layers, &state.loads)
-        .await
-        .ok_or_else(|| format!("no pipeline covers 0..{total_layers} of the model '{model}'"))
+    crate::pipeline::plan_pipeline_with_rtt_from_head(
+        &peers,
+        model,
+        deploy_id,
+        total_layers,
+        &state.loads,
+        &std::collections::HashMap::new(),
+        preferred_head,
+    )
+    .await
+    .ok_or_else(|| format!("no pipeline covers 0..{total_layers} of the model '{model}'"))
 }
 
 /// Writes a KV snapshot of a deployment: each hop persists its slice
@@ -3854,9 +3872,8 @@ pub(crate) fn record_rejected(
     request_details: serde_json::Value,
     error: String,
 ) {
-    let id = Uuid::new_v4().simple().to_string();
     let begin = crate::reqlog::AuditRequest {
-        id: id.clone(),
+        id: Uuid::new_v4().simple().to_string(),
         received_at: chrono::Utc::now().to_rfc3339(),
         route: route.to_string(),
         model,
@@ -3878,6 +3895,17 @@ pub(crate) fn record_rejected(
         status: crate::reqlog::AuditStatus::Error,
         error: Some(error),
     };
+    record_finished(state, begin, completion);
+}
+
+/// Writes a request whose whole life is already known: its start and its
+/// end go to the audit together, the way a rejected request's do.
+pub(crate) fn record_finished(
+    state: &GatewayState,
+    begin: crate::reqlog::AuditRequest,
+    completion: crate::reqlog::AuditCompletion,
+) {
+    let id = begin.id.clone();
     let audit = state.audit.clone();
     let plugins = state.plugins.clone();
     tokio::spawn(async move {

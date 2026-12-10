@@ -23,7 +23,12 @@ release offers (`summary`, and `list` of name, description, object
 `input_schema`, `destructive`). `PluginTools::validate` refuses a bad name
 (`[a-z][a-z0-9_]{0,47}`, at most 48 characters), a duplicate, a summary over 200 characters, a non-object
 schema or more than 16 tools; the node refuses to install a release that
-fails it.
+fails it. `PluginManifest.engine_routes` (`src/engine_routes.rs`) is optional
+as well: the routes an inference engine serves beyond generation, each with
+its path, description, `max_body_kb`, `accept` and `produce` media types (from
+allowlists; never a type a browser runs), `timeout_s`, `usage` unit (`gpu_ms`,
+`tokens`, a named `work`) and `log_input`. `EngineRoutes::validate` refuses a
+section that breaks those rules; the node refuses the release then.
 
 It also publishes `MAX_IPC_FRAME_BYTES`, the shared limit for JSON frames in
 the local stdin/stdout communication between `pom` and `pom-plugin-host`.

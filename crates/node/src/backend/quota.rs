@@ -324,6 +324,11 @@ pub(crate) fn check_params(
             .and_then(Value::as_u64)
             .unwrap_or(1));
     }
+    // A plugin engine route spends GPU time, never tokens: the logs plugin
+    // measures it against the GPU milliseconds limit.
+    if request_details.get("kind").and_then(Value::as_str) == Some("engine_route") {
+        params["gpu_ms"] = json!(1);
+    }
     params
 }
 
@@ -332,6 +337,8 @@ pub(crate) fn check_params(
 fn verdict_key(owner: &str, request_details: &Value) -> String {
     if request_details.get("kind").and_then(Value::as_str) == Some("image") {
         format!("{owner}|image")
+    } else if request_details.get("kind").and_then(Value::as_str) == Some("engine_route") {
+        format!("{owner}|gpu")
     } else {
         owner.to_owned()
     }
@@ -512,6 +519,16 @@ pub(crate) async fn request_more(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_engine_route_is_checked_against_the_gpu_budget_apart() {
+        let details = json!({"kind": "engine_route", "plugin": "base", "path": "echo"});
+        let params = check_params("n", &crate::reqlog::Caller::operator(), "", 0, &details);
+        assert_eq!(params["gpu_ms"], 1);
+        assert!(params.get("images").is_none());
+        assert_eq!(verdict_key("n", &details), "n|gpu");
+        assert_eq!(verdict_key("n", &json!({})), "n");
+    }
 
     #[test]
     fn small_details_pass_whole_and_large_ones_keep_system_and_newest_turns() {

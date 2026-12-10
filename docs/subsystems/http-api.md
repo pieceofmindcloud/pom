@@ -366,6 +366,25 @@ last):
   An unknown `model` name (such as `jev-latest`) falls back to the active
   model. Same API key authentication as the rest of `/v1`. See
   `inference.md` 3.9.
+- **Engine routes** (`plugin_engine_route.rs`): `POST /v1/engines/:code/*path`,
+  the routes a plugin engine declares in its release manifest
+  (`engine_routes`, shown at install) and repeats in its running service
+  (`routes`). Only an API key whose `engine_scopes` opens the engine
+  (`*`, `<code>` or `<code>/<path>`; `403 engine_scope_required` otherwise)
+  gets in. Body: a JSON object whose `model` picks the machine, or a media
+  body (`audio/*`, `image/*`, `video/*` from the route's `accept`) with
+  `?model=`; at most 4 MiB, each route's `max_body_kb` checked on the serving
+  machine (413), an undeclared media type 415. The answer has a listed status
+  (200, 400, 404, 409, 413, 422, 429, 503; any other 502), a media type the
+  route declares in `produce` (never one a browser runs), and headers the
+  node sets (`nosniff`, `content-security-policy: sandbox; default-src
+  'none'`, `no-store`); an engine error keeps only its message. Every call is
+  audited with its input and answer (`inference.md` 7.1). Other refusals
+  carry `error.code`: `unknown_route` (404, a path that is not a relative route path),
+  `model_required` / `invalid_json` (400), `model_not_found` and
+  `model_not_served` (404), `engine_mismatch` (409, the model is not served by
+  plugin `:code`), `route_not_declared` (404), `engine_unavailable` (503),
+  `quota` (429). See `inference.md` 7.1.
 - **Anthropic** (`messages.rs`): `POST /v1/messages` + OPTIONS,
   `POST /v1/messages/count_tokens` + OPTIONS.
 - **Dashboard** (`webui/`): the `/api/ui/*` plane (see below).
@@ -1033,7 +1052,13 @@ woken in parallel, with a 15-minute ceiling for the barrier.
 A model served by a plugin's inference service (`inference.md`, section 7.1)
 runs through `POST /api/internal/plugins/:code/engine/generate` on the machine
 that serves it: a signed call from a live peer, whose NDJSON answer streams
-back from the plugin's loopback generation server. Its conversation sessions
+back from the plugin's loopback generation server. A route its service
+declares (`POST /v1/engines/:code/*path`) travels as
+`POST /api/internal/plugins/:code/engine/route/*path` (a signed JSON envelope
+with the media type, the body in base64 and the caller; the serving machine
+checks the route against its own plugin and sends back the checked answer with
+the route's unit and audit rule), to a machine that announces
+`engine/plugin-routes-v1`. Its conversation sessions
 travel the same way: `POST /api/internal/plugins/:code/engine/session/file?key=&kind=`
 (one raw file, up to 1 GiB, `kind` = `full`, `delta`, `full_ids` or `delta_meta`)
 and `POST /api/internal/plugins/:code/engine/session/apply` (`{key}`), with the
@@ -1318,6 +1343,14 @@ tool-call loop against POM; the gateway never runs a tool inside
 
 ### `/mcp`: installed plugins' tools over MCP
 
+A key's `engine_scopes` (`ApiKey.engine_scopes`, the `api_keys.engine_scopes`
+column, a JSON list, empty for keys from before it) are the plugin engine
+routes it opens at `/v1/engines/:code/*path`: `*`, `<code>` or
+`<code>/<path>`. Set them at creation (`POST /admin/api-keys {engine_scopes}`)
+or on an active key (`POST /admin/api-keys/:id/engine-scopes {scopes}` - an
+empty list closes them, 404 for an unknown or revoked key). The API keys
+screen offers one switch, "Engine routes", which sets `*`.
+
 `GET`/`POST`/`DELETE /mcp` is an MCP server (streamable HTTP, protocol
 versions 2024-11-05 to 2025-11-25) that serves the tools active plugins
 declare in their release manifest. `PluginToolsAuth` admits an active same-node
@@ -1383,6 +1416,8 @@ the bell; the plugin receives `notification.answer` (`plugins-ui.md`). Code:
 
 `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/api/generate` and
 each question of `/v1/systemone` / `/v1/decisions` call `quota::admit`
+(an engine route, `/v1/engines/:code/*path`, calls it once with no prompt and
+zero tokens)
 (`backend/quota.rs`) after the output-limit check and before the generation
 starts. The POM owns no budget: plans, windows and consumption live in the logs
 plugin of an admin, over the request log the admins already replicate. The
@@ -1392,6 +1427,8 @@ then each live admin through the signed peer call
 `POST /api/internal/plugins/logs/peer/quota.check` (1.5 s each, with the
 request body cut to the system prompt and the newest turns so a project can be
 recognized); the first answer from a plugin with budgets configured decides.
+A plugin engine route call (`/v1/engines/<code>/<path>`) is admitted with `gpu_ms: 1` in the `quota.check` payload and its verdict cached apart (`<owner>|gpu`): the logs plugin measures it against the plan's GPU milliseconds budget, fed by the `usage.gpu_ms` the POM records for each call (bounded by its wall time), never its tokens. The cost is known only after the call, so the call that crosses the budget runs and the next ones are refused.
+
 A ComfyUI generation on network components is admitted the same way (`POST /api/plugin-host/image-job/begin`, `plugins-ui.md`), with `images` in the `quota.check` payload (`quota::check_params`): the logs plugin measures it against the plan's image budget, never its tokens. A refusal is HTTP 429 in the route's own error shape (`rate_limit_error` for
 Anthropic), with `Retry-After` when the window's end is known, and is recorded
 in the audit as a rejected request. With no plugin answering the request goes

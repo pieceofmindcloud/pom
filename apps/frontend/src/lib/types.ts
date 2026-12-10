@@ -294,6 +294,8 @@ export interface GithubRepositoryManifest {
   preferences: PluginPreferencesSchema | null;
   /** The sandbox the plugin asks for; absent for a legacy plugin. */
   sandbox?: PluginSandbox | null;
+  /** The routes its inference engine registers at `/v1/engines/<code>/<path>`. */
+  engine_routes?: EngineRoutes | null;
 }
 
 export interface GithubRepositoryRelease {
@@ -387,8 +389,26 @@ export interface PluginStatus {
   sandbox?: PluginSandbox | null;
   /** The host runs inside that sandbox; false while the node only reads the declaration. */
   sandbox_enforced?: boolean;
+  /** The engine routes the installed release registers. */
+  engine_routes?: EngineRoutes | null;
   /** The isolation the running host reported. */
   sandbox_level?: "baseline" | "pid_namespace" | null;
+}
+
+/** The `engine_routes` section of a plugin's release manifest (`enterprise_protocol::engine_routes`). */
+export interface EngineRoutes {
+  list: EngineRouteSpec[];
+}
+
+export interface EngineRouteSpec {
+  path: string;
+  description?: string;
+  max_body_kb: number;
+  accept: string[];
+  produce: string[];
+  timeout_s: number;
+  usage: { unit: "gpu_ms" | "tokens" | "work"; name?: string | null };
+  log_input: boolean;
 }
 
 /** The `sandbox` section of a plugin's release manifest (`enterprise_protocol::sandbox`). */
@@ -2104,6 +2124,8 @@ export interface ApiKey {
   created_at: string;
   /** Whether the key also opens this machine's plugin tools at `/mcp`. */
   plugin_tools?: boolean;
+  /** The plugin engine routes the key opens (`*`, `<code>`, `<code>/<path>`); empty: none. */
+  engine_scopes?: string[];
 }
 
 /** The response that mints a key: the only one that carries the secret. */

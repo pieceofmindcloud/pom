@@ -968,6 +968,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: true,
+            engine_scopes: Vec::new(),
         };
         state.database.insert_api_key(&api_key).unwrap();
         let inference_only = crate::config::ApiKey {
@@ -975,6 +976,7 @@ mod tests {
             key_hash: crate::auth::api_key_hash(INFERENCE_KEY),
             label: "inference".into(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
             ..api_key.clone()
         };
         state.database.insert_api_key(&inference_only).unwrap();

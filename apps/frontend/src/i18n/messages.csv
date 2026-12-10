@@ -1864,6 +1864,14 @@ keys.created,Token created,Token criado
 keys.createdAt,created,criado
 keys.createdDetail,"Copy it now: it remains listed, but masked.","Copie agora: ele fica listado, mas mascarado."
 keys.empty,No tokens yet,Nenhum token ainda
+keys.engineRoutesBadge,engine routes,rotas de motor
+keys.engineRoutesFailed,Could not change the engine routes permission,Não foi possível alterar a permissão de rotas de motor
+keys.engineRoutesHint,"Lets an application call the routes plugin engines register at /v1/engines. Every call is recorded with what was sent and answered.","Permite que uma aplicação chame as rotas que os motores de plugins registram em /v1/engines. Toda chamada fica registrada com o que foi enviado e respondido."
+keys.engineRoutesOff,"Engine routes turned off for {label}","Rotas de motor desligadas para {label}"
+keys.engineRoutesOn,"Engine routes turned on for {label}","Rotas de motor ligadas para {label}"
+keys.engineRoutesOption,Can call the routes of plugin engines,Pode chamar as rotas dos motores de plugins
+keys.engineRoutesToggle,"Engine routes for {label}","Rotas de motor para {label}"
+keys.engineRoutesToggleLabel,Engine routes,Rotas de motor
 keys.generateAnother,Generate another,Gerar outra
 keys.hide,Hide {label},Esconder {label}
 keys.inactive,inactive,inativo
@@ -2937,6 +2945,15 @@ plugins.developDescription,"The example of how to build a POM plugin: screens, m
 plugins.developEyebrow,Example plugin,Plugin de exemplo
 plugins.developSource,View the source code on GitHub,Ver o código-fonte no GitHub
 plugins.developTitle,Start from pom-plugin-base,Comece pelo pom-plugin-base
+plugins.engineRouteDetail,"Takes {accept} (up to {size} KiB), returns {produce}. Metered in {unit}. {input}","Recebe {accept} (até {size} KiB), devolve {produce}. Medida em {unit}. {input}"
+plugins.engineRouteInputHashed,"Its media input is recorded by size and hash only.","A mídia de entrada fica registrada só por tamanho e hash."
+plugins.engineRouteInputKept,"What is sent and answered is recorded.","O que é enviado e respondido fica registrado."
+plugins.engineRouteUnitGpu,GPU milliseconds,milissegundos de GPU
+plugins.engineRouteUnitTokens,input and output tokens,tokens de entrada e saída
+plugins.engineRouteUnitWork,{name},{name}
+plugins.engineRoutesHint,"Applications call them with an API key that has the engine routes permission; the node records every call.","Aplicações as chamam com uma chave de API que tenha a permissão de rotas de motor; o node registra toda chamada."
+plugins.engineRoutesTitle,Routes this plugin registers,Rotas que este plugin registra
+plugins.engineRoutesWidenTitle,This version registers new routes or changes them,Esta versão registra rotas novas ou as altera
 plugins.featured,Featured,Destaque
 plugins.formSubtitle,The key is sent only to the license server and is not saved by the POM interface.,A chave é enviada apenas ao servidor de licenças e não é salva pela interface do POM.
 plugins.formTitle,Enter your license key,Digite sua chave de licença

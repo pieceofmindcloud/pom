@@ -323,8 +323,8 @@ impl PomDb {
             connection.execute(
                 "INSERT INTO api_keys
                     (id, key_hash, key_hint, label, node_id, origin_node_id, active, created_at,
-                     user_id, plugin_tools)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     user_id, plugin_tools, engine_scopes)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(id) DO UPDATE SET
                     label = excluded.label,
                     node_id = excluded.node_id,
@@ -355,6 +355,7 @@ impl PomDb {
                     &key.created_at,
                     &key.user_id,
                     key.plugin_tools as i64,
+                    serde_json::to_string(&key.engine_scopes)?,
                 ],
             )?;
             Ok(())
@@ -493,6 +494,27 @@ impl PomDb {
             let changed = connection.execute(
                 "UPDATE api_keys SET plugin_tools = ? WHERE id = ? AND active = 1",
                 params![enabled as i64, id],
+            )?;
+            if changed == 0 {
+                return Ok(None);
+            }
+            let key = connection.query_row(
+                &format!("SELECT {API_KEY_COLUMNS} FROM api_keys WHERE id = ?"),
+                params![id],
+                api_key_from_row,
+            )?;
+            Ok(Some(key))
+        })
+    }
+
+    /// Set the plugin engine routes an existing active key opens. Returns the
+    /// updated row, or `None` for an unknown or revoked key.
+    pub fn set_api_key_engine_scopes(&self, id: &str, scopes: &[String]) -> Result<Option<ApiKey>> {
+        let text = serde_json::to_string(scopes)?;
+        self.with_write("set API key engine scopes", |connection| {
+            let changed = connection.execute(
+                "UPDATE api_keys SET engine_scopes = ? WHERE id = ? AND active = 1",
+                params![text, id],
             )?;
             if changed == 0 {
                 return Ok(None);
@@ -1634,6 +1656,7 @@ impl PomDb {
             created_at: marker.into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         self.insert_api_key(&key)
     }
@@ -2016,6 +2039,20 @@ fn ensure_schema(connection: &Connection) -> Result<()> {
             [],
         )?;
     }
+    let has_engine_scopes = connection
+        .prepare("PRAGMA table_info(api_keys)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .any(|column| column == "engine_scopes");
+    if !has_engine_scopes {
+        // The plugin engine routes a key opens (`/v1/engines/...`), a JSON
+        // list. Every key minted before the column opens none.
+        connection.execute(
+            "ALTER TABLE api_keys ADD COLUMN engine_scopes TEXT NOT NULL DEFAULT '[]'",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -2114,7 +2151,7 @@ pub(crate) fn secure_database_permissions(path: &Path) -> Result<()> {
 /// Columns of an `ApiKey`, in `api_key_from_row` order.
 const API_KEY_COLUMNS: &str =
     "id, key_hash, key_hint, label, node_id, origin_node_id, active, created_at, user_id,
-     plugin_tools";
+     plugin_tools, engine_scopes";
 
 /// `local_secrets` row holding this node's own API key (`node_api_key`).
 const NODE_API_KEY_SECRET: &str = "node_api_key";
@@ -2143,6 +2180,11 @@ fn api_key_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ApiKey> {
         created_at: row.get(7)?,
         user_id: row.get(8)?,
         plugin_tools: row.get::<_, i64>(9)? != 0,
+        engine_scopes: row
+            .get::<_, String>(10)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -2357,6 +2399,7 @@ mod tests {
             created_at: "2026-09-02T10:00:00Z".into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         })
         .unwrap();
         assert!(db.api_key_for_token("sk-secret").unwrap().is_some());
@@ -2377,6 +2420,7 @@ mod tests {
             created_at: "2026-09-02T10:00:00Z".into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         reopened.insert_api_key(&key).unwrap();
         assert!(reopened.api_key_for_token("sk-secret").unwrap().is_none());
@@ -2408,6 +2452,7 @@ mod tests {
                 created_at: "2026-09-07T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         }
@@ -2740,6 +2785,7 @@ mod tests {
             created_at: created.into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         db.insert_api_key(&key("old", "pom-n1", "n1", "2026-01-01"))
             .unwrap();
@@ -2878,6 +2924,7 @@ mod tests {
             created_at: "2026-01-02".into(),
             user_id: String::new(),
             plugin_tools: true,
+            engine_scopes: Vec::new(),
         })
         .unwrap();
         drop(db);

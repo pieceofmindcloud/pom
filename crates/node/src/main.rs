@@ -199,6 +199,8 @@ mod plan;
 mod plugin_dev;
 #[path = "inference/plugin_engine.rs"]
 mod plugin_engine;
+#[path = "inference/plugin_engine_route.rs"]
+mod plugin_engine_route;
 mod plugin_github;
 #[path = "plugin_host.rs"]
 mod plugin_host;

@@ -1861,6 +1861,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         assert_eq!(api_key_identity(&key), "finance-id");
         assert_ne!(api_key_identity(&key), "sk-secret");
@@ -1935,6 +1936,7 @@ mod tests {
                     created_at: String::new(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
                 crate::config::ApiKey {
                     id: "revoked-id".into(),
@@ -1947,6 +1949,7 @@ mod tests {
                     created_at: String::new(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
             ],
             blocked_nodes: vec![],
@@ -2018,6 +2021,7 @@ mod tests {
                 created_at: String::new(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             }],
             blocked_nodes: vec![],
             quic_enabled: false,
@@ -2065,6 +2069,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         state.database.insert_api_key(&key).unwrap();
         state.auth.write().await.api_keys.push(key);

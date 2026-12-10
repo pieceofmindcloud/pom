@@ -1135,6 +1135,7 @@ mod tests {
             draft_architectures: Vec::new(),
             hf_architectures: Vec::new(),
             folder_formats: Vec::new(),
+            routes: Vec::new(),
             basalt_architectures: Vec::new(),
             gpu_compute_capabilities: Vec::new(),
             vision: false,

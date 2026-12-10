@@ -57,6 +57,9 @@ use tracing::{info, warn};
 
 /// The capability a node announces while a plugin engine serves its model.
 pub(crate) const CAPABILITY_PREFIX: &str = "engine/plugin-v1:";
+/// The capability that says this node serves `POST /api/internal/plugins/:code/engine/route/*path`
+/// (`plugin_engine_route::internal_route`): a gateway posts a declared route to a machine only when it announces it.
+pub(crate) const ROUTES_CAPABILITY: &str = "engine/plugin-routes-v1";
 /// The capability that says a whole-model plugin engine has a prefill/decode role other than both.
 pub(crate) const ROLE_CAPABILITY_PREFIX: &str = "engine/plugin-role-v1:";
 /// How long the gateway waits for a prefill machine to read a prompt and answer.
@@ -67,7 +70,7 @@ pub(crate) const MAX_GENERATION_BODY: usize = crate::openai::PROMPT_BODY_LIMIT;
 /// How often the target node reads the plugin's engine state.
 const STATUS_POLL: Duration = Duration::from_secs(2);
 /// One generation may run for a long time (a long prompt, a long answer).
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
+pub(crate) const GENERATION_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
 const SAMPLING_KEYS: [&str; 7] = [
     "temperature",
     "top_p",
@@ -494,6 +497,7 @@ pub(crate) const STAGE_LINK_DTYPES: [&str; 3] = [
 fn health_capabilities(cfg: &crate::runtime::NodeConfig, code: &str) -> Vec<String> {
     let mut caps = vec![capability(code)];
     caps.extend(STAGE_LINK_DTYPES.iter().map(|cap| cap.to_string()));
+    caps.push(ROUTES_CAPABILITY.to_string());
     if !cfg.inference_role.is_both() && !crate::plugin_stage_link::is_stage(cfg) {
         caps.push(role_capability(cfg.inference_role));
     }
@@ -959,14 +963,17 @@ pub(crate) fn loopback_client() -> &'static reqwest::Client {
     })
 }
 
-async fn post_local(
+/// Posts `body` to the plugin's loopback server at `/pom/<path>`: `generate` for a generation, `route/<path>` for a
+/// route its service declares (`plugin_engine_route`).
+pub(crate) async fn post_local(
     plugins: &crate::plugins::PluginManager,
     code: &str,
+    path: &str,
     body: Vec<u8>,
 ) -> Result<reqwest::Response, String> {
     let (port, token) = local_upstream(plugins, code).await?;
     loopback_client()
-        .post(format!("http://127.0.0.1:{port}/pom/generate"))
+        .post(format!("http://127.0.0.1:{port}/pom/{path}"))
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body)
@@ -997,7 +1004,7 @@ async fn open_stream(
         fetched = fetch;
         lookup_ms = Some(ms);
         let bytes = serde_json::to_vec(body).map_err(|error| error.to_string())?;
-        post_local(&state.plugins, code, bytes).await?
+        post_local(&state.plugins, code, "generate", bytes).await?
     } else {
         let peer = state
             .all_peers()
@@ -2231,7 +2238,7 @@ pub(crate) async fn engine_generate_route(
     let turn = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
     let (fetched, lookup_ms) = super::plugin_session::prepare_timed(&state, &code, &turn).await;
     let fetched = fetched.map(|fetch| fetch.to_json());
-    let response = match post_local(&state.plugins, &code, body.to_vec()).await {
+    let response = match post_local(&state.plugins, &code, "generate", body.to_vec()).await {
         Ok(response) => response,
         Err(error) => return refuse(StatusCode::SERVICE_UNAVAILABLE, &error),
     };
@@ -2858,7 +2865,8 @@ mod tests {
                 "engine/plugin-v1:strata",
                 "inference/frame-v1-dtype-f8",
                 "inference/frame-v1-dtype-i4g64",
-                "inference/frame-v1-dtype-i4g128"
+                "inference/frame-v1-dtype-i4g128",
+                "engine/plugin-routes-v1"
             ])
         );
         // a whole-model prefill machine says its role; the plugin hears it in engine.load
@@ -2874,6 +2882,7 @@ mod tests {
                 "inference/frame-v1-dtype-f8",
                 "inference/frame-v1-dtype-i4g64",
                 "inference/frame-v1-dtype-i4g128",
+                "engine/plugin-routes-v1",
                 "engine/plugin-role-v1:prefill"
             ])
         );

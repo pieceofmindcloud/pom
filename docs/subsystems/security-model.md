@@ -283,6 +283,18 @@ An API key never leaves the node that minted it.
   it before the request leaves; the principal admits the message by the
   sender's transport identity and membership.
 
+## Plugin engine routes
+
+A plugin engine's routes (`/v1/engines/:code/*path`) reach code the core does
+not know, on the gateway's origin, so they are opened deliberately: only a
+key whose `engine_scopes` names the engine or the route gets in (a key minted
+for the models opens none), only a route the release manifest declares (shown
+at install) and the running service repeats is served, the serving machine
+checks the body against the route's limits and proves the caller's role
+itself, and the answer can carry neither active content nor the engine's
+headers. Every call is audited with its input and answer (`inference.md`,
+7.1).
+
 ## Plugin tools at `/mcp`
 
 A plugin tool runs on this machine with this machine's data, so `/mcp` does

@@ -1040,6 +1040,7 @@ mod tests {
                 created_at: "2026-11-14T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
 
@@ -1107,6 +1108,7 @@ mod tests {
                 created_at: "2026-11-14T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         let app = axum::Router::new()
@@ -1163,6 +1165,7 @@ mod tests {
                 created_at: "2026-11-29T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         let app = axum::Router::new()
@@ -1236,6 +1239,7 @@ mod tests {
                 created_at: "2026-12-01T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         let app = axum::Router::new()

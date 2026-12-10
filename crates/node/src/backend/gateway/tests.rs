@@ -27,6 +27,7 @@ mod tests {
                 created_at: "2026-09-07T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         let app = Router::new()

@@ -19,6 +19,7 @@ by the plugin code.
  "settings": [{"key", "type": "number|integer|boolean|select", "label": {"en","pt-BR"},
                "description": {"en","pt-BR"}, "min"?, "max"?, "options"?, "placement"?: "pom"}],
  "stages"?: true, "vision"?: true, "logs": true,
+ "routes"?: [{"path": "decide"}, {"path": "image/decide"}],
  "pom_settings"?: ["prefill_max_inflight_chunks", "hidden_state_dtype", "inference_role", "prefill_min_tokens",
                   "cache_types", "batch", "sampling"]}
 ```
@@ -89,7 +90,9 @@ screen route may stay for direct links. vLLM and Avalon are the references.
 
 While the plugin serves, the node announces `engine/plugin-v1:<code>` (and
 `engine/plugin-role-v1:<role>` for a role) instead of the hidden-state
-capabilities, so no gateway plans it as a llama.cpp hop.
+capabilities, so no gateway plans it as a llama.cpp hop. It also announces
+`engine/plugin-routes-v1`: it takes the internal route that carries a
+declared route from another machine's gateway (below).
 
 ## Generation (`POST /pom/generate` on `engine.upstream`)
 
@@ -121,6 +124,64 @@ Answer: NDJSON, one object per line, in order:
 Between machines the gateway posts the same body to the target's
 `/api/internal/plugins/<code>/engine/generate` (signed); the plugin sees only
 loopback.
+
+## Routes beyond generation (`engine_routes`, `routes`, `POST /pom/route/<path>`)
+
+An engine whose API is not a text generator (embeddings, a classifier, a
+decision engine) declares its routes **in its release manifest**, in the
+`engine_routes` section the operator sees before installing, and repeats the
+paths in its service's `routes` at run time. A route is served only while
+both declare it.
+
+```json
+"engine_routes": {"list": [
+  {"path": "decide", "description": "Answers typed questions",
+   "max_body_kb": 256, "accept": ["application/json"], "produce": ["application/json"],
+   "timeout_s": 60, "usage": {"unit": "work", "name": "decisions"}, "log_input": true}
+]}
+```
+
+Paths are relative (lowercase letters, digits, `.`, `_`, `-`, `/`; no empty or
+dot-only segment; at most 32 routes). `max_body_kb` 1..4096 (256),
+`timeout_s` 1..600 (60). `accept` from `application/json`, `audio/wav|ogg|webm`,
+`image/png|jpeg|webp`, `video/mp4|webm`; `produce` from `application/json`,
+`text/event-stream`, `audio/wav|ogg` - never a type a browser runs.
+`usage.unit` is how the route is metered: `gpu_ms`, `tokens` or `work` (with
+a `name`). `log_input: false` is allowed only for a route that takes no JSON.
+The node refuses a manifest whose section breaks a rule.
+
+A client calls `POST /v1/engines/<code>/<path>` with an API key whose
+`engine_scopes` opens the engine, a JSON body with a `model` (or a media body
+and `?model=`). The node finds the machine that serves the model; that
+machine checks the body size, the media type and the route, and posts the body
+to `POST /pom/route/<path>` on `engine.upstream` with the bearer token of
+`/pom/generate`, the request's `content-type`, and who calls:
+`x-pom-caller-role` (`principal`, `admin`, `member`, `visitor`, proved by the
+trust chain), `x-pom-key-id`, `x-pom-user-id` (when a person signed in),
+`x-pom-gateway-node` and `x-pom-request-id`. A plugin that charges uses them.
+
+Answer `200` with one of the route's `produce` types, or an error status
+(`400`, `404`, `409`, `413`, `422`, `429` with `retry-after`, `503`) with
+`{"error": {"message"}}`: the node relays only the message (300 characters),
+any other status becomes `502`, and an undeclared type is refused. Report the
+usage in the route's unit in `x_pom.usage` of a JSON answer or of the last SSE
+event (`{"gpu_ms"}`, `{"input_tokens", "output_tokens"}` or `{"work"}`), or in
+an `x-pom-usage` header (JSON) of a media answer; the node never records more
+GPU time than the call took. Every call is audited with its input and answer.
+Close the request when the connection drops. Between machines the gateway
+posts a signed envelope (`content_type`, the body in base64, the caller) to
+the target's `/api/internal/plugins/<code>/engine/route/<path>`, and the
+target posts it to its own engine, so the plugin still sees loopback only.
+
+What the operator sees: the install and update dialogs list each route with
+its unit; the Logs plugin lists the calls as the `engine` kind with the input,
+the answer (media played back when kept) and the usage; its Quota screen
+limits GPU milliseconds per window (`gpu_ms_limit`), counted from the
+`gpu_ms` the node recorded, so report `gpu_ms` honestly even on a route
+metered in `work` or `tokens` if you want the operator's GPU budget to see it.
+A budget is checked before the call and the cost known after it, so the call
+that crosses it still runs. A worked example is `pom-plugin-base`: an `echo`
+route, a button on its screen that calls it, and the record in the Logs plugin.
 
 ## Typed decisions (`probe`)
 

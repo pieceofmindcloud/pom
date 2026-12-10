@@ -218,7 +218,9 @@ Per-file list:
   node that minted it and works there only, so there is no node picker. Each
   active key has a "Plugin tools" checkbox that posts
   `/admin/api-keys/:id/plugin-tools` and refetches the list, so keys minted
-  before the permission existed can open `/mcp`.
+  before the permission existed can open `/mcp`, and an "Engine routes"
+  checkbox (also offered at creation) that posts
+  `/admin/api-keys/:id/engine-scopes` with `["*"]` or `[]`.
 - `DeploymentLogDock.tsx` - the Dashboard's cluster console for any admin,
   with no plugin: a collapsed bar that expands upwards to half the area and
   reads the core's live tail (`useClusterConsole`, `/api/ui/cluster-console`).

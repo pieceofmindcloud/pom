@@ -410,6 +410,18 @@ inference service runs a whole model instead through `plugin_engine.rs`.
 - `executor.rs` - `ExecutionEngine`, the single source of the engine label that
   goes out in the telemetry (`llama.cpp`, `plugin`; missing on an old peer it
   becomes unknown in the interface), and `LLAMA_CPP_PATH`.
+- `plugin_engine_route.rs` - the routes a plugin engine declares beyond generation: in its manifest
+  (`engine_routes`, with limits) and in its running service (`routes`); both must declare one. The client
+  route `engine_route` (`POST /v1/engines/:code/*path`, registered in `openai.rs`) checks the key's
+  `engine_scopes` (`scope_allows`, `clean_scopes`), reads the `model` (JSON body or `?model=` for media),
+  plans it and requires `plugin_of_plan` to name `:code`. `call_engine` (on the serving machine) checks the
+  route's body size, media type and timeout and posts to the engine's `POST /pom/route/<path>` with the
+  caller (`Identity`) in `x-pom-*` headers; on another machine the gateway posts an `Envelope`, signed, to
+  `internal_route`, only if that peer announces `ROUTES_CAPABILITY`. `checked_answer` keeps a listed status
+  and a declared media type and reduces errors; `hardened` adds `nosniff`, a sandbox CSP and `no-store`.
+  `Relayed` keeps the answer (8 MiB), reads the usage in the route's unit (`reported_usage`, `gpu_ms`
+  bounded by wall time) and writes every call to the audit with its input and answer when the stream ends or
+  is dropped. `quota::admit` counts one request.
 - `plugin_engine.rs` - whole-model inference by a plugin's inference service
   (`RuntimeParams::inference_service`, for example `"strata"`). On the target
   node, `run` replaces `infer_server::run` inside the runtime supervisor: it
@@ -421,7 +433,7 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   `engine.unload` when the generation ends; an `error` state, or `idle` after
   having served, ends the generation so the supervisor restarts it within its
   budget. While it runs, `Network::set_external_engine` makes the announce
-  carry only `engine/plugin-v1:<code>` (plus the tunnel capability), never the
+  carry only `engine/plugin-v1:<code>` (plus `engine/plugin-routes-v1` and the tunnel capability), never the
   hidden-state capabilities. On the gateway, `plugin_of_plan` recognises a
   plan whose steps are all whole slices served that way, and `generate` posts
   the rendered prompt to its last step's generation route (locally through `engine.upstream`, remotely

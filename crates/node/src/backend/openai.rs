@@ -56,6 +56,14 @@ pub fn routes() -> Router<GatewayState> {
         // Typed decisions in the TypeSafe Jev shape (see `crate::decisions`).
         .route("/v1/systemone", post(crate::decisions::systemone))
         .route("/v1/decisions", post(crate::decisions::systemone))
+        // A route a plugin's inference service declares, to the machine that serves the model
+        // (`crate::plugin_engine_route`); the body is the engine's, not a prompt.
+        .route(
+            "/v1/engines/:code/*path",
+            post(crate::plugin_engine_route::engine_route).layer(DefaultBodyLimit::max(
+                crate::plugin_engine_route::MAX_ROUTE_BODY,
+            )),
+        )
         // Browser-based harnesses preflight before posting.
         .route("/v1/chat/completions", axum::routing::options(preflight))
         .route("/v1/completions", axum::routing::options(preflight))

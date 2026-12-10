@@ -676,7 +676,8 @@ validates the optional `host.services` answer of every running plugin into
 machine) and serves `POST /api/internal/plugins/:code/peer/:op`, which forwards
 a signed call from a live peer to the plugin's `peer.<op>` operation together
 with the caller (`node_id`, `head`). A call without the signed envelope is
-refused. A service of kind `inference` may also list the GGUF
+refused. A service of kind `inference` may also list the `routes` it serves
+beyond generation (`POST /v1/engines/:code/*path`, `src/inference/plugin_engine_route.rs`) and the GGUF
 `architectures` its engine runs and the POM deployment settings that apply to
 it (`pom_settings`, checked against `POM_SETTINGS`: `prefill_max_inflight_chunks`,
 `hidden_state_dtype`, `inference_role`). See `docs/subsystems/plugins-ui.md`, "Services

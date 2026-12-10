@@ -634,7 +634,8 @@ boundary.
   the text up to the state is the prefix-cache key and the head's retain
   boundary (`retain_prefix_bytes`), so repeated questions over new states
   reuse the question's KV. See `docs/subsystems/inference.md` 3.9.
-- `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path;
+- `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path; it also registers
+  `POST /v1/engines/:code/*path` (`plugin_engine_route.rs`, a plugin engine's own routes);
   `max_tokens` of the request is `min(requested, n_ctx remaining)`, with
   a request that names no ceiling (`max_tokens`/`max_completion_tokens`
   absent, also in `/v1/messages`) asks `UNBOUNDED_MAX_TOKENS`, which
@@ -1092,7 +1093,9 @@ change lands in the right place.
   `DELETE /admin/nodes/:id`, `POST /admin/regenerate-key`, `GET+POST /admin/api-keys`,
   `DELETE /admin/api-keys/:key`, `POST /admin/api-keys/:key/plugin-tools {enabled}` (turns the
   `/mcp` permission on or off for an existing active key; 404 for an unknown or revoked one;
-  `PomDb::set_api_key_plugin_tools`), `GET /admin/transfer-offers` (the same offers as
+  `PomDb::set_api_key_plugin_tools`), `POST /admin/api-keys/:key/engine-scopes {scopes}` (the plugin
+  engine routes a key opens, `*`, `<code>`, `<code>/<path>`; `PomDb::set_api_key_engine_scopes`, the
+  `api_keys.engine_scopes` JSON column), `GET /admin/transfer-offers` (the same offers as
   `transfer.rs::list_offers`), `GET /admin/slots` (local `/health` view of KV snapshots plus
   `prefix_auto_cache` index stats when Phase 3 is on) and
   `POST /admin/slots/:name?action=save|restore|erase` (the deployment-wide KV snapshot via

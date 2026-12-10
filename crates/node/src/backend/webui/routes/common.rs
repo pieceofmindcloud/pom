@@ -105,6 +105,12 @@ pub(super) fn routes() -> Router<GatewayState> {
             ),
         )
         .route(
+            "/api/internal/plugins/:code/engine/route/*path",
+            post(crate::plugin_engine_route::internal_route).layer(
+                axum::extract::DefaultBodyLimit::max(crate::plugin_engine_route::MAX_ENVELOPE_BODY),
+            ),
+        )
+        .route(
             "/api/internal/plugins/:code/engine/session/chunk",
             post(crate::plugin_session::engine_session_chunk_route).layer(
                 axum::extract::DefaultBodyLimit::max(crate::plugin_session::SESSION_PIECE + 4096),

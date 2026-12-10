@@ -39,6 +39,10 @@ pub fn admin_routes() -> Router<crate::gateway::GatewayState> {
         .route("/admin/api-keys", get(list_api_keys).post(generate_api_key))
         .route("/admin/api-keys/:key", delete(revoke_api_key))
         .route("/admin/api-keys/:key/plugin-tools", post(set_plugin_tools))
+        .route(
+            "/admin/api-keys/:key/engine-scopes",
+            post(set_engine_scopes),
+        )
         .route("/admin/transfer-offers", get(transfer_offers))
         .route("/admin/slots", get(list_slots))
         .route("/admin/slots/:name", post(slot_action))
@@ -198,7 +202,7 @@ pub(crate) async fn create_key_for(
     node_id: String,
     user_id: String,
 ) -> anyhow::Result<IssuedApiKey> {
-    mint_key(state, label, node_id, user_id, false).await
+    mint_key(state, label, node_id, user_id, false, Vec::new()).await
 }
 
 /// The one place a key is minted. `plugin_tools` lets the key open this
@@ -211,6 +215,7 @@ async fn mint_key(
     node_id: String,
     user_id: String,
     plugin_tools: bool,
+    engine_scopes: Vec<String>,
 ) -> anyhow::Result<IssuedApiKey> {
     let secret = crate::auth::generate_api_key_secret();
     let key = ApiKey {
@@ -224,6 +229,7 @@ async fn mint_key(
         created_at: chrono::Utc::now().to_rfc3339(),
         user_id,
         plugin_tools,
+        engine_scopes: crate::plugin_engine_route::clean_scopes(&engine_scopes),
     };
     state.database.insert_api_key(&key)?;
     refresh_api_key_snapshot(state).await?;
@@ -1577,6 +1583,9 @@ struct GenerateKeyRequest {
     /// Whether the key may also call this machine's plugin tools at `/mcp`.
     #[serde(default)]
     plugin_tools: bool,
+    /// The plugin engine routes the key opens (`*`, `<code>`, `<code>/<path>`).
+    #[serde(default)]
+    engine_scopes: Vec<String>,
 }
 
 /// Mint a token.
@@ -1599,6 +1608,7 @@ async fn generate_api_key(
         state.network.node_id.clone(),
         String::new(),
         req.plugin_tools,
+        req.engine_scopes,
     )
     .await
     {
@@ -1664,7 +1674,15 @@ pub(crate) async fn plugin_mcp_key(
         .filter(|key| key.active && key.label == label && key.node_id == node_id)
         .map(|key| key.id)
         .collect::<Vec<_>>();
-    let issued = mint_key(state, label, node_id.clone(), String::new(), true).await?;
+    let issued = mint_key(
+        state,
+        label,
+        node_id.clone(),
+        String::new(),
+        true,
+        Vec::new(),
+    )
+    .await?;
     state
         .database
         .save_plugin_mcp_api_key(plugin_code, &issued.key.id, &issued.secret)?;
@@ -1759,6 +1777,45 @@ async fn set_plugin_tools(
             if let Err(error) = crate::plugins::refresh_host_context(&state).await {
                 tracing::warn!(%error, "plugin context did not refresh after permission change");
             }
+            if key.id.is_empty() {
+                key.id = crate::auth::api_key_identity(&key);
+            }
+            Json(key).into_response()
+        }
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "no active API key with this id" })),
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::error!("could not update the API key: {error}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "could not update the API key" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct EngineScopesRequest {
+    scopes: Vec<String>,
+}
+
+/// `POST /admin/api-keys/:key/engine-scopes {scopes}`: the plugin engine
+/// routes a key opens (`*`, `<code>`, `<code>/<path>`); an empty list closes
+/// them all.
+async fn set_engine_scopes(
+    _auth: ConnectionAuth,
+    State(state): State<crate::gateway::GatewayState>,
+    Path(id): Path<String>,
+    Json(req): Json<EngineScopesRequest>,
+) -> impl IntoResponse {
+    let scopes = crate::plugin_engine_route::clean_scopes(&req.scopes);
+    match state.database.set_api_key_engine_scopes(&id, &scopes) {
+        Ok(Some(mut key)) => {
+            let _ = refresh_api_key_snapshot(&state).await;
             if key.id.is_empty() {
                 key.id = crate::auth::api_key_identity(&key);
             }
@@ -1892,6 +1949,7 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".into(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             })
             .unwrap();
         let toggle = |id: &'static str, enabled: bool| {
@@ -2036,6 +2094,7 @@ mod tests {
             created_at: "2026-01-01T00:00:00Z".into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         state.database.insert_api_key(&orphan).unwrap();
 

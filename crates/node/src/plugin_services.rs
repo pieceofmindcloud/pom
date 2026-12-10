@@ -85,6 +85,12 @@ pub(crate) struct PluginService {
     /// Empty: it runs no package.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folder_formats: Vec<String>,
+    /// For a service of kind `inference`: the routes its engine serves beyond
+    /// generation. A client reaches one at `POST /v1/engines/:code/<path>`,
+    /// and the engine receives it at `POST /pom/route/<path>`
+    /// (`plugin_engine_route`). Empty: the engine serves generation only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<EngineRoute>,
     /// Kind `inference`: the architectures (`general.architecture` of the
     /// source GGUF) whose Basalt packs (`*.basalt`,
     /// `catalog::describe_basalt`) its engine runs whole.
@@ -225,6 +231,60 @@ fn parse_audio_models(kind: &str, value: &Value) -> Vec<AudioModel> {
         .collect()
 }
 
+/// One route an inference service serves beyond generation: a relative
+/// `path` (`decide`, `image/decide`), the part after `/v1/engines/:code/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct EngineRoute {
+    pub path: String,
+}
+
+/// Longest route path accepted, and how many routes one service may declare.
+const MAX_ROUTE_PATH: usize = 128;
+const MAX_ROUTES: usize = 32;
+
+/// Whether `path` is a relative route path: segments of lowercase letters,
+/// digits, `.`, `_` and `-` joined by single `/`, no segment made only of dots
+/// (so no `.` or `..`), at most 128 bytes. A client path is checked with the
+/// same rule before it is matched against what a service declares.
+pub(crate) fn valid_route_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_ROUTE_PATH
+        && path.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.bytes().all(|byte| byte == b'.')
+                && segment.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'_' | b'-')
+                })
+        })
+}
+
+/// `routes` of an `inference` entry: `[{"path": "decide"}]` (a bare string
+/// is read too). An entry that is not a valid relative path is dropped, a
+/// path declared twice counts once, and the list stops at `MAX_ROUTES`.
+fn parse_routes(kind: &str, value: &Value) -> Vec<EngineRoute> {
+    let mut routes: Vec<EngineRoute> = Vec::new();
+    if kind != "inference" {
+        return routes;
+    }
+    for entry in value.as_array().into_iter().flatten() {
+        let Some(path) = entry.as_str().or_else(|| entry["path"].as_str()) else {
+            continue;
+        };
+        if !valid_route_path(path) || routes.iter().any(|route| route.path == path) {
+            continue;
+        }
+        if routes.len() == MAX_ROUTES {
+            break;
+        }
+        routes.push(EngineRoute {
+            path: path.to_owned(),
+        });
+    }
+    routes
+}
+
 /// An ACP agent a plugin serves: `path` on its own upstream (`ui.upstream`),
 /// reached by the browser as `/api/ui/plugins/<code>/proxy<path>`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -331,6 +391,7 @@ impl PluginService {
             draft_architectures: Vec::new(),
             hf_architectures: Vec::new(),
             folder_formats: Vec::new(),
+            routes: Vec::new(),
             basalt_architectures: Vec::new(),
             gpu_compute_capabilities: Vec::new(),
             vision: false,
@@ -755,6 +816,7 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
         let pom_settings = parse_pom_settings(&kind, &entry["pom_settings"]);
         let components = parse_components(&kind, &entry["components"]);
         let workflows = parse_workflows(&kind, &entry["workflows"]);
+        let routes = parse_routes(&kind, &entry["routes"]);
         let kind_for_audio = kind.clone();
         services.push(PluginService {
             plugin_code: plugin_code.to_owned(),
@@ -851,6 +913,7 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
             } else {
                 Vec::new()
             },
+            routes,
             stages,
             vision,
             pom_settings,
@@ -1490,5 +1553,84 @@ mod tests {
             .unwrap()
             .get("folder_formats")
             .is_none());
+    }
+
+    fn inference_with_routes(kind: &str, routes: serde_json::Value) -> serde_json::Value {
+        json!({"services": [{"id": "s1s2", "kind": kind, "name": "S1S2", "status": "ready",
+            "routes": routes}]})
+    }
+
+    #[test]
+    fn an_inference_service_declares_the_routes_it_serves() {
+        let answer = inference_with_routes(
+            "inference",
+            json!([{"path": "decide"}, {"path": "decide/many"}, "forecast", {"path": "decide"}]),
+        );
+        let service = &parse_services("s1s2", &answer)[0];
+        let paths: Vec<_> = service.routes.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["decide", "decide/many", "forecast"]);
+        // the saved form of an on-demand engine is read back by `parse_services`
+        let shown = serde_json::to_value(service).unwrap();
+        let again = parse_services("s1s2", &json!({"services": [shown]}));
+        assert_eq!(again[0].routes, service.routes);
+    }
+
+    #[test]
+    fn a_service_without_routes_serves_none() {
+        let answer = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready"}]});
+        let service = &parse_services("s1s2", &answer)[0];
+        assert!(service.routes.is_empty());
+        assert!(serde_json::to_value(service)
+            .unwrap()
+            .get("routes")
+            .is_none());
+    }
+
+    #[test]
+    fn only_an_inference_service_has_routes() {
+        let answer = inference_with_routes("rag", json!([{"path": "decide"}]));
+        assert!(parse_services("qdrant", &answer)[0].routes.is_empty());
+    }
+
+    #[test]
+    fn a_route_that_is_not_a_relative_path_is_dropped() {
+        let long = "a".repeat(129);
+        let bad = [
+            "",
+            "/decide",
+            "decide/",
+            "a//b",
+            ".",
+            "..",
+            "a/../b",
+            "a/./b",
+            "Decide",
+            "a b",
+            "a?x",
+            "a%2fb",
+            long.as_str(),
+        ];
+        for path in bad {
+            let answer = inference_with_routes("inference", json!([{"path": path}]));
+            let service = &parse_services("s1s2", &answer)[0];
+            assert!(service.routes.is_empty(), "{path:?} was kept");
+        }
+        let answer = inference_with_routes(
+            "inference",
+            json!([{"path": 3}, {"nope": "x"}, null, {"path": "image/decide"}]),
+        );
+        let service = &parse_services("s1s2", &answer)[0];
+        assert_eq!(service.routes.len(), 1);
+        assert!(valid_route_path("v1.2/a_b-c"));
+    }
+
+    #[test]
+    fn a_service_declares_at_most_max_routes() {
+        let many: Vec<_> = (0..MAX_ROUTES + 8)
+            .map(|index| json!({"path": format!("r{index}")}))
+            .collect();
+        let answer = inference_with_routes("inference", json!(many));
+        assert_eq!(parse_services("s1s2", &answer)[0].routes.len(), MAX_ROUTES);
     }
 }

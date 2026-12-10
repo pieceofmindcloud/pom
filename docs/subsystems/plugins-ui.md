@@ -421,6 +421,21 @@ node when saving is refused. An absolute storage directory that does not exist
 yet is created on save. After saving, the node resends `host.configure` and
 sends `host.event` with `preferences.changed`.
 
+### Engine routes (`engine_routes`)
+
+An inference engine plugin may declare, in its release manifest, the routes
+it serves beyond generation (`PluginManifest.engine_routes`,
+`enterprise_protocol::engine_routes`; the contract is in the
+`pom-inference-engine` skill's `engine-contract.md` and `inference.md` 7.1).
+The install dialog lists them under "Routes this plugin registers"
+(`installEngineRoutesNote` in `Plugins.tsx`, `lib/pluginEngineRoutes.ts`):
+the public path, what each takes and returns, how it is metered and whether
+its input is kept. A trusted plugin that declares routes is not installed
+without that dialog, and an update that adds a route, takes a larger body,
+changes the unit or stops keeping the input is marked in amber, in the dialog
+and in the updates check (`engineRoutesWiden`). The plugin's status carries
+the installed release's `engine_routes`.
+
 ### Tools (`tools`)
 
 The release manifest may also carry a `tools` section

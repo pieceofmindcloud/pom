@@ -202,7 +202,8 @@ Notable pairs:
   `plans/2026-11-29-single-network-workers.md`.
 - `2026-12-01-need-to-know-workers-design.md` - proposed: a worker membership
   only serves (no catalog, dashboard, inference or map of other workers); a
-  worker that consumes joins as a visitor too; successor-only routing and
+  worker uses the models only when the network's `workers_consume` setting
+  allows every worker to; successor-only routing and
   worker announces off the shared topic; admins alone unlimited.
 - `2026-11-27-plugin-sandbox-design.md` and its plan - every plugin in its
   own sandbox on Linux, macOS and Windows, applied by `pom-plugin-host`: the

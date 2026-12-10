@@ -39,5 +39,24 @@ describe("NetworkDeployments", () => {
     mount(null);
     expect(await screen.findByText("Deployments in this network")).toBeTruthy();
     expect(networkDeploymentsPath(null)).toBe("/api/ui/network-deployments");
+    expect(screen.queryByTestId("network-deployment-topology")).toBeNull();
+  });
+
+  it("draws the parts in layer order when the view carries them", async () => {
+    mocks.get.mockResolvedValue({
+      full: true,
+      deployments: [{
+        model: "m3",
+        total_layers: 30,
+        ready: true,
+        parts: [
+          { node_name: "gpu-a", start_layer: 0, end_layer: 14, ready: true, own: true },
+          { node_name: "gpu-b", start_layer: 15, end_layer: 29, ready: false },
+        ],
+      }],
+    });
+    mount(null);
+    const parts = await screen.findAllByTestId("network-deployment-part");
+    expect(parts.map((part) => part.textContent)).toEqual(["gpu-aL0-14", "gpu-bL15-29"]);
   });
 });

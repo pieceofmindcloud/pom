@@ -12,7 +12,7 @@ export interface NetworkDeployment {
   ready?: boolean;
   /** The layer ranges this machine serves in it, `[start, end]` inclusive. */
   own_parts?: [number, number][];
-  /** The reduced topology, in layer order, when the admin opened the list to this worker. */
+  /** The reduced topology, in layer order, when the admin opened the list to this member. */
   parts?: NetworkDeploymentPart[];
 }
 
@@ -73,7 +73,7 @@ export function useNetworkDeployments(network: string | null, enabled = true) {
  * What a member that is not an admin sees of a network's deployments
  * (need-to-know workers spec, 12.2). The admin answers by the network's
  * privacy settings: the deployments this machine serves a part of, or all of
- * them when the admin opened the list to its role. A worker the list is open
+ * them when the admin opened the list to its role. A member the list is open
  * to also sees each deployment's parts (node name and layers), never an
  * address or the hardware.
  */

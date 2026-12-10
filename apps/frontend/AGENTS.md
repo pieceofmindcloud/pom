@@ -96,7 +96,9 @@ Logs/Statistics code does not live here: it lives in `pom-plugin-logs`. The API
 (`/api/ui/requests`, `/api/ui/requests/stats`) remains the authority and refuses
 the data without an entitlement.
 
-The `visitor` profile is a reduced view of the interface: conversations,
+The `visitor` profile is a reduced view of the interface: conversations, the
+Dashboard (exactly `/`: the deployments, and their machines by name, that the
+admin opens to visitors; its home stays `/chat`),
 Network Chat only when the network opens it (`NetworkSettings.chat_visitors`,
 read through `useNetworkChatOpen`; otherwise the entry is hidden and the Sidebar
 and `PluginBridge` do not poll the snapshot), documentation, API key, Plugins (catalog, installation and local

@@ -356,7 +356,8 @@ describe("Sidebar", () => {
     expect(screen.getByRole("button", { name: "Minha Rede" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Documentação" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Configurações" })).toBeTruthy();
-    expect(screen.queryByText("Painel")).toBeNull();
+    // The Dashboard shows what the admin opens to visitors.
+    expect(screen.getByText("Painel")).toBeTruthy();
     expect(screen.getByTestId("chat-session-list").className).toContain("overflow-y-auto");
 
     const olderChoice = screen.getAllByRole("button", { name: /Conversa antiga/ })

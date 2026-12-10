@@ -219,7 +219,7 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
   // Visitors are not part of the cluster: the map, the details, the coverage
   // and the counts are the members'; visitors are counted apart.
   // A member that is not an admin knows only itself; the admin's answer adds
-  // the parts of the deployments it opened to this worker, so the Flow draws
+  // the parts of the deployments it opened to this member, so the Flow draws
   // the machines by name (`withDeploymentParts`).
   const deploymentsView = useNetworkDeployments(network, !isAdmin);
   const split = useMemo(() => {
@@ -448,7 +448,7 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
         {!detailed || view === "minima" ? (
           <>
             {/* A member that is not an admin gets the network's deployments
-                from an admin, by its privacy settings: a worker the list is
+                from an admin, by its privacy settings: a member the list is
                 open to also sees each part's node and layers. */}
             {!isAdmin && <NetworkDeployments network={network} />}
             {mixedEngineModels.length > 0 && (

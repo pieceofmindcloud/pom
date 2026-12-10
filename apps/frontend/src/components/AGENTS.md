@@ -942,7 +942,7 @@ Per-file list:
   (`GET /api/ui/network-deployments?network=`), as that network's admin
   answers by its privacy settings: those this machine serves a part of, with
   its layers, or every one when the admin opened the list to its role. A
-  worker the list is open to also gets each deployment's `parts`, drawn as a
+  worker or visitor the list is open to also gets each deployment's `parts`, drawn as a
   strip of node name and layers in layer order (`PartsStrip`, its own part
   highlighted); never an address or the hardware. Drawn on the Dashboard for
   non-admins, whose Flow canvas also draws those parts

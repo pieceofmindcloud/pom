@@ -2355,11 +2355,11 @@ other cluster reads. Its deployments come from an admin:
   total_layers, ready, own_parts, parts}]}`. `full` and the list follow
   `NetworkSettings.privacy` and `deployments_visible_to`: with privacy on, or
   for a role the admin did not open, only the deployments the caller serves a
-  part of (none for a visitor); else every one. A worker the list is open to
-  also gets `parts`, the reduced topology its dashboard draws
-  (`network_view::shows_topology`): each part's `node_name`, `start_layer`,
-  `end_layer`, `ready` and `own`, in layer order. A visitor never gets it, and
-  no node id, address, hardware or route crosses. The admin decides at each
+  part of (none for a visitor); else every one. A member the list is open to,
+  worker or visitor, also gets `parts`, the reduced topology its dashboard
+  draws (`network_view::shows_topology`): each part's `node_name`,
+  `start_layer`, `end_layer`, `ready` and `own`, in layer order. No node id,
+  address, hardware or route crosses. The admin decides at each
   answer, so a settings change applies to the next read.
 - `GET /api/ui/network-deployments?network=<id>` (`LocalOnly`): this machine's
   operator asks for the own network (no `network`) or a remote membership; an

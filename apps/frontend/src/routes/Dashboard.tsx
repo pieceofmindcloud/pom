@@ -17,11 +17,12 @@ import { DeploymentLogDock } from "../components/DeploymentLogDock";
 import { UndeployPipeline } from "../components/UndeployPipeline";
 import { AddNodeDialog } from "../components/AddNodeDialog";
 import { ModelNetworkCanvas } from "../components/ModelNetworkCanvas";
-import { NetworkDeployments } from "../components/NetworkDeployments";
+import { NetworkDeployments, useNetworkDeployments } from "../components/NetworkDeployments";
 import { ImageAddReplicaButton, ImagePipelineMap, ImageUndeploy } from "../components/ImagePipelineMap";
 import { AudioUndeployButton, useAudioDeployments } from "../components/AudioDeployStudio";
 import { AudioPipelineMap, audioModelId, deployIdOfAudioModel } from "../components/AudioPipelineMap";
 import { canvasModelIds } from "../lib/networkGraph";
+import { withDeploymentParts } from "../lib/deploymentParts";
 import { deployIdOfImageModel, imageModelId } from "../lib/imagePipeline";
 import { Button, Empty, ErrorState, Footnote, Panel, Select, Skeleton } from "../components/ui";
 import { canSeePeerDetails } from "../lib/access";
@@ -217,7 +218,15 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
 
   // Visitors are not part of the cluster: the map, the details, the coverage
   // and the counts are the members'; visitors are counted apart.
-  const split = useMemo(() => (cluster.data ? splitVisitors(cluster.data) : null), [cluster.data]);
+  // A member that is not an admin knows only itself; the admin's answer adds
+  // the parts of the deployments it opened to this worker, so the Flow draws
+  // the machines by name (`withDeploymentParts`).
+  const deploymentsView = useNetworkDeployments(network, !isAdmin);
+  const split = useMemo(() => {
+    if (!cluster.data) return null;
+    const known = isAdmin ? cluster.data : withDeploymentParts(cluster.data, deploymentsView.data);
+    return splitVisitors(known);
+  }, [cluster.data, isAdmin, deploymentsView.data]);
   const c = split?.members;
   const visitorCount = split?.visitors.length ?? 0;
   // Two lists: who serves the active model, in pipeline order, and the rest of

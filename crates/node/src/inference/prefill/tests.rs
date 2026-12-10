@@ -1829,6 +1829,7 @@ mod tests {
             question: Some("move".into()),
             question_type: Some("choice".into()),
             options: vec!["down".into(), "left".into(), "up".into()],
+            ..Default::default()
         };
         let summary = probe.trace_summary(
             &json!({"labels": ["A", "B", "C"], "probabilities": [0.1, 0.6, 0.3], "mass": 0.95, "probe_ms": 69.8861}),

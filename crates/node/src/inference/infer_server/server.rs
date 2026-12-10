@@ -73,6 +73,8 @@ impl InferState {
                     penalty_last_n: cfg.dry_penalty_last_n as usize,
                     breakers: dry_breakers,
                 },
+                logprobs: None,
+                logit_bias: Default::default(),
                 reasoning: crate::llm::ReasoningBudget {
                     tokens: cfg.reasoning_budget,
                     start: thinking_start,
@@ -82,6 +84,7 @@ impl InferState {
             thinking_forced_open,
             preserved_specials,
             thinking_open: HashMap::new(),
+            prefix_tokens: HashMap::new(),
             meters: Default::default(),
             tail_embeddings: false,
             no_thinking: cfg.no_thinking,

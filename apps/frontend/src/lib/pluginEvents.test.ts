@@ -252,6 +252,7 @@ describe("pom-plugin-events/v1", () => {
       const engine = buildPluginHost().plugin("basalt").engine;
       expect(typeof engine.call).toBe("function");
       expect(typeof engine.models).toBe("function");
+      expect(typeof buildPluginHost().plugin("jarvis").llm.turn).toBe("function");
     });
 
     it("hands a plugin's audio and Chat helpers to its scoped API (version 11)", () => {

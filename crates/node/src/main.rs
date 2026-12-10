@@ -47,6 +47,8 @@ mod auth;
 mod demo_slots;
 #[path = "backend/provider_settings.rs"]
 mod provider_settings;
+#[path = "backend/turn.rs"]
+mod turn;
 #[path = "backend/user_keys.rs"]
 mod user_keys;
 #[path = "backend/user_session.rs"]

@@ -43,7 +43,7 @@ desktop = ["dep:tao", "dep:wry", "dep:webkit2gtk"]
 [dependencies]
 # All the llama.cpp code (FFI, MTP, MoE, GGUF, sysmon) lives here, so that
 # editing the backend/network/routing of `node` does not rebuild it.
-llama-engine = { git = "https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git", rev = "b90e71ae3238da60f49e7d515bdb2268f1a8af11" }
+llama-engine = { git = "https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git", rev = "9e319e0c098b9a0610030c343c9d99fec0006e51" }
 brand = { path = "../brand" }
 enterprise-protocol = { path = "../enterprise-protocol" }
 arc-swap = "1"

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, forgetChatApiKey } from "./api";
-import { callEngine, engineModels } from "./chatEngine";
+import { callEngine, engineModels, llmTurn } from "./chatEngine";
 
 afterEach(() => {
   forgetChatApiKey();
@@ -73,5 +73,37 @@ describe("plugin engine host helpers", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(callEngine("basalt", "turn", {})).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("sends a micro-turn to /v1/turn with the model the Chat would use", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/ui/chat-key") return json({ key: "sk-panel" });
+      if (url.startsWith("/v1/models")) return json({ data: [{ id: "qwen4" }, { id: "other" }] });
+      return json({ text: "Hi", listen: false, p_listen: 0.1 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+
+    await expect(llmTurn({ messages: [{ role: "user", content: "hello" }] }, { signal: controller.signal }))
+      .resolves.toEqual({ text: "Hi", listen: false, p_listen: 0.1 });
+
+    const call = fetchMock.mock.calls.find(([input]) => String(input) === "/v1/turn") as unknown as [string, RequestInit];
+    expect(call).toBeDefined();
+    const [, init] = call;
+    expect(init.method).toBe("POST");
+    expect(new Headers(init.headers).get("X-API-Key")).toBe("sk-panel");
+    expect(JSON.parse(String(init.body))).toEqual({ messages: [{ role: "user", content: "hello" }], model: "qwen4" });
+    expect(init.signal).toBe(controller.signal);
+  });
+
+  it("rejects a micro-turn with the node's error", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/ui/chat-key") return json({ key: "sk-panel" });
+      if (url.startsWith("/v1/models")) return json({ data: [{ id: "m" }] });
+      return json({ error: { message: "the engine has no micro-turn route" } }, 409);
+    }));
+    await expect(llmTurn({ messages: [] })).rejects.toMatchObject({ status: 409, message: "the engine has no micro-turn route" });
   });
 });

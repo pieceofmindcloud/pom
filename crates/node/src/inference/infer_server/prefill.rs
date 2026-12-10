@@ -80,6 +80,22 @@ mod prefix_reuse_gate_tests {
     }
 
     #[test]
+    fn probe_meta_carries_a_prefix_to_score_and_one_to_ban() {
+        let probe = parse_probe(&json!({"probe_prefix": "<", "ban_prefix": "<"}))
+            .unwrap()
+            .unwrap();
+        assert!(probe.labels.is_empty());
+        assert_eq!(probe.prefix.as_deref(), Some("<"));
+        assert_eq!(probe.ban_prefix.as_deref(), Some("<"));
+        let with_labels = parse_probe(&json!({"probe": ["A"], "probe_prefix": "<"}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(with_labels.prefix.as_deref(), Some("<"));
+        assert_eq!(with_labels.ban_prefix, None);
+        assert!(parse_probe(&json!({"ban_prefix": ""})).is_err());
+    }
+
+    #[test]
     fn gate_names_missing_and_inconsistent_peer_sessions() {
         assert_eq!(
             prefix_reuse_gate(true, 0, PrefixReuseSnapshot::default()),
@@ -412,8 +428,10 @@ pub(super) async fn handle_prefill(
     if let Some(value) = meta.get("thinking_enabled") {
         local_meta["thinking_enabled"] = value.clone();
     }
-    if let Some(value) = meta.get("probe") {
-        local_meta["probe"] = value.clone();
+    for field in ["probe", "probe_prefix", "ban_prefix"] {
+        if let Some(value) = meta.get(field) {
+            local_meta[field] = value.clone();
+        }
     }
     preserve_batch_identity(&meta, &mut local_meta);
 
@@ -485,8 +503,10 @@ pub(super) async fn handle_prefill(
         if let Some(value) = local_meta.get("thinking_enabled") {
             forward["thinking_enabled"] = value.clone();
         }
-        if let Some(value) = local_meta.get("probe") {
-            forward["probe"] = value.clone();
+        for field in ["probe", "probe_prefix", "ban_prefix"] {
+            if let Some(value) = local_meta.get(field) {
+                forward[field] = value.clone();
+            }
         }
         for field in ["start_pos", "next_pos", "stable_len"] {
             if let Some(value) = local_meta.get(field) {
@@ -621,8 +641,10 @@ pub(super) async fn handle_prefill(
         if let Some(value) = local_meta.get("thinking_enabled") {
             relay_meta["thinking_enabled"] = value.clone();
         }
-        if let Some(value) = local_meta.get("probe") {
-            relay_meta["probe"] = value.clone();
+        for field in ["probe", "probe_prefix", "ban_prefix"] {
+            if let Some(value) = local_meta.get(field) {
+                relay_meta[field] = value.clone();
+            }
         }
         if ring_overlap {
             relay_meta["ring_overlap"] = json!(true);
@@ -950,6 +972,11 @@ fn apply_mrope_positions(meta: &mut Value, positions: Option<&[[u32; 4]]>) {
 pub(super) struct HeadProbe {
     pub(super) labels: Vec<String>,
     pub(super) retain_prefix_bytes: Option<usize>,
+    /// The last peer reports the mass of every token starting with this text
+    /// (`token_ban.rs`).
+    pub(super) prefix: Option<String>,
+    /// The last peer bans every token starting with this text for the turn.
+    pub(super) ban_prefix: Option<String>,
 }
 
 /// Labels of a typed decision (`probe`): 1 to 256 short texts.
@@ -958,12 +985,20 @@ pub(super) fn parse_probe(meta: &Value) -> std::result::Result<Option<HeadProbe>
         .get("retain_prefix_bytes")
         .and_then(Value::as_u64)
         .map(|bytes| bytes as usize);
+    let prefix = super::token_ban::parse_prefix(meta, "probe_prefix")?;
+    let ban_prefix = super::token_ban::parse_prefix(meta, "ban_prefix")?;
     let Some(value) = meta.get("probe").filter(|value| !value.is_null()) else {
         // No labels to score, but the gateway may still say where the
-        // reusable part of the prompt ends (retrieved context after it).
-        return Ok(retain_prefix_bytes.map(|bytes| HeadProbe {
+        // reusable part of the prompt ends (retrieved context after it), or
+        // ask for a prefix's mass or ban.
+        if retain_prefix_bytes.is_none() && prefix.is_none() && ban_prefix.is_none() {
+            return Ok(None);
+        }
+        return Ok(Some(HeadProbe {
             labels: Vec::new(),
-            retain_prefix_bytes: Some(bytes),
+            retain_prefix_bytes,
+            prefix,
+            ban_prefix,
         }));
     };
     let labels: Vec<String> = serde_json::from_value(value.clone())
@@ -980,6 +1015,8 @@ pub(super) fn parse_probe(meta: &Value) -> std::result::Result<Option<HeadProbe>
     Ok(Some(HeadProbe {
         labels,
         retain_prefix_bytes,
+        prefix,
+        ban_prefix,
     }))
 }
 
@@ -1329,7 +1366,6 @@ pub(super) fn prefill_blocking(
     }
 
     // ── Sampling / residual ──────────────────────────────────────────────────
-    let sampling = s.sampling.clone();
 
     if is_last {
         if !is_final_chunk {
@@ -1350,19 +1386,52 @@ pub(super) fn prefill_blocking(
             timings.encode_us += encode_started.elapsed().as_micros() as u64;
             return Ok(TimedReply { bytes, timings });
         }
+        // A prefix to score or ban (`token_ban.rs`): its tokens are found
+        // before the logits are borrowed, and the ban holds for the whole turn.
+        let n_vocab = s.engine.logits_ith(n_tokens as i32 - 1).len();
+        let prefix_ids = probe
+            .as_ref()
+            .and_then(|probe| probe.prefix.clone())
+            .map(|prefix| {
+                let ids = s.prefix_token_ids(&prefix, n_vocab);
+                (prefix, ids)
+            });
+        let banned = probe
+            .as_ref()
+            .and_then(|probe| probe.ban_prefix.clone())
+            .map(|prefix| s.banned_ids(&prefix, n_vocab))
+            .unwrap_or_default();
+        let banned_count = banned.len();
+        s.sessions.get_mut(&sid_key).unwrap().banned_tokens = banned;
+        let sampling = s.sampling_for(&sid_key).into_owned();
         let logits_access_started = Instant::now();
         let recent = s.sessions[&sid_key].recent_tokens.clone();
         let logits = s.engine.logits_ith(n_tokens as i32 - 1);
         let logits_access_us = logits_access_started.elapsed().as_micros() as u64;
-        let probe_result = probe
+        let mut probe_result =
+            probe
+                .as_ref()
+                .filter(|probe| !probe.labels.is_empty())
+                .map(|probe| {
+                    let mut reply = probe_reply(&s.engine, logits, &probe.labels);
+                    // The last peer's forward pass plus the label read.
+                    reply["probe_ms"] = json!(decode_started.elapsed().as_secs_f64() * 1000.0);
+                    reply
+                });
+        if let Some((prefix, ids)) = &prefix_ids {
+            let reply = probe_result.get_or_insert_with(|| json!({}));
+            let prefix_reply = super::token_ban::prefix_probe_reply(&s.engine, logits, prefix, ids);
+            for (key, value) in prefix_reply.as_object().into_iter().flatten() {
+                reply[key] = value.clone();
+            }
+            reply["probe_ms"] = json!(decode_started.elapsed().as_secs_f64() * 1000.0);
+        }
+        if probe
             .as_ref()
-            .filter(|probe| !probe.labels.is_empty())
-            .map(|probe| {
-                let mut reply = probe_reply(&s.engine, logits, &probe.labels);
-                // The last peer's forward pass plus the label read.
-                reply["probe_ms"] = json!(decode_started.elapsed().as_secs_f64() * 1000.0);
-                reply
-            });
+            .is_some_and(|probe| probe.ban_prefix.is_some())
+        {
+            probe_result.get_or_insert_with(|| json!({}))["banned_tokens"] = json!(banned_count);
+        }
         let (next_id, sampling_timing) = sample_token_within_budget(
             logits,
             &recent,
@@ -1994,7 +2063,7 @@ pub(super) fn prefill_batch_blocking(
                 let (next_id, sampling_timing) = sample_token_within_budget(
                     logits,
                     &recent,
-                    &s.sampling,
+                    &s.sampling_for(&item.sid_key),
                     s.thinking_open_at_start(&item.sid_key),
                 );
                 super::core::mark_first_token_produced(&mut timings, decode_started);
@@ -2473,7 +2542,7 @@ pub(super) fn step_batch_blocking(
                 let (next_id, sampling_timing) = sample_token_within_budget(
                     logits,
                     &recent,
-                    &s.sampling,
+                    &s.sampling_for(&item.sid_key),
                     s.thinking_open_at_start(&item.sid_key),
                 );
                 super::core::mark_first_token_produced(&mut timings, decode_started);

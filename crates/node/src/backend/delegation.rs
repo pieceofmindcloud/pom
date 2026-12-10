@@ -60,7 +60,7 @@ const ROUTES: [&str; 4] = [
 /// membership's entry node when their model is that network's, exactly as a
 /// chat does, but they do not join the own network's delegation: a member
 /// keeps planning its own decisions there, as before.
-const DECISION_ROUTES: [&str; 2] = ["/v1/systemone", "/v1/decisions"];
+const DECISION_ROUTES: [&str; 3] = ["/v1/systemone", "/v1/decisions", "/v1/turn"];
 /// A delegated generation may run as long as a local one.
 const DELEGATE_TIMEOUT: Duration = Duration::from_secs(1800);
 const MAX_BODY: usize = 32 << 20;

@@ -38,7 +38,7 @@ function sessionFor(plugin: string, model: string): ChatSession {
 }
 
 /** The model to answer: the one asked for, else the last conversation's, else the first the network serves. */
-async function pickModel(asked?: string): Promise<string> {
+export async function pickModel(asked?: string): Promise<string> {
   if (asked) return asked;
   const recent = readChatSessions().find((session) => session.model && session.messages.length > 0)?.model;
   const served = await api.get<{ data?: Array<{ id: string }> }>("/v1/models").then((r) => (r.data ?? []).map((m) => m.id));

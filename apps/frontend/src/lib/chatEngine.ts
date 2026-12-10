@@ -2,6 +2,7 @@
 // chat API key as audio and speech (`chatImage.ts` `withKey`), while the node
 // keeps routing, route limits, quota and audit enforcement authoritative.
 import { ApiError } from "./api";
+import { pickModel } from "./chatAsk";
 import { withKey } from "./chatImage";
 
 interface ModelListing {
@@ -62,5 +63,30 @@ export async function callEngine<T = unknown>(
     return (await response.json()) as T;
   } catch {
     throw new ApiError(response.status, "the engine returned an invalid JSON answer");
+  }
+}
+
+/**
+ * One micro-turn of a full-duplex voice call on the model the Chat would use
+ * (`plugin(code).llm.turn`, host version 16). The node finds the engine that
+ * serves it: a plugin engine's `turn` route, or the llama.cpp pipeline.
+ */
+export async function llmTurn<T = unknown>(
+  body: Record<string, unknown>,
+  options: { signal?: AbortSignal } = {},
+): Promise<T> {
+  const asked = typeof body.model === "string" && body.model ? body.model : undefined;
+  const model = await pickModel(asked);
+  const response = await withKey("/v1/turn", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, model }),
+    signal: options.signal,
+  });
+  if (!response.ok) return explain(response);
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(response.status, "the node returned an invalid JSON answer");
   }
 }

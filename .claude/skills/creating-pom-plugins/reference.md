@@ -167,7 +167,7 @@ audio, chat, voice, speech, engine}` (v2, with `rpc` v4, `loader` v7,
 `plugin(code).audio`/`.chat.send` (v11), `.chat.ask`/`.voice` (v12),
 `.speech` (v13), `.window` (v10), `.chat.send`'s `said`/`onTool` options
 (v15), and `.engine.call(engineCode, path, body, {signal?})` plus
-`.engine.models(engineCode)` (v16).
+`.engine.models(engineCode)` and `.llm.turn(body, {signal?})` (v16).
 
 Rules the existing plugins follow:
 
@@ -198,6 +198,12 @@ Rules the existing plugins follow:
   panel user's live session chat key carries exact route scopes from installed
   manifests; the requested model must still be served by that engine, and all
   route declarations, limits, quota and audit remain enforced by the node.
+- `plugin(code).llm.turn(body, {signal?})` runs one micro-turn of a
+  full-duplex voice call (`POST /v1/turn`) on the model the Chat would use,
+  whatever engine serves it: a plugin engine's `turn` route, or the node's own
+  llama.cpp pipeline. Body and answer: POM `docs/subsystems/http-api.md`,
+  "Micro-turn". An inference engine plugin that wants to serve it declares a
+  `turn` engine route with that same shape.
   Other API keys need explicit `engine_scopes`.
 - Same-origin URLs: assets `/api/ui/plugins/<code>/assets/<path>`, RPC
   `/api/ui/plugins/<code>/rpc/<op>`, upstream `/api/ui/plugins/<code>/proxy/<path>`.

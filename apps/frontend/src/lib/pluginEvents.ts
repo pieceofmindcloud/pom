@@ -18,7 +18,7 @@
  * See `docs/subsystems/plugins-ui.md`, section "Events and notifications".
  */
 import { audioModels, transcribe } from "./chatAudio";
-import { callEngine, engineModels } from "./chatEngine";
+import { callEngine, engineModels, llmTurn } from "./chatEngine";
 import { onChatReply, postToChat, type ChatReply } from "./chatInbox";
 import { askChat } from "./chatAsk";
 import { speakText, speechVoices } from "./chatSpeech";
@@ -541,6 +541,11 @@ export function scopedPluginApi(code: string) {
       call: <T = unknown>(engineCode: string, path: string, body: unknown, options: { signal?: AbortSignal } = {}) =>
         callEngine<T>(engineCode, path, body, options),
       models: (engineCode: string) => engineModels(engineCode),
+    },
+    /** One micro-turn on the model being served, whatever its engine (host version 16). */
+    llm: {
+      turn: <T = unknown>(body: Record<string, unknown>, options: { signal?: AbortSignal } = {}) =>
+        llmTurn<T>(body, options),
     },
     voice: {
       leader: (onChange?: (leading: boolean) => void) => {

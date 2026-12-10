@@ -35,7 +35,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
 - `chatEngine.ts` - host SDK 16 `plugin(code).engine.call` and `.models`:
   declared plugin-engine routes and `/v1/models` entries tagged with
   `x_pom.engine` or `x_pom.engines`, all through the same chat key and node
-  enforcement as the audio/speech helpers.
+  enforcement as the audio/speech helpers; and `llmTurn`
+  (`plugin(code).llm.turn`), a micro-turn on `/v1/turn` with the model
+  `chatAsk.ts` `pickModel` chooses.
 - `chatInbox.ts` - text a plugin hands to the Chat (`plugin(code).chat.send`, host
   version 11): a queue on the panel's top window that `routes/Chat.tsx` drains while
   mounted (`subscribeChatInbox`), sending a turn or filling the composer; with no
@@ -800,7 +802,7 @@ would go.
 - `components/Notifications.tsx` and `routes/Transfers.tsx` use `transferStatus` and `transferLabel`.
 - `components/Sidebar.tsx` uses `theme`.
 - `i18n/locales.ts` is imported by `api.ts` and `chatStore.ts` (`getActiveLocale`) for non-React localized strings.
-- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`, `/v1/engines/:code/*path` (host SDK 16). The queries accept `user` and `model` besides the period and identity filters.
+- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`, `/v1/engines/:code/*path` and `/v1/turn` (host SDK 16). The queries accept `user` and `model` besides the period and identity filters.
 - The Chat of any profile with a model selected reads
   `/api/ui/infer/heads?model=...`, which `AnyMember` authorizes and which
   returns only the layer-zero candidates, the chosen node, load and RTT with

@@ -1075,7 +1075,12 @@ checks that the model is served by `engineCode`, both the installed manifest
 and its running inference service declare `path`, and applies the route's body,
 media and timeout limits, quota and audit. `plugin(code).engine.models(engineCode)`
 returns the listed model ids whose `x_pom.engine` or `x_pom.engines` in
-`/v1/models` includes the engine code, for a settings picker. The route scopes
+`/v1/models` includes the engine code, for a settings picker.
+`plugin(code).llm.turn(body, {signal?})` runs one micro-turn of a full-duplex
+voice call on the model the Chat would use (`chatAsk.ts` `pickModel`: the
+last conversation's model while served, else the first served one), whatever
+engine serves it: it posts to `POST /v1/turn` (`http-api.md`) and resolves
+the parsed answer. The route scopes
 on panel chat tokens and the unchanged route checks are described in
 `http-api.md` and `security-model.md`.
 

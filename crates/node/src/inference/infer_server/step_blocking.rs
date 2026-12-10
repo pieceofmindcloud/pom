@@ -280,7 +280,7 @@ pub(crate) fn step_blocking(
     // against, and what a non-tail relay branch echoes onward.
     let draft = head_draft.or(incoming_draft);
 
-    let sampling = s.sampling.clone();
+    let sampling = s.sampling_for(&sid_key).into_owned();
     let eos = s.engine.eos_token();
 
     if is_last {

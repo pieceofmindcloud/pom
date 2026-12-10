@@ -140,8 +140,10 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   estimate. It compares the same chain with and without `transport/link-v1` and
   keeps the comparison (not the absolute time, which depends on the machine).
 - `infer_server/` - the axum module split by base/scheduler,
-  prefix/sessions, HTTP server, prefill, step/stream, direct forwarding and
-  blocking step: `/v1/prefill`, `/v1/step`,
+  prefix/sessions, HTTP server, prefill, step/stream, direct forwarding,
+  blocking step and the prefix probe and ban of `/v1/turn` (`token_ban.rs`:
+  `prefix_token_ids`, `sampling_for`, `Session::banned_tokens`, `inference.md`
+  3.9.1): `/v1/prefill`, `/v1/step`,
   `/v1/step-stream`, `/v1/link`,
   `/v1/session/release`, `/v1/session/rewind`, `/v1/session/rollback`,
   `/v1/session/slot` (save/restore/erase of a KV snapshot on disk, like the

@@ -2109,6 +2109,31 @@ spans for such a trace. A decision always stops at its single token with
 `finish_reason: "length"`; the request log records that as `ok`, not
 `incomplete` (`audit_status_for_summary`).
 
+#### 3.9.1 A prefix probe and a prefix ban (`/v1/turn`)
+
+The micro-turn route (`backend/turn.rs`, section 7.1 has the plugin engines'
+side) asks two more things of the last peer through the same probe, as two
+optional head metadata fields every hop forwards beside `probe`:
+
+- `probe_prefix` (`DecisionProbe::prefix`): the last peer adds to
+  `probe_result` the probability that the answer starts with that text -
+  `prefix_mass`, the softmax mass of every vocabulary token whose piece starts
+  with it, after at most one leading space, not a top-K list - plus
+  `prefix_tokens` (how many tokens that is) and `top`, the 20 likeliest first
+  tokens as `{token, logprob}` (`llm::token_logprobs_from_logits`). The token
+  set is computed once per prefix and model (`infer_server/token_ban.rs`).
+- `ban_prefix` (`DecisionProbe::ban_prefix`): the last peer gives those same
+  tokens, less the ones that end a generation, a -100 bias
+  (`SamplingConfig::logit_bias`) for the whole answer, and reports
+  `banned_tokens`. The ban lives on the session (`Session::banned_tokens`),
+  is read by every sampling of it (`InferState::sampling_for`: the first token,
+  plain and batched steps, and the verification of a draft, so a drafted
+  banned token is never kept) and is set again by each final prefill chunk, so
+  it never outlives its request.
+
+A peer from before these fields ignores them: `/v1/turn` then refuses with
+`probe_unsupported` instead of answering without the probability or the ban.
+
 ## 4. Ring mode vs direct reply
 
 **Ring** (`relay/v1-chain`): a stack of nested HTTP calls. Each hop holds its

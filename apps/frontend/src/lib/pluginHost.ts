@@ -46,8 +46,10 @@
  * (`components/ShellSlots.tsx`) and `chat.ask`'s `system` instruction.
  * Version 15 adds `chat.send`'s `said` and `onTool` options
  * (`lib/chatInbox.ts`). Version 16 adds `plugin(code).engine.call` and
- * `plugin(code).engine.models` for inference-engine routes and model pickers
- * (`lib/chatEngine.ts`).
+ * `plugin(code).engine.models` for inference-engine routes and model pickers,
+ * and `plugin(code).llm.turn`, one micro-turn of a full-duplex voice call on
+ * the model the Chat would use, whatever engine serves it (`lib/chatEngine.ts`,
+ * `POST /v1/turn`).
  */
 import * as React from "react";
 import * as ReactDOM from "react-dom";

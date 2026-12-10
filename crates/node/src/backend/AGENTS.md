@@ -634,6 +634,15 @@ boundary.
   the text up to the state is the prefix-cache key and the head's retain
   boundary (`retain_prefix_bytes`), so repeated questions over new states
   reuse the question's KV. See `docs/subsystems/inference.md` 3.9.
+- `turn.rs` - `POST /v1/turn`, one micro-turn of a full-duplex voice call
+  (host SDK 16 `llm.turn`). It resolves the model (named, else the active
+  one) and its plan: a plugin engine that declares a `turn` route gets the
+  call through `plugin_engine_route::engine_route` with `model` filled in;
+  the llama.cpp pipeline is answered here with a blocking generation, thinking
+  off, a `DecisionProbe` prefix probe (`p_listen`) and, below
+  `listen_threshold`, one more generation with the prefix banned
+  (`inference.md` 3.9.1); any other engine is `409 turn_unsupported`. Listed
+  in `delegation::DECISION_ROUTES`.
 - `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path;
   `/v1/models` marks local plugin-engine models with `x_pom.engine` or
   `x_pom.engines` for the host SDK's engine picker; it also registers
@@ -1294,7 +1303,10 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or
-  shared-state dependent, not traced.
+  shared-state dependent, not traced. On 2026-12-10 it failed again in the full
+  `cargo test --workspace`, together with
+  `chat_capabilities_offer_thinking_on_a_plugin_engine_head` (`webui/tests/core_c.rs`); both
+  passed when run alone.
 
 - `webui::leave_tests::leaving_for_a_peer_is_forwarded_to_that_peer` (`webui/tests/early.rs`)
   passes alone and in the full `cargo test -p node --bin pom`, but failed twice in a row

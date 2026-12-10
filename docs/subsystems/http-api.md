@@ -366,6 +366,25 @@ last):
   An unknown `model` name (such as `jev-latest`) falls back to the active
   model. Same API key authentication as the rest of `/v1`. See
   `inference.md` 3.9.
+- **Micro-turn** (`turn.rs`): `POST /v1/turn`, one tick of a full-duplex
+  voice call (host SDK 16 `plugin(code).llm.turn`). Body: `messages` (1 to
+  512, roles system/user/assistant, text content), optional `model` (else the
+  active model), `max_tokens` (1 to 256, default 16), `stop`,
+  `listen_threshold` (0 to 1) and `listen_prefix` (default `<`). The caller
+  names no engine: a model a plugin engine serves goes to that engine's `turn`
+  route through the engine route rules below (scope, limits, audit); a model
+  of the llama.cpp pipeline is answered by the node with a prefix probe and,
+  when the answer starts with the prefix while `p_listen` is below the
+  threshold, a second generation with the prefix banned (`inference.md`
+  3.9.1). Answer: `text`, `listen`, `p_listen`, `attempts`, `top`,
+  `prompt_tokens`, `cached_tokens`, `completion_tokens`, `timings.total_ms`.
+  Refusals carry `error.code`: `invalid_request` / `invalid_json` (400),
+  `no_model`, `model_not_found`, `model_not_served` (404), `turn_unsupported`
+  (409, the serving plugin engine declares no `turn` route), `output_limit`,
+  `quota` (429), `generation_failed` and `probe_unsupported` (502, a peer too
+  old to report the probability or apply the ban). Like the decision routes it
+  leaves for a remote membership's entry node when its model is that
+  network's (`delegation::DECISION_ROUTES`).
 - **Engine routes** (`plugin_engine_route.rs`): `POST /v1/engines/:code/*path`,
   the routes a plugin engine declares in its release manifest
   (`engine_routes`, shown at install) and repeats in its running service

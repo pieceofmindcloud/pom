@@ -474,6 +474,7 @@ async fn needs_documents(
                 question: Some(question.id.clone()),
                 question_type: Some(question.type_name().to_owned()),
                 options: question.option_names(),
+                ..Default::default()
             }),
         },
     );

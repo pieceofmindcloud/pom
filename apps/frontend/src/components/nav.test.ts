@@ -162,6 +162,8 @@ describe("navForProfile", () => {
   it("leaves the network in the main menu of infer and moves docs/config to the footer", () => {
     expect(navForProfile("visitor").map((section) => section.labelKey)).toEqual([
       "nav.cloud",
+      // The Dashboard: what the admin opens to visitors (need-to-know workers).
+      "nav.dashboard",
       "nav.plugins",
       "nav.pieces",
       "nav.network",

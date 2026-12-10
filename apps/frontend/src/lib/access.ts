@@ -153,7 +153,12 @@ export function canAccessRoute(path: string, profile: Profile): boolean {
   // through its own node once a plugin serves them, but gets no advertising
   // fallback before that.
   if (isEnterprisePath(path)) return profile !== "visitor";
-  if (profile === "visitor") return INFER_ROUTES.some((prefix) => isUnder(path, prefix));
+  if (profile === "visitor") {
+    // The Dashboard, exact: the deployments the admin opens to visitors, and
+    // their machines by name (need-to-know workers, `network_view`).
+    if (path.split(/[?#]/, 1)[0] === "/") return true;
+    return INFER_ROUTES.some((prefix) => isUnder(path, prefix));
+  }
   const allowed = routeProfiles(path);
   return allowed === null || allowed.includes(profile);
 }
@@ -175,6 +180,8 @@ export function homeRoute(profile: Profile): string {
   // A demonstration visit opens on Pieces, the desktop, with the Chat in a
   // window over it (`components/pieces/DemoChatWindow.tsx`).
   if (isDemoUser()) return "/pieces";
+  // A visitor opens the Dashboard from the menu, but comes to use the models.
+  if (profile === "visitor") return "/chat";
   return canAccessRoute("/", profile) ? "/" : "/chat";
 }
 

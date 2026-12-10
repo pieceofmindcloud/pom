@@ -330,7 +330,10 @@ offer, and the `host:port` convention does not carry it. It comes from
 (5 s), with the operator's pin (`advertise_addr` on the endpoint port) in front;
 the new announcement goes out in the next gossip. With `advertise_only`
 (`pom.json`, the My Machine checkbox, `POST /api/ui/network/advertise-addr`)
-and a pin, the list keeps only the pin and the relay URLs. The announce is not
+and a pin, the list keeps only the pin and the relay URLs, and the announced
+HTTP and QUIC candidates (`addr_candidates`, `announce_addresses`) are the pin
+alone, so peers measure no route to another local address (a second Tailscale
+or LAN address of the same machine). The announce is not
 the only source of direct paths: iroh hands every local interface address of
 its socket to the other side as a NAT traversal candidate, inside QUIC, and
 `addr_filter` does not touch those. So `advertise_only` also binds the endpoint

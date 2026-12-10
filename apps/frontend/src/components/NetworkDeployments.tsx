@@ -58,6 +58,17 @@ export function networkDeploymentsPath(network: string | null): string {
   return network ? `/api/ui/network-deployments?network=${encodeURIComponent(network)}` : "/api/ui/network-deployments";
 }
 
+/** The admin's answer for `network`, shared by the list and the Dashboard's canvas. */
+export function useNetworkDeployments(network: string | null, enabled = true) {
+  return useQuery<NetworkDeploymentsView>({
+    queryKey: ["network-deployments", network ?? ""],
+    queryFn: () => api.get<NetworkDeploymentsView>(networkDeploymentsPath(network)),
+    refetchInterval: 15_000,
+    retry: false,
+    enabled,
+  });
+}
+
 /**
  * What a member that is not an admin sees of a network's deployments
  * (need-to-know workers spec, 12.2). The admin answers by the network's
@@ -68,12 +79,7 @@ export function networkDeploymentsPath(network: string | null): string {
  */
 export function NetworkDeployments({ network }: { network: string | null }) {
   const { t } = useI18n();
-  const view = useQuery<NetworkDeploymentsView>({
-    queryKey: ["network-deployments", network ?? ""],
-    queryFn: () => api.get<NetworkDeploymentsView>(networkDeploymentsPath(network)),
-    refetchInterval: 15_000,
-    retry: false,
-  });
+  const view = useNetworkDeployments(network);
   if (view.isError) {
     return <p data-testid="network-deployments-error" className="mx-3 mt-2 text-xs text-faint">{t("networkDeployments.unavailable")}</p>;
   }

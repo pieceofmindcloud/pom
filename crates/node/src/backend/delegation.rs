@@ -589,14 +589,16 @@ pub(crate) async fn delegate_route(
     }
     // Serving and consuming are separate rights: a worker membership alone
     // lends hardware and uses none of the models (need-to-know workers spec,
-    // 3.3). The worker asks to be a visitor too, and pays like one.
+    // 3.3). Whether workers may use them is the network's setting
+    // (`NetworkSettings.workers_consume`, the admin's choice for every
+    // worker at once); a worker that does pays like a visitor.
     let consumes = crate::gateway::peer_may_consume(&state, &peer).await;
     if !consumes {
         return speak(
             &ask.route,
             StatusCode::FORBIDDEN,
             "inference_needs_visitor",
-            "this machine is a worker of the network: it serves, it does not use the models. Ask the network to admit it as a visitor too.",
+            "this machine is a worker of the network: it serves, it does not use the models. Whether workers may use them is a network setting only its principal admin changes (\"Workers can use the network's models\").",
             json!({}),
         );
     }

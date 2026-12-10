@@ -1038,6 +1038,11 @@ pub(crate) struct PluginRuntime {
     /// The operator's lifecycle for this machine: 0 none (the manifest
     /// decides), 1 on demand, 2 resident (`set_lifecycle`).
     lifecycle_override: std::sync::atomic::AtomicU8,
+    /// A resident plugin the operator stopped (`close_on_demand`): neither the
+    /// heartbeat nor an update brings its process back until it is opened
+    /// again. In memory only, so the next start of POM starts it, as always on
+    /// promises.
+    operator_stopped: std::sync::atomic::AtomicBool,
     /// This plugin's secret for the node's loopback API (`crate::plugin_host_api`),
     /// new at every start of the node and handed over in `host.configure`.
     host_api_token: String,
@@ -1124,6 +1129,7 @@ impl PluginRuntime {
             shell_assets_kept: std::sync::atomic::AtomicBool::new(false),
             on_demand: std::sync::atomic::AtomicBool::new(on_demand),
             lifecycle_override: std::sync::atomic::AtomicU8::new(lifecycle_override),
+            operator_stopped: std::sync::atomic::AtomicBool::new(false),
             host_api_token: hex::encode(rand::random::<[u8; 32]>()),
             tools_changed: std::sync::OnceLock::new(),
         }
@@ -1144,6 +1150,16 @@ impl PluginRuntime {
             2 => false,
             _ => self.manifest_on_demand(),
         }
+    }
+
+    /// Whether the process is meant to be down: an on-demand plugin, or a
+    /// resident one the operator stopped. Its menu and manifest come from the
+    /// cache, and it counts as ready without a process.
+    fn stopped_by_choice(&self) -> bool {
+        self.on_demand()
+            || self
+                .operator_stopped
+                .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The manifest's own `lifecycle: "on_demand"`.
@@ -1189,6 +1205,10 @@ impl PluginRuntime {
             },
             std::sync::atomic::Ordering::Release,
         );
+        if !self.on_demand() {
+            self.operator_stopped
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
         if !self.on_demand() && self.status.read().await.active && self.host.lock().await.is_none()
         {
             self.start_installed_host().await?;
@@ -1900,7 +1920,7 @@ impl PluginRuntime {
 
     async fn restore_ready(&self, persisted: &PersistedPluginState) {
         // On demand, "ready" means installed and licensed: the process starts when opened.
-        let host_ready = self.host.lock().await.is_some() || self.on_demand();
+        let host_ready = self.host.lock().await.is_some() || self.stopped_by_choice();
         let development_install = self.development_install.lock().await.is_some();
         let mut status = self.status.write().await;
         status.active = host_ready;
@@ -2361,8 +2381,9 @@ impl PluginRuntime {
     }
 
     async fn ensure_host_running(&self, persisted: &PersistedPluginState) {
-        // On demand, neither boot nor heartbeat starts the process: only `open_on_demand` does.
-        if self.on_demand() || self.host.lock().await.is_some() {
+        // On demand, or a resident plugin the operator stopped, neither boot nor
+        // heartbeat starts the process: only `open_on_demand` does.
+        if self.stopped_by_choice() || self.host.lock().await.is_some() {
             return;
         }
         let Some(path) = persisted.plugin_path.clone().map(std::path::PathBuf::from) else {
@@ -2523,7 +2544,7 @@ impl PluginRuntime {
     /// invalid manifest.
     pub(crate) async fn ui_manifest(&self) -> Option<crate::plugin_ui::PluginUiManifest> {
         // On-demand plugin with its process stopped: the menu uses the saved manifest.
-        if self.on_demand() && self.host.lock().await.is_none() {
+        if self.stopped_by_choice() && self.host.lock().await.is_none() {
             let raw = self.ui_manifest_raw.lock().await.clone()?;
             return crate::plugin_ui::PluginUiManifest::parse(&self.code, raw).ok();
         }
@@ -2623,12 +2644,12 @@ impl PluginRuntime {
         }
     }
 
-    /// Starts the process of an on-demand plugin that is already installed and active. Does not touch
-    /// the license: only the host.
+    /// Starts the process of an installed and active plugin that is down: an
+    /// on-demand one, or a resident one the operator stopped. A resident plugin
+    /// already running is left as it is. Does not touch the license: only the host.
     pub(crate) async fn open_on_demand(&self) -> Result<(), String> {
-        if !self.on_demand() {
-            return Err("this plugin is not on demand".into());
-        }
+        self.operator_stopped
+            .store(false, std::sync::atomic::Ordering::Release);
         self.start_installed_host().await
     }
 
@@ -2654,16 +2675,24 @@ impl PluginRuntime {
         Ok(())
     }
 
-    /// Stops the process of an on-demand plugin. The plugin stays installed and
-    /// active, and comes back with `open_on_demand`.
+    /// Stops the plugin's process. The plugin stays installed and active, and
+    /// comes back with `open_on_demand`. A resident plugin may be stopped too:
+    /// it stays down until opened again or until POM starts again (always on
+    /// is how it loads with POM, not a lock); only `ALWAYS_ON_PLUGINS` refuse.
     pub(crate) async fn close_on_demand(&self) -> Result<(), String> {
-        if !self.on_demand() {
-            return Err("this plugin is not on demand".into());
+        if ALWAYS_ON_PLUGINS.contains(&self.code.as_str()) {
+            return Err("this plugin is always on and cannot be stopped".into());
         }
         let _guard = self.update_lock.lock().await;
+        if !self.on_demand() {
+            self.operator_stopped
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         if let Some(host) = self.host.lock().await.take() {
             if let Err(error) = host.stop().await {
                 *self.host.lock().await = Some(host);
+                self.operator_stopped
+                    .store(false, std::sync::atomic::Ordering::Release);
                 return Err(format!("the process could not be stopped: {error:#}"));
             }
         }
@@ -2864,7 +2893,7 @@ impl PluginRuntime {
                 let mut status = self.status.write().await;
                 let license_was_active = status.state == LicenseState::Active;
                 // On demand, installed and licensed is enough; the process starts when opened.
-                status.active = host_running || self.on_demand();
+                status.active = host_running || self.stopped_by_choice();
                 status.state = LicenseState::Active;
                 status.features = features;
                 status.lease_expires_at = Some(lease_expires_at);
@@ -9287,16 +9316,19 @@ pub(crate) mod tests {
             output.content,
             vec![serde_json::json!({"type": "text", "text": "no such chat"})]
         );
-        // A resident plugin whose process stopped cannot be started for a call.
+        // A resident plugin whose process stopped (crashed, or closed by the
+        // operator) is started for the call, as an on-demand one would be.
         chat.stop_host_for_test().await;
-        let stopped = crate::plugin_tools::call_plugins(
+        let restarted = crate::plugin_tools::call_plugins(
             &manager,
             "chat.send_message",
             serde_json::json!({}),
             plugin_tools_caller(None),
         )
-        .await;
-        assert_eq!(stopped, Err(crate::plugin_tools::ToolError::NotRunning));
+        .await
+        .expect("the stopped resident plugin starts for the call");
+        assert!(!restarted.is_error);
+        assert!(chat.status().await.running);
         chat.deactivate().await.expect("uninstall");
     }
 
@@ -10149,10 +10181,25 @@ pub(crate) mod tests {
         let status = runtime.status().await;
         assert!(!status.on_demand && status.running, "{status:?}");
         assert_eq!(status.lifecycle_override.as_deref(), Some("resident"));
-        assert!(
-            runtime.open_on_demand().await.is_err(),
-            "an always-on plugin is not opened by hand"
-        );
+        runtime
+            .open_on_demand()
+            .await
+            .expect("opening a running always-on plugin changes nothing");
+        assert!(runtime.status().await.running);
+
+        // The operator may stop an always-on plugin: it stays down, active, and
+        // neither the heartbeat nor a restore brings it back until it is opened.
+        manager.close_on_demand("harness").await.expect("stop always on");
+        let persisted = runtime.persisted.lock().await.clone().expect("persisted");
+        runtime.ensure_host_running(&persisted).await;
+        runtime.restore_ready(&persisted).await;
+        let status = runtime.status().await;
+        assert!(!status.running && status.active && !status.on_demand, "{status:?}");
+        manager.open_on_demand("harness").await.expect("open again");
+        assert!(runtime.status().await.running);
+        // A plugin no operator may stop.
+        let logs = PluginManager::test_manager_with_database(&["logs"], Arc::new(MockLicenseService::single("logs", activation("logs", "ent-2"))), db.clone());
+        assert!(logs.runtime_for("logs").expect("logs").close_on_demand().await.is_err());
 
         // The choice is kept in pom.db for the next start.
         let restarted = PluginManager::test_manager_with_database(&["harness"], service, db);

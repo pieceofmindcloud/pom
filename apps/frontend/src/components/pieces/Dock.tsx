@@ -17,7 +17,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useI18n } from "../../i18n/provider";
 import type { ActivePluginUi } from "../../lib/pluginUi";
-import { pluginSurface } from "../../lib/pluginUi";
+import { ALWAYS_ON_PLUGINS, pluginSurface } from "../../lib/pluginUi";
 import { AppIcon } from "./shared";
 import { usePieces } from "./PiecesProvider";
 import { Launcher } from "./Launcher";
@@ -267,7 +267,7 @@ export function Dock() {
             <Settings2 size={11} />
           </button>
         )}
-        {plugin.on_demand && isOpen(plugin) && (
+        {!ALWAYS_ON_PLUGINS.has(plugin.code) && isOpen(plugin) && (
           <button
             type="button"
             disabled={busy === plugin.code}

@@ -239,7 +239,9 @@ Per-file list:
   a route of their own): a click on the row of one with a screen, or its
   window button, opens that screen (`PiecesState.openScreen`: a window outside
   full screen mode, launching it first when stopped) and closes the center,
-  and its gear opens their settings window; a long name or description is
+  and its gear opens their settings window; its X closes any of them but
+  `ALWAYS_ON_PLUGINS`, resident ones included (they come back when opened or
+  when POM starts again; `isOpen` reads `running`); a long name or description is
   truncated inside the row (one shrinkable grid column), never widening the
   widget past its buttons, while `app` plugins remain as before; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
   dock apps: the menu's sections from `navForProfile`, so the dock follows the

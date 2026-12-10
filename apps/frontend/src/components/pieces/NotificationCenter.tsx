@@ -22,7 +22,7 @@ import { Notifications } from "../Notifications";
 import { USAGE_ROUTE } from "../nav";
 import { until, useNow, type QuotaStatus } from "../QuotaParts";
 import { usePiecesOptional } from "./PiecesProvider";
-import { pluginSurface } from "../../lib/pluginUi";
+import { ALWAYS_ON_PLUGINS, pluginSurface } from "../../lib/pluginUi";
 import { AppIcon, formatMemory } from "./shared";
 
 /** A ring that fills with `ratio`, the percentage inside, like the macOS battery widget. */
@@ -205,7 +205,7 @@ export function BackgroundServicesWidget({ onOpenScreen }: { onOpenScreen?: () =
               >
                 <Settings2 size={13} />
               </button>
-              {plugin.on_demand && (
+              {!ALWAYS_ON_PLUGINS.has(plugin.code) && (
                 <button
                   type="button"
                   disabled={busy === plugin.code}

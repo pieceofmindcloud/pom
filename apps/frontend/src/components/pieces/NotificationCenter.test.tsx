@@ -117,6 +117,14 @@ describe("BackgroundServicesWidget", () => {
     expect(onOpenScreen).toHaveBeenCalledTimes(1);
   });
 
+  it("lets the operator close an always-on service too", () => {
+    setPluginUi([servicePlugin]);
+    render(<BackgroundServicesWidget />);
+    const row = screen.getByTestId("background-service-whisper.cpp");
+    fireEvent.click(within(row).getByRole("button", { name: "backgroundServices.closeNamed" }));
+    expect(askClose).toHaveBeenCalledWith(servicePlugin);
+  });
+
   it("draws no open action for an app with no screen", () => {
     setPluginUi([servicePlugin]);
     render(<BackgroundServicesWidget />);

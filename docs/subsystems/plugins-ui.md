@@ -46,7 +46,7 @@ namespace. The real code of Request Logs and Statistics lives in
 | `icon_image` | optional; path of a `.png` asset. The frontend uses it in the menu and falls back to `menu[].icon` when the image fails or is missing. It replaces the icon of every menu entry of the plugin |
 | `app_icon` | optional; path of a declared `.png` asset: the app's own icon on Services and Plugins, apart from the menu (a plugin with several entries keeps their Lucide icons). Without it those screens use `icon_image`; the store's icon, when the store lists the plugin, comes first |
 | `display_name` | optional; the product's name per language (`en` required, up to 60 bytes each): what Services, notices and loaders call the plugin, instead of its first menu label. The store's name, when it lists the plugin, comes first on Services |
-| `lifecycle` | optional; `resident` (default, the process starts with POM and the heartbeat restarts it) or `on_demand` (see "On-demand processes"). Any other value refuses the manifest |
+| `lifecycle` | optional; `resident` (default, the process starts with POM and the heartbeat restarts it, unless the operator closed it) or `on_demand` (see "On-demand processes"). Any other value refuses the manifest |
 | `surface` | optional; how the plugin appears in the shell. `app` (default, the behaviour of hosts before this field) pins the plugin as an app icon on the dock and Pieces. `service` keeps the process running but hides the app icon: the dock draws a settings gear for it that opens the configuration window declared in `menu`/`routes`. A `service` requires a `resident` lifecycle (`surface: "service"` with `on_demand` refuses the manifest). The field is additive: an older host ignores it and the plugin still works as an app |
 | `description` | optional; short text per language (`en` required, up to 2000 bytes each), shown on the Plugins screen card |
 | `screenshots` | optional; up to 8 images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) as paths relative to the root of the plugin's GitHub repository or `https://` URLs without credentials. They are not assets and the node never serves them: relative paths become `https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>` and the browser loads them straight from GitHub |
@@ -357,8 +357,14 @@ engine needs a node that has it.
 - A running on-demand plugin shows an X badge in the menu; `POST
   /api/ui/plugins/<code>/close` stops the process and leaves the plugin
   installed and licensed.
-- Both routes refuse plugins whose manifest is not on demand (409) and are
-  same-origin only.
+- A resident (always on) plugin can be closed too, from the same X (the
+  Notification Center, the dock, the right-click menu, its settings window):
+  always on is how it loads when POM starts, not a lock. The runtime marks it
+  stopped by the operator (`operator_stopped`, in memory only): boot, the
+  heartbeat and restore do not start it again and it stays `active`, until
+  `open` (by hand, or a caller that needs it, as an on-demand one) or the next
+  start of POM. Only `ALWAYS_ON_PLUGINS` refuse `/close` (409); `/open` on a
+  running resident plugin changes nothing. Both routes are same-origin only.
 - Installing a plugin still starts its process, as before. A plugin whose
   manifest has never been saved has no menu entry until it runs once; the
   saved manifest is what keeps the menu after a restart.

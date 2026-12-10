@@ -659,8 +659,9 @@ pub(crate) async fn plugin_open(
     plugin_lifecycle(&state, &code, &headers, true).await
 }
 
-/// `POST /api/ui/plugins/:code/close`: stops the process of an on-demand plugin
-/// (the X badge). The plugin stays installed and comes back with `open`.
+/// `POST /api/ui/plugins/:code/close`: stops the process of a plugin (the X
+/// badge), on demand or resident. The plugin stays installed and comes back
+/// with `open`; a resident one also comes back when POM starts again.
 pub(crate) async fn plugin_close(
     State(state): State<crate::gateway::GatewayState>,
     Path(code): Path<String>,
@@ -682,11 +683,20 @@ async fn plugin_lifecycle(
         )
             .into_response();
     }
-    let status = state.plugins.status(code).await;
-    if !status.as_ref().is_some_and(|status| status.on_demand) {
+    // Any installed plugin may be opened or closed here: a resident one
+    // stopped by the operator stays down until opened again or until POM
+    // starts again; only the always-on ones (`ALWAYS_ON_PLUGINS`) refuse.
+    if state.plugins.status(code).await.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "error": "unknown plugin on this node" })),
+        )
+            .into_response();
+    }
+    if !open && crate::plugins::ALWAYS_ON_PLUGINS.contains(&code) {
         return (
             StatusCode::CONFLICT,
-            axum::Json(json!({ "error": "plugin is not on demand" })),
+            axum::Json(json!({ "error": "plugin is always on" })),
         )
             .into_response();
     }

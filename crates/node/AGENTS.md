@@ -537,7 +537,10 @@ On-demand plugins (`lifecycle: "on_demand"` in the `ui.manifest`, see
 heartbeat or by restore: `PluginRuntime::on_demand()` reads the flag from the
 last manifest saved in `plugin_ui_manifest:<code>`, and `open_on_demand` /
 `close_on_demand` start and stop only the process, without touching the license
-or the installation. While the host is stopped, `ui_manifest()` returns the saved
+or the installation. `close_on_demand` also stops a resident plugin (all but
+`ALWAYS_ON_PLUGINS`), marking it `operator_stopped` in memory so boot, the
+heartbeat and restore leave it down (`stopped_by_choice`) until
+`open_on_demand` or the next start of POM. While the host is stopped, `ui_manifest()` returns the saved
 manifest so the menu keeps listing the plugin, and the assets route serves
 the i18n catalogs and the menu icon (`PluginUiManifest::shell_assets`) from
 the copy kept in `plugin_ui_asset:<code>:<path>`: written from every live

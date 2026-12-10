@@ -15,10 +15,10 @@
 //!
 //! No address, hardware or route crosses, only the model, the deployment's
 //! name, its layer count, whether it is ready and the caller's own layer
-//! ranges. A worker the admin opened the whole list to (privacy off, workers
-//! in `deployments_visible_to`) also gets the reduced topology its dashboard
-//! draws: each part's node name, layer range and readiness, in layer order
-//! (`DeploymentPart`). A visitor never does. The admin decides at each
+//! ranges. A member the admin opened the whole list to (privacy off, its
+//! role in `deployments_visible_to`, worker or visitor) also gets the reduced
+//! topology its dashboard draws: each part's node name, layer range and
+//! readiness, in layer order (`DeploymentPart`). The admin decides at each
 //! answer, so a change of the settings applies to the next read, with no
 //! redeploy or rejoin.
 //!
@@ -104,16 +104,10 @@ pub(crate) fn sees_all(settings: &crate::config::NetworkSettings, viewer: Viewer
     }
 }
 
-/// Whether `viewer` gets the reduced topology: an admin, or a worker that
-/// sees every deployment. A visitor uses the models through the admin and
-/// never learns where they run.
+/// Whether `viewer` gets the reduced topology: an admin, or a member (worker
+/// or visitor) the admin opened every deployment to.
 pub(crate) fn shows_topology(settings: &crate::config::NetworkSettings, viewer: Viewer) -> bool {
-    match viewer {
-        Viewer::Admin => true,
-        Viewer::Member(role) => {
-            role == crate::config::EnrollmentRole::Worker && sees_all(settings, viewer)
-        }
-    }
+    sees_all(settings, viewer)
 }
 
 /// The deployments in `peers`, as `viewer_node` may see them: every one when
@@ -347,9 +341,9 @@ mod tests {
         assert!(!sees_all(&settings, Viewer::Member(EnrollmentRole::Visitor)));
     }
 
-    /// A worker the admin opened the list to gets each part's node name and
-    /// layers, in layer order, with its own marked; the ids stay out. A
-    /// visitor never gets the topology, even with the list open to it.
+    /// A member the admin opened the list to, worker or visitor, gets each
+    /// part's node name and layers, in layer order, with its own marked; the
+    /// ids stay out. Privacy on, or a role left out, gets none.
     #[test]
     fn an_opened_list_gives_a_worker_the_reduced_topology() {
         let mut second = serving("w2-id", "m1", "d1", 15, 29);
@@ -374,9 +368,11 @@ mod tests {
         let mut settings = NetworkSettings::default();
         assert!(!shows_topology(&settings, worker));
         settings.privacy = false;
-        settings.deployments_visible_to = vec![EnrollmentRole::Worker, EnrollmentRole::Visitor];
+        settings.deployments_visible_to = vec![EnrollmentRole::Worker];
         assert!(shows_topology(&settings, worker));
         assert!(!shows_topology(&settings, visitor));
+        settings.deployments_visible_to = vec![EnrollmentRole::Worker, EnrollmentRole::Visitor];
+        assert!(shows_topology(&settings, visitor));
         assert!(shows_topology(&settings, Viewer::Admin));
     }
 }

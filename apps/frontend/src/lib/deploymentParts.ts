@@ -4,7 +4,7 @@ import type { NetworkDeploymentsView } from "../components/NetworkDeployments";
 /**
  * The cluster the Flow canvas draws on a member that is not an admin. Such a
  * node knows only itself (`/api/ui/cluster`), so the canvas would be empty;
- * when the admin opened the deployments to this worker, its answer carries
+ * when the admin opened the deployments to this member, its answer carries
  * each part's node name and layers (`network_view::DeploymentPart`), and each
  * part not this machine's own becomes a canvas entry. The entries carry only
  * that: no address, route, load or hardware, which the admin never sends.

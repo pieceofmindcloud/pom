@@ -49,6 +49,10 @@ describe("canAccessRoute", () => {
     // The `/` is the Dashboard: infer would fall into the refusal, which is a dead end.
     expect(homeRoute("visitor")).toBe("/chat");
     expect(canAccessRoute(homeRoute("visitor"), "infer")).toBe(true);
+    // A visitor opens the Dashboard (exactly `/`), which draws what the admin
+    // opens to visitors; the admin screens under it stay closed.
+    expect(canAccessRoute("/", "visitor")).toBe(true);
+    expect(canAccessRoute("/deploy", "visitor")).toBe(false);
     expect(homeRoute("admin")).toBe("/");
     expect(homeRoute("worker")).toBe("/");
   });
@@ -73,7 +77,7 @@ describe("canAccessRoute", () => {
     expect(canAccessRoute("/config/network", "visitor")).toBe(true);
     expect(canAccessRoute("/documentation", "visitor")).toBe(true);
     expect(canAccessRoute("/config/trust", "visitor")).toBe(true);
-    for (const path of ["/", "/models", "/deploy", "/config/keys/connection", "/config/network/participants", "/config/preferences/admin"]) {
+    for (const path of ["/models", "/deploy", "/config/keys/connection", "/config/network/participants", "/config/preferences/admin"]) {
       expect(canAccessRoute(path, "visitor")).toBe(false);
     }
     // Logs (requests and deployment) and statistics are the network's

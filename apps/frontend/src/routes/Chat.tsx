@@ -1542,6 +1542,7 @@ function ChatScreen() {
           new Promise<string | null>((resolve) =>
             setToolConfirm({
               tool: request.toolCall.title ?? "",
+              reason: "destructive",
               args: JSON.stringify((request.toolCall as { rawInput?: unknown }).rawInput ?? {}, null, 2),
               resolve: (ok) => {
                 const option = request.options.find((entry) => entry.kind.startsWith(ok ? "allow" : "reject"));

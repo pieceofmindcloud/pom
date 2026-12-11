@@ -14,7 +14,7 @@ import { megabytes } from "../lib/format";
 import { useInvalidate, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { Confirm } from "./Confirm";
-import { Badge, Button, Empty, FullBleedHeader, Input, ScrollX, type Tone } from "./ui";
+import { Badge, Button, Empty, Input, ScrollX, type Tone } from "./ui";
 
 export interface AudioFile {
   path: string;
@@ -144,9 +144,16 @@ export function AudioDeployStudio({ modeBar }: { modeBar: React.ReactNode }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <FullBleedHeader title={t("audioDeploy.title")} subtitle={t("audioDeploy.subtitle")} actions={modeBar} />
+      {/* The mode bar sits on the left, where the pipeline and image studios keep it. */}
+      <div className="border-b border-line bg-surface/90 px-4 py-3 sm:px-5">
+        <div className="flex flex-wrap items-center gap-2">{modeBar}</div>
+      </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-5">
         <div className="panel max-w-3xl space-y-4 p-5" data-testid="audio-deploy">
+          <div>
+            <h1 className="font-display text-lg font-semibold text-fg">{t("audioDeploy.title")}</h1>
+            <p className="mt-1 text-sm text-muted">{t("audioDeploy.subtitle")}</p>
+          </div>
           {machines.isLoading ? (
             <p className="text-sm text-muted">{t("audioDeploy.loading")}</p>
           ) : files.length === 0 ? (

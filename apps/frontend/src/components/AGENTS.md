@@ -1069,7 +1069,7 @@ Key logic carriers:
 ## Deploy-time views and inspectors
 
 - `AudioDeployStudio.tsx` - the Deploy screen's "Audio model" mode
-  (`?mode=audio`): a whisper file of the network (`GET /api/ui/audio-machines`,
+  (`?mode=audio`), with the Pipeline/Image/Audio mode bar on the left of a top bar like the image studio's (the title moved into the panel): a whisper file of the network (`GET /api/ui/audio-machines`,
   identity name + size), a name and the machines, each with a device select
   (Automatic, one of its GPUs, or CPU; sent as `devices`, `devicesOf` leaving
   Automatic out), deployed with `POST /api/ui/audio-deploy`; `deviceLabel`

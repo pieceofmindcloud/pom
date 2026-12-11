@@ -9,6 +9,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ErrorState, Input, PageHeader, Panel, Skeleton } from "../components/ui";
+import { Modal } from "../components/Confirm";
 import { api } from "../lib/api";
 import { useI18n } from "../i18n/provider";
 
@@ -22,10 +23,23 @@ export interface McpServer {
   needs_reentry: boolean;
   tools: number | null;
   error: string | null;
+  tool_list?: McpToolInfo[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+}
+
+export interface PomToolInfo extends McpToolInfo {
+  /** `pom` for the built-ins, else the plugin's or server's group code. */
+  group: string;
 }
 
 export interface McpServersListing {
   servers: McpServer[];
+  /** The node's own `/mcp` and every tool it offers. */
+  pom?: { path: string; tools: PomToolInfo[] };
 }
 
 const SERVERS = ["mcp-servers"] as const;
@@ -162,6 +176,105 @@ function ServerForm({
   );
 }
 
+/** A folded list of tools: name in mono, description beside it. */
+function ToolList({ tools, testId, label }: { tools: McpToolInfo[]; testId: string; label: string }) {
+  if (tools.length === 0) return null;
+  return (
+    <details data-testid={testId} className="rounded-md border border-line bg-ink/40">
+      <summary className="cursor-pointer select-none px-3 py-2 text-sm text-muted hover:text-fg">{label}</summary>
+      <ul className="max-h-80 divide-y divide-line overflow-y-auto border-t border-line">
+        {tools.map((tool) => (
+          <li key={tool.name} className="px-3 py-2">
+            <p className="font-mono text-xs text-fg">{tool.name}</p>
+            {tool.description && <p className="mt-0.5 line-clamp-3 text-xs text-muted">{tool.description}</p>}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** How to point a pi agent at this node's `/mcp`. */
+function PiGuide({ open, onClose, url }: { open: boolean; onClose: () => void; url: string }) {
+  const { t } = useI18n();
+  const config = JSON.stringify(
+    { mcpServers: { pom: { type: "streamable-http", url, headers: { Authorization: "Bearer sk-pom-..." } } } },
+    null,
+    2,
+  );
+  return (
+    <Modal
+      open={open}
+      size="lg"
+      title={t("mcpServers.pi.title")}
+      onClose={onClose}
+      footer={<Button variant="primary" onClick={onClose}>{t("common.close")}</Button>}
+    >
+      <div data-testid="pi-guide" className="space-y-4 text-sm text-fg">
+        <p className="text-muted">{t("mcpServers.pi.intro")}</p>
+        <div className="space-y-1">
+          <p className="font-medium">{t("mcpServers.pi.harnessTitle")}</p>
+          <p className="text-muted">{t("mcpServers.pi.harness")}</p>
+        </div>
+        <ol className="list-decimal space-y-3 pl-5">
+          <li>
+            <p className="font-medium">{t("mcpServers.pi.keyTitle")}</p>
+            <p className="text-muted">{t("mcpServers.pi.key")}</p>
+          </li>
+          <li>
+            <p className="font-medium">{t("mcpServers.pi.addressTitle")}</p>
+            <code className="mt-1 block break-all rounded-md border border-line bg-ink px-3 py-2 font-mono text-xs">{url}</code>
+            <p className="mt-1 text-muted">{t("mcpServers.pi.address")}</p>
+          </li>
+          <li>
+            <p className="font-medium">{t("mcpServers.pi.adapterTitle")}</p>
+            <p className="text-muted">{t("mcpServers.pi.adapter")}</p>
+            <pre className="mt-2 overflow-x-auto rounded-md border border-line bg-ink p-3 font-mono text-xs leading-relaxed">{config}</pre>
+          </li>
+          <li>
+            <p className="font-medium">{t("mcpServers.pi.useTitle")}</p>
+            <p className="text-muted">{t("mcpServers.pi.use")}</p>
+          </li>
+        </ol>
+      </div>
+    </Modal>
+  );
+}
+
+/** The node's own MCP: its address, every tool, and the pi guide. */
+function PomMcpPanel({ pom }: { pom: NonNullable<McpServersListing["pom"]> }) {
+  const { t } = useI18n();
+  const [guide, setGuide] = useState(false);
+  const url = `${window.location.origin}${pom.path}`;
+  const groups = new Map<string, PomToolInfo[]>();
+  for (const tool of pom.tools) groups.set(tool.group, [...(groups.get(tool.group) ?? []), tool]);
+  return (
+    <Panel>
+      <div data-testid="pom-mcp" className="space-y-3 p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="font-medium text-fg">{t("mcpServers.pomTitle")}</p>
+            <p className="break-all font-mono text-xs text-muted">{url}</p>
+            <p className="text-sm text-muted">{t("mcpServers.pomHint", { count: pom.tools.length })}</p>
+          </div>
+          <Button variant="outline" data-testid="pi-guide-open" onClick={() => setGuide(true)}>
+            {t("mcpServers.pi.open")}
+          </Button>
+        </div>
+        {[...groups.entries()].map(([group, tools]) => (
+          <ToolList
+            key={group}
+            testId={`pom-tools-${group}`}
+            tools={tools}
+            label={`${group === "pom" ? t("mcpServers.builtIn") : group} · ${t("mcpServers.tools", { count: tools.length })}`}
+          />
+        ))}
+      </div>
+      <PiGuide open={guide} onClose={() => setGuide(false)} url={url} />
+    </Panel>
+  );
+}
+
 function ServerRow({ server, onSaved }: { server: McpServer; onSaved: (listing: McpServersListing) => void }) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
@@ -202,6 +315,9 @@ function ServerRow({ server, onSaved }: { server: McpServer; onSaved: (listing: 
         )}
       </div>
       {server.needs_reentry && <p className="text-sm text-amber">{t("mcpServers.reentry")}</p>}
+      {server.enabled && !server.error && (
+        <ToolList testId={`mcp-tools-${server.id}`} tools={server.tool_list ?? []} label={t("mcpServers.showTools")} />
+      )}
       {server.enabled && server.error && <p className="text-sm text-rose">{server.error}</p>}
       {editing && (
         <ServerForm
@@ -236,6 +352,7 @@ export function McpServers() {
         <ErrorState error={list.error} />
       ) : (
         <>
+          {list.data!.pom && <PomMcpPanel pom={list.data!.pom} />}
           {list.data!.servers.length > 0 && (
             <Panel>
               <ul className="divide-y divide-line">

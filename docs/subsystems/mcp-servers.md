@@ -50,7 +50,7 @@ Routes:
 
 | Method | Path | Body / answer |
 |---|---|---|
-| GET | `/api/ui/mcp-servers` | `{servers: [{id, code, name, url, enabled, header_names, needs_reentry, tools, error}]}` |
+| GET | `/api/ui/mcp-servers` | `{servers: [{id, code, name, url, enabled, header_names, needs_reentry, tools, error, tool_list: [{name, description}]}], pom: {path: "/mcp", tools: [{group, name, description}]}}` - `pom` is every tool the node's own `/mcp` offers (group `pom` for the built-ins, then each plugin's and remote server's group; reading it lists any server whose cached tools expired) |
 | POST | `/api/ui/mcp-servers` | `{name, url, headers?, enabled?}` -> the listing; 400 with `error` when it does not answer |
 | PUT | `/api/ui/mcp-servers/:id` | same body; `headers` absent keeps the saved ones |
 | DELETE | `/api/ui/mcp-servers/:id` | the listing; 404 for an unknown id |

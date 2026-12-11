@@ -67,6 +67,15 @@ pub(crate) struct ServerView {
     pub tools: Option<usize>,
     /// Why the last listing failed.
     pub error: Option<String>,
+    /// The tools of the last listing: the server's own name and description.
+    pub tool_list: Vec<ToolInfo>,
+}
+
+/// One tool as the settings screen shows it.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub(crate) struct ToolInfo {
+    pub name: String,
+    pub description: String,
 }
 
 #[derive(Clone)]
@@ -169,6 +178,18 @@ impl McpServers {
                     needs_reentry: server.headers.is_none(),
                     tools: listing.and_then(|l| l.as_ref().ok()).map(Vec::len),
                     error: listing.and_then(|l| l.as_ref().err()).cloned(),
+                    tool_list: listing
+                        .and_then(|l| l.as_ref().ok())
+                        .map(|tools| {
+                            tools
+                                .iter()
+                                .map(|tool| ToolInfo {
+                                    name: tool.original.clone(),
+                                    description: tool.description.clone(),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     id: server.id,
                     name: server.name,
                     url: server.url,

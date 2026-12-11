@@ -57,9 +57,31 @@ fn refuse(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({ "error": message.into() }))).into_response()
 }
 
+/// Every tool the node's own `/mcp` offers: the built-ins, then each
+/// plugin's and each remote server's group.
+async fn pom_tools(state: &GatewayState) -> serde_json::Value {
+    let mut tools: Vec<serde_json::Value> = crate::mcp::built_in_summaries()
+        .into_iter()
+        .map(|(name, description)| json!({ "group": "pom", "name": name, "description": description }))
+        .collect();
+    for group in crate::plugin_tools::all_groups(state).await {
+        for tool in group.tools {
+            tools.push(json!({
+                "group": group.code,
+                "name": format!("{}.{}", group.code, tool.name),
+                "description": tool.description,
+            }));
+        }
+    }
+    json!({ "path": "/mcp", "tools": tools })
+}
+
 async fn listing(state: &GatewayState) -> Response {
+    // Lists every enabled server whose cached tools expired, so the screen
+    // shows them after a restart too.
+    let pom = pom_tools(state).await;
     match state.mcp_servers.list() {
-        Ok(servers) => Json(json!({ "servers": servers })).into_response(),
+        Ok(servers) => Json(json!({ "servers": servers, "pom": pom })).into_response(),
         Err(_) => refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             "could not read the MCP servers",

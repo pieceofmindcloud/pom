@@ -425,6 +425,17 @@ fn built_in_tools() -> Vec<Value> {
     ]
 }
 
+/// The built-in tools' names and descriptions, for the settings screen.
+pub(crate) fn built_in_summaries() -> Vec<(String, String)> {
+    built_in_tools()
+        .into_iter()
+        .map(|tool| {
+            let text = |key: &str| tool.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+            (text("name"), text("description"))
+        })
+        .collect()
+}
+
 /// Whether this `/mcp` request is the node's operator at the panel.
 fn from_operator(context: &RequestContext<RoleServer>) -> bool {
     context

@@ -2065,6 +2065,7 @@ location.useBrowser,Use my browser's location,Usar a localização do meu navega
 machine.kindUnknown,Unknown,Desconhecida
 mcpServers.add,Add server,Adicionar servidor
 mcpServers.addHeader,Add header,Adicionar cabeçalho
+mcpServers.builtIn,POM built-in,Embutidas do POM
 mcpServers.cancel,Cancel,Cancelar
 mcpServers.change,Change,Alterar
 mcpServers.chatHint,"You can also ask the Chat to register an MCP server, giving its URL.","Você também pode pedir ao Chat para cadastrar um servidor MCP, passando a URL."
@@ -2079,11 +2080,27 @@ mcpServers.name,Name,Nome
 mcpServers.new,New server,Novo servidor
 mcpServers.noHeaders,No headers,Sem cabeçalhos
 mcpServers.notListed,Tools not listed yet,Ferramentas ainda não listadas
+mcpServers.pi.adapter,pi has no MCP client of its own: install an MCP adapter extension for pi and register this server in it. Most adapters read a block like this one; put your key in place of sk-pom-...:,O pi não tem cliente MCP próprio: instale uma extensão adaptadora de MCP para o pi e cadastre este servidor nela. A maioria dos adaptadores lê um bloco como este; troque sk-pom-... pela sua chave:
+mcpServers.pi.adapterTitle,Give pi an MCP client,Dê ao pi um cliente MCP
+mcpServers.pi.address,"Streamable HTTP MCP, the key in the Authorization header as Bearer. From another machine, use the address and port that reach this node.","MCP por HTTP streamable, com a chave no cabeçalho Authorization como Bearer. De outra máquina, use o endereço e a porta que chegam a este nó."
+mcpServers.pi.addressTitle,The address,O endereço
+mcpServers.pi.harness,"Already connected: the Harness gives every pi agent it starts the pom_plugins, pom_plugin_tools and pom_call tools, with a key of its own. Mention @plugin in the prompt to bring that plugin's tools.","Já vem conectado: o Harness dá a cada agente pi que ele inicia as ferramentas pom_plugins, pom_plugin_tools e pom_call, com uma chave própria. Cite @plugin no prompt para trazer as ferramentas daquele plugin."
+mcpServers.pi.harnessTitle,A pi agent of the Harness plugin,Um agente pi do plugin Harness
+mcpServers.pi.intro,"The POM MCP gives an agent this node's tools: its plugins, the registered MCP servers, the web, the workspace files and questions to you in the bell.","O MCP do POM dá a um agente as ferramentas deste nó: os plugins, os servidores MCP cadastrados, a web, os arquivos do workspace e perguntas para você no sino."
+mcpServers.pi.key,"In Settings > API keys, create a key and check the plugin tools option. The key works on this node only. A key without that permission is refused by /mcp.","Em Configurações > Chaves de API, crie uma chave e marque a opção de ferramentas de plugins. A chave só vale neste nó. Uma chave sem essa permissão é recusada pelo /mcp."
+mcpServers.pi.keyTitle,Create a key with the plugin tools permission,Crie uma chave com a permissão de ferramentas de plugins
+mcpServers.pi.open,Connect a pi agent,Conectar um agente pi
+mcpServers.pi.title,Connect a pi agent to the POM MCP,Conectar um agente pi ao MCP do POM
+mcpServers.pi.use,"Ask the agent to call pom.plugins to see what the node offers, then pom.open_plugin or pom.plugin_tools and pom.call to run a plugin's tool. pom.fetch and pom.web_search read the internet.","Peça ao agente para chamar pom.plugins e ver o que o nó oferece, depois pom.open_plugin ou pom.plugin_tools e pom.call para rodar a ferramenta de um plugin. pom.fetch e pom.web_search leem a internet."
+mcpServers.pi.useTitle,Use it,Use
+mcpServers.pomHint,"{count, plural, one {# tool} other {# tools}}: the built-ins, every plugin's and every server below.","{count, plural, one {# ferramenta} other {# ferramentas}}: as embutidas, as de cada plugin e as de cada servidor abaixo."
+mcpServers.pomTitle,This node's MCP (POM),MCP deste nó (POM)
 mcpServers.reentry,Enter the headers again,Digite os cabeçalhos de novo
 mcpServers.remove,Remove,Remover
 mcpServers.removeHeader,Remove,Remover
 mcpServers.replaceHeaders,Replace headers,Substituir cabeçalhos
 mcpServers.save,Save,Salvar
+mcpServers.showTools,See the tools,Ver as ferramentas
 mcpServers.subtitle,"Remote MCP servers whose tools this node offers to the Chat, the harness and every plugin agent of the node.","Servidores MCP remotos cujas ferramentas este nó oferece ao Chat, ao harness e a todos os agentes de plugins do nó."
 mcpServers.test,Test,Testar
 mcpServers.title,MCP servers,Servidores MCP

@@ -22,6 +22,20 @@ const docs: McpServer = {
   needs_reentry: false,
   tools: 3,
   error: null,
+  tool_list: [
+    { name: "read_wiki_structure", description: "Topics of a repository" },
+    { name: "read_wiki_contents", description: "The wiki" },
+    { name: "ask_question", description: "Ask about a repository" },
+  ],
+};
+
+const pom = {
+  path: "/mcp",
+  tools: [
+    { group: "pom", name: "pom.fetch", description: "Reads a page" },
+    { group: "pom", name: "pom.web_search", description: "Searches" },
+    { group: "harness", name: "harness.start_agent", description: "Starts an agent" },
+  ],
 };
 
 function mount() {
@@ -78,5 +92,20 @@ describe("McpServers", () => {
     fireEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(mocks.put).toHaveBeenCalled());
     expect(mocks.put.mock.calls[0][1]).not.toHaveProperty("headers");
+  });
+
+  it("lists a server's tools and the node's own MCP with the pi guide", async () => {
+    mocks.get.mockResolvedValue({ servers: [docs], pom });
+    mount();
+    const tools = await screen.findByTestId("mcp-tools-docs");
+    expect(within(tools).getByText("ask_question")).toBeTruthy();
+    const panel = screen.getByTestId("pom-mcp");
+    expect(within(panel).getByText(`${window.location.origin}/mcp`)).toBeTruthy();
+    expect(within(screen.getByTestId("pom-tools-pom")).getByText("pom.web_search")).toBeTruthy();
+    expect(within(screen.getByTestId("pom-tools-harness")).getByText("harness.start_agent")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("pi-guide-open"));
+    const guide = await screen.findByTestId("pi-guide");
+    expect(guide.textContent).toContain("pom_call");
+    expect(guide.textContent).toContain(`"url": "${window.location.origin}/mcp"`);
   });
 });

@@ -670,7 +670,8 @@ always accepted, even with TLS). `api_key` is the node's chat key
 (`pom-<node_id>`), the same one the UI Chat uses, so it also works on a node
 without administrative authority. The optional `mcp` object is a distinct
 node-local key with `plugin_tools` permission. POM currently provisions one
-for `harness` and one for `openmausbot`, stores each secret in its local secret
+each for `ghostly` (its phone assistant), `goose`, `harness` and
+`openmausbot`, stores each secret in its local secret
 vault, and selects only the matching key for that plugin's `host.configure`;
 the inference-only `gateway.api_key` is never upgraded or reused for `/mcp`.
 The node hands the context to every host that starts and again when it changes

@@ -54,7 +54,7 @@ use tokio::sync::{Mutex, RwLock};
 pub(crate) const LOGS_PLUGIN_CODE: &str = "logs";
 /// First-party agent integrations that receive a separate, node-local key for
 /// `/mcp`; the model key in `gateway.api_key` remains inference-only.
-const MCP_AGENT_PLUGIN_CODES: &[&str] = &["goose", "harness", "openmausbot"];
+const MCP_AGENT_PLUGIN_CODES: &[&str] = &["ghostly", "goose", "harness", "openmausbot"];
 
 /// Pauses between the attempts to hand an audit event to its plugin (one more attempt follows the last).
 const AUDIT_RETRY_PAUSES: [std::time::Duration; 3] = [

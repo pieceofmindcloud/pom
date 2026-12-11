@@ -15,7 +15,9 @@ Servidores MCP é onde você cadastra servidores MCP remotos pelo endereço. As 
 ### Adicionar um servidor
 Dê um nome e o endereço MCP do servidor (por exemplo `https://example.com/mcp`). Se o servidor pede uma chave, coloque num cabeçalho, normalmente **Authorization** com `Bearer` e a chave. Clique em **Adicionar servidor**: o POM conecta antes, e um servidor que não responde não é salvo.
 ### Ver o que ele oferece
-Cada servidor mostra quantas ferramentas tem, ou por que a última tentativa falhou. **Testar** conecta de novo agora.
+Cada servidor mostra quantas ferramentas tem, ou por que a última tentativa falhou; **Ver as ferramentas** lista cada uma com o que ela faz. **Testar** conecta de novo agora.
+### Ver o MCP deste nó
+O primeiro painel é o MCP do próprio POM: o endereço e todas as ferramentas que ele oferece, as embutidas, as de cada plugin e as de cada servidor. **Conectar um agente pi** explica como apontar um agente pi para ele.
 ### Alterar ou remover
 **Alterar** muda o nome, o endereço ou se está ativo; os cabeçalhos salvos continuam, a menos que você os substitua. **Remover** esquece o servidor.
 :::

@@ -975,6 +975,13 @@ other Chat test files mock `McpClient.connect` to fail at once.
   group, URL, tool count or the last error, Test, Change, Remove) and the add
   form (name, URL, header rows with hidden values, enabled). A change sends
   `headers` only after "Replace headers", so the saved ones are kept.
+  Each server row folds its tools (`tool_list`, name and description). Above
+  the list, `PomMcpPanel` shows this node's own `/mcp` (its address from the
+  page's origin, every tool grouped by built-ins, plugin and server, from the
+  listing's `pom`) and "Connect a pi agent", a `Modal` (`PiGuide`): the
+  Harness's pi agents are already connected; otherwise a plugin-tools key,
+  the address, an MCP adapter extension for pi with a sample `mcpServers`
+  block, and the first calls.
   Reads and writes `/api/ui/mcp-servers*`. Test: `McpServers.test.tsx`.
 - `Preferences.tsx` - Local settings screen under Settings (`Configurações`): owns the
   administrative exposure mode and gateway port (`POST /api/ui/access`, the

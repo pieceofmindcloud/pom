@@ -1214,7 +1214,11 @@ change lands in the right place.
   followed by a parameter element, is `CallKind::NamedElement` (Gemma 4 under
   Hermes Agent): its closer depends on the name, so it is outside
   `CALL_FORMATS` and the scanner keeps the name (`element_opening`,
-  `named_element_call`). Flint's
+  `named_element_call`). A `<tool_call>` body whose opener lost its brackets, `function=NAME` or
+  `<function=NAME` with no `>`, is read by `parse_loose_function_call`
+  (seen in the Chat): no arguments, regular `<parameter=K>V</parameter>`, or
+  arguments written as attributes, `<parameter=parameter code="x">` and
+  `<parameter code="x"/>`. Flint's
   `<tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value></tool_call>`
   (verified against its GGUF template) is a `Wrapped` body read by
   `parse_arg_key_call`: a string value raw, any other JSON; a bare name is a

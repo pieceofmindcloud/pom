@@ -15,7 +15,9 @@ MCP servers is where you add remote MCP servers by their address. Their tools th
 ### Add a server
 Give it a name and the server's MCP address (for example `https://example.com/mcp`). If the server asks for a key, put it in a header, usually **Authorization** with `Bearer` and the key. Press **Add server**: POM connects first, and a server that does not answer is not saved.
 ### See what it offers
-Each server shows how many tools it has, or why the last attempt failed. **Test** connects again now.
+Each server shows how many tools it has, or why the last attempt failed; **See the tools** lists them with what each one does. **Test** connects again now.
+### See this node's own MCP
+The first panel is POM's own MCP: its address and every tool it offers, the built-in ones, each plugin's and each server's. **Connect a pi agent** explains how to point a pi agent at it.
 ### Change or remove
 **Change** edits the name, address or whether it is enabled; the saved headers stay unless you replace them. **Remove** forgets the server.
 :::

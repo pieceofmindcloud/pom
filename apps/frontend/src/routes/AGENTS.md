@@ -523,6 +523,12 @@ while the node does not answer.
   carries Approve / Decline for its pending request (`useAdmissions`,
   `admissionsApi.decide`). `?lobby=<node_id>` (the bell's link) opens the lobby
   on that thread and is then dropped from the address.
+### Files beside the Chat
+
+`ChatScreen` keeps `viewedFile` and provides `FileOpenContext`, so a file name
+in an answer opens `components/FileViewer.tsx` as a panel on the right of the
+conversation (`docs/subsystems/mcp-servers.md` section 3).
+
 ### Plugin tools (MCP)
 
 `Chat.tsx` is an MCP client of its own node (`/mcp`, `crates/node/src/mcp.rs`)
@@ -964,6 +970,12 @@ other Chat test files mock `McpClient.connect` to fail at once.
   asks to paste again) and the fallback model select over the owner's
   `<model>@<provider>` ids. Reads and writes `/api/ui/providers*`, which scope
   everything to the node or to the signed-in user. Test: `Providers.test.tsx`.
+- `McpServers.tsx` - Settings -> MCP servers (`/config/mcp-servers`, every
+  profile's own machine): one row per remote MCP server (name, `mcp-<id>`
+  group, URL, tool count or the last error, Test, Change, Remove) and the add
+  form (name, URL, header rows with hidden values, enabled). A change sends
+  `headers` only after "Replace headers", so the saved ones are kept.
+  Reads and writes `/api/ui/mcp-servers*`. Test: `McpServers.test.tsx`.
 - `Preferences.tsx` - Local settings screen under Settings (`Configurações`): owns the
   administrative exposure mode and gateway port (`POST /api/ui/access`, the
   principal's; the panel hides where the node refuses it), and refuses the

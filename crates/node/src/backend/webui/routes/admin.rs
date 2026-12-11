@@ -192,4 +192,6 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(crate::model_provider_backend::routes())
         .merge(crate::devupdate::router())
         .merge(crate::provider_settings::routes())
+        .merge(crate::mcp_server_settings::routes())
+        .merge(crate::workspace_view::routes())
 }

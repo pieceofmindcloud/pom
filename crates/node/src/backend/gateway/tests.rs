@@ -4752,6 +4752,10 @@ pub(crate) mod testkit {
                 database.clone(),
                 &authority_signing_key,
             )),
+            mcp_servers: Arc::new(crate::mcp_servers::McpServers::new(
+                database.clone(),
+                &authority_signing_key,
+            )),
             database,
             gateway_port: 8080,
             auth,

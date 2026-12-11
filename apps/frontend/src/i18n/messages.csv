@@ -1592,6 +1592,11 @@ errorBoundary.detail,"The rest of the interface is still available: use the menu
 errorBoundary.reload,Reload the page,Recarregar a página
 errorBoundary.retry,Try rendering again,Tentar montar de novo
 errorBoundary.title,This screen stopped working,Esta tela parou de funcionar
+fileViewer.close,Close,Fechar
+fileViewer.narrow,Narrow,Reduzir
+fileViewer.newTab,Open in a new tab,Abrir em nova aba
+fileViewer.reload,Reload,Atualizar
+fileViewer.widen,Widen,Ampliar
 firstRun.adminDetail,Creates a new network and invites other machines.,Cria uma rede nova e convida outras máquinas.
 firstRun.advanced,Advanced,Avançado
 firstRun.copyTrust,Copy trust.json,Copiar trust.json
@@ -2058,6 +2063,32 @@ location.useBrowser,Use my browser's location,Usar a localização do meu navega
 "logs.stopped","Stopped","Parado"
 "logs.thisMachine","this machine","esta máquina"
 machine.kindUnknown,Unknown,Desconhecida
+mcpServers.add,Add server,Adicionar servidor
+mcpServers.addHeader,Add header,Adicionar cabeçalho
+mcpServers.cancel,Cancel,Cancelar
+mcpServers.change,Change,Alterar
+mcpServers.chatHint,"You can also ask the Chat to register an MCP server, giving its URL.","Você também pode pedir ao Chat para cadastrar um servidor MCP, passando a URL."
+mcpServers.connecting,Connecting...,Conectando...
+mcpServers.disabled,Disabled,Desativado
+mcpServers.enabled,Enabled,Ativo
+mcpServers.failed,Could not save. Try again.,Não foi possível salvar. Tente de novo.
+mcpServers.headerName,Header,Cabeçalho
+mcpServers.headerValue,Value,Valor
+mcpServers.headers,Headers,Cabeçalhos
+mcpServers.name,Name,Nome
+mcpServers.new,New server,Novo servidor
+mcpServers.noHeaders,No headers,Sem cabeçalhos
+mcpServers.notListed,Tools not listed yet,Ferramentas ainda não listadas
+mcpServers.reentry,Enter the headers again,Digite os cabeçalhos de novo
+mcpServers.remove,Remove,Remover
+mcpServers.removeHeader,Remove,Remover
+mcpServers.replaceHeaders,Replace headers,Substituir cabeçalhos
+mcpServers.save,Save,Salvar
+mcpServers.subtitle,"Remote MCP servers whose tools this node offers to the Chat, the harness and every plugin agent of the node.","Servidores MCP remotos cujas ferramentas este nó oferece ao Chat, ao harness e a todos os agentes de plugins do nó."
+mcpServers.test,Test,Testar
+mcpServers.title,MCP servers,Servidores MCP
+mcpServers.tools,"{count, plural, one {# tool} other {# tools}}","{count, plural, one {# ferramenta} other {# ferramentas}}"
+mcpServers.url,Server URL,URL do servidor
 memberships.leave,Leave,Sair
 memberships.leaveDetail,This machine stops serving that network and its slice there is unloaded. Your own network and the other networks keep running. Joining again needs a new approval.,Esta máquina deixa de servir essa rede e a fatia dela é descarregada. A sua rede e as outras redes continuam. Entrar de novo exige uma nova aprovação.
 memberships.leaveTitle,Leave {name}?,Sair de {name}?
@@ -2260,6 +2291,7 @@ nav.documentation,Documentation,Documentação
 nav.history,History,Histórico
 nav.inProgress,In progress,Em andamento
 nav.logs,Logs,Logs
+nav.mcpServers,MCP servers,Servidores MCP
 nav.modelFolders,Storage,Armazenamento
 nav.models,Models,Modelos
 nav.myKeys,My API keys,Minhas chaves de API

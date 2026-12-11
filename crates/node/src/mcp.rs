@@ -40,6 +40,11 @@ const READ_FILE_TOOL: &str = "pom.read_file";
 const EDIT_FILE_TOOL: &str = "pom.edit_file";
 const LIST_MODELS_TOOL: &str = "pom.list_models";
 const ASK_USER_TOOL: &str = "pom.ask_user";
+const LIST_SERVERS_TOOL: &str = "pom.list_mcp_servers";
+const ADD_SERVER_TOOL: &str = "pom.add_mcp_server";
+const REMOVE_SERVER_TOOL: &str = "pom.remove_mcp_server";
+const FETCH_TOOL: &str = "pom.fetch";
+const SEARCH_TOOL: &str = "pom.web_search";
 /// How long one `pom.ask_user` call waits by default, and at most: under the
 /// usual MCP client timeouts. An open question is waited on again with `notice_id`.
 const ASK_WAIT_DEFAULT_S: u64 = 50;
@@ -142,6 +147,15 @@ impl McpSessions {
             });
         }
         reached
+    }
+
+    /// The node's tool groups changed outside the plugins (a remote MCP
+    /// server added, changed or removed, `crate::mcp_servers`): every live
+    /// session hears `notifications/tools/list_changed`.
+    pub(crate) fn tools_changed(&self) {
+        for session in self.live() {
+            session.list_changed();
+        }
     }
 
     /// rmcp's streamable HTTP service, built once; each new session gets its
@@ -353,7 +367,145 @@ fn built_in_tools() -> Vec<Value> {
             }),
             true,
         ),
+        tool(
+            FETCH_TOOL,
+            "Reads a public web page (or any text URL) and returns it as plain text, with its final URL and title. Only public sites: addresses of private networks are refused. Use pom.web_search first to find pages.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "url": { "type": "string", "description": "The http(s) URL" },
+                    "max_chars": { "type": "integer", "minimum": 500, "maximum": crate::web_tools::MAX_CHARS, "description": "Most characters returned; 20000 when left out" },
+                },
+                "required": ["url"],
+            }),
+            false,
+        ),
+        tool(
+            SEARCH_TOOL,
+            "Searches the web and returns the first results: title, URL and a snippet each. Read a result with pom.fetch.",
+            json!({
+                "type": "object",
+                "properties": { "query": { "type": "string", "description": "What to search for" } },
+                "required": ["query"],
+            }),
+            false,
+        ),
+        tool(
+            LIST_SERVERS_TOOL,
+            "Lists the remote MCP servers registered on this node: id, tool group (mcp-<id>, open it like a plugin), URL, header names, tool count and the last error.",
+            json!({ "type": "object", "properties": {} }),
+            false,
+        ),
+        tool(
+            ADD_SERVER_TOOL,
+            "Registers a remote MCP server (streamable HTTP URL) on this node, or changes one given its id. Its tools then reach this Chat and the node's plugins as the group mcp-<id>. The server must answer. Headers carry credentials (for example Authorization: Bearer ...); they are stored sealed. Only the node's operator at the panel may call it.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "A short name; the id is made from it" },
+                    "url": { "type": "string", "description": "The server's MCP endpoint, http(s)" },
+                    "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "HTTP headers sent with every request" },
+                    "id": { "type": "string", "description": "Change this existing server instead of adding one" },
+                    "enabled": { "type": "boolean", "description": "true when left out" },
+                },
+                "required": ["name", "url"],
+            }),
+            true,
+        ),
+        tool(
+            REMOVE_SERVER_TOOL,
+            "Removes a registered remote MCP server by its id. Only the node's operator at the panel may call it.",
+            json!({
+                "type": "object",
+                "properties": { "id": { "type": "string" } },
+                "required": ["id"],
+            }),
+            true,
+        ),
     ]
+}
+
+/// Whether this `/mcp` request is the node's operator at the panel.
+fn from_operator(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .extensions
+        .get::<axum::http::request::Parts>()
+        .is_some_and(|parts| parts.extensions.get::<crate::auth::PanelOperator>().is_some())
+}
+
+/// The remote MCP server tools and the web tools.
+async fn server_and_web_tool(
+    state: &GatewayState,
+    name: &str,
+    arguments: &Value,
+    operator: bool,
+) -> CallToolResult {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    match name {
+        FETCH_TOOL => {
+            let max = arguments.get("max_chars").and_then(Value::as_u64).map(|n| n as usize);
+            match crate::web_tools::fetch(&text(&arguments["url"]), max).await {
+                Ok(page) => text_result(page, false),
+                Err(error) => text_result(error, true),
+            }
+        }
+        SEARCH_TOOL => match crate::web_tools::search(&text(&arguments["query"])).await {
+            Ok(results) => text_result(results, false),
+            Err(error) => text_result(error, true),
+        },
+        LIST_SERVERS_TOOL => match state.mcp_servers.list() {
+            Ok(servers) => text_result(
+                serde_json::to_string_pretty(&crate::mcp_servers::describe(&servers)).unwrap_or_default(),
+                false,
+            ),
+            Err(error) => text_result(error.to_string(), true),
+        },
+        ADD_SERVER_TOOL | REMOVE_SERVER_TOOL if !operator => text_result(
+            "only the node's operator at the panel may change the MCP servers; ask them to use Settings -> MCP servers",
+            true,
+        ),
+        ADD_SERVER_TOOL => {
+            let headers = arguments.get("headers").and_then(Value::as_object).map(|object| {
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.as_str().unwrap_or_default().to_owned()))
+                    .collect()
+            });
+            let id = arguments.get("id").and_then(Value::as_str).filter(|id| !id.is_empty());
+            let input = crate::mcp_servers::ServerInput {
+                name: text(&arguments["name"]),
+                url: text(&arguments["url"]),
+                headers,
+                enabled: arguments.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            };
+            match state.mcp_servers.save(id, input).await {
+                Ok(id) => {
+                    state.mcp.tools_changed();
+                    let tools = state
+                        .mcp_servers
+                        .list()
+                        .ok()
+                        .and_then(|list| list.into_iter().find(|s| s.id == id))
+                        .and_then(|s| s.tools)
+                        .unwrap_or(0);
+                    text_result(
+                        format!("Registered MCP server {id} with {tools} tool(s): open the tool group mcp-{id} to use them."),
+                        false,
+                    )
+                }
+                Err(error) => text_result(error.to_string(), true),
+            }
+        }
+        REMOVE_SERVER_TOOL => match state.mcp_servers.remove(&text(&arguments["id"])) {
+            Ok(true) => {
+                state.mcp.tools_changed();
+                text_result("Removed.", false)
+            }
+            Ok(false) => text_result("no MCP server with that id", true),
+            Err(error) => text_result(error.to_string(), true),
+        },
+        _ => text_result("unknown tool", true),
+    }
 }
 
 /// `pom.ask_user`: asks (or, with `notice_id`, keeps waiting) and describes the answer.
@@ -538,7 +690,7 @@ impl PomMcp {
         }
         let (state, wanted) = request_state(context)
             .ok_or_else(|| ErrorData::internal_error("the session has no node state", None))?;
-        let offered: BTreeSet<String> = plugin_tools::groups(&state.plugins)
+        let offered: BTreeSet<String> = plugin_tools::all_groups(&state)
             .await
             .into_iter()
             .map(|group| group.code)
@@ -563,7 +715,7 @@ impl PomMcp {
     /// Opens `code` when an active plugin offers tools under it. `Ok(true)`
     /// when the session's list changed.
     async fn open(&self, state: &GatewayState, code: &str) -> Result<bool, String> {
-        let known = plugin_tools::groups(&state.plugins)
+        let known = plugin_tools::all_groups(state)
             .await
             .iter()
             .any(|group| group.code == code);
@@ -623,7 +775,7 @@ impl PomMcp {
             return ask_user(state, arguments).await;
         }
         if name == PLUGINS_TOOL {
-            let groups = plugin_tools::groups(&state.plugins).await;
+            let groups = plugin_tools::all_groups(state).await;
             if groups.is_empty() {
                 return text_result("No plugin of this node offers tools.", false);
             }
@@ -707,7 +859,7 @@ impl PomMcp {
             return text_result("code is required", true);
         };
         if name == PLUGIN_TOOLS_TOOL {
-            let groups = plugin_tools::groups(&state.plugins).await;
+            let groups = plugin_tools::all_groups(state).await;
             let Some(group) = groups.iter().find(|group| group.code == code) else {
                 return text_result(
                     format!("no running plugin with tools is called {code}; see pom.plugins"),
@@ -806,7 +958,7 @@ impl ServerHandler for PomMcp {
             .cloned()
             .ok_or_else(|| ErrorData::internal_error("the session has no node state", None))?;
         let wanted: Vec<String> = parts.map(wanted_plugins).unwrap_or_default();
-        let offered: BTreeSet<String> = plugin_tools::groups(&state.plugins)
+        let offered: BTreeSet<String> = plugin_tools::all_groups(&state)
             .await
             .into_iter()
             .map(|group| group.code)
@@ -834,7 +986,7 @@ impl ServerHandler for PomMcp {
     ) -> Result<ListToolsResult, ErrorData> {
         let state = self.state(&context).await?;
         let mut tools = built_in_tools();
-        for group in plugin_tools::groups(&state.plugins).await {
+        for group in plugin_tools::all_groups(&state).await {
             if !self.session.is_open(&group.code) {
                 continue;
             }
@@ -859,6 +1011,13 @@ impl ServerHandler for PomMcp {
         let state = self.state(&context).await?;
         let name = request.name.to_string();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
+        if matches!(
+            name.as_str(),
+            FETCH_TOOL | SEARCH_TOOL | LIST_SERVERS_TOOL | ADD_SERVER_TOOL | REMOVE_SERVER_TOOL
+        ) {
+            let operator = from_operator(&context);
+            return Ok(server_and_web_tool(&state, &name, &arguments, operator).await.into());
+        }
         if matches!(
             name.as_str(),
             PLUGINS_TOOL
@@ -1068,7 +1227,7 @@ mod tests {
             .to_owned()
     }
 
-    const BUILT_IN: [&str; 9] = [
+    const BUILT_IN: [&str; 14] = [
         LIST_MODELS_TOOL,
         PLUGINS_TOOL,
         OPEN_TOOL,
@@ -1078,6 +1237,11 @@ mod tests {
         ASK_USER_TOOL,
         READ_FILE_TOOL,
         EDIT_FILE_TOOL,
+        FETCH_TOOL,
+        SEARCH_TOOL,
+        LIST_SERVERS_TOOL,
+        ADD_SERVER_TOOL,
+        REMOVE_SERVER_TOOL,
     ];
 
     /// The id of the node's last `pom.ask_user` notice, from the panel's event feed.
@@ -1299,6 +1463,11 @@ mod tests {
                 ASK_USER_TOOL,
                 READ_FILE_TOOL,
                 EDIT_FILE_TOOL,
+                FETCH_TOOL,
+                SEARCH_TOOL,
+                LIST_SERVERS_TOOL,
+                ADD_SERVER_TOOL,
+                REMOVE_SERVER_TOOL,
                 "chat.send_message",
                 "chat.failing",
                 "chat.big_reply"
@@ -1370,7 +1539,7 @@ mod tests {
         let fixture = fixture(true).await;
         let (client, _) = connect(&fixture, "?plugins=chat,nope").await;
         let listed = names(&client).await;
-        assert_eq!(listed.len(), 12, "{listed:?}");
+        assert_eq!(listed.len(), 17, "{listed:?}");
         assert!(listed.contains(&"chat.send_message".to_owned()));
         plugin_tools_uninstall(&fixture.chat).await;
     }
@@ -1678,11 +1847,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_registered_mcp_server_offers_its_tools_as_a_group_and_a_key_cannot_add_one() {
+        let _serial = REAL_HOST.lock().await;
+        let fixture = fixture(true).await;
+        // the node's own /mcp, with the chat plugin opened, is the remote server
+        let headers = std::collections::BTreeMap::from([(
+            "Authorization".to_owned(),
+            format!("Bearer {API_KEY}"),
+        )]);
+        let id = fixture
+            .state
+            .mcp_servers
+            .save(
+                None,
+                crate::mcp_servers::ServerInput {
+                    name: "Self".into(),
+                    url: format!("{}/mcp?plugins=chat", fixture.base),
+                    headers: Some(headers),
+                    enabled: true,
+                },
+            )
+            .await
+            .expect("the server answers");
+        assert_eq!(id, "self");
+        let (client, recorder) = connect(&fixture, "").await;
+        let listed = call(&client, PLUGINS_TOOL, json!({})).await;
+        assert!(text(&listed).contains("mcp-self"), "{}", text(&listed));
+        let opened = call(&client, OPEN_TOOL, json!({"code": "mcp-self"})).await;
+        assert_eq!(opened.is_error, Some(false), "{}", text(&opened));
+        recorder.wait_changed(1).await;
+        assert!(names(&client).await.contains(&"mcp-self.chat_send_message".to_owned()));
+        let sent = call(&client, "mcp-self.chat_send_message", json!({"to": "ana"})).await;
+        assert_eq!(sent.is_error, Some(false), "{}", text(&sent));
+        assert!(text(&sent).contains("rpc.tools.call"), "{}", text(&sent));
+        // an API key is not the operator at the panel
+        let refused = call(
+            &client,
+            ADD_SERVER_TOOL,
+            json!({"name": "Other", "url": format!("{}/mcp", fixture.base)}),
+        )
+        .await;
+        assert_eq!(refused.is_error, Some(true));
+        assert!(text(&refused).contains("operator"), "{}", text(&refused));
+        let servers = call(&client, LIST_SERVERS_TOOL, json!({})).await;
+        assert!(text(&servers).contains("\"self\""), "{}", text(&servers));
+        assert!(!text(&servers).contains(API_KEY));
+        plugin_tools_uninstall(&fixture.chat).await;
+    }
+
+    #[tokio::test]
     async fn a_plugin_that_stops_leaves_open_sessions_with_list_changed() {
         let _serial = REAL_HOST.lock().await;
         let fixture = fixture(true).await;
         let (client, recorder) = connect(&fixture, "?plugins=chat").await;
-        assert_eq!(names(&client).await.len(), 12);
+        assert_eq!(names(&client).await.len(), 17);
         plugin_tools_uninstall(&fixture.chat).await;
         recorder.wait_changed(1).await;
         assert_eq!(names(&client).await, BUILT_IN);

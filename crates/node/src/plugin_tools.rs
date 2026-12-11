@@ -65,13 +65,52 @@ pub(crate) async fn groups(plugins: &PluginManager) -> Vec<ToolGroup> {
         .collect()
 }
 
+/// Every tool group the node's MCP offers: the active plugins' and one per
+/// registered remote MCP server (`crate::mcp_servers`, codes `mcp-<id>`).
+pub(crate) async fn all_groups(state: &GatewayState) -> Vec<ToolGroup> {
+    let mut groups = groups(&state.plugins).await;
+    groups.extend(state.mcp_servers.groups().await);
+    groups
+}
+
 pub(crate) async fn call(
     state: &GatewayState,
     full_name: &str,
     arguments: Value,
     caller: Caller,
 ) -> Result<ToolOutput, ToolError> {
+    if full_name.starts_with(crate::mcp_servers::CODE_PREFIX) {
+        return call_remote(state, full_name, arguments, caller).await;
+    }
     call_plugins(&state.plugins, full_name, arguments, caller).await
+}
+
+/// A remote MCP server's tool, traced like a plugin's.
+async fn call_remote(
+    state: &GatewayState,
+    full_name: &str,
+    arguments: Value,
+    caller: Caller,
+) -> Result<ToolOutput, ToolError> {
+    let (code, name) = full_name.split_once('.').ok_or(ToolError::NotFound)?;
+    let caller_label = caller.plugin.clone().unwrap_or_else(|| caller.profile.clone());
+    let source = format!("mcp:{code}");
+    crate::trace::record(
+        &source,
+        "tool.call",
+        "",
+        &format!("{full_name} (from {caller_label})"),
+        json!({ "name": full_name, "arguments": arguments, "caller": caller_label }),
+    );
+    let started = std::time::Instant::now();
+    let result = state.mcp_servers.call(code, name, arguments).await;
+    let ms = started.elapsed().as_millis() as u64;
+    let payload = match &result {
+        Ok(output) => json!({ "name": full_name, "is_error": output.is_error, "content": output.content, "ms": ms }),
+        Err(error) => json!({ "name": full_name, "error": format!("{error:?}"), "ms": ms }),
+    };
+    crate::trace::record(&source, "tool.result", "", &format!("{full_name} in {ms} ms"), payload);
+    result
 }
 
 /// Every call goes to the event trace (`crate::trace`): `tool.call` with its

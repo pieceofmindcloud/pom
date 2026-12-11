@@ -916,7 +916,7 @@ pub(crate) async fn tools_list(State(state): State<GatewayState>, headers: Heade
         Ok(code) => code,
         Err(response) => return response,
     };
-    let groups: Vec<Value> = crate::plugin_tools::groups(&state.plugins)
+    let groups: Vec<Value> = crate::plugin_tools::all_groups(&state)
         .await
         .into_iter()
         .filter(|group| group.code != code)

@@ -89,6 +89,12 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
+- `fileViewer.ts` - the Chat's file viewer: `FileOpenContext` (provided by
+  `routes/Chat.tsx`, read by `components/Markdown.tsx`), `looksLikeFile` (a
+  path or name with a known extension, never a web address),
+  `openWorkspaceFile` (`POST /api/ui/workspace/view`, answers
+  `{url, name, path, mime}`) and `needsNativeViewer`. Contract:
+  `docs/subsystems/mcp-servers.md` section 3.
 - `clipboard.ts` - `copyText(text)`: every copy button goes through it. It uses `navigator.clipboard` only in a secure context (HTTPS or localhost) and falls back to a hidden `<textarea>` + `document.execCommand("copy")`, so copying works when the UI is opened over plain HTTP. Never call `navigator.clipboard` directly.
 - `chatModels.ts` - presentation-only options for the chat; hides deployment-qualified ids containing `@d-` while leaving the backend catalog unchanged.
 - `chatStore.ts` - conversation sessions persisted in `localStorage`, cross-tab

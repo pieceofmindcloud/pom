@@ -1429,7 +1429,7 @@ node's config - are refused, `src/workspace_files.rs`) and
 `pom.edit_file {path, old_string, new_string, replace_all?}` (destructive:
 replaces a string that must occur once unless `replace_all`, in a UTF-8 text
 file under the same rules, and answers how many replacements and the first
-line), `pom.ask_user {question, details?, options?, recommended?, multiple?, allow_text?, expires_in_s?, wait_s?, notice_id?}` (asks this machine's operator in the bell and in the Chat: up to 6 options, `recommended` 1-based marks one, `multiple` lets several be chosen with a Send button, `allow_text` adds a free answer; the notice comes from origin `pom`, never persisted across restarts, expires after `expires_in_s` (default 3600). The call waits up to `wait_s` (default 50, at most 110) and returns the chosen labels and the person's words; unanswered it returns the `notice_id`, and calling again with it waits on the same question. `POST /api/ui/notifications/:id/answer` takes `{action}` or `{actions?, text?}`, and the `notification.answer` event carries `actions` and `text` when given; `PluginManager::ask_user`/`wait_answer`), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
+line), `pom.ask_user {question, details?, options?, recommended?, multiple?, allow_text?, expires_in_s?, wait_s?, notice_id?}` (asks this machine's operator in the bell and in the Chat: up to 6 options, `recommended` 1-based marks one, `multiple` lets several be chosen with a Send button, `allow_text` adds a free answer; the notice comes from origin `pom`, never persisted across restarts, expires after `expires_in_s` (default 3600). The call waits up to `wait_s` (default 50, at most 110) and returns the chosen labels and the person's words; unanswered it returns the `notice_id`, and calling again with it waits on the same question. `POST /api/ui/notifications/:id/answer` takes `{action}` or `{actions?, text?}`, and the `notification.answer` event carries `actions` and `text` when given; `PluginManager::ask_user`/`wait_answer`), `pom.fetch {url, max_chars?}` and `pom.web_search {query}` (a public web page as text, web search results; private addresses refused), `pom.list_mcp_servers`, `pom.add_mcp_server {name, url, headers?, id?, enabled?}` and `pom.remove_mcp_server {id}` (the last two only for the operator's panel session, never an API key; remote servers' tools are the `mcp-<id>` groups - `mcp-servers.md`), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
 `<code>.<name>`, and sends `notifications/tools/list_changed`. `?plugins=a,b`
 on the `initialize` request opens those plugins, and calling a closed plugin's
 tool opens it. The sessionless revision (2026-07-28, which Goose speaks) is
@@ -1447,6 +1447,15 @@ password only the session cookie opens `/mcp`. `POST /api/ui/notifications/:id/a
 {action}` (this machine's operator session only, never the connection key or a peer) answers a plugin's confirmation notice from
 the bell; the plugin receives `notification.answer` (`plugins-ui.md`). Code:
 `crates/node/src/mcp.rs`.
+
+### Remote MCP servers and the workspace file viewer
+
+`/api/ui/mcp-servers` (`LocalOnly`: list, add, change, remove, refresh the
+remote MCP servers the node's `/mcp` offers), `POST /api/ui/workspace/view`
+(`LocalOnly`: a link to a workspace file for the Chat's viewer) and
+`GET /api/workspace-view/:token/*path` (`HandlerAuth`, the link's token is the
+credential; HTML served under a CSP sandbox). Contract:
+`docs/subsystems/mcp-servers.md`.
 
 ### Event trace: `/api/ui/trace`
 

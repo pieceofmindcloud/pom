@@ -47,6 +47,8 @@ mod auth;
 mod demo_slots;
 #[path = "backend/provider_settings.rs"]
 mod provider_settings;
+#[path = "backend/mcp_server_settings.rs"]
+mod mcp_server_settings;
 #[path = "backend/turn.rs"]
 mod turn;
 #[path = "backend/user_keys.rs"]
@@ -252,6 +254,9 @@ pub mod quic_policy;
 mod quota;
 #[path = "backend/trace.rs"]
 mod trace;
+mod mcp_servers;
+mod web_tools;
+mod workspace_view;
 mod rag;
 #[path = "network/registry.rs"]
 mod registry;
@@ -2262,6 +2267,10 @@ async fn start_node(
         mcp: Default::default(),
         pom_core_update: pom_core_update.clone(),
         providers: Arc::new(crate::providers::Providers::new(
+            database.clone(),
+            &authority_signing_key,
+        )),
+        mcp_servers: Arc::new(crate::mcp_servers::McpServers::new(
             database.clone(),
             &authority_signing_key,
         )),

@@ -30,6 +30,7 @@ place is there, not here.
 | `audio.md` | speech to text: whisper catalog, audio deployments, `/v1/audio/*`, the Whisper plugin's `audio.*` contract |
 | `speech.md` | text to speech: the TTS plugin's `speech` service, voices, `/v1/audio/speech`, `/api/ui/chat/speak` |
 | `providers.md` | commercial model providers: per-owner keys sealed with the node key, `model@provider` in `/v1`, local-only and unlogged requests, the fallback model |
+| `mcp-servers.md` | remote MCP servers offered through the node's `/mcp` as `mcp-<id>` groups, the `pom.fetch`/`pom.web_search` web tools, the Chat's sandboxed file viewer |
 
 **By folder** (`AGENTS.md`) - what each file does, function by function, and the
 links to other folders: `crates/`, `crates/node/`, and inside

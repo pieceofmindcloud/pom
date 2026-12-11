@@ -487,6 +487,9 @@ pub struct GatewayState {
     /// Model providers with the owner's own API keys (`crate::providers`):
     /// local to this node, never announced, never logged.
     pub(crate) providers: Arc<crate::providers::Providers>,
+    /// Remote MCP servers the operator registered (`crate::mcp_servers`):
+    /// their tools join the node's `/mcp` as `mcp-<id>` groups.
+    pub(crate) mcp_servers: Arc<crate::mcp_servers::McpServers>,
     /// HTTP port this node serves the API and UI on.
     pub gateway_port: u16,
     /// Setup-level configuration (profile, connection key, bootstrap nodes).

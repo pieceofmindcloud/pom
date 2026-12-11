@@ -39,6 +39,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
+import { FileViewer } from "../components/FileViewer";
+import { FileOpenContext } from "../lib/fileViewer";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
 import { traceChat } from "../lib/trace";
@@ -1106,6 +1108,8 @@ function ChatScreen() {
   const navigate = useNavigate();
   const { t, locale } = useI18n();
   const { profile } = useProfile();
+  // The workspace file open beside the conversation (`components/FileViewer.tsx`).
+  const [viewedFile, setViewedFile] = useState<string | null>(null);
   const showTelemetry = profile !== "visitor";
   const historyLivesInMainMenu = profile === "visitor";
   const {
@@ -2628,6 +2632,7 @@ function ChatScreen() {
   }, [empty]);
 
   return (
+    <FileOpenContext.Provider value={setViewedFile}>
     <div className="flex h-full min-h-0">
       {formWorkflow && (
         <WorkflowForm
@@ -2792,7 +2797,9 @@ function ChatScreen() {
           </>
         )}
       </div>
+      {viewedFile && <FileViewer key={viewedFile} path={viewedFile} onClose={() => setViewedFile(null)} />}
     </div>
+    </FileOpenContext.Provider>
   );
 }
 

@@ -579,6 +579,13 @@ reply that is not `{content}` becomes one text block). `call` returns a
 timeout, failed. `PluginManager::tools_changed()` fires on activation,
 deactivation, update, installation and a failed heartbeat (which may stop the host).
 
+`plugin_tools::all_groups` adds the remote MCP servers' groups
+(`src/mcp_servers.rs`, `GatewayState.mcp_servers`) to the plugins' ones, and
+`call` sends a `mcp-<id>.<name>` tool to that server (`call_remote`, traced
+with source `mcp:<code>`). `src/web_tools.rs` is `pom.fetch` and
+`pom.web_search` (public addresses only), and `src/workspace_view.rs` the
+Chat's file viewer links. See `docs/subsystems/mcp-servers.md`.
+
 `src/providers/` and `src/provider_secrets.rs` are the commercial model
 providers: per-owner API keys sealed with a key derived from the node
 identity, `<model>@<provider>` entries in `/v1/models`, chat requests sent
@@ -607,8 +614,13 @@ absolute inside the workspace, no `..`, canonicalized and still inside, no
 secret-looking component; `read`: no binary, 16 MiB cap, numbered lines,
 256 KiB per answer); `edit`, behind `pom.edit_file`: the same
 rules, then a string replaced once - it must be unique - or everywhere with
-`replace_all`), and `pom.list_models`, the `/v1/models` rows from
-`openai::model_rows` as text lines). The built-in
+`replace_all`), `pom.list_models`, the `/v1/models` rows from
+`openai::model_rows` as text lines, `pom.fetch`/`pom.web_search`
+(`web_tools.rs`) and `pom.list_mcp_servers`/`pom.add_mcp_server`/
+`pom.remove_mcp_server`, the last two only for a request
+`auth::PluginToolsAuth` marked `auth::PanelOperator` (`from_operator`)).
+`McpSessions::tools_changed` tells every live session the list changed (a
+remote MCP server added, changed or removed). The built-in
 tool descriptions guide clients from `pom.plugins` to either `pom.open_plugin`
 (for clients that refresh) or `pom.plugin_tools` + `pom.call` (any client).
 Opening a plugin (the tool, `?plugins=a,b` on `initialize`, or calling one of

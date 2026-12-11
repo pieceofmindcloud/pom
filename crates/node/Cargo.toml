@@ -87,7 +87,7 @@ hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 tower = { version = "0.5", features = ["util"] }
 # The node's MCP server at `/mcp` (`mcp.rs`): the official Rust SDK, streamable HTTP.
-rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server", "client", "transport-streamable-http-client-reqwest"] }
 md-5 = "0.10"
 # Decodes the embedded city database (`utils/geo.rs`).
 flate2 = "1"

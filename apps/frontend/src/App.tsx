@@ -314,6 +314,7 @@ export const routeLoaders = {
   myBudget: () => import("./routes/MyBudget").then(({ MyBudget }) => MyBudget),
   myKeys: () => import("./routes/MyKeys").then(({ MyKeys }) => MyKeys),
   providers: () => import("./routes/Providers").then(({ Providers }) => Providers),
+  mcpServers: () => import("./routes/McpServers").then(({ McpServers }) => McpServers),
   adminAuthority: () => import("./routes/AdminAuthority").then(({ AdminAuthority }) => AdminAuthority),
   trustAnchor: () => import("./routes/TrustAnchor").then(({ TrustAnchor }) => TrustAnchor),
   networkSharing: () => import("./routes/NetworkSharing").then(({ NetworkSharing }) => NetworkSharing),
@@ -340,6 +341,7 @@ const PublicNetworks = lazyRoute(routeLoaders.publicNetworks);
 const Chat = lazyRoute(routeLoaders.chat);
 const MyKeys = lazyRoute(routeLoaders.myKeys);
 const Providers = lazyRoute(routeLoaders.providers);
+const McpServers = lazyRoute(routeLoaders.mcpServers);
 const Dashboard = lazyRoute(routeLoaders.dashboard);
 const LogsConsole = lazyRoute(routeLoaders.logsConsole);
 const Pieces = lazyRoute(routeLoaders.pieces);
@@ -590,6 +592,7 @@ function RouteContent() {
                 <Route path="/config/usage" element={<Page><MyBudget /></Page>} />
                 <Route path="/config/my-keys" element={<Page><MyKeys /></Page>} />
                 <Route path="/config/providers" element={<Page><Providers /></Page>} />
+                <Route path="/config/mcp-servers" element={<Page><McpServers /></Page>} />
                 <Route path="/config/budget" element={<Navigate to="/config/usage" replace />} />
                 <Route path="/config/administration" element={<Page><AdminAuthority /></Page>} />
                 <Route path="/config/sharing" element={<Page><NetworkSharing /></Page>} />

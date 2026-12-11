@@ -804,6 +804,10 @@ boundary.
   `user_session`, never in demo mode). A key is checked against the
   provider's `/models` before it is saved; no answer carries a key, only
   `last4`. The keys themselves live in `crate::providers`.
+- `mcp_server_settings.rs` - Settings -> MCP servers (`/api/ui/mcp-servers`,
+  `/:id`, `/:id/refresh`, all `LocalOnly` + `ConnectionAuth`): the remote MCP
+  servers of `crate::mcp_servers`, saved only after they answer, header
+  values never returned. Contract: `docs/subsystems/mcp-servers.md`.
 - `trace.rs` - the event trace (`event_trace` in `pom.db`, schema in
   `SCHEMA`, created by `db.rs`): `record` queues an entry for one writer
   thread (`install`, started with the gateway companions) and never waits;

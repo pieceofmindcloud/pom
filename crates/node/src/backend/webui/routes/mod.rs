@@ -310,6 +310,24 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // The Chat's file viewer (`crate::workspace_view`): the operator asks
+    // for a link, and the link alone opens one folder of the workspace.
+    RouteRule {
+        prefix: "/api/ui/workspace/view",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
+    RouteRule {
+        prefix: "/api/workspace-view/",
+        method: None,
+        scope: RouteScope::HandlerAuth,
+    },
+    // Remote MCP servers (`crate::mcp_server_settings`): this node's own.
+    RouteRule {
+        prefix: "/api/ui/mcp-servers",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     RouteRule {
         prefix: "/api/ui/chat-key",
         method: None,

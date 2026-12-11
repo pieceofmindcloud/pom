@@ -1259,6 +1259,11 @@ where
 /// node-to-node marker (`403 local_only`).
 pub struct PluginToolsAuth;
 
+/// Set on a `/mcp` request `PluginToolsAuth` let in as the operator's panel
+/// session, never on one that came with an API key.
+#[derive(Clone, Copy, Debug)]
+pub struct PanelOperator;
+
 pub enum PluginToolsRejection {
     Missing,
     NotAllowed,
@@ -1369,6 +1374,9 @@ where
         if crate::plugins::operator_panel_request(&gateway, principal.as_ref(), &parts.headers)
             .await
         {
+            // The node's own operator at the panel (the Chat), not a plugin's key:
+            // `/mcp` lets only this caller change the node (`pom.add_mcp_server`).
+            parts.extensions.insert(PanelOperator);
             return Ok(PluginToolsAuth);
         }
         if candidates.is_empty() {

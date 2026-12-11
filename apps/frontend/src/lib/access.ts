@@ -71,6 +71,8 @@ const INFER_ROUTES = [
   "/config/my-machine",
   // Its own provider keys: every machine's operator has them.
   "/config/providers",
+  // Its own remote MCP servers: every machine's operator has them.
+  "/config/mcp-servers",
   // Its own token usage and budget: every profile that runs inference has one.
   "/config/usage",
   "/config/budget",

@@ -200,6 +200,15 @@ Per-file list:
 
 - `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`.
 - `NoticeAnswer.tsx` - the answer controls shared by the bell and the Chat: one button per option (the `recommended` one marked), toggles plus Send with `multiple`, a text field with `allowText` (the node's `pom.ask_user`); posts `{action}` or `{actions, text}`. Tests in `NoticeAnswer.test.tsx`.
+- `FileViewer.tsx` - the Chat's file viewer: a workspace file in a frame beside
+  the conversation (`fixed` full screen on a phone, 45% or 65% wide from `md`),
+  with a top bar to reload (asks the node for a new link and redraws the frame),
+  open in a new tab, widen and close. The link comes from `lib/fileViewer.ts`;
+  HTML runs in an iframe `sandbox` without `allow-same-origin`, a PDF or media
+  without a sandbox (`needsNativeViewer`). Test: `FileViewer.test.tsx`.
+- `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
+  inline code or a relative link that `looksLikeFile` becomes a `FileLink`
+  button opening the file viewer; elsewhere it stays code or a link.
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced
   code split, every fenced block gets a copy button (answers here are mostly

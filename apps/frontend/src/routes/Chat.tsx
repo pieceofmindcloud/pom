@@ -1388,7 +1388,8 @@ function ChatScreen() {
     runs: ChatToolRun[],
     streamSessionId: string,
   ): Promise<ToolRoundResult> {
-    const client = mcp.client;
+    // `currentTools` may have connected again this turn (the node restarted).
+    const client = mcp.getClient() ?? mcp.client;
     const ids = calls.map((_, index) => `call_${runs.length + index}`);
     const messages: unknown[] = [{
       role: "assistant",

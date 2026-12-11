@@ -14,6 +14,8 @@ export interface ChatMcp {
   ready: boolean;
   /** Resolves once the server's open set matches `openPlugins`, then lists the tools. */
   currentTools: () => Promise<McpTool[]>;
+  /** The live client: a reconnection inside `currentTools` replaces `client` before React renders again. */
+  getClient: () => McpClient | null;
   /** The model opened or closed a plugin itself: keep the synced set in step. */
   markOpened: (code: string) => void;
   markClosed: (code: string) => void;
@@ -76,6 +78,8 @@ export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) 
   }, [client]);
 
   const wanted = openPlugins.join(",");
+  const wantedRef = useRef<string[]>([]);
+  wantedRef.current = wanted ? wanted.split(",") : [];
   useEffect(() => {
     if (!client) return;
     const want = new Set(wanted ? wanted.split(",") : []);
@@ -97,11 +101,43 @@ export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) 
     });
   }, [client, wanted]);
 
+  /**
+   * The node restarted (an update) or dropped the idle session: every call
+   * of the old client fails with an unknown session, and the Chat went on
+   * sending its turns without tools until a reload. Connect again, open the
+   * conversation's plugins on the new session and use it from now on.
+   */
+  const reconnect = useCallback(async (): Promise<McpClient | null> => {
+    const fresh = await McpClient.connect([]).catch(() => null);
+    if (!fresh) return null;
+    clientRef.current?.dispose();
+    clientRef.current = fresh;
+    opened.current = new Set();
+    for (const code of wantedRef.current) {
+      try {
+        await fresh.open(code);
+        opened.current.add(code);
+      } catch {
+        /* not a plugin with tools any more: left out */
+      }
+    }
+    setClient(fresh);
+    return fresh;
+  }, []);
+
   const currentTools = useCallback(async () => {
-    if (!client) return [];
+    const live = clientRef.current ?? client;
+    if (!live) return [];
     await sync.current;
-    return client.listTools();
-  }, [client]);
+    try {
+      return await live.listTools();
+    } catch {
+      const fresh = await reconnect();
+      return fresh ? fresh.listTools() : [];
+    }
+  }, [client, reconnect]);
+
+  const getClient = useCallback(() => clientRef.current, []);
 
   const markOpened = useCallback((code: string) => void opened.current.add(code), []);
   const markClosed = useCallback((code: string) => void opened.current.delete(code), []);
@@ -115,5 +151,5 @@ export function useChatMcp(openPlugins: string[], onEvent: (event: PluginEvent) 
     void current.plugins().then(setPlugins).catch(() => undefined);
   }, []);
 
-  return { client, plugins, ready, currentTools, markOpened, markClosed, refresh };
+  return { client, plugins, ready, currentTools, getClient, markOpened, markClosed, refresh };
 }

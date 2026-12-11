@@ -125,7 +125,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `chatVoice.ts` `splitVoice` takes a reply's `[voice]...[/voice]` parts (the
   voice assistant's spoken text) out of the drawn text, for the Chat's Voice
   chip; while streaming it also hides an open part and a half written tag.
-  `chatMcp.ts` `useChatMcp` is the Chat's session: one connection per mount,
+  `chatMcp.ts` `useChatMcp` is the Chat's session: one connection per mount (when `listTools` fails - the node restarted and forgot the session - `currentTools` connects again, reopens the conversation's plugins and `getClient` hands the new client to the tool runner; before, every turn went out with no tools until a reload),
   the server's open plugins synced to `ChatSession.openPlugins`. A
   `chatStore` `onToolCalls` that returns `{messages, tools?}` continues the
   request on the same reply (tool rounds).

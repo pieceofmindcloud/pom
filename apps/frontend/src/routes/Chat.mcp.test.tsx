@@ -38,6 +38,9 @@ const fake = vi.hoisted(() => ({
   gate: null as null | Promise<void>,
   /** A tool's text answer, `done` otherwise. */
   results: {} as Record<string, string>,
+  /** The node restarted: the first client's session is gone. */
+  staleFirst: false,
+  connects: 0,
 }));
 
 vi.mock("../lib/mcpClient", async (importOriginal) => {
@@ -48,8 +51,12 @@ vi.mock("../lib/mcpClient", async (importOriginal) => {
     { name: "pom.close_plugin", inputSchema: { type: "object" }, destructive: false },
   ];
   class FakeClient {
+    stale = false;
     static async connect() {
-      return new FakeClient();
+      const client = new FakeClient();
+      client.stale = fake.staleFirst && fake.connects === 0;
+      fake.connects += 1;
+      return client;
     }
     async plugins() {
       return [
@@ -58,6 +65,7 @@ vi.mock("../lib/mcpClient", async (importOriginal) => {
       ];
     }
     async listTools(): Promise<McpTool[]> {
+      if (this.stale) throw new Error("Unauthorized: Session not found");
       return fake.open.has("harness")
         ? [
             ...builtIns,
@@ -217,6 +225,8 @@ afterEach(() => {
   stream.toolCalls = [];
   fake.open.clear();
   fake.calls = [];
+  fake.staleFirst = false;
+  fake.connects = 0;
   fake.eventListener = null;
   fake.gate = null;
 });
@@ -275,6 +285,17 @@ describe("Chat with plugin tools", () => {
     await waitFor(() => expect(fake.eventListener).not.toBeNull());
     await sendText("oi");
     await screen.findByText("pronto");
+    expect(toolNames(stream.bodies[0])).toEqual(["pom__plugins", "pom__open_plugin", "pom__close_plugin"]);
+  });
+
+  it("a session the node forgot connects again instead of sending no tools", async () => {
+    fake.staleFirst = true;
+    mountChat();
+    await screen.findByRole("textbox");
+    await waitFor(() => expect(fake.eventListener).not.toBeNull());
+    await sendText("oi");
+    await screen.findByText("pronto");
+    expect(fake.connects).toBe(2);
     expect(toolNames(stream.bodies[0])).toEqual(["pom__plugins", "pom__open_plugin", "pom__close_plugin"]);
   });
 

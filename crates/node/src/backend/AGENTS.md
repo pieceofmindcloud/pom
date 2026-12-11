@@ -800,6 +800,14 @@ boundary.
   `user_session`, never in demo mode). A key is checked against the
   provider's `/models` before it is saved; no answer carries a key, only
   `last4`. The keys themselves live in `crate::providers`.
+- `trace.rs` - the event trace (`event_trace` in `pom.db`, schema in
+  `SCHEMA`, created by `db.rs`): `record` queues an entry for one writer
+  thread (`install`, started with the gateway companions) and never waits;
+  `GET/POST /api/ui/trace` (`LocalOnly`) read it and take the browser's
+  entries (the Chat, the Jarvis). The node records plugin events
+  (`plugin_host_api.rs`, with the MCP sessions `McpSessions::publish` reached),
+  plugin messages and every plugin tool call (`plugin_tools::call_plugins`).
+  Contract: `http-api.md`, "Event trace".
 - `quota.rs` - token budgets before the pipeline: `admit` asks the local logs
   plugin, then each live admin (`peer.quota.check` over the signed peer call),
   and the inference handlers answer its `Denial` with 429 + `Retry-After` and

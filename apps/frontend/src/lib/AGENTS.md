@@ -49,6 +49,12 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   the reply (waiters keyed by reply id, settled by the Chat when its stream
   ends), carries an `instruction` added to the request, and `onChatReply` hears
   the replies to events of a conversation the plugin spoke in.
+- `trace.ts` - the Chat's side of the node's event trace (`POST /api/ui/trace`,
+  `backend/trace.rs`): `traceChat` batches entries every 400 ms, tagged with
+  the Chat window's `chatInstance`, and drops a failed send; off under
+  Vitest. `Chat.tsx` records each plugin event received, answered or only
+  shown, each inbox turn and each tool call; `chatInbox.ts` each delivery
+  and how many Chats were live.
 - `chatAsk.ts` - `askChat`, a plugin's turn answered without the Chat screen
   (`plugin(code).chat.ask`, host version 12): streams `/v1/chat/completions`
   with the chat key and keeps the turns in the plugin's conversation

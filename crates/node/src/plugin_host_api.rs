@@ -768,6 +768,13 @@ pub(crate) async fn message(
         return refuse(StatusCode::BAD_REQUEST, "target and type are required");
     };
     let payload = body.get("payload").cloned().unwrap_or(Value::Null);
+    crate::trace::record(
+        &format!("plugin:{code}"),
+        "plugin.message",
+        "",
+        &format!("{message_type} -> {target}"),
+        json!({ "target": target, "type": message_type, "payload": payload }),
+    );
     match state
         .plugins
         .send_plugin_message(&code, target, message_type, payload)
@@ -886,7 +893,14 @@ pub(crate) async fn event(
         Some(id) => with_notice(payload, id, &body["notify"]),
         None => payload,
     };
-    state.mcp.publish(&code, kind, payload);
+    let reached = state.mcp.publish(&code, kind, payload.clone());
+    crate::trace::record(
+        &format!("plugin:{code}"),
+        "plugin.event",
+        "",
+        &format!("{kind} -> {} Chat session(s)", reached.len()),
+        json!({ "type": kind, "payload": payload, "mcp_sessions": reached }),
+    );
     let answer = match notice_id {
         Some(id) => json!({ "notice_id": id }),
         None => json!({}),

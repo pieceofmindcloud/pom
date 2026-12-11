@@ -180,6 +180,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // This machine's event trace (`crate::trace`): what its plugins, its Chat
+    // and its voice assistant did, read and added by its own operator.
+    RouteRule {
+        prefix: "/api/ui/trace",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // A machine's engine and plugin logs, for the Logs screen. Its own
     // operator (admin or worker) reads them; another node only as an admin
     // (`node_to_node_scope`).

@@ -11,6 +11,8 @@
 // event of it makes the Chat answer again, the plugin that spoke there hears
 // that reply too (`onChatReply`).
 
+import { trace } from "./trace";
+
 export interface ChatInboxMessage {
   text: string;
   submit: boolean;
@@ -155,6 +157,12 @@ function deliver(message: ChatInboxMessage) {
     return false;
   });
   const chat = live.at(-1);
+  trace({
+    source: "chat",
+    kind: "chat.inbox.deliver",
+    summary: `${message.from} -> ${chat ? `1 of ${live.length} open Chat(s)` : "no Chat open, opening one"}: ${message.text}`,
+    payload: { from: message.from, text: message.text, submit: message.submit, live_chats: live.length },
+  });
   if (chat) {
     chat(message);
     return;

@@ -64,8 +64,9 @@ pub(crate) struct McpSessions {
 }
 
 /// One session's state: the plugins it opened and its peer, for notifications.
-#[derive(Default)]
 struct Session {
+    /// A number for this session, for the event trace (`crate::trace`).
+    id: u64,
     open: Mutex<BTreeSet<String>>,
     peer: Mutex<Option<Peer<RoleServer>>>,
     state: OnceLock<GatewayState>,
@@ -73,6 +74,20 @@ struct Session {
     /// later): no `initialize` came, so nothing opened here outlives the
     /// request. Its plugins come from `?plugins=` on each request.
     stateless: std::sync::atomic::AtomicBool,
+}
+
+static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            id: NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            open: Mutex::default(),
+            peer: Mutex::default(),
+            state: OnceLock::default(),
+            stateless: std::sync::atomic::AtomicBool::default(),
+        }
+    }
 }
 
 impl Session {
@@ -101,9 +116,12 @@ impl McpSessions {
     /// Sends a plugin's event to every session that has the plugin open, as an
     /// MCP `notifications/message` (`logger` = the plugin code, `data` =
     /// `{plugin, type, payload}`). A send that fails or lags is dropped.
-    /// Raised by `POST /api/plugin-host/event`.
+    /// Raised by `POST /api/plugin-host/event`. Answers the ids of the
+    /// sessions it went to (one per Chat that has the plugin open), for the
+    /// event trace.
     #[allow(deprecated)]
-    pub(crate) fn publish(&self, plugin: &str, kind: &str, payload: Value) {
+    pub(crate) fn publish(&self, plugin: &str, kind: &str, payload: Value) -> Vec<u64> {
+        let mut reached = Vec::new();
         for session in self.live() {
             if !session.is_open(plugin) {
                 continue;
@@ -111,6 +129,7 @@ impl McpSessions {
             let Some(peer) = session.peer.lock().expect("mcp peer").clone() else {
                 continue;
             };
+            reached.push(session.id);
             let message = LoggingMessageNotificationParam::new(
                 LoggingLevel::Info,
                 json!({ "plugin": plugin, "type": kind, "payload": payload.clone() }),
@@ -122,6 +141,7 @@ impl McpSessions {
                     tokio::time::timeout(SEND_TIMEOUT, peer.notify_logging_message(message)).await;
             });
         }
+        reached
     }
 
     /// rmcp's streamable HTTP service, built once; each new session gets its

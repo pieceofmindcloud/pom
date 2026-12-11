@@ -250,6 +250,8 @@ pub mod quic;
 pub mod quic_policy;
 #[path = "backend/quota.rs"]
 mod quota;
+#[path = "backend/trace.rs"]
+mod trace;
 mod rag;
 #[path = "network/registry.rs"]
 mod registry;
@@ -1916,6 +1918,8 @@ fn merged_bootstrap_nodes(from_config: &[String], cli: &str) -> Vec<String> {
 
 /// Background tasks that go with every gateway.
 fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, bind_port: u16) {
+    // what moved between the plugins, the Chat and the voice assistant (`trace`)
+    crate::trace::install(database.clone());
     crate::plugin_stage_link::install(gw_state.clone());
     // This machine's instances (`crate::instances`), as the host left them.
     crate::instances::start_all(database);

@@ -41,6 +41,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
+import { traceChat } from "../lib/trace";
 import { ChatPendingQuestions } from "../components/ChatPendingQuestions";
 import { ChatNoticeQuestion, noticeOf } from "../components/ChatNoticeQuestion";
 import { storageKey } from "../lib/brand";
@@ -1132,7 +1133,9 @@ function ChatScreen() {
   const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<unknown>) | null>(null);
   const [eventTick, setEventTick] = useState(0);
   const onPluginEvent = useCallback((event: PluginEvent) => {
-    if (!(sessionRef.current.openPlugins ?? []).includes(event.plugin)) return;
+    const open = (sessionRef.current.openPlugins ?? []).includes(event.plugin);
+    traceChat(open ? "chat.event.received" : "chat.event.not_open", sessionRef.current.id, `${event.plugin} ${event.type}${open ? "" : " (plugin not open here)"}`, { event });
+    if (!open) return;
     pendingEvents.current.push(event);
     setEventTick((tick) => tick + 1);
   }, []);
@@ -1299,10 +1302,13 @@ function ChatScreen() {
     // Events of what this conversation started go back to the model, which
     // answers the person; a chain of them stops after a few unanswered turns.
     const ours = events.some((event) => eventBelongsTo(event, current.messages));
-    if (ours && eventTurnsInARow(current.messages) < MAX_EVENT_TURNS && sendRef.current) {
+    const inARow = eventTurnsInARow(current.messages);
+    if (ours && inARow < MAX_EVENT_TURNS && sendRef.current) {
+      traceChat("chat.event.answered", current.id, `${events.length} event(s) go back to the model: ${events.map((event) => `${event.plugin} ${event.type}`).join(", ")}`, { events });
       void sendRef.current({ events });
       return;
     }
+    traceChat("chat.event.shown", current.id, `${events.length} event(s) only shown (${ours ? `${inARow} event turns in a row` : "not this conversation's"})`, { events, ours });
     // The rest only join the last answer's Events block.
     const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
     const messages = lastAnswer >= 0
@@ -1412,6 +1418,7 @@ function ChatScreen() {
         }
       }
       runs.push({ name: tool?.name ?? call.name, arguments: call.arguments, result, isError });
+      traceChat("chat.tool", sessionRef.current.id, `${tool?.name ?? call.name}${isError ? " (error)" : ""}`, { name: tool?.name ?? call.name, arguments: call.arguments, result: result.slice(0, 4000), isError });
       messages.push({ role: "tool", tool_call_id: ids[index], content: result });
     }
     patch({ toolRuns: [...runs] });
@@ -1984,6 +1991,7 @@ function ChatScreen() {
         release();
       },
     };
+    traceChat("chat.inbox.turn", session.id, `turn from ${message.from}: ${message.text}`, { text: message.text, plugin: message.from });
     void send({ visibleText: message.text, inbox: message }).then(
       (started) => {
         if (!started) chatTurnRefused(message, "the Chat did not take the turn");

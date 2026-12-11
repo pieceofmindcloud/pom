@@ -1448,6 +1448,34 @@ password only the session cookie opens `/mcp`. `POST /api/ui/notifications/:id/a
 the bell; the plugin receives `notification.answer` (`plugins-ui.md`). Code:
 `crates/node/src/mcp.rs`.
 
+### Event trace: `/api/ui/trace`
+
+`crates/node/src/backend/trace.rs` keeps in `pom.db` (`event_trace`, the last
+50,000 rows) what moved between the plugins, the Chat and a voice assistant on
+this machine, so a run that went twice can be followed afterwards. The node
+records by itself: `plugin.event` (`POST /api/plugin-host/event`, with
+`mcp_sessions`, the ids of the MCP sessions - one per Chat with the plugin
+open - it reached), `plugin.message` (`POST /api/plugin-host/message`), and
+`tool.call` / `tool.result` for every plugin MCP tool call
+(`plugin_tools::call_plugins`: arguments, caller, outcome, milliseconds, one
+`call` number for both). Recording goes through a bounded queue and one writer
+thread; a full queue drops the entry, the caller never waits.
+
+- `GET /api/ui/trace?after=&limit=&source=&kind=` (`LocalOnly`) answers
+  `{entries, latest}`, oldest first: `{id, at_ms, source, kind, session,
+  summary, payload}`. `after` is the `latest` of the last read; `limit` takes
+  the newest (default 200, at most 2000); `kind` is a prefix (`tool.`).
+- `POST /api/ui/trace` (`LocalOnly`) takes one `{source, kind, session?,
+  summary?, payload?}` or a list of at most 50. `source` and `kind` are short
+  labels (letters, digits, `.`, `_`, `-`, `:`). The Chat writes `source: "chat"`
+  (`apps/frontend/src/lib/trace.ts`: `chat.inbox.deliver`, `chat.inbox.turn`,
+  `chat.event.received|not_open|answered|shown`, `chat.tool`), the Jarvis
+  `source: "plugin:jarvis"` (`jarvis.heard`, `jarvis.command`,
+  `jarvis.understood`, `jarvis.routine_step`, `jarvis.chat_send`,
+  `jarvis.chat_tool`, `jarvis.deliver`, `jarvis.reply`, `jarvis.error`).
+
+The logs plugin's Trace screen reads it.
+
 ### Token budgets, checked before the pipeline
 
 `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/api/generate` and

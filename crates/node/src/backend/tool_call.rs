@@ -1485,20 +1485,40 @@ fn parse_call_body(raw: &str, kind: CallKind) -> Result<(String, serde_json::Val
             if let Some(call) = parse_arg_key_call(raw) {
                 return Ok(call);
             }
-            match serde_json::from_str::<serde_json::Value>(raw.trim()) {
-                Ok(v) => match v.get("name").and_then(|n| n.as_str()) {
-                    Some(name) if !name.is_empty() => Ok((
-                        name.to_string(),
-                        decode_json_arguments(
-                            v.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                        ),
-                    )),
-                    _ => Err(fallback()),
-                },
-                Err(_) => Err(fallback()),
-            }
+            serde_json::from_str::<serde_json::Value>(raw.trim())
+                .ok()
+                .and_then(|value| parse_json_call(&value))
+                .ok_or_else(fallback)
         }
     }
+}
+
+/// A JSON `<tool_call>` body. The Hermes form is `{"name", "arguments"}`;
+/// models also write the name under `function` (a string, or an object with
+/// its own `name` and `arguments`) and the arguments under `parameters`, as
+/// the tool's definition names them: `{"function": "list_agents",
+/// "parameters": {}}`. Left as text, such a call reached the person instead
+/// of running.
+fn parse_json_call(value: &serde_json::Value) -> Option<(String, serde_json::Value)> {
+    let function = value.get("function");
+    let name = value
+        .get("name")
+        .and_then(|n| n.as_str())
+        .or_else(|| function.and_then(|f| f.as_str()))
+        .or_else(|| {
+            function
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+        })
+        .filter(|name| !name.is_empty())?;
+    let arguments = value
+        .get("arguments")
+        .or_else(|| value.get("parameters"))
+        .or_else(|| function.and_then(|f| f.get("arguments")))
+        .or_else(|| function.and_then(|f| f.get("parameters")))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    Some((name.to_string(), decode_json_arguments(arguments)))
 }
 
 /// A `<tool_call>` body whose function opener lost its brackets, seen from
@@ -2855,6 +2875,37 @@ mod tests {
             }
             other => panic!("expected a tool call, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_json_call_with_function_and_parameters_is_a_call() {
+        // Qwen with many tools declared wrote this to the Ghostly phone assistant.
+        let raw = "<tool_call>\n{\"function\": \"harness__list_agents\", \"parameters\": {}}\n</tool_call>";
+        assert_eq!(
+            parse_output(raw),
+            vec![OutputPart::ToolCall {
+                name: "harness__list_agents".into(),
+                arguments: json!({}),
+            }]
+        );
+        let nested = r#"<tool_call>{"function":{"name":"Bash","arguments":"{\"command\":\"ls\"}"}}</tool_call>"#;
+        assert_eq!(
+            parse_output(nested),
+            vec![OutputPart::ToolCall {
+                name: "Bash".into(),
+                arguments: json!({"command": "ls"}),
+            }]
+        );
+        let mut scanner = TagScanner::new();
+        let mut events = Vec::new();
+        for piece in raw.as_bytes().chunks(7) {
+            events.extend(scanner.feed(std::str::from_utf8(piece).unwrap()));
+        }
+        events.extend(scanner.finish());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ScanEvent::ToolCallClose(Ok((name, _))) if name == "harness__list_agents"
+        )));
     }
 
     #[test]

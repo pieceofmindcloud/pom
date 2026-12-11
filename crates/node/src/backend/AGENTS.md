@@ -643,6 +643,9 @@ boundary.
   `listen_threshold`, one more generation with the prefix banned
   (`inference.md` 3.9.1); any other engine is `409 turn_unsupported`. Listed
   in `delegation::DECISION_ROUTES`.
+  `gateway::resolve_plan_for_model_from_head` (here, in the engine routes and
+  `/admin/slots`) reads a `name@d-xxxxxxxx` selector as that deployment;
+  matched whole it found no peer and the route answered `model_not_served`.
 - `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path;
   `/v1/models` marks local plugin-engine models with `x_pom.engine` or
   `x_pom.engines` for the host SDK's engine picker; it also registers

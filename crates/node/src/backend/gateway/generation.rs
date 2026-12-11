@@ -3320,16 +3320,24 @@ pub(crate) async fn resolve_plan_for_model_from_head(
     preferred_head: Option<&str>,
 ) -> Result<PipelinePlan, String> {
     let peers = state.all_peers().await;
+    // `name@d-xxxxxxxx` (what `openai::resolve_model_and_head` returns for a
+    // deployment) names the deployment: matched whole it matched no peer, and
+    // `/v1/turn` and the engine routes answered `model_not_served`.
+    let (name, selected) = crate::deployment::split_selector(model);
     let total_layers = peers
         .iter()
-        .find(|p| p.model == model || p.deploy_id == model)
+        .find(|p| match selected {
+            Some(id) => p.deploy_id == id,
+            None => p.model == name || p.deploy_id == name,
+        })
         .map(|p| p.total_layers)
         .filter(|n| *n > 0)
         .ok_or_else(|| format!("no peer serves the model '{model}'"))?;
-    let deploy_id = peers.iter().find(|p| p.deploy_id == model).map(|_| model);
+    let deploy_id =
+        selected.or_else(|| peers.iter().find(|p| p.deploy_id == name).map(|_| name));
     crate::pipeline::plan_pipeline_with_rtt_from_head(
         &peers,
-        model,
+        name,
         deploy_id,
         total_layers,
         &state.loads,

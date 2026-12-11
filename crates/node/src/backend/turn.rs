@@ -505,4 +505,19 @@ mod tests {
             .unwrap()
             .contains("strata"));
     }
+
+    /// A deployment selector (`name@d-xxxxxxxx`, what the model resolution
+    /// gives for a deployment) reaches the engine: matched whole against the
+    /// peers it was `model_not_served` while the Chat served the same model.
+    #[tokio::test]
+    async fn a_deployment_selector_finds_its_engine() {
+        let peer = serving("gpu", "m", &["engine/plugin-v1:strata"]);
+        let state = crate::gateway::testkit::state_with("eu", vec![peer]).await;
+        let mut body = base();
+        body["model"] = json!("m@d-aaaaaaaa");
+        let response = post(&state, body).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = crate::gateway::testkit::body_of(response).await;
+        assert_eq!(body["error"]["code"], "turn_unsupported");
+    }
 }

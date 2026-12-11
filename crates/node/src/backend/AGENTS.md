@@ -501,7 +501,11 @@ boundary.
   projector for every other head of a whole model on several machines (a
   prefill/decode split, where each machine answers and reads images), resolved
   and copied per machine and set on each launch target, whether each is already
-  on its target or copied from a holder, and the refusal when nobody has it. A
+  on its target or copied from a holder, and the refusal when nobody has it
+  (`vision_heads` holds file projectors only: a model that is its own projector,
+  a Basalt pack, gets every whole replica reading images from
+  `lifecycle::whole_replicas_read_images`, each with the path its survey
+  gave). A
   compatible external draft turns `capabilities.mtp` supported for a model
   without `nextn`. `lifecycle::run` adds the copies to its `pulls` and sends
   `mmproj_file` / `mtp_draft_file` so the target resolves the path on its own

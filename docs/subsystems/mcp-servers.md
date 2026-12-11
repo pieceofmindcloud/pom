@@ -37,7 +37,7 @@ Code: `crates/node/src/mcp_servers.rs` (`McpServers`, held in
   `notifications/tools/list_changed` to every live `/mcp` session
   (`McpSessions::tools_changed`).
 - **Calls.** Each call opens a connection, calls the tool (90 s) and returns
-  the content blocks, at most 1 MiB; the trace records `tool.call` and
+  the content blocks: an answer over 32 MiB fails, and the text the model gets is cut at 600 000 characters (about 150 thousand tokens) with a note naming the total; the trace records `tool.call` and
   `tool.result` with source `mcp:<code>` (`http-api.md`, "Event trace").
 - **Who.** The routes are `LocalOnly` + `ConnectionAuth`: the machine's own
   operator. On `/mcp`, `pom.list_mcp_servers` is open to any caller, but

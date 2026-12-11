@@ -38,8 +38,12 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const TOOLS_TTL: Duration = Duration::from_secs(300);
 /// How long a failed listing waits before it is tried again.
 const FAILURE_TTL: Duration = Duration::from_secs(60);
-/// The largest serialized result a call may return, as for plugin tools.
-const MAX_RESULT_BYTES: usize = 1024 * 1024;
+/// The largest serialized answer a server may send; past it the call fails.
+const MAX_RESULT_BYTES: usize = 32 * 1024 * 1024;
+/// How much of an answer's text reaches the model (about 150 thousand
+/// tokens): a whole wiki fits in the transport but would fill the context,
+/// so the rest is cut with a note saying how much was left out.
+const MAX_TEXT_CHARS: usize = 600_000;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -413,9 +417,10 @@ impl McpServers {
         );
         if serde_json::to_vec(&content).map_or(0, |bytes| bytes.len()) > MAX_RESULT_BYTES {
             return Err(ToolError::Failed(
-                "the server's answer is larger than 1 MiB".into(),
+                "the server's answer is larger than 32 MiB".into(),
             ));
         }
+        cut_text(&mut content, MAX_TEXT_CHARS);
         Ok(ToolOutput {
             content,
             is_error: result
@@ -614,6 +619,38 @@ pub(crate) fn describe(servers: &[ServerView]) -> Value {
         .collect::<Vec<_>>())
 }
 
+/// Keeps the first `limit` characters of the answer's text blocks, in order,
+/// and appends a note with the total when something was cut.
+fn cut_text(content: &mut Vec<Value>, limit: usize) {
+    let total: usize = content
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .map(|text| text.chars().count())
+        .sum();
+    if total <= limit {
+        return;
+    }
+    let mut left = limit;
+    for block in content.iter_mut() {
+        let Some(text) = block["text"].as_str() else {
+            continue;
+        };
+        let count = text.chars().count();
+        if count <= left {
+            left -= count;
+            continue;
+        }
+        let kept: String = text.chars().take(left).collect();
+        block["text"] = json!(kept);
+        left = 0;
+    }
+    content.retain(|block| block["text"].as_str().map_or(true, |text| !text.is_empty()));
+    content.push(json!({
+        "type": "text",
+        "text": format!("[answer cut at {limit} of {total} characters; ask the server for a narrower part, a single page or a question]"),
+    }));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,5 +737,23 @@ mod tests {
         assert!(other.list().unwrap()[0].needs_reentry);
         assert!(servers.remove("docs").unwrap());
         assert!(servers.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_with_a_note_instead_of_refused() {
+        let mut content = vec![
+            json!({"type": "text", "text": "notice"}),
+            json!({"type": "text", "text": "a".repeat(20)}),
+            json!({"type": "text", "text": "b".repeat(20)}),
+        ];
+        cut_text(&mut content, 16);
+        let texts: Vec<&str> = content.iter().filter_map(|b| b["text"].as_str()).collect();
+        assert_eq!(texts[0], "notice");
+        assert_eq!(texts[1], "a".repeat(10));
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(texts[2].contains("cut at 16 of 46"), "{}", texts[2]);
+        let mut short = vec![json!({"type": "text", "text": "ok"})];
+        cut_text(&mut short, 16);
+        assert_eq!(short.len(), 1);
     }
 }

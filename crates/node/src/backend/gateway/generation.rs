@@ -3333,8 +3333,7 @@ pub(crate) async fn resolve_plan_for_model_from_head(
         .map(|p| p.total_layers)
         .filter(|n| *n > 0)
         .ok_or_else(|| format!("no peer serves the model '{model}'"))?;
-    let deploy_id =
-        selected.or_else(|| peers.iter().find(|p| p.deploy_id == name).map(|_| name));
+    let deploy_id = selected.or_else(|| peers.iter().find(|p| p.deploy_id == name).map(|_| name));
     crate::pipeline::plan_pipeline_with_rtt_from_head(
         &peers,
         name,

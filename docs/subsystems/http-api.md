@@ -372,7 +372,12 @@ last):
   active model), `max_tokens` (1 to 256, default 16), `stop`,
   `listen_threshold` (0 to 1) and `listen_prefix` (default `<`). The caller
   names no engine: a model a plugin engine serves goes to that engine's `turn`
-  route through the engine route rules below (scope, limits, audit); a model
+  route through the engine route rules below (limits, audit) except the key
+  scope: any inference credential may call `/v1/turn`, as it may
+  `/v1/chat/completions` on that model, so the engine's `turn` is its
+  implementation, not a route the key must be scoped for
+  (`plugin_engine_route::engine_route_for_core`). A `name@d-xxxxxxxx`
+  deployment selector resolves to that deployment; a model
   of the llama.cpp pipeline is answered by the node with a prefix probe and,
   when the answer starts with the prefix while `p_listen` is below the
   threshold, a second generation with the prefix banned (`inference.md`

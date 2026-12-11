@@ -19,6 +19,9 @@
 //!   chat token carries exact `<code>/<path>` scopes from installed manifests.
 //!   Neither credential without the required scope reaches a route
 //!   (`403 engine_scope_required`).
+//!   A core route that hands its own contract to the engine (`/v1/turn` ->
+//!   the engine's `turn`) is open to any inference credential, as the core
+//!   route is, and skips this gate only ([`engine_route_for_core`]).
 //! - **Routing.** The node reads the `model` and nothing else of the body,
 //!   finds the machine that serves it, checks it is served by plugin `code`,
 //!   and hands the body to that machine's engine at `POST /pom/route/<path>`.
@@ -630,6 +633,44 @@ pub(crate) async fn engine_route(
             format!("this credential does not open the routes of engine '{code}'"),
         );
     }
+    forward(auth, state, code, path, query, headers, body).await
+}
+
+/// The engine route past the key's scope: a core route that hands its own
+/// contract to the engine serving the model (`/v1/turn` and the engine's
+/// `turn` route) calls this, because any inference credential may call the
+/// core route, as it may `/v1/chat/completions` on the same model. Every
+/// other check (limits, media, routing, the engine's own declaration, the
+/// audit) still applies.
+pub(crate) async fn engine_route_for_core(
+    auth: crate::auth::ApiKeyAuth,
+    state: GatewayState,
+    code: String,
+    path: String,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    forward(
+        auth,
+        state,
+        code,
+        path,
+        ModelQuery::default(),
+        headers,
+        body,
+    )
+    .await
+}
+
+async fn forward(
+    auth: crate::auth::ApiKeyAuth,
+    state: GatewayState,
+    code: String,
+    path: String,
+    query: ModelQuery,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if body.len() > MAX_ROUTE_BODY {
         return error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -1189,6 +1230,35 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+
+    /// `/v1/turn` hands its contract to the engine's `turn` route: a
+    /// credential with no engine scope, refused at `/v1/engines/basalt/turn`,
+    /// still reaches the routing through the core route.
+    #[tokio::test]
+    async fn a_core_route_skips_only_the_scope_gate() {
+        let state = testkit::state_with("eu", vec![]).await;
+        let body = br#"{"model":"not-served"}"#;
+        let response = call_as(&state, "basalt", "turn", "application/json", body).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let response = engine_route_for_core(
+            ApiKeyAuth::for_test(crate::reqlog::Caller::operator()),
+            state.clone(),
+            "basalt".into(),
+            "turn".into(),
+            headers,
+            Bytes::from_static(body),
+        )
+        .await;
+        let body = testkit::body_of(response).await;
+        assert_ne!(body["error"]["code"], "engine_scope_required");
+        assert_eq!(body["error"]["code"], "model_not_found");
     }
 
     #[tokio::test]

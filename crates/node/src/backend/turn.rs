@@ -23,7 +23,7 @@
 use crate::auth::ApiKeyAuth;
 use crate::gateway::{GatewayState, GenerationInput};
 use axum::body::Bytes;
-use axum::extract::{Path, Query, State};
+use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -222,11 +222,14 @@ pub(crate) async fn turn(
             axum::http::header::CONTENT_TYPE,
             axum::http::HeaderValue::from_static("application/json"),
         );
-        return crate::plugin_engine_route::engine_route(
+        // `/v1/turn` is a core route any inference credential may call: the
+        // engine's `turn` route is its implementation, not one more engine
+        // route a key must be scoped for.
+        return crate::plugin_engine_route::engine_route_for_core(
             auth,
-            State(state),
-            Path((code, TURN_ROUTE.to_owned())),
-            Query(Default::default()),
+            state,
+            code,
+            TURN_ROUTE.to_owned(),
             headers,
             Bytes::from(forwarded),
         )

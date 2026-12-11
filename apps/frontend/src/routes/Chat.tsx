@@ -170,6 +170,25 @@ type SpeechWindow = Window & {
   webkitSpeechRecognition?: SpeechRecognitionConstructor;
 };
 
+/**
+ * What the model reads when it calls a tool it was not given (a server's
+ * name as a tool, `DeepWiki`): the tools it has, the ones whose name holds
+ * what it asked for first, and how to reach another group.
+ */
+export function unknownToolText(name: string, offered: string[]): string {
+  const wanted = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const flat = (tool: string) => tool.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const close = wanted ? offered.filter((tool) => flat(tool).includes(wanted)) : [];
+  const rest = offered.filter((tool) => !close.includes(tool));
+  const listed = [...close, ...rest].slice(0, 40);
+  return (
+    `unknown tool ${name}: call one of the tools you were given, by its exact name` +
+    (close.length ? ` (for "${name}": ${close.join(", ")})` : "") +
+    `. Tools: ${listed.join(", ")}${offered.length > listed.length ? ", ..." : ""}.` +
+    " A plugin or MCP server group (mcp-<id>) that is not open: call pom__open_plugin with its code first, or pom__plugins to list them."
+  );
+}
+
 function speechRecognitionConstructor(): SpeechRecognitionConstructor | undefined {
   if (typeof window === "undefined") return undefined;
   if (nativeDictationAvailable()) return NativeDictation;
@@ -1382,7 +1401,7 @@ function ChatScreen() {
       let result: string;
       let isError = false;
       if (!tool || !client) {
-        result = `unknown tool ${call.name}`;
+        result = unknownToolText(call.name, [...holder.byName.keys()]);
         isError = true;
       } else {
         let args: unknown = {};

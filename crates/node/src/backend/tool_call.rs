@@ -2423,6 +2423,18 @@ pub(crate) fn parse_output_truncated_with_tools(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_bracketless_opener_with_named_parameters_and_a_function_closer_is_a_call() {
+        let parts = super::parse_output(
+            "<tool_call> function=DeepWiki <parameter name=\"target\">OpenCV - documentação geral</parameter> </function> </tool_call>",
+        );
+        assert!(
+            matches!(&parts[..], [super::OutputPart::ToolCall { name, arguments }]
+                if name == "DeepWiki" && arguments == &serde_json::json!({"target": "OpenCV - documentação geral"})),
+            "{parts:?}"
+        );
+    }
+
+    #[test]
     fn a_function_opener_without_brackets_is_still_a_call() {
         let plain = super::parse_output("Vou verificar.\n\n<tool_call> function=pom__list_mcp_servers </tool_call>");
         assert!(

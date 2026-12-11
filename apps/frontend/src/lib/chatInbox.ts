@@ -70,6 +70,8 @@ interface Waiter {
 interface Inbox {
   pending: ChatInboxMessage[];
   listeners: Set<Listener>;
+  /** The window of each listener's Chat: the panel's own, or a window's iframe. */
+  frames?: Map<Listener, Window>;
   waiters?: Waiter[];
   /** The conversations a plugin spoke in, by session id. */
   spokenIn?: Map<string, string>;
@@ -121,10 +123,40 @@ export function postToChat(
   return replied;
 }
 
+/**
+ * Whether the Chat in `frame` still exists. A Chat drawn in a window's iframe
+ * that was closed may not have unsubscribed (removing an iframe does not
+ * always run its cleanup), and its listener would still take turns.
+ */
+function frameAlive(frame: Window | undefined): boolean {
+  if (!frame) return true;
+  try {
+    if (frame.closed) return false;
+    if (frame === frame.top) return true;
+    const element = frame.frameElement;
+    return !element || element.isConnected;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One Chat takes each message: the one mounted last that still exists. Every
+ * mounted Chat used to take it, so a Chat window open beside another Chat
+ * (or one closed without unsubscribing) sent the same turn twice, and its
+ * tool calls and the events they raised ran twice too.
+ */
 function deliver(message: ChatInboxMessage) {
   const box = inbox();
-  if (box.listeners.size > 0) {
-    box.listeners.forEach((listener) => listener(message));
+  const live = [...box.listeners].filter((listener) => {
+    if (frameAlive(box.frames?.get(listener))) return true;
+    box.listeners.delete(listener);
+    box.frames?.delete(listener);
+    return false;
+  });
+  const chat = live.at(-1);
+  if (chat) {
+    chat(message);
     return;
   }
   box.pending.push(message);
@@ -237,10 +269,14 @@ function openChatScreen() {
 /** The Chat listens while mounted; what waited is delivered at once. */
 export function subscribeChatInbox(listener: Listener): () => void {
   const box = inbox();
+  // the last one mounted takes the messages: delete-then-add keeps that order
+  box.listeners.delete(listener);
   box.listeners.add(listener);
+  (box.frames ??= new Map()).set(listener, window);
   const waiting = box.pending.splice(0);
   waiting.forEach((message) => listener(message));
   return () => {
     box.listeners.delete(listener);
+    box.frames?.delete(listener);
   };
 }

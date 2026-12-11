@@ -41,7 +41,11 @@ relative path (`api.ts`) and the browser never learns a peer's address.
 - `chatInbox.ts` - text a plugin hands to the Chat (`plugin(code).chat.send`, host
   version 11): a queue on the panel's top window that `routes/Chat.tsx` drains while
   mounted (`subscribeChatInbox`), sending a turn or filling the composer; with no
-  Chat mounted it opens `/chat`. Host version 14: a submitted text resolves with
+  Chat mounted it opens `/chat`. Each message goes to **one** Chat, the last
+  mounted whose frame still exists (`frameAlive`: a closed window's iframe may
+  not have unsubscribed); every mounted Chat used to take it, and a Chat
+  window beside another Chat ran the same turn, its tools and their events
+  twice. Host version 14: a submitted text resolves with
   the reply (waiters keyed by reply id, settled by the Chat when its stream
   ends), carries an `instruction` added to the request, and `onChatReply` hears
   the replies to events of a conversation the plugin spoke in.

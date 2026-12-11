@@ -550,7 +550,9 @@ synced set in step. Events (`notifications/message`) of an open plugin wait for 
 stream to end. When one names something a tool of this conversation started
 (`lib/chatEvents.ts` `eventBelongsTo`: a top-level id of the payload appears in
 a run's arguments or result of that plugin, e.g. the agent `pi-2` that
-`harness.start_agent` returned), the batch goes back to the model as a hidden
+`harness.start_agent` returned; when the payload names its own occurrence - an
+`id` or `*_id` field such as OpenMausBot's `run_id` - only that id counts, so a
+second conversation that asked the same bot does not answer this run), the batch goes back to the model as a hidden
 user turn (`eventTurn`, text from `eventTurnText`, not drawn) sent with no tools - the person may have caused the event (closed an agent), so the model only reports it and acting waits for the person - and the reply
 carries them in `pluginEvents`; at most `MAX_EVENT_TURNS` (4) such turns in a
 row before the Chat waits for the person. Events of nothing this conversation

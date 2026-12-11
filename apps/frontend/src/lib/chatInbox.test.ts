@@ -26,6 +26,40 @@ describe("chat inbox", () => {
     stop();
   });
 
+  it("hands a turn to one Chat only, the last mounted one still open", () => {
+    const first: ChatInboxMessage[] = [];
+    const second: ChatInboxMessage[] = [];
+    const stopFirst = subscribeChatInbox((message) => first.push(message));
+    const stopSecond = subscribeChatInbox((message) => second.push(message));
+    postToChat("veja as últimas notícias", { from: "jarvis" });
+    expect(first).toHaveLength(0);
+    expect(second).toHaveLength(1);
+    stopSecond();
+    postToChat("e a previsão do tempo", { from: "jarvis" });
+    expect(first.map((m) => m.text)).toEqual(["e a previsão do tempo"]);
+    stopFirst();
+  });
+
+  it("skips a Chat whose window's iframe is gone without unsubscribing", () => {
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const inner = frame.contentWindow!;
+    const box = (window as unknown as { __pomChatInbox: { listeners: Set<(m: ChatInboxMessage) => void>; frames: Map<unknown, Window> } }).__pomChatInbox;
+    const orphan: ChatInboxMessage[] = [];
+    const orphanListener = (message: ChatInboxMessage) => orphan.push(message);
+    const main: ChatInboxMessage[] = [];
+    const stopMain = subscribeChatInbox((message) => main.push(message));
+    // a Chat window mounted after the panel's Chat, then closed abruptly
+    box.listeners.add(orphanListener);
+    box.frames.set(orphanListener, inner);
+    frame.remove();
+    postToChat("veja as últimas notícias", { from: "jarvis" });
+    expect(orphan).toHaveLength(0);
+    expect(main).toHaveLength(1);
+    expect(box.listeners.has(orphanListener)).toBe(false);
+    stopMain();
+  });
+
   it("hands the reply back once its stream ended, and later replies of that conversation to the plugin", async () => {
     let message: ChatInboxMessage | null = null;
     const stop = subscribeChatInbox((m) => (message = m));

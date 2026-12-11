@@ -236,6 +236,26 @@ export const turnsOnly = (messages: ChatMessage[]) =>
     .filter((m) => m.role === "user" || m.role === "assistant")
     .map((m) => ({ ...m, content: m.requestContent ?? m.content }));
 
+/**
+ * An earlier message as the model reads it again. An image it made stays as
+ * text, and so do the tools an answer called: the transcript keeps only the
+ * text, and an answer like "one moment, I am checking" without its calls
+ * taught the model to answer the same request again with that sentence alone,
+ * calling nothing.
+ */
+export function historyContent(message: Omit<ChatMessage, "content"> & { content: ChatRequestContent }): ChatRequestContent {
+  const runs = message.role === "assistant" ? message.toolRuns ?? [] : [];
+  const note = runs.length > 0
+    ? `[before this answer the tools ${runs.map((run) => `${run.name}${run.isError ? " (failed)" : ""}`).join(", ")} were called; call them again for a new request]`
+    : "";
+  if (typeof message.content !== "string") {
+    return note ? [{ type: "text", text: note }, ...message.content] : message.content;
+  }
+  let content = message.content;
+  if (message.imagePrompt) content = `${content}${content ? "\n" : ""}[generated an image: ${message.imagePrompt}]`;
+  return note ? `${note}\n${content}` : content;
+}
+
 const STORAGE = storageKey("chat.sessions");
 /** Tool rounds one answer may take before the Chat stops calling. */
 const MAX_TOOL_ROUNDS = 8;
@@ -560,10 +580,7 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
             ...(roundTools && roundTools.length > 0 ? { tools: roundTools } : {}),
             messages: [...turnsOnly(options.history).map((message) => ({
               role: message.role,
-              // An image the model made earlier stays in the conversation as text.
-              content: message.imagePrompt
-                ? `${message.content}${message.content ? "\n" : ""}[generated an image: ${message.imagePrompt}]`
-                : message.content,
+              content: historyContent(message),
             })),
               ...extraMessages,
             ],

@@ -620,6 +620,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   telemetry snapshot.
 - `turnsOnly(messages)` - drops `role: "event"` entries (model-change marks) before the transcript travels in a request.
 - `turnsOnly(messages)` - drops event marks and substitutes `requestContent` when a visible chat message carries private telemetry-analysis content.
+- `historyContent(message)` - an earlier message as the request carries it: an image the model made as `[generated an image: ...]`, and an answer's tool runs as a leading `[before this answer the tools ... were called; call them again for a new request]` note (a text part first for multipart content). Without it the transcript kept only the text, and an answer like "one moment, I am checking" taught a small model to answer the same request again with that sentence alone, calling nothing.
 - `titleFrom(text)` / `emptySession(model)` / `newId()` - defaults and ids; `titleFrom` stops the first message from overwriting a `titled` session's chosen name.
 
 ### Attachments

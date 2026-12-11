@@ -7,6 +7,7 @@ import {
   ChatSessionProvider,
   emptySession,
   turnsOnly,
+  historyContent,
   type ChatMessage,
   useChatSessionController,
 } from "./chatStore";
@@ -59,5 +60,19 @@ describe("chatStore conversation metadata", () => {
     expect(screen.getByTestId("session-title").textContent).toBe("Selecionada");
     fireEvent.click(screen.getByRole("button", { name: "new" }));
     expect(screen.getByTestId("session-title").textContent).toBe("Conversa nova");
+  });
+});
+
+describe("historyContent", () => {
+  it("keeps the tools an earlier answer called, so the model does not answer a new request with words alone", () => {
+    const answer = { id: "a", role: "assistant" as const, content: "One moment.", toolRuns: [
+      { name: "openmausbot.run", arguments: "{}", result: "{}" },
+      { name: "openmausbot.list_bots", arguments: "{}", result: "x", isError: true },
+    ] };
+    expect(historyContent(answer)).toBe(
+      "[before this answer the tools openmausbot.run, openmausbot.list_bots (failed) were called; call them again for a new request]\nOne moment.",
+    );
+    expect(historyContent({ id: "u", role: "user" as const, content: "hi" })).toBe("hi");
+    expect(historyContent({ id: "b", role: "assistant" as const, content: "x", imagePrompt: "a cat" })).toBe("x\n[generated an image: a cat]");
   });
 });

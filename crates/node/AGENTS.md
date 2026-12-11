@@ -617,7 +617,8 @@ rules, then a string replaced once - it must be unique - or everywhere with
 `replace_all`), `pom.list_models`, the `/v1/models` rows from
 `openai::model_rows` as text lines, `pom.fetch`/`pom.web_search`
 (`web_tools.rs`) and `pom.list_mcp_servers`/`pom.add_mcp_server`/
-`pom.remove_mcp_server`, the last two only for a request
+`pom.remove_mcp_server` (the closed groups, with their tools, are listed in
+`pom.open_plugin`'s description by `list_tools`), the last two only for a request
 `auth::PluginToolsAuth` marked `auth::PanelOperator` (`from_operator`)).
 `McpSessions::tools_changed` tells every live session the list changed (a
 remote MCP server added, changed or removed). The built-in

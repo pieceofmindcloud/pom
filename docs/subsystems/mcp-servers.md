@@ -72,10 +72,35 @@ Chat and every agent can read the internet:
   link) and snippet. Best effort: a refused page is an error result.
 - **Only public addresses.** Every hop's host is resolved and refused when
   any address is loopback, private, link-local, carrier-grade NAT
-  (`100.64.0.0/10`), unique-local or otherwise reserved; the connection then
-  goes to the address that was checked (`reqwest` `resolve`), so a name
-  cannot be re-resolved to an internal one between the check and the
-  connection.
+  (`100.64.0.0/10`), unique-local, site-local, documentation or otherwise
+  reserved, including an IPv6 address that carries a private IPv4 one
+  (IPv4-mapped or -compatible, NAT64 `64:ff9b::/96`, 6to4 `2002::/16`); the
+  connection then goes to the address that was checked (`reqwest` `resolve`),
+  so a name cannot be re-resolved to an internal one between the check and
+  the connection, and no system proxy is used (it would resolve the name
+  itself).
+- **Nothing fetched runs.** Pages are read as text; no script is executed
+  and no command is started by these tools.
+- **Prompt injection.** A page is someone else's text fed to the model. The
+  text is cleaned of what a reader cannot see and a model would still read:
+  HTML comments, elements marked hidden (`hidden`, `aria-hidden="true"`,
+  `display:none`, `visibility:hidden`, `font-size:0`, `opacity:0`), iframes
+  and objects, zero-width and bidirectional control characters, the soft
+  hyphen and the Unicode tag block. Every answer, and every remote MCP
+  server's answer, opens with a notice that it is untrusted data whose
+  instructions must not be followed. A notice does not bind a model, so the
+  real guard is in the Chat (`apps/frontend/src/lib/toolTrust.ts`): once a
+  reply has run `pom.fetch`, `pom.web_search` or any `mcp-*` tool, every
+  later tool of that reply that acts (a plugin's tool such as
+  `harness.run_command`, `pom.edit_file`, `pom.add_mcp_server`) asks the
+  person first, even when it is not marked destructive; reading tools
+  (`pom.*` that only read, `pom.open_plugin`, other `mcp-*` tools) stay free.
+  A remote server's tool is marked destructive only when it says so
+  (`destructiveHint`); most servers send no annotations.
+- **Choosing a group over the web.** The model sees only the open groups'
+  tools, so `pom.open_plugin`'s description lists the closed groups with
+  their summary and first 12 tool names, and the two web tools tell the model
+  to use a group that covers the request instead.
 
 ## 3. The Chat's file viewer
 

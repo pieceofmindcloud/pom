@@ -89,6 +89,12 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
+- `toolTrust.ts` - the prompt injection guard of the Chat's tool rounds:
+  `readsOutside` (`pom.fetch`, `pom.web_search`, `mcp-*`) and
+  `confirmReason(name, destructive, earlier)`: `destructive`, or `untrusted`
+  for a tool that acts after the reply read outside text (read-only `pom.*`
+  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person with
+  `chatPlugins.confirmUntrusted`. Test: `toolTrust.test.ts`.
 - `fileViewer.ts` - the Chat's file viewer: `FileOpenContext` (provided by
   `routes/Chat.tsx`, read by `components/Markdown.tsx`), `looksLikeFile` (a
   path or name with a known extension, never a web address),

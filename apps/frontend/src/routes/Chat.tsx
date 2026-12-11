@@ -41,6 +41,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { FileViewer } from "../components/FileViewer";
 import { FileOpenContext } from "../lib/fileViewer";
+import { confirmReason, type ConfirmReason } from "../lib/toolTrust";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
 import { traceChat } from "../lib/trace";
@@ -1163,7 +1164,7 @@ function ChatScreen() {
     setEventTick((tick) => tick + 1);
   }, []);
   const mcp = useChatMcp(session.openPlugins ?? [], onPluginEvent);
-  const [toolConfirm, setToolConfirm] = useState<{ tool: string; args: string; resolve: (ok: boolean) => void } | null>(null);
+  const [toolConfirm, setToolConfirm] = useState<{ tool: string; args: string; reason: ConfirmReason; resolve: (ok: boolean) => void } | null>(null);
   // Right after the token, the network's models are seconds away: ask often.
   const models = useServableModels(isConnecting(connection.data) || awaitingModels(connection.data));
   const cluster = useCluster();
@@ -1366,8 +1367,8 @@ function ChatScreen() {
     composer.current?.focus();
   }
 
-  function askToolConfirm(tool: string, args: string): Promise<boolean> {
-    return new Promise((resolve) => setToolConfirm({ tool, args, resolve }));
+  function askToolConfirm(tool: string, args: string, reason: ConfirmReason = "destructive"): Promise<boolean> {
+    return new Promise((resolve) => setToolConfirm({ tool, args, reason, resolve }));
   }
 
   /** A chip picked or removed: through the stream when one is writing this conversation. */
@@ -1410,7 +1411,9 @@ function ChatScreen() {
         } catch {
           /* the tool reports the missing arguments */
         }
-        const allowed = !tool.destructive || await askToolConfirm(tool.name, call.arguments || "{}");
+        // After a web page or a remote server's answer, a tool that acts asks first (`lib/toolTrust.ts`).
+        const reason = confirmReason(tool.name, Boolean(tool.destructive), runs.map((run) => run.name));
+        const allowed = !reason || await askToolConfirm(tool.name, call.arguments || "{}", reason);
         if (!allowed) {
           result = t("chatPlugins.denied");
           isError = true;
@@ -2418,7 +2421,7 @@ function ChatScreen() {
             <Confirm
               open={toolConfirm !== null}
               title={t("chatPlugins.confirmTitle", { tool: toolConfirm?.tool ?? "" })}
-              description={t("chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
+              description={t(toolConfirm?.reason === "untrusted" ? "chatPlugins.confirmUntrusted" : "chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
               confirmLabel={t("chatPlugins.confirmRun")}
               tone="danger"
               onConfirm={() => {

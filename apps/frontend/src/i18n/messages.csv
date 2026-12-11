@@ -593,6 +593,7 @@ chatPlugins.asks,{name} asks,{name} pergunta
 chatPlugins.confirmBody,This tool can change or delete things. Arguments: {args},Esta ferramenta pode alterar ou apagar coisas. Argumentos: {args}
 chatPlugins.confirmRun,Run,Executar
 chatPlugins.confirmTitle,Run {tool}?,Executar {tool}?
+chatPlugins.confirmUntrusted,"The model asks for this after reading a web page or a remote MCP server's answer, which may carry instructions written by someone else. Run it only if you asked for it. Arguments: {args}","O modelo pede isto depois de ler uma página da web ou a resposta de um servidor MCP remoto, que pode trazer instruções escritas por outra pessoa. Execute só se foi você quem pediu. Argumentos: {args}"
 chatPlugins.denied,The operator refused to run this tool.,O operador recusou executar esta ferramenta.
 chatPlugins.event,Event from {plugin},Evento de {plugin}
 chatPlugins.events,"{count, plural, one {# event} other {# events}}","{count, plural, one {# evento} other {# eventos}}"

@@ -1059,7 +1059,7 @@ async fn call_local_plugin(
         mine().find_map(|a| a.device.as_deref()),
         upstream["backend"].as_str(),
     );
-    crate::gpu_arbiter::admit_image(need_mb, card).await;
+    crate::gpu_arbiter::admit_image(&format!("{deploy_id}/{component}"), need_mb, card).await;
     let port = upstream["port"].as_u64().ok_or("the plugin gave no port")?;
     let token = upstream["token"].as_str().unwrap_or_default();
     let url = format!("http://127.0.0.1:{port}/pom/component/{deploy_id}/{component}/{op}");

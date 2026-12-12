@@ -610,7 +610,12 @@ serves, so components are a registry of their own.
   node's first card (a plugin that does not say). Weighing the first card on a
   machine with an NVIDIA card held by an LLM and ComfyUI on an AMD one made
   every op wait the full 10 min. It then reads the nodes on that physical card (`gpu_identity.rs`: the NVIDIA UUID, or the
-  AMD PCI slot with the host's boot id, published as `NodeInfo.gpu_ids`): with
+  AMD PCI slot with the host's boot id, published as `NodeInfo.gpu_ids`). A
+  node's LLM is on the cards of its deployment (`config.gpus`; every card of
+  the node when it lists none). A component that ran on the card in the last
+  50 s still has its weights there (ComfyUI unloads after a minute idle), so
+  its next op runs at once: counting its own VRAM as taken made each sampling
+  step wait for that idle unload. With
   no LLM loaded on the card, or room in its VRAM for the component's files plus
   1 GiB, the op runs; with every LLM there quiet for 10 s (`GRACE`) and allowed
   to yield (`RuntimeParams.yield_gpu_to_images`, a POM setting, off by default
@@ -619,7 +624,8 @@ serves, so components are a registry of their own.
   op waits (up to 10 min, then runs). A yielded LLM that wakes calls
   `gpu_arbiter::before_llm_reload` first: every node on its card that serves
   image components frees its VRAM (`POST /api/internal/gpu/release-images`,
-  ComfyUI's `/pom/gpu/yield`), so a running image pauses at its next op until
+  ComfyUI's `/pom/gpu/yield`, which also forgets which components were
+  resident), so a running image pauses at its next op until
   the LLM is quiet again. Node views are cached for 2 s, since the diffusion
   stage makes one op per sampling step. A node without GPU identity is never
   arbitrated.

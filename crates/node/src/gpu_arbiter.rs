@@ -191,9 +191,21 @@ fn gpu_ids_of(node: &Value) -> Vec<(u32, String)> {
 
 fn member_of(node_id: &str, node: &Value) -> Member {
     let state = node["status"]["state"].as_str().unwrap_or_default();
+    // The LLM holds only the cards its deployment runs on (`config.gpus`);
+    // none listed means every card of the node.
+    let llm_cards: Vec<u64> = node["config"]["gpus"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_u64)
+        .collect();
     Member {
         node_id: node_id.to_owned(),
-        gpu_ids: gpu_ids_of(node).into_iter().map(|(_, id)| id).collect(),
+        gpu_ids: gpu_ids_of(node)
+            .into_iter()
+            .filter(|(index, _)| llm_cards.is_empty() || llm_cards.contains(&u64::from(*index)))
+            .map(|(_, id)| id)
+            .collect(),
         llm_loaded: state == "ready" && node["config"].is_object(),
         in_flight: node["load"].as_u64().unwrap_or(0) as u32,
         yields: node["config"]["yield_gpu_to_images"]
@@ -336,9 +348,41 @@ async fn ask(state: &GatewayState, node_id: &str, path: &str) -> bool {
 const YIELD_PATH: &str = "/api/internal/gpu/yield";
 const RELEASE_PATH: &str = "/api/internal/gpu/release-images";
 
-/// The gate before an image component op that needs `need_mb` of VRAM on
-/// `card` of this node. Returns how long it waited.
-pub(crate) async fn admit_image(need_mb: u64, card: Card) -> Duration {
+/// How long after its last op a component's weights count as still on its
+/// card: ComfyUI keeps them in VRAM until a minute without calls
+/// (`IDLE_UNLOAD_SECONDS` in the plugin's `pom_components.py`).
+const RESIDENT_FOR: Duration = Duration::from_secs(50);
+
+/// Components admitted on a card (`card id`, `deploy_id/component`) and when.
+fn resident() -> &'static std::sync::Mutex<HashMap<(String, String), Instant>> {
+    static RESIDENT: std::sync::OnceLock<std::sync::Mutex<HashMap<(String, String), Instant>>> =
+        std::sync::OnceLock::new();
+    RESIDENT.get_or_init(Default::default)
+}
+
+/// Whether `component` ran on `gpu` lately enough that its weights are still
+/// there: the VRAM they take is its own, so its next op needs none.
+fn is_resident(gpu: &str, component: &str, now: Instant) -> bool {
+    let mut map = resident().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, at| now.saturating_duration_since(*at) < RESIDENT_FOR);
+    map.contains_key(&(gpu.to_owned(), component.to_owned()))
+}
+
+fn note_resident(gpu: &str, component: &str, now: Instant) {
+    let mut map = resident().lock().unwrap_or_else(|e| e.into_inner());
+    map.retain(|_, at| now.saturating_duration_since(*at) < RESIDENT_FOR);
+    map.insert((gpu.to_owned(), component.to_owned()), now);
+}
+
+/// The image components moved off the GPU: their next op is weighed again.
+fn forget_resident() {
+    resident().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// The gate before an image component op (`component`, as
+/// `deploy_id/component`) that needs `need_mb` of VRAM on `card` of this
+/// node. Returns how long it waited.
+pub(crate) async fn admit_image(component: &str, need_mb: u64, card: Card) -> Duration {
     let started = Instant::now();
     let Some(state) = STATE.get() else {
         return Duration::ZERO;
@@ -352,12 +396,23 @@ pub(crate) async fn admit_image(need_mb: u64, card: Card) -> Duration {
             return started.elapsed();
         };
         let (gpu, free) = this_gpu(me, card);
+        if let Some(gpu) = gpu.as_deref() {
+            if is_resident(gpu, component, Instant::now()) {
+                note_resident(gpu, component, Instant::now());
+                return started.elapsed();
+            }
+        }
         let members: Vec<Member> = all.iter().map(|(id, node)| member_of(id, node)).collect();
         for member in &members {
             note_busy(&member.node_id, member.in_flight);
         }
         match decide(gpu.as_deref(), need_mb, free, &members, &quiet_for) {
-            Verdict::Go => return started.elapsed(),
+            Verdict::Go => {
+                if let Some(gpu) = gpu.as_deref() {
+                    note_resident(gpu, component, Instant::now());
+                }
+                return started.elapsed();
+            }
             Verdict::Yield(ids) => {
                 for id in ids {
                     if ask(state, &id, YIELD_PATH).await {
@@ -406,6 +461,7 @@ pub(crate) async fn before_llm_reload() {
 /// device a component was given), or the main one alone from a plugin before
 /// devices (`ui.upstream`). True when at least one moved.
 async fn release_local_images(state: &GatewayState) -> bool {
+    forget_resident();
     let code = crate::components::IMAGE_PLUGIN;
     let upstreams = match state
         .plugins
@@ -701,6 +757,55 @@ mod tests {
             this_gpu(&node, Card::First),
             (Some("GPU-a".into()), Some(4000))
         );
+    }
+
+    /// The LLM runs on the NVIDIA card only (`config.gpus`): the node's AMD
+    /// card carries no LLM, so an image there never waits for it.
+    #[test]
+    fn the_llm_holds_only_its_deployments_cards() {
+        let node = serde_json::json!({
+            "status": {"state": "ready"}, "config": {"gpus": [0]}, "load": 0,
+            "gpu_ids": [{"index": 0, "id": "GPU-a"}, {"index": 1, "id": "pci:0000:06:00.0@b"}]
+        });
+        let member = member_of("n", &node);
+        assert_eq!(member.gpu_ids, vec!["GPU-a".to_owned()]);
+        let never = |_: &str| None;
+        assert_eq!(
+            decide(
+                Some("pci:0000:06:00.0@b"),
+                12_000,
+                Some(3000),
+                &[member],
+                &never
+            ),
+            Verdict::Go
+        );
+        let everywhere = serde_json::json!({
+            "status": {"state": "ready"}, "config": {}, "load": 0,
+            "gpu_ids": [{"index": 0, "id": "GPU-a"}, {"index": 1, "id": "GPU-b"}]
+        });
+        assert_eq!(member_of("n", &everywhere).gpu_ids.len(), 2);
+    }
+
+    /// A component's weights stay on its card between the steps of one
+    /// image: the VRAM they hold is not counted against its next op.
+    #[test]
+    fn a_resident_component_is_not_weighed_again() {
+        let t0 = Instant::now();
+        assert!(!is_resident("GPU-res", "img-1/diffusion", t0));
+        note_resident("GPU-res", "img-1/diffusion", t0);
+        assert!(is_resident(
+            "GPU-res",
+            "img-1/diffusion",
+            t0 + Duration::from_secs(49)
+        ));
+        assert!(!is_resident("GPU-res", "img-1/vae", t0));
+        assert!(!is_resident("GPU-other", "img-1/diffusion", t0));
+        assert!(!is_resident(
+            "GPU-res",
+            "img-1/diffusion",
+            t0 + Duration::from_secs(51)
+        ));
     }
 
     /// An NVIDIA card held by an LLM and an AMD card where ComfyUI runs: the

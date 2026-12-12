@@ -1128,7 +1128,13 @@ impl NodeRuntime {
     pub async fn wait_until_ready(&self) -> Result<()> {
         loop {
             let notified = self.status_changed.notified();
-            match self.status.read().await.state {
+            // Read the state into a local first: a guard taken in the match
+            // scrutinee lives through the whole match, `notified.await`
+            // included, and the supervisor's first `status.write()` then
+            // waited on this reader forever - a local idle wake hung until
+            // the 15 minute barrier dropped the waiter.
+            let state = self.status.read().await.state;
+            match state {
                 ServerState::Ready => return Ok(()),
                 ServerState::Failed => bail!("the model could not reload"),
                 ServerState::Thermal => bail!("the model is waiting for cooldown"),
@@ -3711,5 +3717,34 @@ Conexoes ativas
     fn netstat_ignores_pid_zero() {
         let output = "  TCP    0.0.0.0:8181    0.0.0.0:0    LISTENING    0\n";
         assert!(parse_netstat_pids(output, 8181).is_empty());
+    }
+
+    #[tokio::test]
+    async fn waiting_for_a_load_does_not_hold_the_status_lock() {
+        let net = Arc::new(
+            Network::testkit("no".into(), "pk".into(), vec![], None, None)
+                .await
+                .expect("UDP socket on an ephemeral port"),
+        );
+        let rt = Arc::new(NodeRuntime::new(net, Arc::new(RwLock::new(None))));
+        rt.status_handle().write().await.state = ServerState::Starting;
+        let waiter = {
+            let rt = rt.clone();
+            tokio::spawn(async move { rt.wait_until_ready().await })
+        };
+        sleep(Duration::from_millis(100)).await;
+        // The supervisor's first write must get through while a request waits.
+        let status = rt.status_handle();
+        let write = tokio::time::timeout(Duration::from_secs(2), status.write())
+            .await
+            .expect("the waiter held the status lock");
+        drop(write);
+        rt.status_handle().write().await.state = ServerState::Ready;
+        rt.status_changed.notify_waiters();
+        tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("the waiter saw the ready state")
+            .unwrap()
+            .unwrap();
     }
 }

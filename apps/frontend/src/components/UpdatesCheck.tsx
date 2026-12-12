@@ -8,6 +8,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { useI18n } from "../i18n/provider";
 import { api } from "../lib/api";
+import { engineRoutesWiden } from "../lib/pluginEngineRoutes";
 import { sandboxPermissions, sandboxWidens } from "../lib/pluginSandbox";
 import { keys, useGithubRepositories, usePlugins, usePublicPluginCatalog } from "../lib/queries";
 import type { GithubRepository, PluginStatus, PomCoreUpdateStatus } from "../lib/types";
@@ -54,9 +55,14 @@ export function useUpdatesCheck(): { checking: boolean; run: () => Promise<void>
           to: newest.tag_name,
           changelog: newest.changelog,
           unverified: publicEntries.find((entry) => entry.code === status.code)?.pom_team !== true,
-          morePermissions: sandboxWidens(status.sandbox, (fresh ?? repository).manifest.sandbox)
-            ? permissionsText((fresh ?? repository).manifest.sandbox ?? null)
-            : null,
+          morePermissions: [
+            sandboxWidens(status.sandbox, (fresh ?? repository).manifest.sandbox)
+              ? permissionsText((fresh ?? repository).manifest.sandbox ?? null)
+              : null,
+            engineRoutesWiden(status.engine_routes, (fresh ?? repository).manifest.engine_routes)
+              ? t("plugins.engineRoutesWidenTitle")
+              : null,
+          ].filter(Boolean).join(" ") || null,
           install: () => api.post(`/api/ui/plugins/github-repositories/${encodeURIComponent(repository.id)}/install`, {
             release_id: newest.release_id,
           }),

@@ -487,6 +487,9 @@ pub struct GatewayState {
     /// Model providers with the owner's own API keys (`crate::providers`):
     /// local to this node, never announced, never logged.
     pub(crate) providers: Arc<crate::providers::Providers>,
+    /// Remote MCP servers the operator registered (`crate::mcp_servers`):
+    /// their tools join the node's `/mcp` as `mcp-<id>` groups.
+    pub(crate) mcp_servers: Arc<crate::mcp_servers::McpServers>,
     /// HTTP port this node serves the API and UI on.
     pub gateway_port: u16,
     /// Setup-level configuration (profile, connection key, bootstrap nodes).
@@ -1786,7 +1789,8 @@ pub(crate) async fn ready_for_pipeline(
 /// Only the peers that announce a model, or are idle, can take part in a pipeline; a peer with
 /// nothing loaded is never probed.
 fn admission_candidate(peer: &PeerInfo) -> bool {
-    peer.idle || !peer.model.is_empty()
+    // A peer lent to Jupyter refuses to wake: planning on it would fail.
+    !peer.lent && (peer.idle || !peer.model.is_empty())
 }
 
 /// Runs one peer's admission on its own task and records the verdict in the memory, whether or
@@ -2183,6 +2187,7 @@ impl GatewayState {
                 tp: self.network.tp_identity(),
                 runtime_capacity: local.and_then(|_| self.network.runtime_capacity()),
                 idle: self.network.is_idle(),
+                lent: self.network.is_lent(),
                 direct_only: self.network.is_direct_only(),
                 instance: self.network.instance_certificate(),
             });
@@ -2408,6 +2413,36 @@ pub(crate) fn network_model(peers: &[crate::network::PeerInfo]) -> String {
         .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(left.0)))
         .map(|(model, _)| model.to_string())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod lent_tests {
+    use super::admission_candidate;
+
+    /// A peer whose GPU is lent to Jupyter is not probed nor planned: waking
+    /// it would be refused until the lease ends.
+    #[test]
+    fn lent_peer_is_not_a_candidate() {
+        let mut peer = crate::gateway::testkit::peer("j", "j", 8080);
+        peer.idle = true;
+        assert!(admission_candidate(&peer));
+        peer.lent = true;
+        assert!(!admission_candidate(&peer));
+    }
+
+    /// The gateway's own entry says it is lent, so it does not plan on itself.
+    #[tokio::test]
+    async fn own_entry_carries_lent() {
+        let state = crate::gateway::testkit::state_with("self", vec![]).await;
+        state.network.set_idle(true);
+        state.network.set_lent(true);
+        let peers = state.all_peers().await;
+        let own = peers
+            .iter()
+            .find(|peer| peer.node_id == state.network.node_id)
+            .expect("own entry");
+        assert!(own.lent);
+    }
 }
 
 #[cfg(test)]

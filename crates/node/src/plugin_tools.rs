@@ -65,16 +65,101 @@ pub(crate) async fn groups(plugins: &PluginManager) -> Vec<ToolGroup> {
         .collect()
 }
 
+/// Every tool group the node's MCP offers: the active plugins' and one per
+/// registered remote MCP server (`crate::mcp_servers`, codes `mcp-<id>`).
+pub(crate) async fn all_groups(state: &GatewayState) -> Vec<ToolGroup> {
+    let mut groups = groups(&state.plugins).await;
+    groups.extend(state.mcp_servers.groups().await);
+    groups
+}
+
 pub(crate) async fn call(
     state: &GatewayState,
     full_name: &str,
     arguments: Value,
     caller: Caller,
 ) -> Result<ToolOutput, ToolError> {
+    if full_name.starts_with(crate::mcp_servers::CODE_PREFIX) {
+        return call_remote(state, full_name, arguments, caller).await;
+    }
     call_plugins(&state.plugins, full_name, arguments, caller).await
 }
 
+/// A remote MCP server's tool, traced like a plugin's.
+async fn call_remote(
+    state: &GatewayState,
+    full_name: &str,
+    arguments: Value,
+    caller: Caller,
+) -> Result<ToolOutput, ToolError> {
+    let (code, name) = full_name.split_once('.').ok_or(ToolError::NotFound)?;
+    let caller_label = caller.plugin.clone().unwrap_or_else(|| caller.profile.clone());
+    let source = format!("mcp:{code}");
+    crate::trace::record(
+        &source,
+        "tool.call",
+        "",
+        &format!("{full_name} (from {caller_label})"),
+        json!({ "name": full_name, "arguments": arguments, "caller": caller_label }),
+    );
+    let started = std::time::Instant::now();
+    let result = state.mcp_servers.call(code, name, arguments).await;
+    let ms = started.elapsed().as_millis() as u64;
+    let payload = match &result {
+        Ok(output) => json!({ "name": full_name, "is_error": output.is_error, "content": output.content, "ms": ms }),
+        Err(error) => json!({ "name": full_name, "error": format!("{error:?}"), "ms": ms }),
+    };
+    crate::trace::record(&source, "tool.result", "", &format!("{full_name} in {ms} ms"), payload);
+    result
+}
+
+/// Every call goes to the event trace (`crate::trace`): `tool.call` with its
+/// arguments and caller when it starts, `tool.result` with the outcome and
+/// the time when it ends, under the same `call` number.
 pub(crate) async fn call_plugins(
+    plugins: &PluginManager,
+    full_name: &str,
+    arguments: Value,
+    caller: Caller,
+) -> Result<ToolOutput, ToolError> {
+    static NEXT_CALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NEXT_CALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let source = match full_name.split_once('.') {
+        Some((code, _)) => format!("plugin:{code}"),
+        None => "plugin:?".to_owned(),
+    };
+    let caller_label = caller
+        .plugin
+        .clone()
+        .unwrap_or_else(|| caller.profile.clone());
+    crate::trace::record(
+        &source,
+        "tool.call",
+        "",
+        &format!("{full_name} (call {number}, from {caller_label})"),
+        json!({ "call": number, "name": full_name, "arguments": arguments, "caller": caller_label }),
+    );
+    let started = std::time::Instant::now();
+    let result = call_plugins_inner(plugins, full_name, arguments, caller).await;
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    let (summary, payload) = match &result {
+        Ok(output) => (
+            format!(
+                "{full_name} (call {number}) {} in {elapsed_ms} ms",
+                if output.is_error { "tool error" } else { "ok" }
+            ),
+            json!({ "call": number, "name": full_name, "is_error": output.is_error, "content": output.content, "ms": elapsed_ms }),
+        ),
+        Err(error) => (
+            format!("{full_name} (call {number}) failed in {elapsed_ms} ms: {error:?}"),
+            json!({ "call": number, "name": full_name, "error": format!("{error:?}"), "ms": elapsed_ms }),
+        ),
+    };
+    crate::trace::record(&source, "tool.result", "", &summary, payload);
+    result
+}
+
+async fn call_plugins_inner(
     plugins: &PluginManager,
     full_name: &str,
     arguments: Value,

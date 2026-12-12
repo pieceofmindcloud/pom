@@ -25,7 +25,9 @@ output="${root}/dist-release-ksia"
 dry_run=0
 debug_symbols=0
 cache="${POM_RELEASE_CACHE:-${HOME}/.cache/pom-release}"
-cuda_home="${POM_RELEASE_CUDA_HOME:-/usr/local/cuda-12.9}"
+# The CUDA toolkit of the Linux build container (scripts/linux-release-build.sh):
+# 12.9 still builds compute_50/61/70, which CUDA 13 dropped.
+cuda_version="${POM_RELEASE_CUDA_VERSION:-12.9.1}"
 llvm_bin="${POM_RELEASE_LLVM_BIN:-/usr/lib/llvm-20/bin}"
 llama_repo="${POM_LLAMA_CPP_REPOSITORY:-https://github.com/pieceofmindcloud/llama.cpp.git}"
 llama_ref="${POM_LLAMA_CPP_REF:-pom}"
@@ -80,6 +82,9 @@ fi
 # directory keeps it from throwing away the optimized build's cache.
 target_dir="${cache}/target-${variant}"
 if ((debug_symbols)); then target_dir="${target_dir}-debug"; fi
+# The Linux variants compile in the Ubuntu 24.04 container: a target folder of its
+# own, since objects built on this machine link against its newer glibc.
+case "$variant" in linux-*) target_dir="${target_dir}-ubuntu24.04" ;; esac
 tools="${cache}/tools"
 
 # --- tools ------------------------------------------------------------------
@@ -88,22 +93,18 @@ missing=""
 need() {
   command -v "$1" >/dev/null 2>&1 || missing="${missing} $1"
 }
-for tool in git cargo rustup npm node curl; do need "$tool"; done
+for tool in git npm node curl; do need "$tool"; done
 case "$variant" in
   linux-*)
-    # .cargo/config.toml links Linux binaries with clang + mold.
-    need clang
-    need mold
-    need cmake
-    need pkg-config
-    # The desktop window (feature `desktop`): GTK 3 and WebKitGTK 4.1.
-    if command -v pkg-config >/dev/null 2>&1; then
-      for module in gtk+-3.0 webkit2gtk-4.1 libsoup-3.0; do
-        pkg-config --exists "$module" || missing="${missing} ${module}(pkg-config; apt install libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev)"
-      done
-    fi
+    # The Linux binaries are compiled in the Ubuntu 24.04 toolchain container of
+    # scripts/linux-release-build.sh, which brings the compilers, CUDA and the
+    # GTK/WebKitGTK headers: built on this machine they would need its glibc.
+    need docker
+    need objdump
     ;;
   windows-cpu)
+    need cargo
+    need rustup
     need cmake
     need zip
     # The MSVC STL that xwin downloads (14.44+) refuses Clang < 19 (STL1000).
@@ -116,9 +117,6 @@ case "$variant" in
     fi
     ;;
 esac
-if [[ "$variant" == linux-cuda && ! -x "${cuda_home}/bin/nvcc" ]]; then
-  missing="${missing} nvcc(${cuda_home})"
-fi
 if [[ -n "$missing" ]] && ((! dry_run)); then
   die "missing on this machine:${missing}. Provision them once as root (see build-and-run.md, \"Release na ksia\")."
 fi
@@ -167,7 +165,9 @@ binary=""
 linux_features="embed-ui,desktop"
 case "$variant" in
   linux-cpu)
-    run cargo build --release --locked -p node -p pom-plugin-host --features "$linux_features"
+    run env CARGO_FEATURES="$linux_features" POM_RELEASE_TARGET_DIR="$target_dir" \
+      POM_LINUX_BUILD_CUDA_VERSION="$cuda_version" CUDAARCHS= \
+      "$root/scripts/linux-release-build.sh"
     binary="${target_dir}/release/pom"
     ;;
   linux-cuda)
@@ -179,10 +179,9 @@ case "$variant" in
     # POM's MoE kernels would run nvcc through it, and sccache refuses this list.
     unset CCACHE
     export CUDAARCHS='50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real;121a-real'
-    export CUDA_PATH="$cuda_home"
-    export CUDACXX="${cuda_home}/bin/nvcc"
-    export PATH="${cuda_home}/bin:${PATH}"
-    run cargo build --release --locked -p node -p pom-plugin-host --features "cuda-no-vmm,${linux_features}"
+    run env CARGO_FEATURES="cuda-no-vmm,${linux_features}" POM_RELEASE_TARGET_DIR="$target_dir" \
+      POM_LINUX_BUILD_CUDA_VERSION="$cuda_version" \
+      "$root/scripts/linux-release-build.sh"
     binary="${target_dir}/release/pom"
     ;;
   windows-cpu)

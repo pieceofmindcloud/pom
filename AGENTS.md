@@ -27,7 +27,10 @@ place is there, not here.
 | `enterprise-licensing.md` | independent plugins, licenses, lease, process host, GitHub repositories |
 | `payments.md` | charging visitors: member gateway, home statements, prepaid credit gate, leases |
 | `security-model.md` | roles, trust chain, roster vouches, revocation, mutual TLS, route scopes, local API keys |
+| `audio.md` | speech to text: whisper catalog, audio deployments, `/v1/audio/*`, the Whisper plugin's `audio.*` contract |
+| `speech.md` | text to speech: the TTS plugin's `speech` service, voices, `/v1/audio/speech`, `/api/ui/chat/speak` |
 | `providers.md` | commercial model providers: per-owner keys sealed with the node key, `model@provider` in `/v1`, local-only and unlogged requests, the fallback model |
+| `mcp-servers.md` | remote MCP servers offered through the node's `/mcp` as `mcp-<id>` groups, the `pom.fetch`/`pom.web_search` web tools, the Chat's sandboxed file viewer |
 
 **By folder** (`AGENTS.md`) - what each file does, function by function, and the
 links to other folders: `crates/`, `crates/node/`, and inside
@@ -101,6 +104,15 @@ repositories, the engine forks, the cluster configuration), on the branch
 being worked on, and to pull those changes on the cluster machines. This does
 not cover rewriting published history (force push) or pushing to `main` of
 this repository.
+
+## Outside pull requests
+
+They target `develop` (one opened on `main` is retargeted), get their tests
+run, a security review against the invariants below and a "core or plugin"
+question, and the team may finish them on the author's branch with commits on
+top and a merge commit, never rewriting the author's commits. Nothing is
+posted on GitHub without the operator. → `docs/architecture/outside-pull-requests.md`
+(the history of the first ones: `docs/reports/2026-12-10-first-outside-pull-requests.md`)
 
 ## Commands
 
@@ -221,9 +233,11 @@ breaks the whole product.
 - **The connection key is the same across the whole cluster** and is the operator
   credential: it authenticates `/admin/*`, `/api/ui/{plan,apply,launch}` and the
   node-to-node synchronization. `POST /api/generate` and every `/v1/` route accept
-  only an active API key **minted by that same node**: a key never leaves its
-  node and survives a change of network, while the cluster authenticates the
-  inference by the gateway node's membership, never by the client's key. The UI's administrative surface uses an in-memory session
+  an active API key minted by that node or a live chat token of a logged-in
+  panel user whose token carries only installed plugin engine-route scopes.
+  The API key never leaves its node and survives network changes; the cluster
+  authenticates inference by the gateway node's membership, never by the client's
+  key. The UI's administrative surface uses an in-memory session
   with an `HttpOnly` cookie; the human password lives only in the tab's memory and
   never goes to storage or a URL. The node persists only its Argon2id hash. In
   local mode, the same boundary covers the static files, but never the pipeline

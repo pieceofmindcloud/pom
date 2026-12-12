@@ -13,7 +13,10 @@ export POM_RELEASE_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/pom-release-ksia.XXXXXX")
 trap 'rm -rf "$POM_RELEASE_CACHE"' EXIT
 
 out="$("$script" --variant linux-cpu --version v1.2.3 --dry-run)"
-has "$out" "+ cargo build --release --locked -p node -p pom-plugin-host --features embed-ui,desktop"
+has "$out" "CARGO_FEATURES=embed-ui,desktop"
+has "$out" "scripts/linux-release-build.sh"
+has "$out" "target-linux-cpu-ubuntu24.04"
+lacks "$out" "+ cargo build"
 has "$out" "release/pom-plugin-host "
 lacks "$out" "cuda,"
 has "$out" "make-linux-appimage.sh"
@@ -22,7 +25,10 @@ has "$out" "package=$root/dist-release-ksia/pom-v1.2.3-x86_64-unknown-linux-gnu-
 has "$out" "+ npm run build"
 
 out="$("$script" --variant linux-cuda --version v1.2.3 --dry-run)"
-has "$out" "+ cargo build --release --locked -p node -p pom-plugin-host --features cuda,embed-ui,desktop"
+has "$out" "CARGO_FEATURES=cuda-no-vmm,embed-ui,desktop"
+has "$out" "POM_LINUX_BUILD_CUDA_VERSION=12.9.1"
+has "$out" "scripts/linux-release-build.sh"
+lacks "$out" "+ cargo build"
 has "$out" "make-linux-appimage.sh"
 has "$out" "package=$root/dist-release-ksia/pom-v1.2.3-x86_64-unknown-linux-gnu-cuda.AppImage"
 # The full architecture list is written out: an empty CUDAARCHS narrows the MoE kernels.

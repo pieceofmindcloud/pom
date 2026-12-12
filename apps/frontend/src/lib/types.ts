@@ -182,6 +182,8 @@ export interface NodeConfig {
   unload_if_idle?: boolean;
   /** The GPU arbiter may unload this model while no request is in flight, for an image on the same card (POM settings, off by default). */
   yield_gpu_to_images?: boolean;
+  /** The model unloads and leaves the route while a Jupyter plugin leases one of its cards (POM settings, off by default). */
+  yield_gpu_to_jupyter?: boolean;
   idle_minutes?: number;
   /** Every routed MoE expert stays in RAM and the CPU computes it (llama.cpp `--cpu-moe`). */
   moe_experts_in_ram?: boolean;
@@ -292,6 +294,8 @@ export interface GithubRepositoryManifest {
   preferences: PluginPreferencesSchema | null;
   /** The sandbox the plugin asks for; absent for a legacy plugin. */
   sandbox?: PluginSandbox | null;
+  /** The routes its inference engine registers at `/v1/engines/<code>/<path>`. */
+  engine_routes?: EngineRoutes | null;
 }
 
 export interface GithubRepositoryRelease {
@@ -385,8 +389,26 @@ export interface PluginStatus {
   sandbox?: PluginSandbox | null;
   /** The host runs inside that sandbox; false while the node only reads the declaration. */
   sandbox_enforced?: boolean;
+  /** The engine routes the installed release registers. */
+  engine_routes?: EngineRoutes | null;
   /** The isolation the running host reported. */
   sandbox_level?: "baseline" | "pid_namespace" | null;
+}
+
+/** The `engine_routes` section of a plugin's release manifest (`enterprise_protocol::engine_routes`). */
+export interface EngineRoutes {
+  list: EngineRouteSpec[];
+}
+
+export interface EngineRouteSpec {
+  path: string;
+  description?: string;
+  max_body_kb: number;
+  accept: string[];
+  produce: string[];
+  timeout_s: number;
+  usage: { unit: "gpu_ms" | "tokens" | "work"; name?: string | null };
+  log_input: boolean;
 }
 
 /** The `sandbox` section of a plugin's release manifest (`enterprise_protocol::sandbox`). */
@@ -865,6 +887,12 @@ export interface PluginService {
   draft_architectures?: string[];
   /** Kind `inference`: the Hugging Face `model_type`s whose model folders its engine runs whole. */
   hf_architectures?: string[];
+  /** Kind `inference`: the `format`s of model package folders (the descriptor's `format`) its engine runs whole. */
+  folder_formats?: string[];
+  /** Kind `inference`: the source GGUF architectures whose Basalt packs (`*.basalt`) its engine runs whole. */
+  basalt_architectures?: string[];
+  /** Kind `inference`: the NVIDIA compute capabilities its engine runs on; absent: any GPU. */
+  gpu_compute_capabilities?: string[];
   /** Kind `inference`: the POM deployment settings that apply to its engine. */
   pom_settings?: PomSetting[];
   /** Kind `inference`: its engine reads images through the deployment's vision projector (`mmproj`). */
@@ -1222,7 +1250,8 @@ export interface MultipartPart {
 export interface DiscoveredModel {
   id: string;
   /** `"safetensors"` for a Hugging Face model folder (`path` is the folder,
-   *  `architecture` its `model_type`); absent for a GGUF. */
+   *  `architecture` its `model_type`); a package's own `format` for a model
+   *  package folder (`architecture` from its descriptor); absent for a GGUF. */
   format?: string | null;
   name: string;
   source: ModelSource;
@@ -1448,6 +1477,8 @@ export interface ImageReplicaView {
   /** `ready`, `loading`, `error`, or `missing` when no live service lists it. */
   status: string;
   in_flight: number | null;
+  /** The device the record gave this replica; absent: automatic. */
+  device?: string;
 }
 
 export interface ImageStageView {
@@ -1496,6 +1527,8 @@ export interface ImageStageRequest {
   node_ids: string[];
   /** The diffusion stage only: every machine of the stage must hold each one. */
   loras?: ImageLoraChoice[];
+  /** The device per machine (`cpu` or `gpu:<index>`); a machine left out is automatic. */
+  devices?: Record<string, string>;
 }
 
 export interface ImagePlanRequest {
@@ -1511,6 +1544,10 @@ export interface ImageMachineVerdict {
   reason?: string;
   path?: string;
   lora_paths?: string[];
+  /** The device the request chose on this machine. */
+  device?: string;
+  /** The machine's GPUs, for the device choice. */
+  gpus?: Array<{ index: number; vendor?: string; name?: string; vram_total_mb?: number }>;
 }
 
 export interface ImageStagePlan {
@@ -2087,6 +2124,8 @@ export interface ApiKey {
   created_at: string;
   /** Whether the key also opens this machine's plugin tools at `/mcp`. */
   plugin_tools?: boolean;
+  /** The plugin engine routes the key opens (`*`, `<code>`, `<code>/<path>`); empty: none. */
+  engine_scopes?: string[];
 }
 
 /** The response that mints a key: the only one that carries the secret. */
@@ -2435,6 +2474,10 @@ export interface DeployMachineGpu {
   index: number;
   name: string;
   vram_total_mb?: number | null;
+  /** `nvidia`, `amd`, ...; absent from older nodes. */
+  vendor?: string | null;
+  /** NVIDIA compute capability (`12.0`); absent when the node does not say. */
+  compute_capability?: string | null;
 }
 
 export type DeployStrategy = "simple" | "complete";
@@ -2545,6 +2588,8 @@ export interface RuntimeParams {
   unload_if_idle?: boolean;
   /** The GPU arbiter may unload this model while no request is in flight, for an image on the same card (POM settings, off by default). */
   yield_gpu_to_images?: boolean;
+  /** The model unloads and leaves the route while a Jupyter plugin leases one of its cards (POM settings, off by default). */
+  yield_gpu_to_jupyter?: boolean;
   idle_minutes?: number;
   /** Every routed MoE expert stays in RAM and the CPU computes it (llama.cpp `--cpu-moe`). */
   moe_experts_in_ram?: boolean;

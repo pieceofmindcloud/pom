@@ -550,8 +550,14 @@ loses offload on the first click.
   to the visible devices. `pom` starts the host as a child only when a plugin
   is installed, passing the artifact as an argument and connecting stdin/stdout
   through length-prefixed JSON frames. So there is no Unix socket and no extra
-  IPC volume. `bash scripts/test-docker-entrypoint.sh` covers the entrypoint's
-  forwarding; `python3 scripts/test-docker-compose.py` validates the variant
+  IPC volume. Before that it takes `/usr/local/cuda/compat` off
+  `LD_LIBRARY_PATH` when the kernel driver (`/proc/driver/nvidia/version`) is
+  as new as or newer than the compat folder's `libcuda.so.<version>`: that
+  folder is CUDA forward compatibility for an older host driver, and an older
+  copy ahead of a newer kernel driver made every CUDA program (a plugin's
+  engine included) fail with error 803, "system has unsupported display driver
+  / cuda driver combination". `bash scripts/test-docker-entrypoint.sh` covers the entrypoint's
+  forwarding and that choice; `python3 scripts/test-docker-compose.py` validates the variant
   selection and the resulting Compose devices.
 - The `target/` cache also keeps `CMakeCache.txt` and llama.cpp's native tree.
   Since the fork collects `src/models/*.cpp` through `file(GLOB ...)` without
@@ -583,8 +589,19 @@ loses offload on the first click.
   store in `/build/target/kache`, inside the `target/` cache mount: it survives
   between builds, inherits the same `id` (fork, CUDA, architecture, toolchain)
   and sits on the same file system as the targets, which lets kache link the
-  artifacts instead of copying them. A build can skip the cache with
-  `KACHE_DISABLED=1`.
+  artifacts instead of copying them. `KACHE_PRESERVE_INCREMENTAL=1` keeps
+  Cargo's incremental compilation on under the wrapper. A build can skip the
+  cache with `KACHE_DISABLED=1`.
+- **`POM_CARGO_PROFILE`** (build argument, default `release`) picks the Cargo
+  profile of the image's Rust build. Both profiles live in `.cargo/config.toml`.
+  `release` is opt-level 3 with `lto = "fat"` and `codegen-units = 1`: its
+  `incremental = true` saves little, because fat LTO re-optimizes the whole
+  program as one unit on every change (a one-line edit to `node` measured
+  7m 38s). `release-dev` inherits it with `lto = false` and
+  `codegen-units = 256`, so a rebuild re-optimizes only what changed, at the
+  cost of some cross-crate inlining in the Rust code; the engine (llama.cpp,
+  CUDA) is not affected. Development images use `release-dev`; published
+  images keep `release`.
 - **`scripts/build-docker.sh`**: reads the commit **on the host**
   (`git rev-parse --short HEAD`, suffix `-dirty` if the tree has changes),
   resolves the fork mode (published release by default or local source),
@@ -904,7 +921,7 @@ Linux and macOS run on our own machines, so they **use no quota**:
 
 | Runner | Machine | Labels | Service |
 |---|---|---|---|
-| Linux (CUDA build server) | Ubuntu 24.04 x86_64, 8 cores, 46 GB | `self-hosted, Linux, X64, ksia, cuda` | systemd, user `github-runner` |
+| Linux (CUDA build server) | Ubuntu 26.04 x86_64, 8 cores, 46 GB | `self-hosted, Linux, X64, ksia, cuda` | systemd, user `github-runner` |
 | macOS (Apple Silicon laptop) | macOS arm64 | `self-hosted, macOS, ARM64, macbook, metal` | LaunchAgent, at the user's login |
 
 **The Linux runner runs as `github-runner`, without sudo, and that is
@@ -913,6 +930,24 @@ branch of the repository; as root, anyone able to open a branch here would get
 root on the machine. Without sudo, the damage is limited to the runner's user.
 For the same reason dependencies are provisioned **once on the machine** and the
 workflow only checks they are there, instead of installing on every run.
+
+**The machine's glibc is not the release's.** A Linux binary needs at least the
+glibc it was linked against, and this runner moved to a newer Ubuntu than the
+one the packages support: the v1.0.5 AppImage, compiled on the machine, asked
+for `GLIBC_2.43` and did not start in the Docker Hub image (Ubuntu 24.04) nor
+on any older system. `release-linux.yml` and the Linux variants of
+`release-ksia.sh` therefore compile in the Ubuntu 24.04
+toolchain image of `packaging/linux-build/Dockerfile` (CUDA devel base, the
+llama.cpp, Vulkan and WebKitGTK build packages, rustup), through
+`scripts/linux-release-build.sh`: the runner's user only needs Docker. The
+script runs the container with the runner's uid (files in the workspace stay
+removable), mounts every path at its own absolute path, writes to its own
+target folder (`target-linux-release/`, since objects and build scripts built on
+the host would be reused by cargo and need the host's glibc), and fails when
+`objdump -T` shows the binary asking for a glibc newer than `GLIBC_2.39`. `POM_LINUX_BUILD_CUDA_VERSION` picks the image's CUDA toolkit
+(default 13.4.1; `release-ksia.sh` uses 12.9.1). Keep
+the toolchain base and `UBUNTU` of `packaging/docker/Dockerfile` on the same
+Ubuntu release. sccache is not used inside the container.
 
 On macOS the runner runs in the user's own account - inherent to self-hosted on
 a personal machine: a workflow has the same access as the logged-in user. That
@@ -1061,10 +1096,12 @@ the dry run of each variant.
   the `unknown-linux-gnu-{cpu|cuda}` suffix of the old tarballs, so they never
   collide with the bare `pom-<v>-x86_64.AppImage` of `release-linux.yml` on the
   same tag, and the updater picks each one by build (see "Updating POM from its
-  own releases"). The runner needs the GTK 3 / WebKitGTK 4.1 development
-  packages for the desktop window; the script checks them with `pkg-config`.
-- **linux-cuda** builds with CUDA 12.9 (`POM_RELEASE_CUDA_HOME`, default
-  `/usr/local/cuda-12.9`), which is the installed toolkit with the widest list
+  own releases"). They are compiled in the Ubuntu 24.04 toolchain container
+  of `scripts/linux-release-build.sh` (see "Self-hosted runners"), into
+  `target-linux-{cpu|cuda}-ubuntu24.04` of the cache, so they run on Ubuntu
+  24.04 whatever the runner's own Ubuntu is; the runner needs only Docker.
+- **linux-cuda** builds with CUDA 12.9 (the container image's toolkit,
+  `POM_RELEASE_CUDA_VERSION`, default `12.9.1`), the toolkit with the widest list
   of architectures, with llama.cpp's full list written in `CUDAARCHS` and
   `CMAKE_CUDA_ARCHITECTURES` removed (see "GPU architectures"). Hence the 24 h
   timeout.

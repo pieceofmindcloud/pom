@@ -24,6 +24,8 @@ Read from the GGUF header, without loading the model. The number of layers is wh
 The **Vision (mmproj)** and **MTP drafts** tabs show the local files, paths, metadata and sizes. The vision projector associated with a model is also shown on its row. **Vision and MTP** links a projector or an MTP draft found anywhere in the network to this model.
 ### Image models
 The **Image** tab lists image files in the same folders with what each one is: diffusion model, text encoder, VAE, checkpoint, LoRA, ControlNet, CLIP Vision or upscaler, read from the file's own header, never from its name. Family and data type come from the same header. These files are deleted here; they are not sliced.
+### Audio models
+The **Audio** tab lists the speech to text models (Whisper's `ggml-*.bin` files), recognized by their header: the Whisper size (tiny, base, small, medium, large) and whether the model is multilingual or English only. An administrator sees the files of every machine of the network, each with the machines that hold it; anyone else sees this machine's. They are served by the Whisper plugin from the Deploy screen's **Audio model** mode.
 :::
 
 :::note Where these files come from

@@ -45,6 +45,11 @@ export interface PiecesState {
   /** Opens a closed app like a system: on the dock, bouncing, then its screen. */
   launch: (plugin: ActivePluginUi) => void;
   goTo: (route: string) => void;
+  /**
+   * Opens the app's own screen (a window outside full screen mode), starting
+   * it first when it is stopped; nothing for an app with no screen.
+   */
+  openScreen: (plugin: ActivePluginUi) => void;
   openSettings: (code: string) => void;
   askClose: (plugin: ActivePluginUi) => void;
   /** The right-click handler for an app's icon. */
@@ -94,7 +99,10 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
   const serving = node.data?.config?.inference_service ?? null;
   const servedModel = node.data?.config?.model_label ?? null;
   const plugins = [...(query.data?.plugins ?? [])].sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
-  const isOpen = (plugin: ActivePluginUi) => plugin.running === true || !plugin.on_demand || launching === plugin.code;
+  // A resident plugin is open while its process runs: the operator may stop
+  // one too, until it is opened again or POM starts again. A node that does
+  // not report `running` keeps the older reading (resident means open).
+  const isOpen = (plugin: ActivePluginUi) => launching === plugin.code || (plugin.running ?? !plugin.on_demand);
 
   const act = (plugin: ActivePluginUi, start: boolean) => {
     setBusy(plugin.code);
@@ -158,6 +166,12 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     busy,
     launch,
     goTo: (route) => navigate(route),
+    openScreen: (plugin) => {
+      const route = routeOf(plugin.code);
+      if (!route) return;
+      if (isOpen(plugin)) show(plugin, route);
+      else launch(plugin);
+    },
     openSettings: setSettingsCode,
     // Only an engine serving a model right now asks first; anything else just closes.
     askClose: (plugin) => (serving === plugin.code && servedModel ? setConfirming(plugin) : act(plugin, false)),
@@ -188,7 +202,7 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
           ...(ALWAYS_ON_PLUGINS.has(menuPlugin.code) ? [] : [menuPlugin.on_demand
             ? { key: "resident", label: t("backgroundServices.menuKeepOn"), act: () => changeLifecycle(menuPlugin, menuPlugin.lifecycle_default === "resident" ? null : "resident") }
             : { key: "on_demand", label: t("backgroundServices.menuOnDemand"), act: () => changeLifecycle(menuPlugin, menuPlugin.lifecycle_default === "on_demand" ? null : "on_demand") }]),
-          ...(running && menuPlugin.on_demand ? [{ key: "close", label: t("backgroundServices.close"), act: () => setConfirming(menuPlugin), danger: true }] : []),
+          ...(running && !ALWAYS_ON_PLUGINS.has(menuPlugin.code) ? [{ key: "close", label: t("backgroundServices.close"), act: () => setConfirming(menuPlugin), danger: true }] : []),
         ];
         return <ContextMenu x={menu.x} y={menu.y} title={nameOf(menuPlugin)} items={items} onClose={() => setMenu(null)} />;
       })()}
@@ -295,7 +309,7 @@ function AppSettings({
       onClose={onClose}
       footer={
         <>
-          {onDemand && running && (
+          {!ALWAYS_ON_PLUGINS.has(plugin.code) && running && (
             <Button variant="outline" icon={<X size={14} />} loading={busy} onClick={onStop}>
               {t("backgroundServices.close")}
             </Button>

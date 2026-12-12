@@ -1,9 +1,21 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { deployIdOfImageModel, dropOnStage, emptyChoices, imageModelId, machinesOf, planRequest, removeFromStage } from "./imagePipeline";
+import { deployIdOfImageModel, dropOnStage, emptyChoices, imageModelId, machinesOf, planRequest, removeFromStage, setStageDevice } from "./imagePipeline";
 import type { ImageDeployment } from "./types";
 
 describe("image pipeline", () => {
+  it("sends each stage's chosen devices, leaving automatic and removed machines out", () => {
+    const file = { name: "z.safetensors", size_bytes: 1 };
+    let c = emptyChoices();
+    c = { ...c, diffusion: { ...c.diffusion, file } };
+    c = dropOnStage(dropOnStage(c, "diffusion", "a"), "diffusion", "b");
+    c = setStageDevice(c, "diffusion", "a", "gpu:1");
+    c = setStageDevice(c, "diffusion", "b", "cpu");
+    c = setStageDevice(c, "diffusion", "b", "");
+    expect(planRequest("Z", c).stages[0].devices).toEqual({ a: "gpu:1" });
+    c = removeFromStage(c, "diffusion", "a");
+    expect(planRequest("Z", c).stages[0].devices).toBeUndefined();
+  });
   it("drops machines as replicas and keeps a machine once per stage", () => {
     let choices = emptyChoices();
     choices = dropOnStage(choices, "diffusion", "b");

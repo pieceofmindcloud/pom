@@ -47,6 +47,7 @@ import type { DeploymentKind, DeploymentVersion, RuntimeParams } from "../lib/ty
 import type { InferenceServiceEntry } from "../lib/inferenceServices";
 import { machineParamsOf } from "../lib/machineParams";
 import { ImageDeploymentsTable } from "../components/ImageDeploymentsTable";
+import { AudioDeploymentsTable, useAudioDeployments } from "../components/AudioDeployStudio";
 import { useI18n } from "../i18n/provider";
 import { isDemoUser } from "../lib/session";
 
@@ -569,6 +570,7 @@ function MachinesSection({
 
 export function Deployments() {
   const images = useImageDeployments().data?.deployments ?? [];
+  const audios = useAudioDeployments().data?.deployments ?? [];
   const { t } = useI18n();
   const { data, isLoading } = useDeployments();
   const node = useNode();
@@ -642,7 +644,7 @@ export function Deployments() {
               <Skeleton className="h-8" />
               <Skeleton className="h-8" />
             </div>
-          ) : rows.length === 0 && images.length === 0 ? (
+          ) : rows.length === 0 && images.length === 0 && audios.length === 0 ? (
             <Empty icon={<Layers className="h-5 w-5" />} title={t("deployments.emptyTitle")}>
               {t("deployments.emptyHint")}
             </Empty>
@@ -682,6 +684,7 @@ export function Deployments() {
                 </tbody>
               </table>
               <ImageDeploymentsTable deployments={images} />
+              <AudioDeploymentsTable deployments={audios} />
             </ScrollX>
           )}
         </div>

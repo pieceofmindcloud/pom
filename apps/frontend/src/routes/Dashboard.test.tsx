@@ -210,7 +210,7 @@ describe("Dashboard", () => {
     expect(await screen.findByTestId("image-pipeline-map")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Fluxo/ }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("map-replica-diffusion-c")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Tirar do ar" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Desimplantar" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Adicionar réplica/ })).toBeTruthy();
   });
 
@@ -362,8 +362,8 @@ describe("Dashboard", () => {
 
     mount(cluster, "admin");
 
-    fireEvent.click(await screen.findByRole("button", { name: "glm" }));
-    expect(screen.getByRole("button", { name: "glm" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(await screen.findByRole("button", { name: /glm$/ }));
+    expect(screen.getByRole("button", { name: /glm$/ }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Desimplantar" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toContain("salem");

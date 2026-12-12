@@ -18,6 +18,8 @@ import { UndeployPipeline } from "../components/UndeployPipeline";
 import { AddNodeDialog } from "../components/AddNodeDialog";
 import { ModelNetworkCanvas } from "../components/ModelNetworkCanvas";
 import { ImageAddReplicaButton, ImagePipelineMap, ImageUndeploy } from "../components/ImagePipelineMap";
+import { AudioUndeployButton, useAudioDeployments } from "../components/AudioDeployStudio";
+import { AudioPipelineMap, audioModelId, deployIdOfAudioModel } from "../components/AudioPipelineMap";
 import { canvasModelIds } from "../lib/networkGraph";
 import { deployIdOfImageModel, imageModelId } from "../lib/imagePipeline";
 import { Button, Empty, ErrorState, Footnote, Panel, Select, Skeleton } from "../components/ui";
@@ -235,9 +237,20 @@ function DashboardView({ remote }: { remote: boolean }) {
   const imageDeployments = useImageDeployments();
   const images = imageDeployments.data?.deployments ?? [];
   const pickedImageId = deployIdOfImageModel(pickedModel);
-  const imageDeployment = images.find((d) => d.deploy_id === pickedImageId)
+  // Audio deployments sit in the same bar, after the image ones; picking one draws its map.
+  const audioDeployments = useAudioDeployments();
+  const audios = remote ? [] : audioDeployments.data?.deployments ?? [];
+  const pickedAudioId = deployIdOfAudioModel(pickedModel);
+  const audioDeployment = audios.find((d) => d.deploy_id === pickedAudioId)
+    ?? (!group && images.length === 0 && pickedImageId == null ? audios[0] : undefined);
+  const imageDeployment = audioDeployment ? undefined : images.find((d) => d.deploy_id === pickedImageId)
     ?? (!group ? images[0] : undefined);
-  const hasActiveModel = Boolean(group) || imageDeployment != null;
+  const hasActiveModel = Boolean(group) || imageDeployment != null || audioDeployment != null;
+  // Every model of the bar, each with its kind: the LLMs, then image, then audio.
+  const extraModels = [
+    ...images.map((d) => ({ id: imageModelId(d.deploy_id), label: d.name, kind: "image" as const })),
+    ...audios.map((d) => ({ id: audioModelId(d.deploy_id), label: d.name, kind: "audio" as const })),
+  ];
   // A deploy still copying or loading: the admin may give up on it before any
   // machine announces the model, so Undeploy shows while it runs.
   const jobs = useJobs(isAdmin);
@@ -380,13 +393,15 @@ function DashboardView({ remote }: { remote: boolean }) {
         )}
       </div>
       <div className="flex items-center gap-2">
+        {/* One Undeploy place for every kind of model: the one on screen. */}
+        {isAdmin && audioDeployment?.recorded && <AudioUndeployButton deployment={audioDeployment} />}
         {isAdmin && imageDeployment && (
           <>
             <ImageAddReplicaButton deployment={imageDeployment} />
             <ImageUndeploy deployment={imageDeployment} />
           </>
         )}
-        {isAdmin && hasActiveModel && !imageDeployment && (
+        {isAdmin && hasActiveModel && !imageDeployment && !audioDeployment && (
           <>
             <Button size="sm" variant="outline" onClick={() => setAdding(true)}>
               <Plus className="h-3.5 w-3.5" />
@@ -427,21 +442,28 @@ function DashboardView({ remote }: { remote: boolean }) {
                 {t("dashboard.mixedEngines", { models: mixedEngineModels.join(", ") })}
               </p>
             )}
-          {imageDeployment ? (
+          {audioDeployment ? (
+            <div className="min-h-0 flex-1">
+              <AudioPipelineMap
+                deployment={audioDeployment}
+                models={[...canvasModelIds(c).map((id) => ({ id, label: id })), ...extraModels]}
+                onModelChange={(next) => { setPickedModel(next); setPropertiesMachine(null); }}
+                peers={c.peers}
+              />
+            </div>
+          ) : imageDeployment ? (
             <div className="min-h-0 flex-1">
               <ImagePipelineMap
                 deployment={imageDeployment}
-                models={[
-                  ...canvasModelIds(c).map((id) => ({ id, label: id })),
-                  ...images.map((d) => ({ id: imageModelId(d.deploy_id), label: d.name, image: true })),
-                ]}
+                models={[...canvasModelIds(c).map((id) => ({ id, label: id })), ...extraModels]}
+                peers={c.peers}
                 onModelChange={(next) => { setPickedModel(next); setPropertiesMachine(null); }}
                 rtt={networkRtt.data?.measurements}
                 localNodeId={node.data?.node_id}
               />
             </div>
           ) : (
-          <div className="min-h-0 flex-1"><ModelNetworkCanvas cluster={c} rttMeasurements={networkRtt.data?.measurements} pipelineCost={networkRtt.data?.pipeline_cost ? { legsMs: networkRtt.data.pipeline_cost.legs_ms, computeMs: networkRtt.data.pipeline_cost.compute_ms } : undefined} pipelineRoutes={networkRtt.data?.pipeline_routes?.map((route) => ({ nodeIds: route.node_ids, legsMs: route.legs_ms, computeMs: route.compute_ms ?? null, rttMs: route.rtt_ms, networkMs: route.network_ms ?? null, totalMs: route.total_ms ?? null, returnMode: route.return_mode ?? null, relayed: route.relayed ?? false, relayedLegs: route.relayed_legs ?? [], relayBypassedByRing: route.relay_bypassed_by_ring ?? false }))} peerPerf={networkRtt.data?.peer_perf} propertiesOpen={showProperties} onToggleProperties={activeVersion ? () => setShowProperties((value) => !value) : undefined} onSelectNode={activeVersion ? (nodeId) => setPropertiesMachine(nodeId) : undefined} model={group || undefined} onModelChange={(next) => { setPickedModel(next); setPropertiesMachine(null); }} extraModels={images.map((d) => ({ id: imageModelId(d.deploy_id), label: d.name }))} /></div>
+          <div className="min-h-0 flex-1"><ModelNetworkCanvas cluster={c} rttMeasurements={networkRtt.data?.measurements} pipelineCost={networkRtt.data?.pipeline_cost ? { legsMs: networkRtt.data.pipeline_cost.legs_ms, computeMs: networkRtt.data.pipeline_cost.compute_ms } : undefined} pipelineRoutes={networkRtt.data?.pipeline_routes?.map((route) => ({ nodeIds: route.node_ids, legsMs: route.legs_ms, computeMs: route.compute_ms ?? null, rttMs: route.rtt_ms, networkMs: route.network_ms ?? null, totalMs: route.total_ms ?? null, returnMode: route.return_mode ?? null, relayed: route.relayed ?? false, relayedLegs: route.relayed_legs ?? [], relayBypassedByRing: route.relay_bypassed_by_ring ?? false }))} peerPerf={networkRtt.data?.peer_perf} propertiesOpen={showProperties} onToggleProperties={activeVersion ? () => setShowProperties((value) => !value) : undefined} onSelectNode={activeVersion ? (nodeId) => setPropertiesMachine(nodeId) : undefined} model={group || undefined} onModelChange={(next) => { setPickedModel(next); setPropertiesMachine(null); }} extraModels={extraModels} /></div>
           )}
           </>
         ) : (

@@ -263,9 +263,17 @@ pub(crate) mod tests {
         let response = providers.forward("", openai(), "gpt-4o", body).await;
         assert_eq!(response.status(), 200);
         let (sent, _) = fake.seen.lock().unwrap().clone().unwrap();
-        let mut names: Vec<&str> = sent.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut names: Vec<&str> = sent
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         names.sort_unstable();
-        assert_eq!(names, ["max_completion_tokens", "messages", "model", "temperature"]);
+        assert_eq!(
+            names,
+            ["max_completion_tokens", "messages", "model", "temperature"]
+        );
         assert_eq!(sent["max_completion_tokens"], 64);
     }
 
@@ -282,7 +290,14 @@ pub(crate) mod tests {
             {"role": "user", "content": "Oi"},
             {"role": "assistant", "content": "", "reasoning_content": "pensando", "tool_calls": []},
         ]});
-        providers.forward("", provider("deepseek").unwrap(), "deepseek-chat", body.clone()).await;
+        providers
+            .forward(
+                "",
+                provider("deepseek").unwrap(),
+                "deepseek-chat",
+                body.clone(),
+            )
+            .await;
         let (sent, _) = fake.seen.lock().unwrap().clone().unwrap();
         assert_eq!(sent["messages"][1]["reasoning_content"], "pensando");
         providers.forward("", openai(), "gpt-5", body).await;
@@ -297,7 +312,8 @@ pub(crate) mod tests {
         let fake = fake_chat(200).await;
         providers.override_base_url("deepseek", &fake.url);
         providers.store.save("", "deepseek", "k").unwrap();
-        let body = serde_json::json!({"messages": [{"role": "user", "content": "Oi"}], "max_tokens": 64});
+        let body =
+            serde_json::json!({"messages": [{"role": "user", "content": "Oi"}], "max_tokens": 64});
         let deepseek = provider("deepseek").unwrap();
         let response = providers.forward("", deepseek, "deepseek-chat", body).await;
         assert_eq!(response.status(), 200);

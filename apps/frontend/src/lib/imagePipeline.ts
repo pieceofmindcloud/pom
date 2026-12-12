@@ -18,6 +18,16 @@ export interface StageChoice {
   nodeIds: string[];
   /** The diffusion stage's LoRAs, in the order they apply. */
   loras?: ImageLoraChoice[];
+  /** The device per machine; a machine left out is automatic. */
+  devices?: Record<string, string>;
+}
+
+/** Sets the device a stage runs on one of its machines; "" is automatic. */
+export function setStageDevice(choices: StageChoices, stage: ImageStageName, nodeId: string, device: string): StageChoices {
+  const devices = { ...(choices[stage].devices ?? {}) };
+  if (device) devices[nodeId] = device;
+  else delete devices[nodeId];
+  return { ...choices, [stage]: { ...choices[stage], devices } };
 }
 
 /** Adds a LoRA to the diffusion stage at full strength; one already there stays once. */
@@ -56,7 +66,17 @@ export function dropOnStage(choices: StageChoices, stage: ImageStageName, nodeId
 
 export function removeFromStage(choices: StageChoices, stage: ImageStageName, nodeId: string): StageChoices {
   const current = choices[stage];
-  return { ...choices, [stage]: { ...current, nodeIds: current.nodeIds.filter((id) => id !== nodeId) } };
+  const devices = { ...(current.devices ?? {}) };
+  delete devices[nodeId];
+  return { ...choices, [stage]: { ...current, nodeIds: current.nodeIds.filter((id) => id !== nodeId), devices } };
+}
+
+/** The devices a stage sends: only its machines' non-automatic choices. */
+function stageDevices(choice: StageChoice): { devices?: Record<string, string> } {
+  const devices = Object.fromEntries(
+    Object.entries(choice.devices ?? {}).filter(([nodeId, device]) => device && choice.nodeIds.includes(nodeId)),
+  );
+  return Object.keys(devices).length > 0 ? { devices } : {};
 }
 
 /** The plan request: the stages that have a file, in flow order. */
@@ -68,6 +88,7 @@ export function planRequest(name: string, choices: StageChoices, allowTransfers 
       file: choices[stage].file as ImageFileIdentity,
       node_ids: choices[stage].nodeIds,
       ...(stage === "diffusion" && (choices[stage].loras?.length ?? 0) > 0 ? { loras: choices[stage].loras } : {}),
+      ...stageDevices(choices[stage]),
     })),
     ...(allowTransfers ? { allow_transfers: true } : {}),
   };

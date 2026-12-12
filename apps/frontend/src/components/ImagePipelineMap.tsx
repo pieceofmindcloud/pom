@@ -3,7 +3,7 @@
 // calls in flight and the RTT from this node (ComfyUI calls each stage from
 // the machine it runs on, and the node picks the nearest replica).
 import clsx from "clsx";
-import { ArrowRight, Image as ImageIcon, Plus, Power, ServerCog } from "lucide-react";
+import { ArrowRight, AudioLines, Image as ImageIcon, MessageSquareText, Plus, PowerOff } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useI18n } from "../i18n/provider";
@@ -11,17 +11,35 @@ import { ApiError } from "../lib/api";
 import { addImageReplica, machinesOf, planImage, undeployImage } from "../lib/imagePipeline";
 import { useInvalidate } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import type { ChatTelemetryRtt, ImageDeployment, ImageStageName } from "../lib/types";
+import type { ChatTelemetryRtt, ImageDeployment, ImageStageName, PeerView } from "../lib/types";
+import { ServingMachineCard } from "./ServingMachineCard";
 import { Confirm, Modal } from "./Confirm";
 import { Button, Select } from "./ui";
+import { deviceLabel } from "./AudioDeployStudio";
+
+export type ModelKind = "llm" | "image" | "audio";
 
 export interface ChipModel {
   id: string;
   label: string;
+  /** Absent: an LLM (`image: true` is the older spelling of `kind: "image"`). */
+  kind?: ModelKind;
   image?: boolean;
 }
 
-/** The model chips of the map's bar: the LLMs, then the image deployments. */
+export function chipKind(model: Pick<ChipModel, "kind" | "image">): ModelKind {
+  return model.kind ?? (model.image ? "image" : "llm");
+}
+
+/** The icon that tells a text, image or audio model apart in the bar. */
+export function ModelKindIcon({ kind, className = "h-3 w-3" }: { kind: ModelKind; className?: string }) {
+  const { t } = useI18n();
+  if (kind === "image") return <ImageIcon className={className} aria-label={t("imageMap.badge")} />;
+  if (kind === "audio") return <AudioLines className={className} aria-label={t("audioTable.badge")} />;
+  return <MessageSquareText className={className} aria-label={t("dashboard.kindText")} />;
+}
+
+/** The model chips of the map's bar: the LLMs, then the image and audio deployments. */
 export function ModelChips({ models, selected, onChange }: { models: ChipModel[]; selected: string | undefined; onChange: (id: string) => void }) {
   const { t } = useI18n();
   return (
@@ -34,7 +52,7 @@ export function ModelChips({ models, selected, onChange }: { models: ChipModel[]
           aria-pressed={selected === model.id}
           className={clsx("flex h-8 shrink-0 items-center gap-1 rounded-md px-3 font-mono text-xs", selected === model.id ? "bg-iris text-white" : "text-muted hover:bg-raised hover:text-fg")}
         >
-          {model.image && <ImageIcon className="h-3 w-3" aria-label={t("imageMap.badge")} />}
+          <ModelKindIcon kind={chipKind(model)} />
           {model.label}
         </button>
       ))}
@@ -42,25 +60,21 @@ export function ModelChips({ models, selected, onChange }: { models: ChipModel[]
   );
 }
 
-const statusTone: Record<string, string> = {
-  ready: "bg-lime",
-  loading: "bg-amber",
-  error: "bg-rose",
-  missing: "bg-faint",
-};
-
 export function ImagePipelineMap({
   deployment,
   models,
   onModelChange,
   rtt,
   localNodeId,
+  peers = [],
 }: {
   deployment: ImageDeployment;
   models: ChipModel[];
   onModelChange: (id: string) => void;
   rtt?: ChatTelemetryRtt[];
   localNodeId?: string;
+  /** The cluster's machines: each replica's card shows its VRAM, memory and load. */
+  peers?: PeerView[];
 }) {
   const { t } = useI18n();
   const rttTo = (nodeId: string) =>
@@ -78,24 +92,23 @@ export function ImagePipelineMap({
         {deployment.stages.map((stage, index) => (
           <div key={stage.component} className="flex items-start gap-3">
             {index > 0 && <ArrowRight className="mt-10 h-4 w-4 shrink-0 text-iris" aria-hidden />}
-            <div className="w-[15rem] rounded-xl border border-line bg-surface/80 p-3" data-testid={`map-stage-${stage.component}`}>
+            <div className="w-[17rem] rounded-xl border border-line bg-surface/80 p-3" data-testid={`map-stage-${stage.component}`}>
               <p className="eyebrow">{index + 1}. {t(`imageDeploy.component.${stage.component}`)}</p>
               <p className="mb-2 truncate font-mono text-[0.66rem] text-muted" title={stage.file.name}>{stage.file.name}</p>
               <div className="space-y-2">
                 {stage.replicas.map((replica) => {
                   const ms = rttTo(replica.node_id);
                   return (
-                    <div key={replica.node_id} className="rounded-lg border border-line bg-ink px-2 py-1.5" data-testid={`map-replica-${stage.component}-${replica.node_id}`}>
-                      <div className="flex items-center gap-1.5">
-                        <span className={clsx("h-2 w-2 shrink-0 rounded-full", statusTone[replica.status] ?? "bg-faint")} />
-                        <ServerCog className="h-3.5 w-3.5 shrink-0 text-faint" />
-                        <span className="min-w-0 flex-1 truncate text-[0.72rem] text-fg">{replica.hostname}</span>
-                      </div>
-                      <p className="font-mono text-[0.58rem] text-faint">
-                        {t(`imageDeploy.status.${replica.status}`)} · {ms == null ? "RTT -" : `${ms.toFixed(1)} ms`}
-                        {replica.in_flight != null ? ` · ${t("canvas.inFlight", { count: replica.in_flight })}` : ""}
-                      </p>
-                    </div>
+                    <ServingMachineCard
+                      key={replica.node_id}
+                      testId={`map-replica-${stage.component}-${replica.node_id}`}
+                      peer={peers.find((p) => p.node_id === replica.node_id)}
+                      hostname={replica.hostname}
+                      status={replica.status}
+                      statusLabel={t(`imageDeploy.status.${replica.status}`)}
+                      device={replica.device ? deviceLabel(replica.device, t) : undefined}
+                      detail={`${ms == null ? "RTT -" : `${ms.toFixed(1)} ms`}${replica.in_flight != null ? ` · ${t("canvas.inFlight", { count: replica.in_flight })}` : ""}`}
+                    />
                   );
                 })}
                 {stage.replicas.length === 0 && <p className="text-[0.66rem] text-rose">{t("imageMap.noReplica")}</p>}
@@ -202,8 +215,8 @@ export function ImageUndeploy({ deployment }: { deployment: ImageDeployment }) {
   return (
     <>
       <Button size="sm" variant="outline" onClick={() => setAsking(true)}>
-        <Power className="h-3.5 w-3.5" />
-        {t("imageDeploy.undeploy")}
+        <PowerOff className="h-3.5 w-3.5" />
+        {t("undeploy.button")}
       </Button>
       <Confirm
         open={asking}

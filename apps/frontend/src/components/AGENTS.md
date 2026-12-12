@@ -178,6 +178,15 @@ Per-file list:
   from the plugin registry; while loading, without a claimant, or when the
   module fails to load or render, the slot shows its fallback (nothing by
   default) so a broken plugin never breaks the host screen.
+- `ShellOverlay.tsx` - the `shell.overlay` slot (host version 12), mounted
+  once in `App.tsx`'s shell (not in a dock window's frame): the claimant drawn
+  over every screen in a `fixed`, pointer-transparent layer under the dialogs
+  (`z-[60]`, `Modal` is `z-[70]`). The voice assistant draws itself there.
+- `ShellSlots.tsx` - the `shell.toolbar` slot (in `Topbar`, before the
+  Notification Center's date and time) and the `shell.dock` slot (in
+  `pieces/Dock.tsx`, after the dock's row), host version 14: the voice
+  assistant's microphone switch and its compact listening badge. Tests in
+  `ShellSlots.test.tsx`.
 ## Chat, history and shared tables
 
 - The Chat has no agent picker: when a plugin of this machine serves an ACP
@@ -189,7 +198,17 @@ Per-file list:
   the mention stays in the message, and `MentionText` draws each `@code` of a
   user message in the history as a chip.
 
-- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`): the question and one button per action, answering the bell's notice from the conversation.
+- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`.
+- `NoticeAnswer.tsx` - the answer controls shared by the bell and the Chat: one button per option (the `recommended` one marked), toggles plus Send with `multiple`, a text field with `allowText` (the node's `pom.ask_user`); posts `{action}` or `{actions, text}`. Tests in `NoticeAnswer.test.tsx`.
+- `FileViewer.tsx` - the Chat's file viewer: a workspace file in a frame beside
+  the conversation (`fixed` full screen on a phone, 45% or 65% wide from `md`),
+  with a top bar to reload (asks the node for a new link and redraws the frame),
+  open in a new tab, widen and close. The link comes from `lib/fileViewer.ts`;
+  HTML runs in an iframe `sandbox` without `allow-same-origin`, a PDF or media
+  without a sandbox (`needsNativeViewer`). Test: `FileViewer.test.tsx`.
+- `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
+  inline code or a relative link that `looksLikeFile` becomes a `FileLink`
+  button opening the file viewer; elsewhere it stays code or a link.
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced
   code split, every fenced block gets a copy button (answers here are mostly
@@ -208,7 +227,9 @@ Per-file list:
   node that minted it and works there only, so there is no node picker. Each
   active key has a "Plugin tools" checkbox that posts
   `/admin/api-keys/:id/plugin-tools` and refetches the list, so keys minted
-  before the permission existed can open `/mcp`.
+  before the permission existed can open `/mcp`, and an "Engine routes"
+  checkbox (also offered at creation) that posts
+  `/admin/api-keys/:id/engine-scopes` with `["*"]` or `[]`.
 - `DeploymentLogDock.tsx` - the Dashboard's cluster console for any admin,
   with no plugin: a collapsed bar that expands upwards to half the area and
   reads the core's live tail (`useClusterConsole`, `/api/ui/cluster-console`).
@@ -221,7 +242,17 @@ Per-file list:
   on the screens; always shown, with a chevron at its end that hides it and
   leaves a thin bar at the bottom edge to bring it back (kept in `localStorage`,
   `dock-hidden`); POM's own screens first, then a divider, resident
-  apps, a divider and the closable ones; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
+  apps, a divider and the closable ones; plugins with `surface: "service"`
+  (`pluginSurface` from `lib/pluginUi.ts`) never appear on the dock: the
+  Notification Center's `BackgroundServicesWidget` lists them (with or without
+  a route of their own): a click on the row of one with a screen, or its
+  window button, opens that screen (`PiecesState.openScreen`: a window outside
+  full screen mode, launching it first when stopped) and closes the center,
+  and its gear opens their settings window; its X closes any of them but
+  `ALWAYS_ON_PLUGINS`, resident ones included (they come back when opened or
+  when POM starts again; `isOpen` reads `running`); a long name or description is
+  truncated inside the row (one shrinkable grid column), never widening the
+  widget past its buttons, while `app` plugins remain as before; below `lg` a single row the user scrolls sideways by touch, from `lg` up it wraps and centres), `systemApps.tsx` (POM's screens as
   dock apps: the menu's sections from `navForProfile`, so the dock follows the
   menu's permissions, less Pieces and a plugin's single entry, with My Network
   and Settings gathered into one Settings app whose `panes` list both menus;
@@ -544,7 +575,7 @@ Per-file list:
   for it, with an amber/rose dot near or over a ceiling; a click opens a
   popover like the bell's with each plan's spend and when it turns over, the
   reset credits and a link to `/config/usage` to reset or ask for more; the
-  drawing is `QuotaParts.tsx`, shared with that screen) and the bell (`Notifications`), no longer drawn in the bar (`UsageButton` is unused since): on every screen size the date and time (only the time below `sm`) at the end of the bar open `pieces/NotificationCenter.tsx`, full width on a phone, a column of translucent widgets (`.pom-widget` in `index.css`) over the right edge - the language and the theme (`PreferencesWidget`, which took them off the desktop bar), usage as rings (`QuotaWidget`), the bell's activity (`Notifications variant="center"`, drawn only when it has items, which also reports the unread count to the button) and the apps running in the background with no screen (`BackgroundServicesWidget`, which left the Pieces desk); the panel is portalled to `document.body` because the bar's backdrop blur would contain a fixed child. The network badge opens POM Cloud (`/public-networks`), as a window outside full screen mode. The `Este nó` ("This node") button is not
+  drawing is `QuotaParts.tsx`, shared with that screen) and the bell (`Notifications`), no longer drawn in the bar (`UsageButton` is unused since): on every screen size the date and time (only the time below `sm`) at the end of the bar open `pieces/NotificationCenter.tsx`, full width on a phone, a column of translucent widgets (`.pom-widget` in `index.css`) over the right edge - the language and the theme (`PreferencesWidget`, which took them off the desktop bar), usage as rings (`QuotaWidget`), the bell's activity (`Notifications variant="center"`, drawn only when it has items, which also reports the unread count to the button) and the apps running in the background - those with no screen, and the `surface: "service"` plugins that stay off the dock (`BackgroundServicesWidget`, which left the Pieces desk); the panel is portalled to `document.body` because the bar's backdrop blur would contain a fixed child. The network badge opens POM Cloud (`/public-networks`), as a window outside full screen mode. The `Este nó` ("This node") button is not
   rendered.
   Mobile drawer renders `SidebarContent` inside an animated
   panel whose fixed backdrop unmounts synchronously when navigation closes it,
@@ -1045,6 +1076,32 @@ Key logic carriers:
   a pointer that starts on a control is left to the control. Positions are
   persisted on every move (`writePositions`).
 ## Deploy-time views and inspectors
+
+- `AudioDeployStudio.tsx` - the Deploy screen's "Audio model" mode
+  (`?mode=audio`), with the Pipeline/Image/Audio mode bar on the left of a top bar like the image studio's (the title moved into the panel): a whisper file of the network (`GET /api/ui/audio-machines`,
+  identity name + size), a name and the machines, each with a device select
+  (Automatic, one of its GPUs, or CPU; sent as `devices`, `devicesOf` leaving
+  Automatic out), deployed with `POST /api/ui/audio-deploy`; `deviceLabel`
+  names a replica's device on the map and in the table. `AudioDeploymentsTable` is the Deployments
+  screen's audio rows; both it and the Dashboard undeploy through
+  `AudioUndeployButton` (the same outline PowerOff "Undeploy" as the LLM and
+  image ones), behind a `Confirm` naming the machines.
+- `AudioPipelineMap.tsx` - an audio deployment on the Dashboard (`audio:<deploy_id>`
+  chips, `audioModelId`/`deployIdOfAudioModel`): the shared model bar, then one
+  `ServingMachineCard` per replica with its state, device and calls in flight.
+- `ServingMachineCard.tsx` - a machine serving an image or audio component,
+  drawn like the LLM map's card (`ModelNetworkCanvas` exports `Meter` for it):
+  VRAM, memory and load meters and one temperature row per GPU, from the
+  cluster peer. `ImagePipelineMap` and `AudioPipelineMap` use it, so the three
+  model kinds show a machine the same way.
+- `ImagePipelineMap.tsx` `ModelChips`/`ModelKindIcon`/`chipKind` - the model
+  bar of the image and audio maps; every chip carries its kind's icon (text,
+  image, audio), and `ModelNetworkCanvas`'s own bar draws the same icons
+  (`extraModels[].kind`). `AudioModelTable` is the Models
+  screen's Audio tab: the whisper files joined by name + size
+  (`audioCatalogOf`) with their machines, every machine's for an admin
+  (`/api/ui/audio-machines`), this machine's otherwise (`/api/ui/audio/files`).
+  Tests in `AudioDeployStudio.test.tsx`. Contract: `docs/subsystems/audio.md`.
 
 - `ChatTemplateDialog.tsx` - the deployment's Jinja chat template editor
   (`RuntimeParams.chat_template`), opened from the inspector's "Chat

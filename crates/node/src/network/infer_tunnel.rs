@@ -104,6 +104,11 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             // without a valid ticket returns 410 and reaches no session at all.
             | "/v1/relay-result"
             | "/v1/remote-stream-result"
+            // A member's inference sent to an admin entry node
+            // (`delegation::delegate_route`): a visitor or worker behind NAT,
+            // a demonstration among them, reaches its entry only this way. The
+            // route takes `InternalNodeAuth` and checks the caller's role.
+            | "/v1/gateway/delegate"
             // The control plane for deployment and cluster reads, which
             // `GatewayState::control_get`/`control_post_json` send through the
             // tunnel when no address of the peer answers - the case of a
@@ -784,6 +789,13 @@ mod tests {
         assert!(!gateway_path_is_allowed("/admin/nodes"));
         assert!(!gateway_path_is_allowed("/api/generate"));
         assert!(!gateway_path_is_allowed("/"));
+    }
+
+    /// A member behind NAT delegates its inference through the tunnel.
+    #[test]
+    fn the_tunnel_carries_a_delegated_inference() {
+        assert!(gateway_path_is_allowed("/v1/gateway/delegate"));
+        assert!(!gateway_path_is_allowed("/v1/chat/completions"));
     }
 
     #[test]

@@ -28,6 +28,10 @@ Quando mais de uma máquina tem a primeira camada, este seletor escolhe por qual
 Aparece só para um modelo que sabe pensar antes de responder. A escolha fica com a conversa até você mudar.
 ### Anexos
 O clipe adiciona um ou mais arquivos à mensagem; imagens vão para modelos que têm visão. Um PDF vira texto antes do envio, e páginas escaneadas são lidas por OCR, que leva alguns segundos por página e pode trocar uma palavra, por isso esse anexo mostra uma marca OCR. Um PDF pode ter até 100 MB, 1000 páginas e 100 páginas escaneadas.
+### Arquivos ao lado do chat
+Quando uma resposta cita um arquivo do workspace desta máquina, como `snake.html` ou um relatório em PDF, o nome vira um link: clicar abre o arquivo num painel ao lado da conversa, uma página web rodando, um PDF ou uma imagem. A barra de cima atualiza o arquivo depois que o agente o muda, abre numa nova aba, amplia o painel ou fecha. Uma página web roda isolada do painel: ela não usa a sua sessão.
+### Internet e servidores MCP
+O modelo pode pesquisar na web e ler páginas por conta própria. Peça para ele cadastrar um servidor MCP, com o endereço, e as ferramentas dele passam a valer no Chat e em todos os agentes da máquina; veja Configurações > Servidores MCP.
 :::
 
 ## Gerando imagens

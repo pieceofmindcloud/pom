@@ -54,7 +54,11 @@ fewer layers or other settings.
 
 ## Image models
 
-An image model picked in the model chip (marked with an image icon) shows as its pipeline: the **text encoder**, the **diffusion model** and the **VAE**, in the order the image is made, each stage with the machines that serve it. Each machine shows whether it is ready, the round trip from this node and the calls it is serving now. ComfyUI calls each stage from the machine it runs on, and each call goes to the nearest ready replica. **Add replica** puts one more machine on a stage, among those that hold its file; **Undeploy** releases the model on every machine of the list it shows first, from any administrator's node.
+An image model picked in the model chip (marked with an image icon) shows as its pipeline: the **text encoder**, the **diffusion model** and the **VAE**, in the order the image is made, each stage with the machines that serve it. Each machine is drawn like on a text model's map, with its VRAM, memory, load and GPU temperature, plus whether it is ready, the device it runs on, the round trip from this node and the calls it is serving now. ComfyUI calls each stage from the machine it runs on, and each call goes to the nearest ready replica. **Add replica** puts one more machine on a stage, among those that hold its file; **Undeploy** releases the model on every machine of the list it shows first, from any administrator's node.
+
+## Audio models
+
+A speech to text model sits in the same model chip as the text and image models, marked with an audio icon (text models have a text icon, image models an image one). Picking it shows every machine that runs it, drawn like on the other maps: VRAM, memory, load and GPU temperature, with its state (ready, loading, error, or missing when the machine stopped listing it), the device it runs on and the transcriptions it is doing now. An administrator takes it off the air with the same **Undeploy** button as the other models, after a confirmation naming the machines; the file stays on disk.
 
 ## What an administrator can do here
 

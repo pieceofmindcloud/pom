@@ -25,6 +25,7 @@ import {
   Terminal,
   type LucideIcon,
   Palette,
+  Plug,
 } from "lucide-react";
 import { PuzzleIcon } from "./icons/PuzzleIcon";
 import { canAccessRoute } from "../lib/access";
@@ -132,6 +133,8 @@ export const NAV: NavSection[] = [
       { labelKey: "nav.preferences", to: "/config/preferences", icon: SlidersHorizontal },
       // Commercial model providers' API keys and the fallback model.
       { labelKey: "nav.providers", to: "/config/providers", icon: KeyRound },
+      // Remote MCP servers whose tools the node's /mcp offers.
+      { labelKey: "nav.mcpServers", to: "/config/mcp-servers", icon: Plug },
       { labelKey: "nav.storage", to: "/config/storage", icon: FolderTree },
       // The Pieces wallpaper, kept in this browser (`routes/Appearance.tsx`).
       { labelKey: "nav.appearance", to: "/config/appearance", icon: Palette },

@@ -372,6 +372,8 @@ pub(crate) async fn send_request_via_tunnel_stream(
             )),
         }
     });
+    // A finished body may be polled once more by the HTTP stack; `Unfold` panics on that.
+    let body = futures::StreamExt::fuse(body);
     let response = http::Response::builder()
         .status(u16::from_be_bytes(status))
         .body(reqwest::Body::wrap_stream(body))

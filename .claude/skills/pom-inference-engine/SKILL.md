@@ -13,6 +13,11 @@ from neutral `feature/*` and `fix/*` branches) and a **plugin**
 `engine.*` contract. POM glue lives in the plugin, never in the engine tree;
 engine capabilities live in the fork, proposable upstream.
 
+An engine may also serve **routes of its own** beyond generation
+(`/v1/engines/<code>/<path>`, declared in the manifest's `engine_routes`,
+proxied, audited and metered by the POM): see `engine-contract.md`, "Routes
+beyond generation". Prefer that to asking for a route in the POM core.
+
 **REQUIRED SUB-SKILL:** creating-pom-plugins (the plugin scaffold and contract).
 
 ## Input
@@ -78,6 +83,8 @@ If it is not a fork, ask for the official repository.
 | `ready` before the model loaded | Health route that waits for the load |
 | Unsupported request silently answered | `{"error": "this engine does not ..."}` |
 | A terminal of the plugin's own, or the log only in `rpc.status` | `logs: true` + `rpc.logs` for the Logs screen; `hostTerminal()` (POM `components.Terminal`) on the screen |
+| A route served by the engine but missing from the manifest's `engine_routes` (or the reverse) | Declare it in both: the node serves only a route both name |
+| An engine route that answers HTML or an undeclared type, or a status outside the list | `produce` types only; errors as `{"error":{"message"}}` with 400/404/409/413/422/429/503 |
 | Rewriting `pom` after an upstream move | Merge upstream into `pom`; tag pinned commits |
 | Building the runtime from the fork checkout you are editing | `git worktree add --detach ../<engine>-build pom`, then `build-runtime.sh --source` it: a branch switch mid-build mixes sources |
 | A llama.cpp derivative re-deriving the POM's engine changes | Cherry-pick from the POM's llama.cpp fork `pom` (external tensor data, hidden-state input width, qwen4exp wide residual) into neutral branches |

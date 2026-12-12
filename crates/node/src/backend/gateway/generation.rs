@@ -98,7 +98,7 @@ fn idle_steps<'a>(
     for step in &plan.steps {
         if let Some(peer) = peers
             .iter()
-            .find(|peer| peer.node_id == step.node_id && peer.idle)
+            .find(|peer| peer.node_id == step.node_id && peer.idle && !peer.lent)
         {
             if !idle.iter().any(|known| known.node_id == peer.node_id) {
                 idle.push(peer);
@@ -463,6 +463,16 @@ mod reload_tests {
         server.abort();
     }
 
+    /// An idle peer holding its GPU for Jupyter is never woken by a request.
+    #[test]
+    fn lent_idle_peer_is_not_woken() {
+        let mut peer = crate::gateway::testkit::peer("idle-lent", "lent", 1);
+        peer.idle = true;
+        peer.lent = true;
+        let peers = [peer];
+        assert!(idle_steps(&plan_for(&["idle-lent"]), &peers).is_empty());
+    }
+
     #[tokio::test]
     async fn a_pipeline_with_no_idle_peer_is_not_woken() {
         let peer = crate::gateway::testkit::peer("awake", "awake", 1);
@@ -572,6 +582,10 @@ mod generation_pump_tests {
 /// conversation moves (its session is then fetched by the new head only if that transfer pays, see `plugin_session`).
 const SESSION_MOVE_LOAD_GAP: u32 = 2;
 
+/// The same allowance for a new conversation drawn by a prompt start another head read: none, it goes there only when
+/// that head is among the least busy, otherwise it takes the rotation.
+const PROMPT_START_LOAD_GAP: u32 = 0;
+
 /// The first stage an unpinned request starts from. A pin (the Chat's explicit head) stays as it is. Without one, and with
 /// more than one layer-0 head of the model, the heads take turns in round robin, and a busy head is passed over for the
 /// next free one (`fastest::rotate_head`). `None` when there is nothing to choose between.
@@ -608,9 +622,9 @@ async fn auto_head(
     let least = queue.values().copied().min().unwrap_or(0);
     // a head that holds what this request continues keeps it unless it is clearly busier than the least busy one;
     // then the rotation below picks a free head, and that head fetches the session only when the transfer pays
-    let keeps = |holder: &str, what: &str| {
+    let keeps = |holder: &str, what: &str, gap: u32| {
         let load = queue.get(holder).copied().unwrap_or(0);
-        if load <= least + SESSION_MOVE_LOAD_GAP {
+        if load <= least + gap {
             info!("first stage: {what} is already on {holder}");
             return true;
         }
@@ -621,15 +635,22 @@ async fn auto_head(
         if let Some(holder) =
             crate::plugin_session::holder_of(model, key).filter(|head| heads.contains(head))
         {
-            if keeps(&holder, &format!("the conversation {key}")) {
+            if keeps(
+                &holder,
+                &format!("the conversation {key}"),
+                SESSION_MOVE_LOAD_GAP,
+            ) {
                 return Some(holder);
             }
         }
-        // a new conversation that begins with most of a prompt a head read recently: that head reuses what it read
+        // a new conversation that begins with most of a prompt a head read recently: that head reuses what it read,
+        // but only while it is as free as the least busy head. What it shares is a common start (agents of one app
+        // send the same system prompt and tools), cheap to read anywhere; holding new conversations on one busy head
+        // for it put every agent on one machine while the others stood idle.
         if let Some(holder) = crate::plugin_session::holder_of_prompt_start(model, prompt)
             .filter(|head| heads.contains(head))
         {
-            if keeps(&holder, "the start of this prompt") {
+            if keeps(&holder, "the start of this prompt", PROMPT_START_LOAD_GAP) {
                 return Some(holder);
             }
         }
@@ -3288,17 +3309,42 @@ pub(crate) async fn resolve_plan_for_model(
     state: &GatewayState,
     model: &str,
 ) -> Result<PipelinePlan, String> {
+    resolve_plan_for_model_from_head(state, model, None).await
+}
+
+/// [`resolve_plan_for_model`], with the head a `<deployment_name>@<node_id>`
+/// pins (`openai::resolve_model_and_head`).
+pub(crate) async fn resolve_plan_for_model_from_head(
+    state: &GatewayState,
+    model: &str,
+    preferred_head: Option<&str>,
+) -> Result<PipelinePlan, String> {
     let peers = state.all_peers().await;
+    // `name@d-xxxxxxxx` (what `openai::resolve_model_and_head` returns for a
+    // deployment) names the deployment: matched whole it matched no peer, and
+    // `/v1/turn` and the engine routes answered `model_not_served`.
+    let (name, selected) = crate::deployment::split_selector(model);
     let total_layers = peers
         .iter()
-        .find(|p| p.model == model || p.deploy_id == model)
+        .find(|p| match selected {
+            Some(id) => p.deploy_id == id,
+            None => p.model == name || p.deploy_id == name,
+        })
         .map(|p| p.total_layers)
         .filter(|n| *n > 0)
         .ok_or_else(|| format!("no peer serves the model '{model}'"))?;
-    let deploy_id = peers.iter().find(|p| p.deploy_id == model).map(|_| model);
-    crate::pipeline::plan_pipeline(&peers, model, deploy_id, total_layers, &state.loads)
-        .await
-        .ok_or_else(|| format!("no pipeline covers 0..{total_layers} of the model '{model}'"))
+    let deploy_id = selected.or_else(|| peers.iter().find(|p| p.deploy_id == name).map(|_| name));
+    crate::pipeline::plan_pipeline_with_rtt_from_head(
+        &peers,
+        name,
+        deploy_id,
+        total_layers,
+        &state.loads,
+        &std::collections::HashMap::new(),
+        preferred_head,
+    )
+    .await
+    .ok_or_else(|| format!("no pipeline covers 0..{total_layers} of the model '{model}'"))
 }
 
 /// Writes a KV snapshot of a deployment: each hop persists its slice
@@ -3833,9 +3879,8 @@ pub(crate) fn record_rejected(
     request_details: serde_json::Value,
     error: String,
 ) {
-    let id = Uuid::new_v4().simple().to_string();
     let begin = crate::reqlog::AuditRequest {
-        id: id.clone(),
+        id: Uuid::new_v4().simple().to_string(),
         received_at: chrono::Utc::now().to_rfc3339(),
         route: route.to_string(),
         model,
@@ -3857,6 +3902,17 @@ pub(crate) fn record_rejected(
         status: crate::reqlog::AuditStatus::Error,
         error: Some(error),
     };
+    record_finished(state, begin, completion);
+}
+
+/// Writes a request whose whole life is already known: its start and its
+/// end go to the audit together, the way a rejected request's do.
+pub(crate) fn record_finished(
+    state: &GatewayState,
+    begin: crate::reqlog::AuditRequest,
+    completion: crate::reqlog::AuditCompletion,
+) {
+    let id = begin.id.clone();
     let audit = state.audit.clone();
     let plugins = state.plugins.clone();
     tokio::spawn(async move {

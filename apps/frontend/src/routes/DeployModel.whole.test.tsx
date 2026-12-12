@@ -1002,13 +1002,13 @@ describe("DeployModel · pipeline map", () => {
   };
   const machinesTab = () => fireEvent.click(screen.getByRole("tab", { name: /Máquinas/ }));
 
-  it("offers Pipeline and Image model only", async () => {
+  it("offers Pipeline, Image model and Audio model only", async () => {
     answerWith();
     mount();
     await waitFor(() => expect(planCalls().length).toBeGreaterThan(0));
 
     const radios = screen.getAllByRole("radio").map((radio) => radio.textContent);
-    expect(radios).toEqual(["Pipeline", "Modelo de imagem"]);
+    expect(radios).toEqual(["Pipeline", "Modelo de imagem", "Modelo de áudio"]);
     expect(screen.queryByRole("button", { name: "Simples" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Completa" })).toBeNull();
     expect(screen.queryByRole("button", { name: /plano do nó/ })).toBeNull();

@@ -164,11 +164,18 @@ ARG POM_CUDA_ARCHITECTURES="86;120"
 ENV CMAKE_CUDA_ARCHITECTURES=${POM_CUDA_ARCHITECTURES}
 ARG LLAMA_CPP_CACHE_KEY="unknown"
 ARG POM_CUDA_ARCH_CACHE_KEY="86-120"
+# Cargo profile of the Rust build: `release` (published images) or
+# `release-dev` (no fat LTO, many codegen units: faster rebuilds for
+# development images).
+ARG POM_CARGO_PROFILE=release
 # kache keeps its store in `$XDG_CACHE_HOME/kache`. Pointing it at the target
 # cache mount persists the store across builds, under the same cache key as the
 # Cargo output, and keeps store and targets on one filesystem so kache can link
 # cached artifacts instead of copying them.
 ENV XDG_CACHE_HOME=/build/target
+# Keep Cargo's incremental compilation when kache wraps rustc, instead of
+# kache turning it off to make the artifacts cacheable.
+ENV KACHE_PRESERVE_INCREMENTAL=1
 # Build one executable with all runtime backends. GGML CPU/Vulkan/CUDA modules
 # load dynamically; POM's custom CUDA MoE kernels are linked into this executable.
 # `kache init` sets Cargo's `rustc-wrapper` and the build-script C/C++ `[env]`
@@ -187,10 +194,10 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     fi; \
     export CUDAARCHS="$POM_CUDA_ARCHITECTURES"; \
     kache init --no-service --yes && \
-    CARGO_TARGET_DIR=/build/target/cuda-vulkan cargo build --release --features cuda,vulkan && \
-    cp /build/target/cuda-vulkan/release/pom /build/pom && \
-    CARGO_TARGET_DIR=/build/target/plugin-host cargo build --release -p pom-plugin-host && \
-    cp /build/target/plugin-host/release/pom-plugin-host /build/pom-plugin-host
+    CARGO_TARGET_DIR=/build/target/cuda-vulkan cargo build --profile "$POM_CARGO_PROFILE" --features cuda,vulkan && \
+    cp "/build/target/cuda-vulkan/$POM_CARGO_PROFILE/pom" /build/pom && \
+    CARGO_TARGET_DIR=/build/target/plugin-host cargo build --profile "$POM_CARGO_PROFILE" -p pom-plugin-host && \
+    cp "/build/target/plugin-host/$POM_CARGO_PROFILE/pom-plugin-host" /build/pom-plugin-host
 
 # ── Frontend builder ──────────────────────────────────────────────────────────
 # This is a sibling of the Rust builder, not its descendant: fork/toolchain/CUDA

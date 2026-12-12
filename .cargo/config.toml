@@ -38,6 +38,18 @@ codegen-units = 1
 debug = 0              # Reduce debug info levels (e.g., line numbers only) to speed up builds
 incremental = true
 
+# Development images (`POM_CARGO_PROFILE=release-dev`): still opt-level 3, but
+# without fat LTO and with many codegen units, so a change to one crate
+# re-optimizes only the units it touched instead of the whole program in one
+# unit. Rebuilds take a fraction of `release`'s; the Rust code loses some
+# cross-crate inlining. The engine (llama.cpp, CUDA) is not affected.
+# Published builds keep `release`.
+[profile.release-dev]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+
 [target.'cfg(target_os = "linux")']
 linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]

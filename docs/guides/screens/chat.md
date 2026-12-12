@@ -28,6 +28,10 @@ When more than one machine holds the first layer, this picker chooses through wh
 Shows up only for a model that can think before answering. The choice stays with the conversation until you change it.
 ### Attachments
 The clip adds one or more files to the message; images go to models that have vision. A PDF is turned into text before it is sent, and scanned pages are read by OCR, which takes a few seconds per page and can misread a word, so that attachment shows an OCR mark. A PDF can have up to 100 MB, 1000 pages and 100 scanned pages.
+### Files beside the chat
+When an answer names a file of this machine's workspace, like `snake.html` or a report PDF, the name is a link: clicking it opens the file in a panel beside the conversation, a web page running, a PDF or an image shown. The top bar reloads it after the agent changes it, opens it in a new tab, widens the panel or closes it. A web page runs closed off from the panel: it cannot use your session.
+### Internet and MCP servers
+The model can search the web and read pages by itself. Tell it to register an MCP server, with its address, and its tools join the Chat and every agent of the machine; see Settings > MCP servers.
 :::
 
 ## Generating images

@@ -3575,6 +3575,15 @@ pub(super) fn head_prefill_meta(
 pub struct DecisionProbe {
     pub labels: Vec<String>,
     pub retain_prefix_bytes: Option<usize>,
+    /// The last peer reports in `probe_result.prefix_mass` the probability
+    /// that the answer starts with this text (every token of the vocabulary
+    /// that does), and the likeliest first tokens in `top`. The micro-turn
+    /// route (`backend/turn.rs`) reads its `<listen>` tag this way.
+    pub prefix: Option<String>,
+    /// The last peer bans every token that starts with this text for the
+    /// whole answer (tokens that end a generation excepted), and reports how
+    /// many in `probe_result.banned_tokens`.
+    pub ban_prefix: Option<String>,
     pub question: Option<String>,
     pub question_type: Option<String>,
     pub options: Vec<String>,
@@ -3660,6 +3669,12 @@ pub(super) fn add_probe_to_head_meta(
         // with retrieved context (`crate::rag`) carries it without labels.
         if let Some(bytes) = probe.retain_prefix_bytes {
             meta["retain_prefix_bytes"] = json!(bytes);
+        }
+        if let Some(prefix) = &probe.prefix {
+            meta["probe_prefix"] = json!(prefix);
+        }
+        if let Some(prefix) = &probe.ban_prefix {
+            meta["ban_prefix"] = json!(prefix);
         }
     }
     meta

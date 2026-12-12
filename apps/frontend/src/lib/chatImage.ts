@@ -19,7 +19,7 @@ export interface ChatImageRequest {
   signal?: AbortSignal;
 }
 
-async function withKey(path: string, init: RequestInit): Promise<Response> {
+export async function withKey(path: string, init: RequestInit): Promise<Response> {
   let response: Response | undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const headers = new Headers(init.headers);

@@ -30,6 +30,26 @@
  * four icon buttons on the right of the screen's window title bar (or of the
  * top bar in full screen mode), so a screen's preferences never float over
  * its content (`lib/windowActions.ts`). It returns the function that removes them.
+ * Version 11 adds `plugin(code).audio` (`models()`, `transcribe(blob, {model,
+ * language})`: the network's speech-to-text models through this node's chat
+ * key, `lib/chatAudio.ts`) and `plugin(code).chat.send(text, {submit})`, which
+ * hands text to the POM Chat as a turn or into the composer (`lib/chatInbox.ts`).
+ * Version 12 adds `plugin(code).chat.ask(text, {model})`, a turn answered
+ * without the Chat screen that resolves with the reply (`lib/chatAsk.ts`),
+ * `plugin(code).voice.leader(onChange)`, whether this tab is the browser's one
+ * that listens to the microphone (`lib/voiceLeader.ts`), and the shell slot
+ * `shell.overlay`, mounted once over every screen (`components/ShellOverlay.tsx`).
+ * Version 13 adds `plugin(code).speech` (`voices()`, `speak(text, {voice,
+ * speed})` -> WAV blob): the network's text to speech voices through this
+ * node's chat key (`lib/chatSpeech.ts`, the TTS plugin).
+ * Version 14 adds the `shell.toolbar` and `shell.dock` slots
+ * (`components/ShellSlots.tsx`) and `chat.ask`'s `system` instruction.
+ * Version 15 adds `chat.send`'s `said` and `onTool` options
+ * (`lib/chatInbox.ts`). Version 16 adds `plugin(code).engine.call` and
+ * `plugin(code).engine.models` for inference-engine routes and model pickers,
+ * and `plugin(code).llm.turn`, one micro-turn of a full-duplex voice call on
+ * the model the Chat would use, whatever engine serves it (`lib/chatEngine.ts`,
+ * `POST /v1/turn`).
  */
 import * as React from "react";
 import * as ReactDOM from "react-dom";
@@ -57,7 +77,7 @@ import {
 } from "./pluginEvents";
 import { signalPluginReady } from "./pluginReady";
 
-export const PLUGIN_HOST_VERSION = 10;
+export const PLUGIN_HOST_VERSION = 16;
 
 /**
  * Compatibility for plugins built against host version 2, which rendered the

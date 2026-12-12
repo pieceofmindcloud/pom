@@ -280,7 +280,17 @@ A JSON tagged enum (`serde(tag = "type")`) over UDP:
   `rank0_url` is the primary's URL where the ranks do the collective's
   `POST /v1/tp/reduce`. Each `members` entry carries URL, `node_id`, endpoint
   id and tunnel capability. `idle` says this peer is alive with the model
-  unloaded; it does not mean the deployment went offline. New fields have
+  unloaded; it does not mean the deployment went offline. `lent` (with `idle`)
+  says its GPU is leased to a plugin (Jupyter) and it refuses to wake until the
+  lease ends; planners skip it. `lent` is left out of the announce while false,
+  so the signature an older node recomputes is unchanged. Known mixed-version
+  behavior while it is true, with no bridge: on the UDP path an older node
+  re-serializes the announce without the unknown field, the signature fails
+  and it drops the announce, so the lent peer looks offline to it. On the
+  gossip path (`discovery.rs`, `open_announce` verifies the raw payload bytes)
+  the signature verifies, the older node ignores `lent` and sees the peer as
+  merely idle: an older gateway may send it `reload_model`, which the peer
+  refuses while lent, so that request fails or replans until the lease ends. New fields have
   `serde(default)` so an old node stays parseable in a mixed-version cluster.
 - **`PeerRequest`** - asks a known node for its peer list.
 - **`PeerList`** - answer with `Vec<PeerInfo>`, sliced by MTU (see below).
@@ -888,6 +898,10 @@ down a generation's QUIC endpoint is a local one-shot signal, with no
 confirmation or barrier between peers. It waits at most 2 s for the transport
 and aborts the task if the endpoint does not close, so the reload does not get
 stuck on a lost notification or on `endpoint.wait_idle()`.
+
+A peer that also announces `lent` is the exception: its GPU is leased to a
+Jupyter plugin (`deployment.md`, the GPU arbiter), it answers `reload_model`
+with an error, and the gateway neither admits it nor wakes it.
 
 ### pkarr (`pkarr_node.rs`)
 

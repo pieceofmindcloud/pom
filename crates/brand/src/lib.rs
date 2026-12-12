@@ -90,6 +90,12 @@ pub fn config_filename() -> String {
     format!("{}.json", slug())
 }
 
+/// Name of the descriptor that marks a folder as a model package an engine
+/// plugin runs: `pom-model.json` (`catalog::describe_package_folder`).
+pub fn package_filename() -> String {
+    format!("{}-model.json", slug())
+}
+
 /// Environment variable for this product: `env_var("HOME")` -> `POM_HOME`.
 ///
 /// Derived rather than written out so that renaming the product does not leave
@@ -126,6 +132,7 @@ mod tests {
     fn every_name_derives_from_the_slug() {
         let s = slug();
         assert_eq!(config_filename(), format!("{s}.json"));
+        assert_eq!(package_filename(), format!("{s}-model.json"));
         assert_eq!(env_var("HOME"), format!("{}_HOME", s.to_uppercase()));
         assert_eq!(gguf_key("start_layer"), format!("{s}.start_layer"));
         assert_eq!(dns_record(), format!("_{s}"));

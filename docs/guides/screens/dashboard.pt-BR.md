@@ -53,7 +53,11 @@ depois do reinício; implante de novo com menos camadas ou outros ajustes.
 
 ## Modelos de imagem
 
-Um modelo de imagem escolhido no seletor de modelo (marcado com um ícone de imagem) aparece como a sua pipeline: o **text encoder**, o **modelo de difusão** e o **VAE**, na ordem em que a imagem é feita, cada estágio com as máquinas que o servem. Cada máquina mostra se está pronta, o tempo de ida e volta a partir deste nó e as chamadas que atende agora. O ComfyUI chama cada estágio da máquina onde roda, e cada chamada vai para a réplica pronta mais próxima. **Adicionar réplica** põe mais uma máquina num estágio, entre as que têm o arquivo; **Tirar do ar** libera o modelo em todas as máquinas da lista que mostra antes, a partir do nó de qualquer administrador.
+Um modelo de imagem escolhido no seletor de modelo (marcado com um ícone de imagem) aparece como a sua pipeline: o **text encoder**, o **modelo de difusão** e o **VAE**, na ordem em que a imagem é feita, cada estágio com as máquinas que o servem. Cada máquina aparece como no mapa de um modelo de texto, com VRAM, memória, carga e temperatura da GPU, além de se está pronta, o dispositivo onde roda, o tempo de ida e volta a partir deste nó e as chamadas que atende agora. O ComfyUI chama cada estágio da máquina onde roda, e cada chamada vai para a réplica pronta mais próxima. **Adicionar réplica** põe mais uma máquina num estágio, entre as que têm o arquivo; **Desimplantar** libera o modelo em todas as máquinas da lista que mostra antes, a partir do nó de qualquer administrador.
+
+## Modelos de áudio
+
+Um modelo de fala para texto fica no mesmo seletor de modelo que os modelos de texto e de imagem, marcado com um ícone de áudio (os de texto têm um ícone de texto, os de imagem um de imagem). Ao escolhê-lo aparecem todas as máquinas que o rodam, desenhadas como nos outros mapas: VRAM, memória, carga e temperatura da GPU, com o seu estado (pronto, carregando, erro, ou ausente quando a máquina deixou de listá-lo), o dispositivo onde roda e as transcrições que faz agora. Um administrador o tira do ar com o mesmo botão **Desimplantar** dos outros modelos, depois de uma confirmação que nomeia as máquinas; o arquivo continua no disco.
 
 ## O que o administrador faz aqui
 

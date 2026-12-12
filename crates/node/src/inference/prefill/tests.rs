@@ -6,6 +6,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_remote_round_may_wait_behind_one_prompt_chunk_per_hop() {
+        let one_hop = serde_json::json!({"speculate": {"k": 4}, "next_hops": []});
+        let two_hops = serde_json::json!({"speculate": {"k": 4}, "next_hops": [null]});
+        let chunk = |hops| crate::relay::frame_deadline(DEFAULT_CHUNK_TOKENS as usize, 0, hops);
+        // the round's own work (1 + k tokens) plus a chunk queued ahead on each hop
+        assert_eq!(
+            step::callback_deadline(&one_hop),
+            crate::relay::frame_deadline(5, 0, 1) + chunk(1)
+        );
+        assert_eq!(
+            step::callback_deadline(&two_hops),
+            crate::relay::frame_deadline(5, 0, 2) + chunk(2)
+        );
+        assert!(step::callback_deadline(&one_hop) > crate::relay::frame_deadline(5, 0, 1));
+    }
+
+    #[test]
     fn trace_computes_the_critical_path_without_summing_parallel_spans() {
         let spans = vec![
             TraceSpan::for_test("orchestration", "gateway", 0, 10, None),
@@ -1812,6 +1829,7 @@ mod tests {
             question: Some("move".into()),
             question_type: Some("choice".into()),
             options: vec!["down".into(), "left".into(), "up".into()],
+            ..Default::default()
         };
         let summary = probe.trace_summary(
             &json!({"labels": ["A", "B", "C"], "probabilities": [0.1, 0.6, 0.3], "mass": 0.95, "probe_ms": 69.8861}),

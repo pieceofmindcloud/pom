@@ -374,6 +374,16 @@ partial progress, the error audit gets the partial trace observed by the
 pipeline; unobserved fields and `timings` stay null, with no substitute
 estimate.
 
+The gateway waits for each `remote-stream` callback at most
+`prefill::step::callback_deadline`: the round's own work over every hop
+(`relay::frame_deadline_for`, which reads the generation's measured step
+budget again at each round) plus one default prefill chunk per hop that the
+round may wait behind. A hop's engine runs one frame at a time, so a decode
+round queues behind another session's prompt chunk on the same peer; without
+that allowance a generation failed at its first token ("remote head did not
+deliver the round in 1.25s") while the peer was only busy. A head that went
+down is caught by the stream's end, not by this deadline.
+
 In `remote-stream`, the head sends the downstream peers' `hop_timings` together
 with the token batch. Normal mode aggregates frames, bytes, open, lifetime,
 first delivery, latencies, remote processing and wait with bounded-sample
@@ -2099,6 +2109,31 @@ spans for such a trace. A decision always stops at its single token with
 `finish_reason: "length"`; the request log records that as `ok`, not
 `incomplete` (`audit_status_for_summary`).
 
+#### 3.9.1 A prefix probe and a prefix ban (`/v1/turn`)
+
+The micro-turn route (`backend/turn.rs`, section 7.1 has the plugin engines'
+side) asks two more things of the last peer through the same probe, as two
+optional head metadata fields every hop forwards beside `probe`:
+
+- `probe_prefix` (`DecisionProbe::prefix`): the last peer adds to
+  `probe_result` the probability that the answer starts with that text -
+  `prefix_mass`, the softmax mass of every vocabulary token whose piece starts
+  with it, after at most one leading space, not a top-K list - plus
+  `prefix_tokens` (how many tokens that is) and `top`, the 20 likeliest first
+  tokens as `{token, logprob}` (`llm::token_logprobs_from_logits`). The token
+  set is computed once per prefix and model (`infer_server/token_ban.rs`).
+- `ban_prefix` (`DecisionProbe::ban_prefix`): the last peer gives those same
+  tokens, less the ones that end a generation, a -100 bias
+  (`SamplingConfig::logit_bias`) for the whole answer, and reports
+  `banned_tokens`. The ban lives on the session (`Session::banned_tokens`),
+  is read by every sampling of it (`InferState::sampling_for`: the first token,
+  plain and batched steps, and the verification of a draft, so a drafted
+  banned token is never kept) and is set again by each final prefill chunk, so
+  it never outlives its request.
+
+A peer from before these fields ignores them: `/v1/turn` then refuses with
+`probe_unsupported` instead of answering without the probability or the ban.
+
 ## 4. Ring mode vs direct reply
 
 **Ring** (`relay/v1-chain`): a stack of nested HTTP calls. Each hop holds its
@@ -2623,7 +2658,7 @@ runs it through that plugin or fails.
   `engine.unload`; an `error` state, or `idle` after the engine had served,
   ends the generation with the plugin's reason and the supervisor restarts it
   within its budget. While a plugin engine serves, the node announces
-  `engine/plugin-v1:<code>` (and the p2p tunnel capability) instead of the
+  `engine/plugin-v1:<code>` (and `engine/plugin-routes-v1`, and the p2p tunnel capability) instead of the
   frame, relay and speculation capabilities, so no gateway can plan it as a
   hidden-state hop. `Network::plugin_engine_capabilities` is that rule, and
   every builder of the node's capabilities uses it: the announce, the
@@ -2657,16 +2692,70 @@ runs it through that plugin or fails.
   of their own. The request audit, the statistics and the process log the
   admins receive are the same whatever the engine. The target node logs every change of the
   engine's state, and the plugin's own output reaches the node's log through
-  the plugin host's stderr. Images and typed
-  decisions (`/v1/systemone` labels) are refused for this class; the retain
-  boundary of retrieval is only a cache hint and is ignored.
+  the plugin host's stderr. Images (`images`, data URLs) and typed decisions
+  (`probe`, the labels of `/v1/systemone`, read back from `done.probe`) are
+  forwarded in the generation body (`generation_body`); an engine that does
+  not read them ignores them. The retain boundary of retrieval is only a cache
+  hint and is ignored.
 - **Between nodes.** When the gateway is another machine it posts to
   `POST /api/internal/plugins/:code/engine/generate` on the target (signed
-  control envelope, live peer, body up to 32 MiB). The target checks that its
+  control envelope, live peer, body up to 64 MiB, `MAX_GENERATION_BODY`). The target checks that its
   runtime serves that inference service, takes the plugin's loopback
   generation server from `engine.upstream` (`{status, port, token}`) and
   streams the answer back unchanged. The plugin's server never listens beyond
   loopback.
+- **Routes beyond generation.** An engine that is not a text generator
+  declares its routes in its release manifest (`engine_routes`,
+  `enterprise_protocol::engine_routes`: path, description, `max_body_kb`,
+  `accept`, `produce`, `timeout_s`, `usage`, `log_input`; validated before
+  install and shown in the install dialog) and repeats their paths in its
+  `host.services` entry (`routes`, `plugin_services::parse_routes`); a route is
+  served only while both declare it (`PluginManager::engine_route_spec` and
+  `plugin_engine_route::declares`). A client calls one at `POST
+  /v1/engines/:code/*path` (`crates/node/src/inference/plugin_engine_route.rs`)
+  with an API key whose `engine_scopes` opens it (403
+  `engine_scope_required`); a logged-in panel user's short-lived chat token
+  carries exact `<code>/<path>` scopes from installed manifests rather than
+  bypassing the scope check. The requested model plan must use that plugin
+  engine, and the serving machine still checks the installed plugin's manifest
+  and running service route declaration. `/v1/models` marks uniform plugin
+  engines with `x_pom.engine` and alternatives with `x_pom.engines` for the
+  host SDK 16 model picker. The body
+  names its `model`, or a media body supplies it with `?model=`. The gateway
+  resolves the model as chat does (`model@network`,
+  `model_not_found`, `ambiguous_model`), plans it
+  (`resolve_plan_for_model_from_head`) and requires that `plugin_of_plan`
+  names `:code` (409 `engine_mismatch`). The serving machine (`call_engine`)
+  checks the route, the body size (413) and the media type (415), and posts
+  the body to its engine's `POST /pom/route/<path>` with the bearer token of
+  `engine.upstream`, the route's timeout (504) and the caller in `x-pom-*`
+  headers (role from the trust chain, key id, user id, gateway node, request
+  id). When another machine serves the model, the gateway posts a signed
+  envelope (media type, body in base64, caller) to `POST
+  /api/internal/plugins/:code/engine/route/*path` there (`internal_route`,
+  the same `check_peer_call` as generation), which proves the caller's role
+  itself, checks the route against its own plugin and sends back the checked
+  answer with the route's unit (`x-pom-route-usage`) and audit rule
+  (`x-pom-route-log-input`); the gateway posts only to a machine that
+  announces `engine/plugin-routes-v1` (409 `engine_routes_unsupported`).
+  `checked_answer` relays a listed status (200, 400, 404, 409, 413, 422, 429
+  with `retry-after`, 503; any other 502), only a media type the route
+  declares in `produce`, and reduces an error to its message (300
+  characters); every answer carries `nosniff`, a sandbox CSP and `no-store`.
+  A non-stream answer is cut at 8 MiB. **Every call is audited**
+  (`Relayed`, `gateway::record_finished`), refusals included: the input
+  (JSON whole and as the record's prompt; media with type, size, SHA-256 and
+  base64, or without the content when the route declares `log_input: false`)
+  and the answer (JSON whole, SSE as the array of its events, media with
+  type, size, SHA-256 and base64, kept up to 8 MiB). The telemetry carries
+  `wall_ms`, the route's `usage_unit` and the usage the engine reported in
+  `x_pom.usage` (or an `x-pom-usage` header for media): `gpu_ms` never above
+  `wall_ms`, `input_tokens`/`output_tokens` (also the record's token counts)
+  or `work`, with `usage_reported`. Charging is free by default:
+  `quota::admit` counts one request with no prompt. The request is in the
+  serving machine's load while it runs. A model of another network
+  (`model@network`) is not reached through this route (the membership
+  delegation covers the chat and decision routes only).
 - **Conversation sessions.** A chat request may name its conversation
   (`session`, a file-name stem of up to 96 characters). The machine that ran the
   turn saves the conversation in the engine's K/V sessions, and its `done` line
@@ -2811,9 +2900,13 @@ the plugin in `engine.load` (`role`) and is announced as
   whose prompt begins with three quarters of a prompt a head read recently
   (`plugin_session::note_prompt_start`, recorded when the turn ends, from
   16 KiB of prompt) goes to that head, which reuses what it read; any other
-  takes the rotation by queue, so the machines share the conversations. Both
-  affinities give way when that head has more than two requests in flight
-  beyond the least busy one (`SESSION_MOVE_LOAD_GAP`).
+  takes the rotation by queue, so the machines share the conversations. A
+  conversation gives way when its head has more than two requests in flight
+  beyond the least busy one (`SESSION_MOVE_LOAD_GAP`); a prompt start gives
+  way as soon as its head is busier than the least busy one
+  (`PROMPT_START_LOAD_GAP`, 0): the agents of one app share a long system
+  prompt and tools, and holding every new conversation on the head that read
+  it last put them all on one machine.
 - **The balance** (`plugin_engine::prefill_peer`), per turn, by queue: the
   load of a machine is the larger of this gateway's in-flight count and the
   `active_generations` its `/health` reports, and the head's count includes

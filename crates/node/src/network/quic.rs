@@ -628,15 +628,18 @@ async fn serve_connection(connection: quinn::Connection, router: axum::Router) -
             };
             let (send, recv) = stream.split();
             let (parts, ()) = request.into_parts();
-            let body = Body::from_stream(futures::stream::unfold(recv, |mut stream| async move {
-                match stream.recv_data().await {
-                    Ok(Some(mut data)) => {
-                        let bytes = data.copy_to_bytes(data.remaining());
-                        Some((Ok::<Bytes, std::io::Error>(bytes), stream))
+            let body = Body::from_stream(
+                futures::stream::unfold(recv, |mut stream| async move {
+                    match stream.recv_data().await {
+                        Ok(Some(mut data)) => {
+                            let bytes = data.copy_to_bytes(data.remaining());
+                            Some((Ok::<Bytes, std::io::Error>(bytes), stream))
+                        }
+                        Ok(None) | Err(_) => None,
                     }
-                    Ok(None) | Err(_) => None,
-                }
-            }));
+                })
+                .fuse(),
+            );
             let mut request = http::Request::from_parts(parts, body);
             crate::serve::host_from_authority(&mut request);
             if let Some(network) = crate::registry::take_call_network(request.headers_mut()) {

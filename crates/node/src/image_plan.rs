@@ -18,6 +18,10 @@ pub(crate) struct StageRequest {
     /// of the stage must hold each one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loras: Vec<LoraChoice>,
+    /// Per machine (node id), the device it runs this stage on: `cpu` or
+    /// `gpu:<index>`. A machine left out runs it on its main ComfyUI.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub devices: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -41,6 +45,13 @@ pub(crate) struct MachineVerdict {
     /// The stage's LoRAs on this machine's disk, in the stage's order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lora_paths: Vec<String>,
+    /// The device the request chose on this machine (`StageRequest::devices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// The machine's GPUs (`/api/ui/node` `system.gpus`), for the screen's
+    /// device choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpus: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,6 +133,8 @@ fn verdict(
                 reason: Some(reason),
                 path: None,
                 lora_paths: Vec::new(),
+                device: None,
+                gpus: machine.gpus.clone(),
             },
             None,
         )
@@ -165,6 +178,8 @@ fn verdict(
                 reason: None,
                 path: Some(found.path.clone()),
                 lora_paths,
+                device: None,
+                gpus: machine.gpus.clone(),
             },
             None,
         );
@@ -193,6 +208,8 @@ fn verdict(
                 reason: Some(format!("would receive {}", file.name)),
                 path: None,
                 lora_paths,
+                device: None,
+                gpus: machine.gpus.clone(),
             },
             Some(Copy {
                 component: component.to_owned(),
@@ -261,17 +278,27 @@ pub(crate) fn plan_image(request: &ImagePlanRequest, machines: &[MachineFacts]) 
                     reason: Some("is not on the network".into()),
                     path: None,
                     lora_paths: Vec::new(),
+                    device: None,
+                    gpus: Vec::new(),
                 });
                 blocked.push(format!("{node_id} is not on the network"));
                 continue;
             };
-            let (verdict, copy) = verdict(
+            let (mut verdict, copy) = verdict(
                 machine,
                 &stage.component,
                 &stage.file,
                 &stage.loras,
                 machines,
             );
+            // The device chosen for this machine, which must be its CPU or one of its GPUs.
+            if let Some(device) = stage.devices.get(node_id) {
+                if let Err(error) = crate::components::check_device(Some(device), &machine.gpus) {
+                    verdict.ok = false;
+                    verdict.reason = Some(error.replace("this machine has", "has"));
+                }
+                verdict.device = Some(device.clone());
+            }
             if let Some(reason) = verdict.reason.as_ref().filter(|_| !verdict.ok) {
                 blocked.push(format!(
                     "{} cannot serve the {}: {reason}",
@@ -355,6 +382,7 @@ impl DeployBody {
                         },
                         node_ids: vec![choice.node_id],
                         loras: Vec::new(),
+                        devices: Default::default(),
                     });
                 }
                 ImagePlanRequest {
@@ -427,6 +455,7 @@ pub(crate) async fn deploy_stages(
                 &choice,
                 &stage.loras,
                 &verdict.lora_paths,
+                verdict.device.as_deref(),
             );
             match call(verdict.node_id.clone(), APPLY_PATH, body).await {
                 Ok(()) => {
@@ -436,6 +465,7 @@ pub(crate) async fn deploy_stages(
                         hostname: verdict.hostname.clone(),
                         path,
                         lora_paths: verdict.lora_paths.clone(),
+                        device: verdict.device.clone(),
                     });
                 }
                 Err(error) => {
@@ -500,8 +530,12 @@ fn assignment_with_loras(
     choice: &crate::components::ComponentChoice,
     loras: &[LoraChoice],
     lora_paths: &[String],
+    device: Option<&str>,
 ) -> serde_json::Value {
     let mut body = crate::components::assignment_of(deploy_id, name, choice);
+    if let Some(device) = device {
+        body["device"] = serde_json::json!(device);
+    }
     if !loras.is_empty() && loras.len() == lora_paths.len() {
         body["options"]["loras"] = loras
             .iter()
@@ -545,6 +579,7 @@ pub(crate) async fn add_replica(
     deploy_id: &str,
     component: &str,
     node_id: &str,
+    device: Option<&str>,
     by: &str,
 ) -> Result<u32, Refused> {
     let (mut deployments, index) = record_of(db, deploy_id)?;
@@ -569,6 +604,9 @@ pub(crate) async fn add_replica(
             file: stage.file.clone(),
             node_ids: vec![node_id.to_owned()],
             loras: stage.loras.clone(),
+            devices: device
+                .map(|device| [(node_id.to_owned(), device.to_owned())].into())
+                .unwrap_or_default(),
         }],
         allow_transfers: false,
     };
@@ -596,6 +634,7 @@ pub(crate) async fn add_replica(
         &choice,
         &stage.loras,
         &verdict.lora_paths,
+        verdict.device.as_deref(),
     );
     call(node_id.to_owned(), APPLY_PATH, body)
         .await
@@ -607,6 +646,7 @@ pub(crate) async fn add_replica(
             hostname: verdict.hostname.clone(),
             path,
             lora_paths: verdict.lora_paths.clone(),
+            device: verdict.device.clone(),
         });
     }
     let version = deployments[index].push_version(stages, by);
@@ -674,7 +714,14 @@ pub(crate) async fn redeploy_version(
         .find(|v| v.version == version)
         .cloned()
         .ok_or_else(|| refused(400, format!("version {version} does not exist")))?;
-    type Pair = (String, String, String, Vec<LoraChoice>, Vec<String>);
+    type Pair = (
+        String,
+        String,
+        String,
+        Vec<LoraChoice>,
+        Vec<String>,
+        Option<String>,
+    );
     let pairs = |stages: &[crate::image_records::ImageStage]| -> Vec<Pair> {
         stages
             .iter()
@@ -686,6 +733,7 @@ pub(crate) async fn redeploy_version(
                         r.path.clone(),
                         s.loras.clone(),
                         r.lora_paths.clone(),
+                        r.device.clone(),
                     )
                 })
             })
@@ -704,13 +752,20 @@ pub(crate) async fn redeploy_version(
         )
         .await;
     }
-    for (component, node_id, path, loras, lora_paths) in &wanted {
+    for (component, node_id, path, loras, lora_paths, device) in &wanted {
         let choice = crate::components::ComponentChoice {
             component: component.clone(),
             node_id: node_id.clone(),
             path: path.clone(),
         };
-        let body = assignment_with_loras(deploy_id, &record.name, &choice, loras, lora_paths);
+        let body = assignment_with_loras(
+            deploy_id,
+            &record.name,
+            &choice,
+            loras,
+            lora_paths,
+            device.as_deref(),
+        );
         call(node_id.clone(), APPLY_PATH, body)
             .await
             .map_err(|error| refused(502, format!("{node_id}: {error}")))?;
@@ -726,6 +781,9 @@ pub(crate) struct ReplicaChange {
     pub node_id: String,
     #[serde(default)]
     pub confirm_gap: bool,
+    /// Adding a replica: the device it runs on (`cpu` or `gpu:<index>`).
+    #[serde(default)]
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -763,6 +821,7 @@ pub(crate) async fn add_route(
             &deploy_id,
             &change.component,
             &change.node_id,
+            change.device.as_deref(),
             &by,
         )
         .await
@@ -883,6 +942,7 @@ mod tests {
             file: f,
             node_ids: nodes.iter().map(|n| (*n).into()).collect(),
             loras: Vec::new(),
+            devices: Default::default(),
         }
     }
 
@@ -1187,6 +1247,82 @@ mod tests {
         assert_eq!(stage.replicas[0].lora_paths, ["/loras/turbo.safetensors"]);
     }
 
+    /// The network with two GPUs on the diffusion machine `b`.
+    fn gpu_network() -> Vec<MachineFacts> {
+        let mut machines = network();
+        machines[1].gpus = vec![
+            serde_json::json!({"index": 0, "name": "G0"}),
+            serde_json::json!({"index": 1, "name": "G1"}),
+        ];
+        machines
+    }
+
+    #[tokio::test]
+    async fn each_stage_runs_on_the_device_chosen_for_its_machine() {
+        let (_dir, db) = db();
+        let mut request = zimage(&["b"]);
+        let diffusion = request
+            .stages
+            .iter_mut()
+            .find(|s| s.component == "diffusion")
+            .unwrap();
+        diffusion.devices.insert("b".into(), "gpu:1".into());
+        let vae = request
+            .stages
+            .iter_mut()
+            .find(|s| s.component == "vae")
+            .unwrap();
+        vae.devices.insert("a".into(), "cpu".into());
+        let plan = plan_image(&request, &gpu_network());
+        assert!(plan.blocked.is_empty(), "{:?}", plan.blocked);
+        let (call, calls) = targets(&[]);
+        deploy_stages(&db, &plan, &call, "img-1", "me", &|_| {})
+            .await
+            .unwrap();
+        let bodies = calls.lock().unwrap().clone();
+        let body_of = |component: &str| {
+            bodies
+                .iter()
+                .find(|(_, path, body)| *path == APPLY_PATH && body["component"] == component)
+                .map(|(_, _, body)| body.clone())
+                .unwrap()
+        };
+        assert_eq!(body_of("diffusion")["device"], "gpu:1");
+        assert_eq!(body_of("vae")["device"], "cpu");
+        assert!(body_of("text_encoder").get("device").is_none());
+        let record = &crate::image_records::load_image_deployments(&db)[0];
+        let device_of = |component: &str| {
+            record
+                .active()
+                .stages
+                .iter()
+                .find(|s| s.component == component)
+                .unwrap()
+                .replicas[0]
+                .device
+                .clone()
+        };
+        assert_eq!(device_of("diffusion").as_deref(), Some("gpu:1"));
+        assert_eq!(device_of("text_encoder"), None);
+    }
+
+    #[test]
+    fn a_gpu_the_machine_lacks_blocks_the_plan() {
+        let mut request = zimage(&["b"]);
+        let diffusion = request
+            .stages
+            .iter_mut()
+            .find(|s| s.component == "diffusion")
+            .unwrap();
+        diffusion.devices.insert("b".into(), "gpu:5".into());
+        let plan = plan_image(&request, &gpu_network());
+        assert!(
+            plan.blocked.iter().any(|r| r.contains("has no GPU 5")),
+            "{:?}",
+            plan.blocked
+        );
+    }
+
     #[test]
     fn a_record_from_before_loras_still_reads() {
         let stage: crate::image_records::ImageStage = serde_json::from_value(serde_json::json!({
@@ -1319,21 +1455,30 @@ mod tests {
         let (_dir, db) = db();
         let id = deployed(&db, &["b"]).await;
         let (call, calls) = targets(&[]);
-        let version = add_replica(&db, &network(), &call, &id, "diffusion", "c", "me")
+        let version = add_replica(&db, &network(), &call, &id, "diffusion", "c", None, "me")
             .await
             .unwrap();
         assert_eq!(version, 2);
         assert_eq!(applies(&calls), [("c".to_owned(), "diffusion".to_owned())]);
         let record = &crate::image_records::load_image_deployments(&db)[0];
         assert_eq!(record.active().stages[1].replicas.len(), 2);
-        let refused = add_replica(&db, &network(), &call, &id, "diffusion", "d", "me")
+        let refused = add_replica(&db, &network(), &call, &id, "diffusion", "d", None, "me")
             .await
             .unwrap_err();
         assert_eq!(refused.0, 400);
         assert_eq!(refused.1["error"], "does not run ComfyUI");
-        let missing = add_replica(&db, &network(), &call, "img-other", "diffusion", "c", "me")
-            .await
-            .unwrap_err();
+        let missing = add_replica(
+            &db,
+            &network(),
+            &call,
+            "img-other",
+            "diffusion",
+            "c",
+            None,
+            "me",
+        )
+        .await
+        .unwrap_err();
         assert_eq!(missing.0, 404);
     }
 
@@ -1379,7 +1524,7 @@ mod tests {
         let (_dir, db) = db();
         let id = deployed(&db, &["b"]).await;
         let (call, _) = targets(&[]);
-        add_replica(&db, &network(), &call, &id, "diffusion", "c", "me")
+        add_replica(&db, &network(), &call, &id, "diffusion", "c", None, "me")
             .await
             .unwrap();
         let (call, calls) = targets(&[]);

@@ -19,6 +19,7 @@ import {
   planImage,
   planRequest,
   removeFromStage,
+  setStageDevice,
   removeLora,
   setLoraStrength,
   type StageChoices,
@@ -187,6 +188,24 @@ export function ImageStageCanvas({
                         <X className="h-3 w-3" />
                       </button>
                     </div>
+                    {onChoices && (
+                      <select
+                        aria-label={t("audioDeploy.deviceFor", { machine: labelOf(nodeId) })}
+                        data-testid={`device-${stage}-${nodeId}`}
+                        className="mt-1 h-7 w-full rounded-md border border-line bg-surface px-1.5 text-[0.65rem] text-fg"
+                        value={choices[stage].devices?.[nodeId] ?? ""}
+                        onChange={(e) => onChoices(setStageDevice(choices, stage, nodeId, e.target.value))}
+                      >
+                        <option value="">{t("audioDeploy.deviceAuto")}</option>
+                        {(verdict?.gpus ?? []).map((gpu) => (
+                          <option key={gpu.index} value={`gpu:${gpu.index}`}>
+                            {t("audioDeploy.deviceGpu", { index: gpu.index, name: gpu.name ?? gpu.vendor ?? "" })}
+                            {gpu.vram_total_mb ? ` · ${megabytes(gpu.vram_total_mb)}` : ""}
+                          </option>
+                        ))}
+                        <option value="cpu">{t("audioDeploy.deviceCpu")}</option>
+                      </select>
+                    )}
                     {memory && (
                       <p className="font-mono text-[0.58rem] text-faint">
                         {t("imageStudio.memory", { gpu: megabytes(memory.gpu_free_mb), ram: megabytes(memory.ram_free_mb), need: megabytes(memory.need_mb) })}

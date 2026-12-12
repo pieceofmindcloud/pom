@@ -216,6 +216,14 @@ no process on the instance until opened. `POST /api/ui/instances/remove`
 stops one and deletes its folder; the host restarts its instances at its own
 start (`pom.db` `instances`).
 
+An instance asked for from a network the host joined as a member (a remote
+membership, through that membership's router) belongs to that network: its
+config is the membership's (key, settings), its trust chain is that network's
+(`networks/<id>/trust.json`, not the host's own chain), and it bootstraps on
+the members the host sees there besides the host's port
+(`instances::NetworkSeed`, `http::seed_of`). Before, it got the host's own
+chain and only the host's port and stayed on "Connecting..." forever.
+
 Two nodes on one machine should share the network mode: all on one Docker
 bridge, or all on the host network. A host-network node beside bridge nodes
 reaches them by every interface of the host at the same RTT, and iroh keeps

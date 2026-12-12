@@ -131,6 +131,7 @@ pub(crate) struct BuiltPlugin {
     pub sandbox: Option<enterprise_protocol::PluginSandbox>,
     /// The source's release manifest `tools`; `None` when it declares none.
     pub tools: Option<enterprise_protocol::PluginTools>,
+    pub engine_routes: Option<enterprise_protocol::EngineRoutes>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -152,6 +153,7 @@ struct Source {
     prepare: Vec<PrepareStep>,
     sandbox: Option<enterprise_protocol::PluginSandbox>,
     tools: Option<enterprise_protocol::PluginTools>,
+    engine_routes: Option<enterprise_protocol::EngineRoutes>,
 }
 
 /// One `development.rebuild` entry: a script inside the source and its
@@ -338,7 +340,8 @@ fn canonical_source(root: &Path, repository: &str) -> Result<Source, DevPluginEr
     if !cargo_manifest.starts_with(&source) || !cargo_manifest.is_file() {
         return Err(DevPluginError::new(DevPluginErrorCode::InvalidSource));
     }
-    let (plugin_code, menu_label, prepare, sandbox, tools) = validate_plugin_manifests(&source)?;
+    let (plugin_code, menu_label, prepare, sandbox, tools, engine_routes) =
+        validate_plugin_manifests(&source)?;
     Ok(Source {
         repository: repository.to_owned(),
         plugin_code,
@@ -348,6 +351,7 @@ fn canonical_source(root: &Path, repository: &str) -> Result<Source, DevPluginEr
         prepare,
         sandbox,
         tools,
+        engine_routes,
     })
 }
 
@@ -492,6 +496,7 @@ type PluginManifests = (
     Vec<PrepareStep>,
     Option<enterprise_protocol::PluginSandbox>,
     Option<enterprise_protocol::PluginTools>,
+    Option<enterprise_protocol::EngineRoutes>,
 );
 
 fn validate_plugin_manifests(root: &Path) -> Result<PluginManifests, DevPluginError> {
@@ -500,6 +505,7 @@ fn validate_plugin_manifests(root: &Path) -> Result<PluginManifests, DevPluginEr
     let mut prepare = Vec::new();
     let mut sandbox = None;
     let mut tools = None;
+    let mut engine_routes = None;
     for relative in [
         Path::new("manifest.json"),
         Path::new("release/manifest.json"),
@@ -558,6 +564,15 @@ fn validate_plugin_manifests(root: &Path) -> Result<PluginManifests, DevPluginEr
                     .map_err(|_| DevPluginError::new(DevPluginErrorCode::InvalidSource))?;
                 tools = Some(parsed);
             }
+            if let Some(section) = value.get("engine_routes") {
+                let parsed: enterprise_protocol::EngineRoutes =
+                    serde_json::from_value(section.clone())
+                        .map_err(|_| DevPluginError::new(DevPluginErrorCode::InvalidSource))?;
+                parsed
+                    .validate()
+                    .map_err(|_| DevPluginError::new(DevPluginErrorCode::InvalidSource))?;
+                engine_routes = Some(parsed);
+            }
         }
         plugin_code = Some(code.to_owned());
         prepare.extend(rebuild_steps(root, &value)?);
@@ -567,7 +582,7 @@ fn validate_plugin_manifests(root: &Path) -> Result<PluginManifests, DevPluginEr
     }
     let plugin_code =
         plugin_code.ok_or_else(|| DevPluginError::new(DevPluginErrorCode::InvalidSource))?;
-    Ok((plugin_code, label, prepare, sandbox, tools))
+    Ok((plugin_code, label, prepare, sandbox, tools, engine_routes))
 }
 
 pub(crate) fn list_mounted_sources(
@@ -781,6 +796,7 @@ pub(crate) async fn build_source(
             .sandbox
             .map(|sandbox| with_source_readable(sandbox, &source.root)),
         tools: source.tools,
+        engine_routes: source.engine_routes,
     })
 }
 

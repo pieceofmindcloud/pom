@@ -556,6 +556,11 @@ impl AdminTrust {
         })
     }
 
+    /// The file this chain is kept in (`None` for one held in memory).
+    pub(crate) fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
     pub(crate) fn document(&self) -> AdminTrustDocument {
         self.state
             .lock()

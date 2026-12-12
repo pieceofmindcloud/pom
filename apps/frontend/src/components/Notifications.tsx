@@ -13,6 +13,7 @@
  * happened: whoever received saw the bar move and then nothing, whoever sent
  * got no notice at all that the other end had accepted or refused.
  */
+import { NoticeAnswer, type NoticeAnswerBody } from "./NoticeAnswer";
 import { reloadPanel } from "../lib/windowFrame";
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
@@ -127,6 +128,12 @@ function Row({
   tone?: "iris" | "aqua" | "amber" | "rose";
   footer?: React.ReactNode;
 }) {
+  const { t } = useI18n();
+  // A long question (an agent's ask_user) folds: two lines of title, three of
+  // detail; a click on the text or "More details" opens it whole.
+  const long = title.length > 90 || (detail?.length ?? 0) > 180;
+  const [open, setOpen] = useState(false);
+  const folded = long && !open;
   return (
     <div className="flex gap-3 px-4 py-3">
       <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-muted">
@@ -134,7 +141,14 @@ function Row({
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <p className="truncate text-[0.83rem] font-medium text-fg" title={title}>
+          <p
+            className={clsx(
+              "text-[0.83rem] font-medium text-fg",
+              long ? (folded ? "line-clamp-2 cursor-pointer break-words" : "cursor-pointer whitespace-pre-wrap break-words") : "truncate",
+            )}
+            title={long ? undefined : title}
+            onClick={long ? () => setOpen((value) => !value) : undefined}
+          >
             {title}
           </p>
           {aside && (
@@ -144,7 +158,19 @@ function Row({
           )}
         </div>
         {detail && (
-          <p className="break-path mt-0.5 text-xs leading-relaxed text-muted">{detail}</p>
+          <p className={clsx("mt-0.5 text-xs leading-relaxed text-muted", long ? (folded ? "line-clamp-3 break-words" : "whitespace-pre-wrap break-words") : "break-path")}>
+            {detail}
+          </p>
+        )}
+        {long && (
+          <button
+            type="button"
+            onClick={() => setOpen((value) => !value)}
+            aria-expanded={open}
+            className="mt-1 text-[0.7rem] font-medium text-iris hover:underline"
+          >
+            {open ? t("notifications.lessDetails") : t("notifications.moreDetails")}
+          </button>
         )}
         {progress !== undefined && (
           <Progress value={progress} tone={tone ?? "iris"} className="mt-2" />
@@ -175,10 +201,10 @@ function noticeOpen(notice: PluginNotice): boolean {
  * Answers a confirmation notice (`POST /api/ui/notifications/:id/answer`).
  * The first answer wins: a `409` means another tab answered or it expired.
  */
-async function answerNotice(id: string, action: string) {
+async function answerNotice(id: string, body: NoticeAnswerBody, label?: string) {
   try {
-    await api.post(`/api/ui/notifications/${encodeURIComponent(id)}/answer`, { action });
-    markPluginNoticeAnswered(id, action);
+    await api.post(`/api/ui/notifications/${encodeURIComponent(id)}/answer`, body);
+    markPluginNoticeAnswered(id, body.action ?? body.actions?.[0] ?? "text", label);
   } catch (error) {
     const status = (error as { status?: unknown } | null)?.status;
     if (status === 409 || status === 404) {
@@ -509,21 +535,28 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
                   detail={notice.body || undefined}
                   footer={
                     <>
-                      {notice.actions && noticeOpen(notice) && notice.actions.map((action, index) => (
+                      {notice.actions && noticeOpen(notice) && (notice.multiple || notice.allowText || notice.actions.some((action) => action.recommended) ? (
+                        <NoticeAnswer
+                          options={notice.actions}
+                          multiple={notice.multiple}
+                          allowText={notice.allowText}
+                          onAnswer={(body, label) => void answerNotice(notice.id, body, label)}
+                        />
+                      ) : notice.actions.map((action, index) => (
                         <Button
                           key={action.id}
                           size="sm"
                           variant={index === 0 ? "primary" : "ghost"}
-                          onClick={() => void answerNotice(notice.id, action.id)}
+                          onClick={() => void answerNotice(notice.id, { action: action.id })}
                         >
                           {action.label}
                         </Button>
-                      ))}
+                      )))}
                       {notice.actions && !noticeOpen(notice) && (
                         <span className="text-xs text-muted">
                           {notice.answered && notice.answered !== "expired"
                             ? t("notifications.pluginNoticeAnswered", {
-                              action: notice.actions.find((action) => action.id === notice.answered)?.label ?? notice.answered,
+                              action: notice.answeredLabel ?? notice.actions.find((action) => action.id === notice.answered)?.label ?? notice.answered,
                             })
                             : t("notifications.pluginNoticeExpired")}
                         </span>

@@ -78,6 +78,13 @@ export interface PluginUiManifest {
   /** The plugin's Markdown documentation, split into guides and reference. */
   documentation?: PluginDocumentation;
   assets: string[];
+  /**
+   * How the plugin is presented. `"app"` (the default) pins it as an app icon
+   * in the dock/Pieces. `"service"` keeps it running but with no app icon: its
+   * configuration screen is opened through a settings gear the shell draws for
+   * it. Absent on manifests from older hosts, which means `"app"`.
+   */
+  surface?: "app" | "service";
 }
 
 export interface PluginDocumentation {
@@ -243,6 +250,14 @@ function normalizePlugin(
   ) {
     return null;
   }
+  if (manifest.screenshots !== undefined && !isStringArray(manifest.screenshots)) {
+    return null;
+  }
+  const surface =
+    manifest.surface === undefined || manifest.surface === "app" || manifest.surface === "service"
+      ? manifest.surface
+      : undefined;
+  if (manifest.surface !== undefined && surface === undefined) return null;
   const iconImage = manifest.icon_image;
   const appIcon = manifest.app_icon;
   const documentation = manifest.documentation;
@@ -470,6 +485,7 @@ function normalizePlugin(
       menu: rawMenu,
       routes: rawRoutes,
       screens,
+      ...(surface !== undefined ? { surface } : {}),
       ...(slots ? { slots: { ...slots } } : {}),
       assets: [...manifest.assets],
       ...(manifest.i18n !== undefined
@@ -630,6 +646,20 @@ export function pluginDisplayName(code: string, locale: string): string {
 
 export const pluginAssetUrl = (code: string, asset: string) =>
   `/api/ui/plugins/${encodeURIComponent(code)}/assets/${asset}`;
+
+/**
+ * Whether a plugin is a `service`: it keeps running but is not pinned as an app
+ * icon in the dock/Pieces; the shell draws a settings gear for it instead. A
+ * manifest without the field (from an older host) is an `app`.
+ */
+export function pluginSurface(code: string): "app" | "service" {
+  const manifest = registry.find((entry) => entry.plugin.code === code)?.plugin.manifest;
+  return manifest?.surface === "service" ? "service" : "app";
+}
+
+export function isServicePlugin(code: string): boolean {
+  return pluginSurface(code) === "service";
+}
 
 /** Plugins that always run and offer no on-demand choice (the node enforces it: `ALWAYS_ON_PLUGINS` in `plugins.rs`). */
 export const ALWAYS_ON_PLUGINS: ReadonlySet<string> = new Set(["logs"]);

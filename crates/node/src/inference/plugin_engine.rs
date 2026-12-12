@@ -57,6 +57,9 @@ use tracing::{info, warn};
 
 /// The capability a node announces while a plugin engine serves its model.
 pub(crate) const CAPABILITY_PREFIX: &str = "engine/plugin-v1:";
+/// The capability that says this node serves `POST /api/internal/plugins/:code/engine/route/*path`
+/// (`plugin_engine_route::internal_route`): a gateway posts a declared route to a machine only when it announces it.
+pub(crate) const ROUTES_CAPABILITY: &str = "engine/plugin-routes-v1";
 /// The capability that says a whole-model plugin engine has a prefill/decode role other than both.
 pub(crate) const ROLE_CAPABILITY_PREFIX: &str = "engine/plugin-role-v1:";
 /// How long the gateway waits for a prefill machine to read a prompt and answer.
@@ -67,7 +70,7 @@ pub(crate) const MAX_GENERATION_BODY: usize = crate::openai::PROMPT_BODY_LIMIT;
 /// How often the target node reads the plugin's engine state.
 const STATUS_POLL: Duration = Duration::from_secs(2);
 /// One generation may run for a long time (a long prompt, a long answer).
-const GENERATION_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
+pub(crate) const GENERATION_TIMEOUT: Duration = Duration::from_secs(4 * 3600);
 const SAMPLING_KEYS: [&str; 7] = [
     "temperature",
     "top_p",
@@ -282,6 +285,37 @@ pub(crate) fn chosen_gpus(
     (gpus, devices)
 }
 
+/// Keeps only the cards a service runs on (`gpu_compute_capabilities`): a
+/// card whose capability `gpu_ids` gives and the list leaves out is dropped;
+/// one of unknown capability is kept (the plugin checks it again). An empty
+/// list keeps every card.
+pub(crate) fn compatible_gpus(
+    (gpus, devices): (Vec<u32>, Vec<Value>),
+    ids: &[crate::gpu_identity::GpuId],
+    capabilities: &[String],
+) -> (Vec<u32>, Vec<Value>) {
+    if capabilities.is_empty() {
+        return (gpus, devices);
+    }
+    let runs = |index: u32| {
+        ids.iter()
+            .find(|id| id.index == index)
+            .and_then(|id| id.compute_capability.as_ref())
+            .is_none_or(|cap| capabilities.contains(cap))
+    };
+    let gpus = gpus.into_iter().filter(|index| runs(*index)).collect();
+    let devices = devices
+        .into_iter()
+        .filter(|device| {
+            device["index"]
+                .as_u64()
+                .and_then(|index| u32::try_from(index).ok())
+                .is_none_or(runs)
+        })
+        .collect();
+    (gpus, devices)
+}
+
 fn gpus_of(gpus: Vec<crate::sysmon::GpuStat>) -> (Vec<u32>, Vec<Value>) {
     let mut nvidia = Vec::new();
     let mut devices = Vec::new();
@@ -392,11 +426,11 @@ pub(crate) fn load_params(
 }
 
 /// Whether the GGUF at `path` is a whole model rather than a POM slice (its header has no slice range), or `path` is a
-/// Hugging Face model folder. An unreadable file is not taken for a whole model.
+/// Hugging Face model folder or a model package folder. An unreadable file is not taken for a whole model.
 pub(crate) fn file_is_whole_model(path: &str) -> bool {
     let path = std::path::Path::new(path);
-    // A Hugging Face model folder is always the whole model.
-    if path.join("config.json").is_file() {
+    // A Hugging Face model folder, or a package folder (its descriptor), is always the whole model.
+    if path.join("config.json").is_file() || path.join(crate::brand::package_filename()).is_file() {
         return true;
     }
     crate::gguf::read_info(path).is_ok_and(|info| info.shard_range.is_none())
@@ -463,6 +497,7 @@ pub(crate) const STAGE_LINK_DTYPES: [&str; 3] = [
 fn health_capabilities(cfg: &crate::runtime::NodeConfig, code: &str) -> Vec<String> {
     let mut caps = vec![capability(code)];
     caps.extend(STAGE_LINK_DTYPES.iter().map(|cap| cap.to_string()));
+    caps.push(ROUTES_CAPABILITY.to_string());
     if !cfg.inference_role.is_both() && !crate::plugin_stage_link::is_stage(cfg) {
         caps.push(role_capability(cfg.inference_role));
     }
@@ -550,6 +585,27 @@ pub(crate) async fn run(
     // fails because of the outside world, and loading costs minutes.
     let listener = crate::infer_server::bind_dual_stack(cfg.inference_port).await?;
     let (gpus, gpu_devices) = chosen_gpus(node_gpus().await, cfg.gpus);
+    // A service that runs only some GPU architectures gets only those cards.
+    let capabilities = match PLUGINS.get() {
+        Some(plugins) => crate::plugin_services::node_services(plugins)
+            .await
+            .into_iter()
+            .find(|service| service.plugin_code == code && service.kind == "inference")
+            .map(|service| service.gpu_compute_capabilities)
+            .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let (gpus, gpu_devices) = compatible_gpus(
+        (gpus, gpu_devices),
+        &crate::gpu_identity::gpu_ids().await,
+        &capabilities,
+    );
+    if !capabilities.is_empty() && gpus.is_empty() && gpu_devices.is_empty() {
+        anyhow::bail!(
+            "no GPU chosen on this machine runs {code}: it needs compute capability {}",
+            capabilities.join(" or ")
+        );
+    }
     // One stage of a split model: a later stage waits here for the earlier
     // stage's machine and keeps the relay to it while it serves.
     let (link, mut relay) = if crate::plugin_stage_link::is_stage(&cfg) {
@@ -907,14 +963,17 @@ pub(crate) fn loopback_client() -> &'static reqwest::Client {
     })
 }
 
-async fn post_local(
+/// Posts `body` to the plugin's loopback server at `/pom/<path>`: `generate` for a generation, `route/<path>` for a
+/// route its service declares (`plugin_engine_route`).
+pub(crate) async fn post_local(
     plugins: &crate::plugins::PluginManager,
     code: &str,
+    path: &str,
     body: Vec<u8>,
 ) -> Result<reqwest::Response, String> {
     let (port, token) = local_upstream(plugins, code).await?;
     loopback_client()
-        .post(format!("http://127.0.0.1:{port}/pom/generate"))
+        .post(format!("http://127.0.0.1:{port}/pom/{path}"))
         .bearer_auth(token)
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(body)
@@ -945,7 +1004,7 @@ async fn open_stream(
         fetched = fetch;
         lookup_ms = Some(ms);
         let bytes = serde_json::to_vec(body).map_err(|error| error.to_string())?;
-        post_local(&state.plugins, code, bytes).await?
+        post_local(&state.plugins, code, "generate", bytes).await?
     } else {
         let peer = state
             .all_peers()
@@ -1040,6 +1099,7 @@ fn relay_with_links(
             }
         },
     )
+    .fuse()
 }
 
 /// One NDJSON line of the engine's answer, with the stage links (and the session this machine fetched for the turn,
@@ -2178,7 +2238,7 @@ pub(crate) async fn engine_generate_route(
     let turn = serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
     let (fetched, lookup_ms) = super::plugin_session::prepare_timed(&state, &code, &turn).await;
     let fetched = fetched.map(|fetch| fetch.to_json());
-    let response = match post_local(&state.plugins, &code, body.to_vec()).await {
+    let response = match post_local(&state.plugins, &code, "generate", body.to_vec()).await {
         Ok(response) => response,
         Err(error) => return refuse(StatusCode::SERVICE_UNAVAILABLE, &error),
     };
@@ -2418,6 +2478,29 @@ mod tests {
         // a head without the sessions on could not restore what a prefill machine read: it reads its own prompt
         let _plain = state.loads.acquire("plain").await;
         assert_eq!(picked("plain").await, None);
+    }
+
+    #[test]
+    fn a_service_gets_only_the_gpus_of_its_compute_capabilities() {
+        let ids = vec![
+            crate::gpu_identity::GpuId {
+                index: 0,
+                id: "GPU-a".into(),
+                compute_capability: Some("8.6".into()),
+            },
+            crate::gpu_identity::GpuId {
+                index: 1,
+                id: "GPU-b".into(),
+                compute_capability: Some("12.0".into()),
+            },
+        ];
+        let devices = vec![json!({"index": 0}), json!({"index": 1})];
+        let caps = vec!["12.0".to_string(), "12.1".to_string()];
+        let (gpus, kept) = compatible_gpus((vec![0, 1], devices.clone()), &ids, &caps);
+        assert_eq!(gpus, vec![1]);
+        assert_eq!(kept, vec![json!({"index": 1})]);
+        let (gpus, _) = compatible_gpus((vec![0, 1], devices), &ids, &[]);
+        assert_eq!(gpus, vec![0, 1]);
     }
 
     #[test]
@@ -2782,7 +2865,8 @@ mod tests {
                 "engine/plugin-v1:strata",
                 "inference/frame-v1-dtype-f8",
                 "inference/frame-v1-dtype-i4g64",
-                "inference/frame-v1-dtype-i4g128"
+                "inference/frame-v1-dtype-i4g128",
+                "engine/plugin-routes-v1"
             ])
         );
         // a whole-model prefill machine says its role; the plugin hears it in engine.load
@@ -2798,6 +2882,7 @@ mod tests {
                 "inference/frame-v1-dtype-f8",
                 "inference/frame-v1-dtype-i4g64",
                 "inference/frame-v1-dtype-i4g128",
+                "engine/plugin-routes-v1",
                 "engine/plugin-role-v1:prefill"
             ])
         );

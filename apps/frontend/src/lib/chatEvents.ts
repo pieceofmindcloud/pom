@@ -42,9 +42,31 @@ function mentions(haystack: string, needle: string): boolean {
   }
 }
 
-/** Whether the conversation's tool runs started what this event is about. */
+/**
+ * The identifiers that name this very occurrence: an `id` field or one
+ * ending in `_id`/`Id` (`run_id`, `job_id`). A bot's or an agent's name is
+ * shared by every conversation that used it; a run's id is not.
+ */
+export function eventOwnIdentifiers(event: PluginEvent): string[] {
+  const payload = event.payload;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
+  const own = new Set(
+    Object.entries(payload as Record<string, unknown>)
+      .filter(([key]) => key === "id" || /(_id|Id)$/.test(key))
+      .map(([, value]) => String(value)),
+  );
+  return eventIdentifiers(event).filter((id) => own.has(id));
+}
+
+/**
+ * Whether the conversation's tool runs started what this event is about.
+ * An event that names its own run (`run_id`) is the conversation's only when
+ * that id is: two conversations that asked the same bot each answer their own
+ * run, not the other's as well.
+ */
 export function eventBelongsTo(event: PluginEvent, messages: ChatMessage[]): boolean {
-  const ids = eventIdentifiers(event);
+  const own = eventOwnIdentifiers(event);
+  const ids = own.length > 0 ? own : eventIdentifiers(event);
   if (ids.length === 0) return false;
   const pluginPrefix = `${event.plugin}.`;
   for (const message of messages) {

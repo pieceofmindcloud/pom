@@ -846,7 +846,13 @@ export function useServableModels(fast = false) {
           context_length?: number | null;
           max_input_tokens?: number | null;
           max_tokens?: number | null;
-          x_pom?: { network?: string; network_id?: string; status?: string } | null;
+          x_pom?: {
+            network?: string;
+            network_id?: string;
+            status?: string;
+            engine?: string;
+            engines?: string[];
+          } | null;
           /** A model of a commercial provider (`model@provider`), sent from this node. */
           pom?: { kind?: string; provider?: string } | null;
         }>;

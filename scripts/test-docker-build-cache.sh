@@ -128,9 +128,9 @@ if printf '%s\n' "$builder_instructions" | grep -q 'id=pom-target-v2-\${LLAMA_CP
 else
     fail "native target cache must be versioned, keyed by build inputs and locked across concurrent builds"
 fi
-if printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --release --features cuda,vulkan' \
-   && ! printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --release --features vulkan' \
-   && ! printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --release --no-default-features' \
+if printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --profile "$POM_CARGO_PROFILE" --features cuda,vulkan' \
+   && ! printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --profile "$POM_CARGO_PROFILE" --features vulkan' \
+   && ! printf '%s\n' "$builder_instructions" | grep -Fq 'cargo build --profile "$POM_CARGO_PROFILE" --no-default-features' \
    && printf '%s\n' "$builder_instructions" | grep -Fq 'libggml-cpu-*.so* /build/llama-runtime/cuda-vulkan/' \
    && printf '%s\n' "$builder_instructions" | grep -Fq 'libggml-vulkan*.so* /build/llama-runtime/cuda-vulkan/'; then
     pass "one POM build combines CUDA+Vulkan with CPU/Vulkan/CUDA runtime modules"

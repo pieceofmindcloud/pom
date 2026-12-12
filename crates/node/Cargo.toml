@@ -43,7 +43,7 @@ desktop = ["dep:tao", "dep:wry", "dep:webkit2gtk"]
 [dependencies]
 # All the llama.cpp code (FFI, MTP, MoE, GGUF, sysmon) lives here, so that
 # editing the backend/network/routing of `node` does not rebuild it.
-llama-engine = { git = "https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git", rev = "b90e71ae3238da60f49e7d515bdb2268f1a8af11" }
+llama-engine = { git = "https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git", rev = "9e319e0c098b9a0610030c343c9d99fec0006e51" }
 brand = { path = "../brand" }
 enterprise-protocol = { path = "../enterprise-protocol" }
 arc-swap = "1"
@@ -87,7 +87,7 @@ hyper = { version = "1", features = ["server", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["server-auto", "tokio"] }
 tower = { version = "0.5", features = ["util"] }
 # The node's MCP server at `/mcp` (`mcp.rs`): the official Rust SDK, streamable HTTP.
-rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server"] }
+rmcp = { version = "3.12", default-features = false, features = ["server", "transport-streamable-http-server", "client", "transport-streamable-http-client-reqwest"] }
 md-5 = "0.10"
 # Decodes the embedded city database (`utils/geo.rs`).
 flate2 = "1"

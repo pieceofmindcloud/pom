@@ -73,7 +73,8 @@ the Python code. Authoritative: read the files; this is a map.
 - `test_gen_node_configs.py` - unit tests of the `advertise_addr`
   override, including the preservation of the config's other fields.
 - `release-ksia.sh` - release build on the ksia runner for `linux-cpu`,
-  `linux-cuda` (CUDA 12.9, wide architecture list) or `windows-cpu`
+  `linux-cuda` (both in `linux-release-build.sh`'s Ubuntu 24.04 container; CUDA
+  12.9 image, wide architecture list) or `windows-cpu`
   (cross-compiled with `cargo xwin` + LLVM 20's `clang-cl`/`lld-link`; the MSVC
   STL requires Clang >= 19), with state in `~/.cache/pom-release` and package in
   `dist-release-ksia/`; `--dry-run` only prints the commands; `--debug-symbols`
@@ -83,6 +84,11 @@ the Python code. Authoritative: read the files; this is a map.
   (`pom-<v>-x86_64-unknown-linux-gnu-{cpu|cuda}.AppImage`) by
   `make-linux-appimage.sh`, with appimagetool kept in the cache's `tools/`;
   Windows stays a zip. Called by `.github/workflows/release-ksia.yml`.
+- `linux-release-build.sh` - compiles `pom` + `pom-plugin-host` for the Linux
+  release inside the Ubuntu 24.04 toolchain image (`packaging/linux-build/`),
+  as the caller's uid, into `target-linux-release/`; trims `CUDAARCHS` for
+  CUDA 13 and fails when the binary needs a glibc newer than 24.04's. Called
+  by `release-linux.yml` and `release-ksia.sh`; see `build-and-run.md`, "Self-hosted runners".
 - `make-linux-appimage.sh` - packs `pom` + `pom-plugin-host` into an AppImage
   (AppRun, desktop entry, icons, and `LICENSE` + `THIRD-PARTY-NOTICES.txt` in
   `usr/share/doc/pom/`). The optional fifth argument names the file;
@@ -219,9 +225,6 @@ updating the manual art to keep every platform aligned.
 
 ## Defects noted
 
-- `test-release-ksia.sh` fails at its `linux-cuda` check: it still expects
-  `--features cuda,embed-ui,desktop`, and `release-ksia.sh` builds with
-  `cuda-no-vmm` since `d0a01c1a`. Every check after that line does not run.
 - `test-docker-build-cache.sh`, scenario "Rust toolchain changed": it also fails
   with no change in the Dockerfile. The `RUN` that downloads the fork's release
   comes after the rustup, rebuilds when the toolchain changes, and falls in the

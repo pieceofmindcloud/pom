@@ -17,6 +17,12 @@
  * comes back as the `notification.response` event, with the request's `request_id`.
  * See `docs/subsystems/plugins-ui.md`, section "Events and notifications".
  */
+import { audioModels, transcribe } from "./chatAudio";
+import { callEngine, engineModels, llmTurn } from "./chatEngine";
+import { onChatReply, postToChat, type ChatReply } from "./chatInbox";
+import { askChat } from "./chatAsk";
+import { speakText, speechVoices } from "./chatSpeech";
+import { voiceLeader } from "./voiceLeader";
 import { setPluginWindowActions, type WindowAction } from "./windowActions";
 import { randomId as newId } from "./id";
 import { api } from "./api";
@@ -155,9 +161,20 @@ export interface NodeNotice {
   level: "info" | "success" | "warning" | "error";
   createdAt: string;
   /** Confirmation buttons (`notify.actions`), answered from the bell. */
-  actions?: { id: string; label: string }[];
+  actions?: NoticeOption[];
   /** When an unanswered confirmation expires (ISO 8601). */
   expiresAt?: string;
+  /** More than one option may be chosen (the node's `pom.ask_user`). */
+  multiple?: boolean;
+  /** A free text answer is taken (the node's `pom.ask_user`). */
+  allowText?: boolean;
+}
+
+/** One option of a notice; `recommended` is the one the asker suggests. */
+export interface NoticeOption {
+  id: string;
+  label: string;
+  recommended?: boolean;
 }
 
 /**
@@ -185,19 +202,27 @@ export function readNodeNotice(value: unknown): NodeNotice | null | undefined {
   };
 }
 
-function readNoticeActions(payload: Record<string, unknown>): Pick<NodeNotice, "actions" | "expiresAt"> {
-  if (!Array.isArray(payload.actions)) return {};
-  const actions = payload.actions.filter(
-    (action): action is { id: string; label: string } =>
-      typeof action === "object" && action !== null
-      && typeof (action as { id?: unknown }).id === "string"
-      && typeof (action as { label?: unknown }).label === "string",
-  ).map(({ id, label }) => ({ id, label }));
-  if (actions.length === 0) return {};
+function readNoticeActions(payload: Record<string, unknown>): Pick<NodeNotice, "actions" | "expiresAt" | "multiple" | "allowText"> {
+  const actions = readNoticeOptions(payload.actions);
+  const allowText = payload.allow_text === true;
+  if (actions.length === 0 && !allowText) return {};
   return {
     actions,
     expiresAt: typeof payload.expires_at === "string" ? payload.expires_at : undefined,
+    ...(payload.multiple === true && { multiple: true }),
+    ...(allowText && { allowText: true }),
   };
+}
+
+/** The well-formed options of a notice's `actions`. */
+export function readNoticeOptions(value: unknown): NoticeOption[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (action): action is NoticeOption =>
+      typeof action === "object" && action !== null
+      && typeof (action as { id?: unknown }).id === "string"
+      && typeof (action as { label?: unknown }).label === "string",
+  ).map(({ id, label, recommended }) => ({ id, label, ...(recommended === true && { recommended: true }) }));
 }
 
 /** A `notification.answer` the node published: which notice closed and how. */
@@ -447,6 +472,87 @@ export function scopedPluginApi(code: string) {
     },
     rpc: <T = unknown>(op: string, params?: unknown) =>
       api.post<T>(`/api/ui/plugins/${encodeURIComponent(code)}/rpc/${encodeURIComponent(op)}`, params ?? {}),
+    /**
+     * The network's audio models (speech to text, host version 11): the ready
+     * ones, and a transcription on one of them, with this node's chat key.
+     */
+    audio: {
+      models: () => audioModels(),
+      transcribe: (file: Blob, options: { model: string; language?: string }) =>
+        transcribe(file, options.model, options.language ?? ""),
+    },
+    /** Hands text to the POM Chat (host version 11, `lib/chatInbox.ts`): sent as a turn, or into the composer. */
+    chat: {
+      /**
+       * From host version 14 a submitted text resolves with the Chat's reply
+       * once the turn ends, tool rounds included (`{text, error?}`), and
+       * `instruction` goes to the model with the turn without being shown
+       * ("answer in one short sentence"). The turn is the open conversation of
+       * the Chat, with its plugin tools and events. `onProgress` hears the
+       * reply's text so far while it is written, across its tool rounds.
+       * From host version 15 `said` is what the person said when `text` is a
+       * request made on their behalf (a voice routine's step): the Chat shows
+       * `said` as their message and `text` in a closed chip under it, and
+       * `onTool` hears each tool call (`{name, arguments}`, the OpenAI name
+       * such as `harness__read_agent`) as it starts, before it runs.
+       */
+      send: (
+        text: string,
+        options: { submit?: boolean; instruction?: string; said?: string; onProgress?: (text: string) => void; onTool?: (call: { name: string; arguments: string }) => void } = {},
+      ) =>
+        postToChat(text, {
+          submit: options.submit ?? true,
+          from: code,
+          instruction: typeof options.instruction === "string" ? options.instruction : undefined,
+          said: typeof options.said === "string" ? options.said : undefined,
+          onTool: typeof options.onTool === "function" ? options.onTool : undefined,
+          onProgress: typeof options.onProgress === "function" ? options.onProgress : undefined,
+        }),
+      /**
+       * The Chat answered again in a conversation this plugin spoke in,
+       * after an event of it (an agent finished): host version 14.
+       */
+      onReply: (handler: (reply: ChatReply) => void) => onChatReply(code, handler),
+      /**
+       * A turn answered by the network's model without the Chat screen (host
+       * version 12, `lib/chatAsk.ts`): resolves with the whole reply; the
+       * turns are kept in this plugin's conversation of the Chat history.
+       * `system` (host version 14) is an instruction sent with the turn and
+       * not kept, such as asking for short spoken replies.
+       */
+      ask: (text: string, options: { model?: string; system?: string; signal?: AbortSignal } = {}) =>
+        askChat(text, { from: code, model: options.model, system: options.system, signal: options.signal }),
+    },
+    /**
+     * Whether this tab is the one of the browser that listens to the
+     * microphone (host version 12, `lib/voiceLeader.ts`); `onChange` hears it
+     * change, and the returned function stops listening.
+     */
+    /**
+     * The network's voices (text to speech, host version 13, `lib/chatSpeech.ts`):
+     * the list, and an utterance as a WAV blob, with this node's chat key.
+     */
+    speech: {
+      voices: () => speechVoices(),
+      speak: (text: string, options: { voice: string; speed?: number; signal?: AbortSignal }) => speakText(text, options),
+    },
+    /** Calls and lists the served models of plugin inference engines (host version 16). */
+    engine: {
+      call: <T = unknown>(engineCode: string, path: string, body: unknown, options: { signal?: AbortSignal } = {}) =>
+        callEngine<T>(engineCode, path, body, options),
+      models: (engineCode: string) => engineModels(engineCode),
+    },
+    /** One micro-turn on the model being served, whatever its engine (host version 16). */
+    llm: {
+      turn: <T = unknown>(body: Record<string, unknown>, options: { signal?: AbortSignal } = {}) =>
+        llmTurn<T>(body, options),
+    },
+    voice: {
+      leader: (onChange?: (leading: boolean) => void) => {
+        const { leading, unsubscribe } = voiceLeader(onChange);
+        return { leading, unsubscribe };
+      },
+    },
   };
 }
 

@@ -10,18 +10,33 @@ pub(crate) struct GpuId {
     /// The index this node's processes see the card at.
     pub index: u32,
     pub id: String,
+    /// NVIDIA compute capability (`12.0` for a desktop Blackwell), so a
+    /// plugin service that runs only some architectures is offered only
+    /// those cards (`PluginService::gpu_compute_capabilities`). Absent for
+    /// AMD cards and from older nodes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compute_capability: Option<String>,
 }
 
-/// `nvidia-smi --query-gpu=index,uuid --format=csv,noheader` output.
+/// `nvidia-smi --query-gpu=index,uuid,compute_cap --format=csv,noheader`
+/// output (the third column is optional: a driver that does not know
+/// `compute_cap` is asked for the first two only).
 pub(crate) fn parse_nvidia(csv: &str) -> Vec<GpuId> {
     csv.lines()
         .filter_map(|line| {
-            let (index, uuid) = line.split_once(',')?;
-            let uuid = uuid.trim();
-            let index = index.trim().parse().ok()?;
+            let mut fields = line.split(',').map(str::trim);
+            let index = fields.next()?.parse().ok()?;
+            let uuid = fields.next()?;
+            let compute_capability = fields
+                .next()
+                .filter(|cap| {
+                    !cap.is_empty() && cap.chars().all(|c| c.is_ascii_digit() || c == '.')
+                })
+                .map(str::to_owned);
             (!uuid.is_empty()).then(|| GpuId {
                 index,
                 id: uuid.to_owned(),
+                compute_capability,
             })
         })
         .collect()
@@ -43,21 +58,28 @@ pub(crate) fn parse_amd(cards: &[(String, String)]) -> Vec<GpuId> {
         .map(|(index, slot)| GpuId {
             index: index as u32,
             id: format!("pci:{slot}"),
+            compute_capability: None,
         })
         .collect()
 }
 
 async fn probe() -> Vec<GpuId> {
     let mut found = Vec::new();
-    if let Ok(output) = tokio::process::Command::new("nvidia-smi")
-        .args(["--query-gpu=index,uuid", "--format=csv,noheader"])
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .await
-    {
-        if output.status.success() {
-            found.extend(parse_nvidia(&String::from_utf8_lossy(&output.stdout)));
+    for query in [
+        "--query-gpu=index,uuid,compute_cap",
+        "--query-gpu=index,uuid",
+    ] {
+        if let Ok(output) = tokio::process::Command::new("nvidia-smi")
+            .args([query, "--format=csv,noheader"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .await
+        {
+            if output.status.success() {
+                found.extend(parse_nvidia(&String::from_utf8_lossy(&output.stdout)));
+                break;
+            }
         }
     }
     // AMD cards a ROCm process sees (`/dev/kfd`); a container with every DRI
@@ -70,7 +92,9 @@ async fn probe() -> Vec<GpuId> {
                 .map(|e| e.file_name().to_string_lossy().into_owned())
                 .filter(|n| n.starts_with("card") && n[4..].bytes().all(|b| b.is_ascii_digit()))
                 .collect();
-            names.sort_by_key(|n| n[4..].parse::<u32>().unwrap_or(u32::MAX));
+            // Lexical, like llama-engine's `sysmon` (`card10` before `card2`):
+            // the indices here must be the ones `GpuSet` and the panel use.
+            names.sort();
             for name in names {
                 let device = std::path::Path::new("/sys/class/drm")
                     .join(name)
@@ -111,11 +135,13 @@ mod tests {
             vec![
                 GpuId {
                     index: 0,
-                    id: "GPU-aaaa".into()
+                    id: "GPU-aaaa".into(),
+                    compute_capability: None
                 },
                 GpuId {
                     index: 1,
-                    id: "GPU-bbbb".into()
+                    id: "GPU-bbbb".into(),
+                    compute_capability: None
                 },
             ]
         );
@@ -137,7 +163,8 @@ mod tests {
             parse_amd(&cards),
             vec![GpuId {
                 index: 0,
-                id: "pci:0000:06:00.0".into()
+                id: "pci:0000:06:00.0".into(),
+                compute_capability: None
             }]
         );
     }
@@ -153,5 +180,12 @@ mod tests {
         let params: crate::webui::RuntimeParams =
             serde_json::from_value(serde_json::json!({})).unwrap();
         assert!(!params.yield_gpu_to_images);
+    }
+
+    #[test]
+    fn nvidia_compute_capability_is_read_when_asked() {
+        let ids = parse_nvidia("0, GPU-aaaa, 12.0\n1, GPU-bbbb, [N/A]\n");
+        assert_eq!(ids[0].compute_capability.as_deref(), Some("12.0"));
+        assert_eq!(ids[1].compute_capability, None);
     }
 }

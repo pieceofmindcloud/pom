@@ -424,6 +424,66 @@ folder with its `range` (`plugin_engine::file_is_whole_model`). The deploy surve
 costed evenly per layer (`jobs_apply::folder_layer_options`): the folder has
 no GGUF layout to read.
 
+### 1.6.1.1 GPUs a plugin engine runs on
+
+A plugin service may list `gpu_compute_capabilities` (NVIDIA compute
+capabilities, `"12.0"`). Each node publishes its cards' capability in
+`gpu_ids[].compute_capability` (`gpu_identity.rs`, `nvidia-smi
+--query-gpu=index,uuid,compute_cap`), the deploy survey carries it with the
+vendor in `machines[].gpus`, and the Machines tab offers only the listed
+cards (`serviceGpus`; a card of unknown capability stays). At load the node
+drops the other cards from `gpus`/`gpu_devices`
+(`plugin_engine::compatible_gpus`) and refuses the load when none is left.
+
+### 1.6.2 Basalt packs
+
+The catalog also lists a single `*.basalt` file (a Basalt engine pack: magic
+`BASALTMF`, version 2) with `format: "basalt"` (`catalog::scan_basalt_dir`,
+`describe_basalt`), read from the 64 KiB header and the `meta` section alone:
+its `gguf_kv` gives `general.architecture` and `<arch>.block_count`,
+`context_length`, `embedding_length` and `expert_count`. Only a plugin
+service whose `basalt_architectures` names that architecture runs it, whole,
+with the file as `model_path`; the pack carries its own drafter and
+projector, so the apply looks for no MTP sibling. A pack whose `meta` has a
+`vision` section is its own projector (`mmproj_path` is the pack itself), and
+`validate_mmproj_pair` accepts only the pack as a pack's projector, never a
+GGUF `mmproj` beside it. The Deploy screen hides
+packs from llama.cpp and matches them by `basalt_architectures`
+(`serviceRunsModel`); a pack is never sliced and gets no GGUF actions on the
+Models screen.
+
+### 1.6.3 Model package folders
+
+A plugin engine whose model is a folder of its own files (graphs with external
+data, a tokenizer, a manifest, small head files) has neither a GGUF nor a
+`config.json`. The folder carries a descriptor, `pom-model.json` (named from
+`brand.json`, `brand::package_filename()`):
+
+```json
+{"format": "s1s2", "architecture": "s1s2", "total_layers": 36, "context_length": 8192, "hidden_size": 2560}
+```
+
+`format` and `architecture` are required plain names (lowercase letters,
+digits, `.`, `_`, `-`); `format` may not be `gguf` or `safetensors`. The other
+fields are optional numbers. The catalog lists a folder holding the descriptor
+(`catalog::scan_package_dir`, before the Hugging Face scan: the descriptor wins
+over a `config.json` in the same folder) with that `format`, the declared
+fields, and the size of every file under it. A descriptor that does not read
+leaves the folder unlisted by this scan, and so do a descriptor over 64 KiB
+and a folder holding a symbolic link that resolves outside it
+(`package_stays_inside`). A package is never sliced: its `total_layers` is the
+descriptor's when given, else 1, so the planner places it whole and the
+Dashboard and the map read full coverage. A model format with external
+references (ONNX external data `location`) is the engine's to check at load:
+it must refuse a reference that leaves the folder. Only a plugin service whose `folder_formats` lists that
+`format` runs the package, whole, with the folder as `model_path`
+(`serviceRunsModel`); the Deploy screen hides it from llama.cpp, the slicing
+screen leaves it out and the Models screen shows it as a folder, as for a
+Hugging Face one. The model provider accepts `.onnx` and `.onnx_data` files
+beside the folder files of 1.6.1 (`model_provider::is_folder_file`);
+`plugin_engine::file_is_whole_model` takes a folder with the descriptor as the
+whole model. GGUF files and Hugging Face folders behave as before.
+
 ## 1.7 Image model components
 
 An image model (a diffusion model, a text encoder and a VAE) is served by
@@ -441,7 +501,16 @@ serves, so components are a registry of their own.
   (`[{path, strength}]`): each path is one of this node's image files too and
   each strength is within -10..10, and any other component with `loras` is
   refused. The plugin applies them over the model in order
-  (`pom_components._diffusion`, as ComfyUI's `LoraLoaderModelOnly`). The node opens the plugin if it is on demand and asks
+  (`pom_components._diffusion`, as ComfyUI's `LoraLoaderModelOnly`). An
+  optional `device` (`cpu` or `gpu:<index>`, the node's GPU index) picks where
+  the component runs: the node refuses a GPU it does not have
+  (`components::check_device`) and sends the plugin that GPU's entry as
+  `gpu_devices`; the plugin runs one ComfyUI per device. On the deploy screen
+  each machine dropped on a stage has a device select (Automatic, one of its
+  GPUs - the plan's verdict carries the machine's `gpus` - or CPU), sent as
+  the stage's `devices` (`node_id` -> device); a GPU the machine lacks blocks
+  the plan, and the record's replica keeps its `device`, shown on the live
+  view. The LoRAs follow the diffusion's device. The node opens the plugin if it is on demand and asks
   `component.serve`; a refusal (`{"status": "refused", "error"}`, or no answer)
   is 502 with the reason and nothing is stored. Accepted, the assignment is kept
   in the `pom.db` setting `served_components`, replacing the same component of
@@ -527,15 +596,26 @@ serves, so components are a registry of their own.
   `POST /api/internal/plugins/:code/component/:deploy_id/:component/:op` there
   (signed, from a live member, at most 64 MiB, also through the p2p tunnel for a
   machine behind NAT). That machine checks it serves the component (404
-  otherwise), asks its plugin `component.upstream` (`{status, port, token}`) and
+  otherwise), asks its plugin `component.upstream` (`{status, port, token, backend?}`) and
   posts the body to the plugin's loopback server
   (`/pom/component/<deploy_id>/<component>/<op>`, `x-pom-plugin-token`). The
   calls wait up to 15 minutes (a cold load of a large model). POM never reads
   the bodies.
 - **Sharing a GPU with an LLM** (`gpu_arbiter.rs`). Before an op runs on the
-  node that serves the component (`call_local_plugin`), the gate reads the
-  nodes on the same physical card (`gpu_identity.rs`: the NVIDIA UUID, or the
-  AMD PCI slot with the host's boot id, published as `NodeInfo.gpu_ids`): with
+  node that serves the component (`call_local_plugin`), the gate picks the
+  card the component runs on (`gpu_arbiter::Card`): the assignment's device
+  (`cpu` is never gated, `gpu:<index>` is that card), else the PyTorch build of
+  the plugin's main ComfyUI (`backend` in `component.upstream`: `rocm*` the
+  node's first AMD card, `cu*` its first NVIDIA card, `cpu` none), else the
+  node's first card (a plugin that does not say). Weighing the first card on a
+  machine with an NVIDIA card held by an LLM and ComfyUI on an AMD one made
+  every op wait the full 10 min. It then reads the nodes on that physical card (`gpu_identity.rs`: the NVIDIA UUID, or the
+  AMD PCI slot with the host's boot id, published as `NodeInfo.gpu_ids`). A
+  node's LLM is on the cards of its deployment (`config.gpus`; every card of
+  the node when it lists none). A component that ran on the card in the last
+  50 s still has its weights there (ComfyUI unloads after a minute idle), so
+  its next op runs at once: counting its own VRAM as taken made each sampling
+  step wait for that idle unload. With
   no LLM loaded on the card, or room in its VRAM for the component's files plus
   1 GiB, the op runs; with every LLM there quiet for 10 s (`GRACE`) and allowed
   to yield (`RuntimeParams.yield_gpu_to_images`, a POM setting, off by default
@@ -544,10 +624,33 @@ serves, so components are a registry of their own.
   op waits (up to 10 min, then runs). A yielded LLM that wakes calls
   `gpu_arbiter::before_llm_reload` first: every node on its card that serves
   image components frees its VRAM (`POST /api/internal/gpu/release-images`,
-  ComfyUI's `/pom/gpu/yield`), so a running image pauses at its next op until
+  ComfyUI's `/pom/gpu/yield`, which also forgets which components were
+  resident), so a running image pauses at its next op until
   the LLM is quiet again. Node views are cached for 2 s, since the diffusion
   stage makes one op per sampling step. A node without GPU identity is never
   arbitrated.
+  `RuntimeParams.yield_gpu_to_jupyter` (off by default, also a POM setting) is the
+  twin setting for a Jupyter plugin leasing a card
+  (`POST /api/plugin-host/gpu/lease`, a 30 s lease the plugin renews every
+  10 s). A lease watcher beside the idle evaluator (`NodeRuntime::lease_tick`,
+  every 2 s, off the inference path) reads `gpu_arbiter::leased_cards` and
+  `lease_action` against the deployment's cards (the `gpu_identity` ids of the
+  devices `NodeConfig.gpus` names, every card of the node when it names none).
+  On `Hold` a ready deployment unloads once no request is in flight and none
+  came for `GRACE` (`NodeRuntime::yield_for_jupyter`, detail "model lent its GPU
+  to Jupyter"); a request in flight keeps the model loaded until then. The peer
+  announces `idle` and `lent`; `wake_from_idle` refuses with "the GPU is lent to
+  Jupyter", and the gateway leaves a `lent` peer out of admission
+  (`admission_candidate`) and of the idle wake (`idle_steps`), planning around
+  it. `wake_from_idle` and every load (`apply_locked`) also read the lease
+  registry directly, so a load cannot slip in before the watcher's next tick:
+  an apply is refused with the same text, and a slice resumed after a restart
+  stays deployed, idle and `lent`. A ready deployment that is not yet quiet
+  shows the detail "waiting for quiet to lend the GPU to Jupyter". The
+  registry keeps at most 256 (plugin, card) leases, dropping the oldest. When
+  the last lease ends or expires the watcher clears `lent` and the
+  deployment stays `idle`: the next request reloads it as after an idle unload.
+  With the setting off, a lease changes nothing.
 - **Who serves what.** The plugin lists its components in its `image` service
   (`plugins-ui.md`, `host.services`); `components::network_components` gathers
   them from this node and every live peer.

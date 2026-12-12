@@ -28,6 +28,8 @@ import {
   Leaf,
   Paperclip,
   Puzzle,
+  Volume2,
+  Workflow,
   Wrench,
   Pencil,
   Plus,
@@ -37,14 +39,20 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
+import { FileViewer } from "../components/FileViewer";
+import { FileOpenContext } from "../lib/fileViewer";
+import { confirmReason, type ConfirmReason } from "../lib/toolTrust";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
+import { traceChat } from "../lib/trace";
+import { ChatPendingQuestions } from "../components/ChatPendingQuestions";
 import { ChatNoticeQuestion, noticeOf } from "../components/ChatNoticeQuestion";
 import { storageKey } from "../lib/brand";
 import { useWindowFrame } from "../lib/inlineWindow";
 import { MentionText, PluginChips, PluginMentionList, mentionMatches, mentionQuery, withMention } from "../components/PluginMention";
 import { Confirm } from "../components/Confirm";
 import { useChatMcp } from "../lib/chatMcp";
+import { splitVoice } from "../lib/chatVoice";
 import { CLOSE_TOOL, OPEN_TOOL, openAiTools, type McpTool, type PluginEvent } from "../lib/mcpClient";
 import { applyPluginOps, type AgentTurnContext, type ChatToolRun, type PluginOps, type ToolRoundResult } from "../lib/chatStore";
 import { chatAgentKey } from "../lib/types";
@@ -111,6 +119,8 @@ import { chatModelOptions, providerModels, remoteLabel, remoteModels, type Remot
 import { useToast } from "../lib/toast";
 import { ChatImageGrid } from "../components/ChatImageGrid";
 import { startChatImage } from "../lib/chatImage";
+import { audioModels, isAudioFile, MAX_AUDIO_BYTES, transcribe } from "../lib/chatAudio";
+import { chatEventTurnStarted, chatToolsStarted, chatTurnRefused, chatTurnStarted, chatTurnsSettled, subscribeChatInbox, type ChatInboxMessage } from "../lib/chatInbox";
 import { generateImageTool, imageCallOf, sizeFor, workflowCallOf, workflowTools, type ToolCall } from "../lib/chatImageTool";
 import { WorkflowForm, type WorkflowValues } from "../components/WorkflowForm";
 import { useI18n } from "../i18n/provider";
@@ -160,6 +170,25 @@ type SpeechWindow = Window & {
   SpeechRecognition?: SpeechRecognitionConstructor;
   webkitSpeechRecognition?: SpeechRecognitionConstructor;
 };
+
+/**
+ * What the model reads when it calls a tool it was not given (a server's
+ * name as a tool, `DeepWiki`): the tools it has, the ones whose name holds
+ * what it asked for first, and how to reach another group.
+ */
+export function unknownToolText(name: string, offered: string[]): string {
+  const wanted = name.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const flat = (tool: string) => tool.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const close = wanted ? offered.filter((tool) => flat(tool).includes(wanted)) : [];
+  const rest = offered.filter((tool) => !close.includes(tool));
+  const listed = [...close, ...rest].slice(0, 40);
+  return (
+    `unknown tool ${name}: call one of the tools you were given, by its exact name` +
+    (close.length ? ` (for "${name}": ${close.join(", ")})` : "") +
+    `. Tools: ${listed.join(", ")}${offered.length > listed.length ? ", ..." : ""}.` +
+    " A plugin or MCP server group (mcp-<id>) that is not open: call pom__open_plugin with its code first, or pom__plugins to list them."
+  );
+}
 
 function speechRecognitionConstructor(): SpeechRecognitionConstructor | undefined {
   if (typeof window === "undefined") return undefined;
@@ -212,6 +241,29 @@ function EventMark({ message }: { message: ChatMessage }) {
 const MAX_EVENT_TURNS = 4;
 
 /** How many of the conversation's last user turns were the Chat's own event turns. */
+/** How long a plugin's turn may wait for the Chat to have a model and be free. */
+const INBOX_WAIT_MS = 120_000;
+
+/**
+ * The request a plugin made on the person's behalf (a voice routine's step):
+ * a closed chip under what they said, so the conversation reads as what was
+ * said and what was answered. The chip opens to the text the model received.
+ */
+function DelegatedRequest({ request }: { request: { text: string; from: string } }) {
+  const { t } = useI18n();
+  return (
+    <details className="mt-1 max-w-[min(42rem,85%)] text-[0.72rem] text-muted" data-testid="chat-delegated-request">
+      <summary className="ml-auto flex w-fit cursor-pointer select-none items-center gap-1 rounded-full border border-line bg-raised/60 px-2 py-0.5 text-faint hover:text-muted">
+        <Workflow className="h-3 w-3" />
+        {t("chat.delegatedRequest", { plugin: request.from })}
+      </summary>
+      <p className="mt-1 whitespace-pre-wrap rounded-lg border border-line bg-raised/40 px-3 py-2">
+        <MentionText text={request.text} />
+      </p>
+    </details>
+  );
+}
+
 function eventTurnsInARow(messages: ChatMessage[]): number {
   let count = 0;
   for (let index = messages.length - 1; index >= 0; index -= 1) {
@@ -223,20 +275,20 @@ function eventTurnsInARow(messages: ChatMessage[]): number {
   return count;
 }
 
-type ActivityKey = "thinking" | "tools" | "events";
+type ActivityKey = "thinking" | "tools" | "events" | "voice";
 
 /**
  * What happened behind an answer, closed above it: the model's thinking, the
  * tools it called and the plugin events it answered, one chip each, drawn only
  * when there is something in it. A chip opens its panel below the row.
  */
-function AnswerActivity({ message, live }: { message: ChatMessage; live: boolean }) {
+function AnswerActivity({ message, live, voice = [] }: { message: ChatMessage; live: boolean; voice?: string[] }) {
   const { t } = useI18n();
   const [open, setOpen] = useState<ActivityKey | null>(null);
   const runs = message.toolRuns ?? [];
   const events = message.pluginEvents ?? [];
   const thinking = Boolean(message.reasoning);
-  if (!thinking && runs.length === 0 && events.length === 0) return null;
+  if (!thinking && runs.length === 0 && events.length === 0 && voice.length === 0) return null;
   const toggle = (key: ActivityKey) => setOpen((current) => (current === key ? null : key));
   const thinkingLive = live && !message.content && runs.length === 0;
   const failed = runs.some((run) => run.isError);
@@ -255,6 +307,12 @@ function AnswerActivity({ message, live }: { message: ChatMessage; live: boolean
           <ActivityChip active={open === "tools"} onClick={() => toggle("tools")} testId="chat-tool-calls" live={live && !message.content} warn={failed}>
             <Wrench className="h-3 w-3" aria-hidden="true" />
             <span>{t("chatPlugins.toolCalls", { count: runs.length })}</span>
+          </ActivityChip>
+        )}
+        {voice.length > 0 && (
+          <ActivityChip active={open === "voice"} onClick={() => toggle("voice")} testId="chat-voice" live={live}>
+            <Volume2 className="h-3 w-3" aria-hidden="true" />
+            <span>{t("chat.voice")}</span>
           </ActivityChip>
         )}
         {events.length > 0 && (
@@ -277,6 +335,11 @@ function AnswerActivity({ message, live }: { message: ChatMessage; live: boolean
             <div className="mt-2 rounded-xl border border-iris/20 bg-iris/[0.04] px-3 py-2.5 text-sm text-muted">
               {open === "thinking" && <Markdown>{message.reasoning ?? ""}</Markdown>}
               {open === "tools" && <ToolRuns runs={runs} />}
+              {open === "voice" && (
+                <div className="flex flex-col gap-1.5" data-testid="chat-voice-parts">
+                  {voice.map((part, index) => <p key={index}>{part}</p>)}
+                </div>
+              )}
               {open === "events" && (
                 <div className="flex flex-col gap-1.5">
                   {events.map((event, index) => <PluginEventCard key={index} event={event} />)}
@@ -492,6 +555,8 @@ export function Bubble({
   // The Chat's own turn that handed plugin events to the model: the answer shows them.
   if (message.eventTurn) return null;
   const isUser = message.role === "user";
+  // the voice assistant's spoken parts ([voice]...[/voice]) are a chip, not text
+  const spoken = isUser ? { text: message.content, voice: [] } : splitVoice(message.content);
   return (
     <motion.div
       initial={{ opacity: 0, y: 6 }}
@@ -499,8 +564,11 @@ export function Bubble({
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
       className={clsx("flex min-w-0 gap-3", isUser && "justify-end")}
     >
-      {isUser ? (
-        <div className="max-w-[min(42rem,85%)] rounded-2xl rounded-br-md border border-line bg-raised px-4 py-2.5">
+      {isUser && message.delegated && !message.content && !message.attachments?.length ? (
+        <DelegatedRequest request={message.delegated} />
+      ) : isUser ? (
+        <div className="flex max-w-[min(42rem,85%)] flex-col items-end">
+        <div className="max-w-full rounded-2xl rounded-br-md border border-line bg-raised px-4 py-2.5">
           {message.content && (
             <p className="whitespace-pre-wrap text-[0.9rem] leading-relaxed text-fg">
               <MentionText text={message.content} />
@@ -529,10 +597,15 @@ export function Bubble({
             </div>
           ))}
         </div>
+        {message.delegated && <DelegatedRequest request={message.delegated} />}
+        </div>
       ) : (
         <div className="min-w-0 flex-1">
-          {!calm && <AnswerActivity message={message} live={streaming} />}
-          {message.content && <Markdown>{message.content}</Markdown>}
+          {!calm && <AnswerActivity message={message} live={streaming} voice={spoken.voice} />}
+          {/* a reply made only of spoken parts still shows them in calm mode */}
+          {(spoken.text || (calm && spoken.voice.length > 0)) && (
+            <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
+          )}
           {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} />}
           {message.imageProgress && (
             <div className="py-2" data-testid="chat-image-progress">
@@ -1055,6 +1128,8 @@ function ChatScreen() {
   const navigate = useNavigate();
   const { t, locale } = useI18n();
   const { profile } = useProfile();
+  // The workspace file open beside the conversation (`components/FileViewer.tsx`).
+  const [viewedFile, setViewedFile] = useState<string | null>(null);
   const showTelemetry = profile !== "visitor";
   const historyLivesInMainMenu = profile === "visitor";
   const {
@@ -1079,15 +1154,17 @@ function ChatScreen() {
   const [calm, setCalm] = useCalmMode();
   const windowFrame = useWindowFrame();
   const pendingEvents = useRef<PluginEvent[]>([]);
-  const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<void>) | null>(null);
+  const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<unknown>) | null>(null);
   const [eventTick, setEventTick] = useState(0);
   const onPluginEvent = useCallback((event: PluginEvent) => {
-    if (!(sessionRef.current.openPlugins ?? []).includes(event.plugin)) return;
+    const open = (sessionRef.current.openPlugins ?? []).includes(event.plugin);
+    traceChat(open ? "chat.event.received" : "chat.event.not_open", sessionRef.current.id, `${event.plugin} ${event.type}${open ? "" : " (plugin not open here)"}`, { event });
+    if (!open) return;
     pendingEvents.current.push(event);
     setEventTick((tick) => tick + 1);
   }, []);
   const mcp = useChatMcp(session.openPlugins ?? [], onPluginEvent);
-  const [toolConfirm, setToolConfirm] = useState<{ tool: string; args: string; resolve: (ok: boolean) => void } | null>(null);
+  const [toolConfirm, setToolConfirm] = useState<{ tool: string; args: string; reason: ConfirmReason; resolve: (ok: boolean) => void } | null>(null);
   // Right after the token, the network's models are seconds away: ask often.
   const models = useServableModels(isConnecting(connection.data) || awaitingModels(connection.data));
   const cluster = useCluster();
@@ -1114,6 +1191,8 @@ function ChatScreen() {
 
   const [draft, setDraft] = useState("");
   const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
+  // what the person attached in the composer (a plugin's turn sends none)
+  const composerAttachments = attachments;
   const [dragActive, setDragActive] = useState(false);
   const [telemetryCapture, setTelemetryCapture] = useState<ChatTelemetryCapture | null>(null);
   const [telemetrySnapshots, setTelemetrySnapshots] = useState<Record<string, ChatTelemetrySnapshot>>({});
@@ -1233,6 +1312,11 @@ function ChatScreen() {
     : available[0] ?? node.data?.active_model ?? cluster.data?.active_model ?? "";
   const chatCapabilities = useChatCapabilities(model);
   const streaming = streamingSessionId === session.id;
+  // When this turn began: a question the model raised in it is shown under the answer.
+  const [turnStartedAt, setTurnStartedAt] = useState(0);
+  useEffect(() => {
+    if (streaming) setTurnStartedAt(Date.now());
+  }, [streaming]);
   // Plugin events wait for the stream to end: a stream publishes its own copy
   // of the session and would drop a row added under it.
   useEffect(() => {
@@ -1242,10 +1326,13 @@ function ChatScreen() {
     // Events of what this conversation started go back to the model, which
     // answers the person; a chain of them stops after a few unanswered turns.
     const ours = events.some((event) => eventBelongsTo(event, current.messages));
-    if (ours && eventTurnsInARow(current.messages) < MAX_EVENT_TURNS && sendRef.current) {
+    const inARow = eventTurnsInARow(current.messages);
+    if (ours && inARow < MAX_EVENT_TURNS && sendRef.current) {
+      traceChat("chat.event.answered", current.id, `${events.length} event(s) go back to the model: ${events.map((event) => `${event.plugin} ${event.type}`).join(", ")}`, { events });
       void sendRef.current({ events });
       return;
     }
+    traceChat("chat.event.shown", current.id, `${events.length} event(s) only shown (${ours ? `${inARow} event turns in a row` : "not this conversation's"})`, { events, ours });
     // The rest only join the last answer's Events block.
     const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
     const messages = lastAnswer >= 0
@@ -1280,8 +1367,8 @@ function ChatScreen() {
     composer.current?.focus();
   }
 
-  function askToolConfirm(tool: string, args: string): Promise<boolean> {
-    return new Promise((resolve) => setToolConfirm({ tool, args, resolve }));
+  function askToolConfirm(tool: string, args: string, reason: ConfirmReason = "destructive"): Promise<boolean> {
+    return new Promise((resolve) => setToolConfirm({ tool, args, reason, resolve }));
   }
 
   /** A chip picked or removed: through the stream when one is writing this conversation. */
@@ -1301,7 +1388,8 @@ function ChatScreen() {
     runs: ChatToolRun[],
     streamSessionId: string,
   ): Promise<ToolRoundResult> {
-    const client = mcp.client;
+    // `currentTools` may have connected again this turn (the node restarted).
+    const client = mcp.getClient() ?? mcp.client;
     const ids = calls.map((_, index) => `call_${runs.length + index}`);
     const messages: unknown[] = [{
       role: "assistant",
@@ -1315,7 +1403,7 @@ function ChatScreen() {
       let result: string;
       let isError = false;
       if (!tool || !client) {
-        result = `unknown tool ${call.name}`;
+        result = unknownToolText(call.name, [...holder.byName.keys()]);
         isError = true;
       } else {
         let args: unknown = {};
@@ -1324,7 +1412,9 @@ function ChatScreen() {
         } catch {
           /* the tool reports the missing arguments */
         }
-        const allowed = !tool.destructive || await askToolConfirm(tool.name, call.arguments || "{}");
+        // After a web page or a remote server's answer, a tool that acts asks first (`lib/toolTrust.ts`).
+        const reason = confirmReason(tool.name, Boolean(tool.destructive), runs.map((run) => run.name));
+        const allowed = !reason || await askToolConfirm(tool.name, call.arguments || "{}", reason);
         if (!allowed) {
           result = t("chatPlugins.denied");
           isError = true;
@@ -1355,6 +1445,7 @@ function ChatScreen() {
         }
       }
       runs.push({ name: tool?.name ?? call.name, arguments: call.arguments, result, isError });
+      traceChat("chat.tool", sessionRef.current.id, `${tool?.name ?? call.name}${isError ? " (error)" : ""}`, { name: tool?.name ?? call.name, arguments: call.arguments, result: result.slice(0, 4000), isError });
       messages.push({ role: "tool", tool_call_id: ids[index], content: result });
     }
     patch({ toolRuns: [...runs] });
@@ -1452,6 +1543,7 @@ function ChatScreen() {
           new Promise<string | null>((resolve) =>
             setToolConfirm({
               tool: request.toolCall.title ?? "",
+              reason: "destructive",
               args: JSON.stringify((request.toolCall as { rawInput?: unknown }).rawInput ?? {}, null, 2),
               resolve: (ok) => {
                 const option = request.options.find((entry) => entry.kind.startsWith(ok ? "allow" : "reject"));
@@ -1529,6 +1621,35 @@ function ChatScreen() {
           if ((error as { name?: string } | null)?.name !== "AbortError") {
             toast.error(t("chat.fileRejected"), `${file.name}: ${pdfRefusal(error)}`);
           }
+        }
+        continue;
+      }
+      // An audio file reaches the model as its transcript (the Whisper plugin).
+      if (isAudioFile(file)) {
+        if (file.size > MAX_AUDIO_BYTES) {
+          toast.error(t("chat.fileRejected"), t("chatAudio.tooLarge", { name: file.name }));
+          continue;
+        }
+        try {
+          const models = await audioModels();
+          if (models.length === 0) {
+            toast.error(t("chat.fileRejected"), t("chatAudio.noModel"));
+            continue;
+          }
+          toast.info(t("chatAudio.transcribing", { name: file.name }));
+          const transcript = await transcribe(file, models[0]);
+          const text = t("chatAudio.transcriptOf", { name: file.name }) + "\n\n" + transcript.text;
+          const size = new TextEncoder().encode(text).byteLength;
+          if (contextLength != null && usedBytes + size > imageBudgetBytes(contextLength)) {
+            toast.error(
+              t("chat.attachmentTooLarge"),
+              t("chat.attachmentTooLargeDetail", { bytes: usedBytes + size, context: contextLength }),
+            );
+            continue;
+          }
+          added.push({ id: newId(), name: `${file.name}.txt`, kind: "text", data: text, mediaType: "text/plain", size });
+        } catch (error) {
+          toast.error(t("chatAudio.failed"), `${file.name}: ${error instanceof Error ? error.message : String(error)}`);
         }
         continue;
       }
@@ -1850,14 +1971,84 @@ function ChatScreen() {
     }
   }
 
-  async function send(options?: { visibleText?: string; requestContent?: string; events?: PluginEvent[] }) {
+  // Text a plugin hands to the Chat (`lib/chatInbox.ts`, the Whisper plugin's
+  // voice commands): a turn, or the composer.
+  // A plugin's turn waits its time: the Chat just opened (no model yet), or it
+  // is answering. One at a time, each after the previous one's reply.
+  const inboxQueue = useRef<Array<{ message: ChatInboxMessage; since: number }>>([]);
+  const inboxBusy = useRef(false);
+  const [inboxTick, setInboxTick] = useState(0);
+  useEffect(
+    () =>
+      subscribeChatInbox((message) => {
+        if (!message.submit) {
+          setDraft((current) => (current ? `${current} ${message.text}` : message.text));
+          return;
+        }
+        inboxQueue.current.push({ message, since: Date.now() });
+        setInboxTick((tick) => tick + 1);
+      }),
+    [],
+  );
+  // ... and once the plugin tools are known, or a turn would go without them
+  const chatTakesTurns = !streaming && Boolean(model || agent) && !pdfProgress && mcp.ready;
+  useEffect(() => {
+    const head = inboxQueue.current[0];
+    if (!head || inboxBusy.current) return;
+    if (!chatTakesTurns) {
+      const left = INBOX_WAIT_MS - (Date.now() - head.since);
+      const timer = window.setTimeout(() => {
+        if (inboxQueue.current[0] !== head) return;
+        inboxQueue.current.shift();
+        chatTurnRefused(head.message, model || agent ? "the Chat stayed busy answering" : "no model is served");
+        setInboxTick((tick) => tick + 1);
+      }, Math.max(0, left));
+      return () => window.clearTimeout(timer);
+    }
+    inboxQueue.current.shift();
+    inboxBusy.current = true;
+    const answer = head.message.answer;
+    const release = () => {
+      inboxBusy.current = false;
+      setInboxTick((tick) => tick + 1);
+    };
+    const message: ChatInboxMessage = {
+      ...head.message,
+      answer: (reply) => {
+        answer?.(reply);
+        release();
+      },
+    };
+    traceChat("chat.inbox.turn", session.id, `turn from ${message.from}: ${message.text}`, { text: message.text, plugin: message.from });
+    void send({ visibleText: message.text, inbox: message }).then(
+      (started) => {
+        if (!started) chatTurnRefused(message, "the Chat did not take the turn");
+      },
+      (error) => chatTurnRefused(message, error instanceof Error ? error.message : String(error)),
+    );
+    // `send` is this render's: it sees the model and the stream state checked above
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inboxTick, chatTakesTurns]);
+  // A reply a plugin waits for is handed back once its stream ended.
+  useEffect(() => {
+    chatTurnsSettled((sessionId, replyId) => {
+      const found = (sessionId === session.id ? session : sessions.find((item) => item.id === sessionId))
+        ?.messages.find((message) => message.id === replyId);
+      return found ? { content: found.content, error: found.error } : undefined;
+    }, streamingSessionId);
+  }, [session, sessions, streamingSessionId]);
+
+  /** Sends a turn; resolves true when one started (a plugin's message waits for its reply). */
+  async function send(options?: { visibleText?: string; requestContent?: string; events?: PluginEvent[]; inbox?: ChatInboxMessage }): Promise<boolean> {
     const events = options?.events;
     if (events) {
-      if (streaming || (!model && !agent)) return;
+      if (streaming || (!model && !agent)) return false;
       const text = eventTurnText(events);
-      return startTurn({
+      const eventReply: ChatMessage = { id: newId(), role: "assistant", content: "", pluginEvents: events, at: new Date().toISOString() };
+      chatEventTurnStarted(eventReply.id, session.id);
+      await startTurn({
         user: { id: newId(), role: "user", content: "", requestContent: text, eventTurn: true, at: new Date().toISOString() },
-        reply: { id: newId(), role: "assistant", content: "", pluginEvents: events, at: new Date().toISOString() },
+        reply: eventReply,
         titleText: text,
         sentAttachments: [],
         // No tools on an event turn: the person may have caused the event
@@ -1865,14 +2056,18 @@ function ChatScreen() {
         // task on its own. It only tells the person; acting waits for them.
         withoutTools: true,
       });
+      return true;
     }
     const text = options?.visibleText ?? draft.trim();
     if (imageMode === "always" && imageWorkflow && !options) {
-      if (!text || imageBusy) return;
+      if (!text || imageBusy) return false;
       await sendImage(text, imageWorkflow);
-      return;
+      return true;
     }
-    if ((!text && attachments.length === 0) || streaming || (!model && !agent) || pdfProgress) return;
+    // A plugin's turn (a voice command) leaves what the person is typing and attaching alone.
+    const inbox = options?.inbox;
+    const attachments = inbox ? [] : composerAttachments;
+    if ((!text && attachments.length === 0) || streaming || (!model && !agent) || pdfProgress) return false;
     if (listening) stopDictation();
     // In Automatic mode an image the LLM cannot see is still the base the
     // tool may use: it is described to the LLM in text instead.
@@ -1881,7 +2076,7 @@ function ChatScreen() {
       : undefined;
     if (!blindBase && attachments.some((attachment) => attachment.kind === "image") && !visionAvailable) {
       toast.error(t("chat.imageRejected"), t("chat.imageVisionUnavailable"));
-      return;
+      return false;
     }
 
     const requestParts: ChatRequestPart[] = [];
@@ -1899,18 +2094,23 @@ function ChatScreen() {
       }
     }
     const requestContent = options?.requestContent ?? (
-      requestParts.length === 1 && requestParts[0].type === "text"
-        ? requestParts[0].text
-        : requestParts
+      inbox?.instruction
+        ? `${text}\n\n(${inbox.instruction})`
+        : requestParts.length === 1 && requestParts[0].type === "text"
+          ? requestParts[0].text
+          : requestParts
     );
-    const titleText = text || t("chat.attachments");
+    const titleText = inbox?.said || text || t("chat.attachments");
 
+    // A request made on the person's behalf shows what they said, with the request in a chip.
+    const said = inbox?.said;
     const user: ChatMessage = {
       id: newId(),
       role: "user",
-      content: text,
+      content: said ?? text,
       attachments,
       requestContent,
+      ...(said !== undefined ? { delegated: { text, from: inbox!.from } } : {}),
       at: new Date().toISOString(),
     };
     const reply: ChatMessage = {
@@ -1919,9 +2119,14 @@ function ChatScreen() {
       content: "",
       at: new Date().toISOString(),
     };
-    setDraft("");
-    setAttachments([]);
+    if (inbox) {
+      chatTurnStarted(inbox, reply.id, session.id);
+    } else {
+      setDraft("");
+      setAttachments([]);
+    }
     await startTurn({ user, reply, titleText, sentAttachments: attachments });
+    return true;
   }
 
   /** Streams one turn: the user message (typed, or the Chat's own event turn) and the reply placeholder. */
@@ -1986,6 +2191,8 @@ function ChatScreen() {
         ? {
             tools: allTools,
             onToolCalls: async (calls: ToolCall[], patch: (change: Partial<ChatMessage>) => void) => {
+              // A plugin's turn hears each call before it runs (the voice assistant says it).
+              chatToolsStarted(live.id, calls);
               // Each call to its own runner: plugin calls through MCP, the rest to Generate image.
               const pluginCalls = calls.filter((call) => holder.byName.has(call.name));
               const otherCalls = calls.filter((call) => !holder.byName.has(call.name));
@@ -2019,6 +2226,7 @@ function ChatScreen() {
   }
 
   sendRef.current = send;
+
 
   function askAboutTelemetry(question: ChatTelemetryQuestion) {
     void send(question);
@@ -2215,7 +2423,7 @@ function ChatScreen() {
             <Confirm
               open={toolConfirm !== null}
               title={t("chatPlugins.confirmTitle", { tool: toolConfirm?.tool ?? "" })}
-              description={t("chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
+              description={t(toolConfirm?.reason === "untrusted" ? "chatPlugins.confirmUntrusted" : "chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
               confirmLabel={t("chatPlugins.confirmRun")}
               tone="danger"
               onConfirm={() => {
@@ -2448,6 +2656,7 @@ function ChatScreen() {
   }, [empty]);
 
   return (
+    <FileOpenContext.Provider value={setViewedFile}>
     <div className="flex h-full min-h-0">
       {formWorkflow && (
         <WorkflowForm
@@ -2588,6 +2797,8 @@ function ChatScreen() {
                     );
                   })}
                 </AnimatePresence>
+                {/* The model's own question (pom.ask_user) waits for the person here, as in the bell. */}
+                {streaming && <ChatPendingQuestions since={turnStartedAt} />}
                 {/* A model that is thinking already shows it in its own line. */}
                 {streaming &&
                   !session.messages[session.messages.length - 1]?.content &&
@@ -2610,7 +2821,9 @@ function ChatScreen() {
           </>
         )}
       </div>
+      {viewedFile && <FileViewer key={viewedFile} path={viewedFile} onClose={() => setViewedFile(null)} />}
     </div>
+    </FileOpenContext.Provider>
   );
 }
 

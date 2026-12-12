@@ -395,7 +395,9 @@ boundary.
   request arriving and the output-limit adjustment, and then nothing - neither
   `Pipeline planejado` ("Pipeline planned") nor an error. For the client that is a hung
   request, and that is what put a backing-off agent into repeating the same request in
-  production on 2026-09-08.
+  production on 2026-09-08. `idle_steps` never wakes a peer announcing `lent`
+  (its GPU is leased to Jupyter), and `state.rs::admission_candidate` leaves it
+  out of admission, so the plan goes around it.
 - `profile.rs` - `NodeProfile` is the durable product profile and the one source
   for network visibility and profile transitions. The web UI serializes it
   through `GET /api/ui/node`. Infer nodes can read a local-only network view;
@@ -499,7 +501,11 @@ boundary.
   projector for every other head of a whole model on several machines (a
   prefill/decode split, where each machine answers and reads images), resolved
   and copied per machine and set on each launch target, whether each is already
-  on its target or copied from a holder, and the refusal when nobody has it. A
+  on its target or copied from a holder, and the refusal when nobody has it
+  (`vision_heads` holds file projectors only: a model that is its own projector,
+  a Basalt pack, gets every whole replica reading images from
+  `lifecycle::whole_replicas_read_images`, each with the path its survey
+  gave). A
   compatible external draft turns `capabilities.mtp` supported for a model
   without `nextn`. `lifecycle::run` adds the copies to its `pulls` and sends
   `mmproj_file` / `mtp_draft_file` so the target resolves the path on its own
@@ -632,7 +638,22 @@ boundary.
   the text up to the state is the prefix-cache key and the head's retain
   boundary (`retain_prefix_bytes`), so repeated questions over new states
   reuse the question's KV. See `docs/subsystems/inference.md` 3.9.
+- `turn.rs` - `POST /v1/turn`, one micro-turn of a full-duplex voice call
+  (host SDK 16 `llm.turn`). It resolves the model (named, else the active
+  one) and its plan: a plugin engine that declares a `turn` route gets the
+  call through `plugin_engine_route::engine_route` with `model` filled in;
+  the llama.cpp pipeline is answered here with a blocking generation, thinking
+  off, a `DecisionProbe` prefix probe (`p_listen`) and, below
+  `listen_threshold`, one more generation with the prefix banned
+  (`inference.md` 3.9.1); any other engine is `409 turn_unsupported`. Listed
+  in `delegation::DECISION_ROUTES`.
+  `gateway::resolve_plan_for_model_from_head` (here, in the engine routes and
+  `/admin/slots`) reads a `name@d-xxxxxxxx` selector as that deployment;
+  matched whole it found no peer and the route answered `model_not_served`.
 - `openai.rs` - OpenAI-compatible `/v1/*` on top of the generation path;
+  `/v1/models` marks local plugin-engine models with `x_pom.engine` or
+  `x_pom.engines` for the host SDK's engine picker; it also registers
+  `POST /v1/engines/:code/*path` (`plugin_engine_route.rs`, a plugin engine's own routes);
   `max_tokens` of the request is `min(requested, n_ctx remaining)`, with
   a request that names no ceiling (`max_tokens`/`max_completion_tokens`
   absent, also in `/v1/messages`) asks `UNBOUNDED_MAX_TOKENS`, which
@@ -739,14 +760,27 @@ boundary.
   `POST /v1/pom/tools/call`, `GET /v1/pom/media/:file`,
   `POST /v1/images/generations`); the `host_api` routes are in `plugin_host_api.rs`.
   `gpu_identity.rs` and `gpu_arbiter.rs` arbitrate one physical GPU shared by
-  an LLM and image components in the LLM's favour (`/api/internal/gpu/*`).
+  an LLM and image components in the LLM's favour (`/api/internal/gpu/*`). `gpu_arbiter.rs` also keeps the per-card lease
+  registry a plugin fills through `POST /api/plugin-host/gpu/lease`
+  (`set_lease`, `leased_cards`, 30 s TTL, `lease_action`).
   Contracts: `docs/subsystems/deployment.md` 1.7 and `http-api.md` "Chat images".
+- Audio models (speech to text, the Whisper plugin) live in
+  `crates/node/src/audio.rs`: the whisper catalog, a node's assignments
+  (`/api/ui/audio/apply|release`), the deployments
+  (`/api/ui/audio-deploy`, `-deployments`, `-undeploy`, `-machines`), replica
+  routing, `/v1/audio/transcriptions|translations|models` and the Chat's
+  `/api/ui/chat/transcribe`. Contract: `docs/subsystems/audio.md`.
+- Voices (text to speech, the TTS plugin) live in `crates/node/src/speech.rs`:
+  the `speech` services' voices, replica routing, `/v1/audio/speech|voices`,
+  the panel's `/api/ui/chat/speak|voices` and the signed
+  `/api/internal/plugins/tts/speech/speak`. Contract: `docs/subsystems/speech.md`.
 - `user_session.rs` - people on the node: the session principal
   (`Operator` / `User`), the providers plugins offer (`auth_providers`,
   `/api/access.auth_providers`), the public `/auth/<code>/*` forwarder
   (`auth_http`), the operator path and its throttle (`before_gate`), the user
   surface allowlist, redaction and session chat tokens (`after_gate`, called
-  by `gateway::require_admin_for_surface`), `DEMO_MODE` (with the demo's
+  by `gateway::require_admin_for_surface`; its live chat token carries exact
+  engine-route scopes from installed manifests), `DEMO_MODE` (with the demo's
   network Chat post, `demo_network_chat_post`, the deploy survey a worker lets
   through, `demo_previews_deploy`, and `unalias_node` for the Chat's head
   choice, called by `openai.rs`), a person's quota
@@ -770,6 +804,18 @@ boundary.
   `user_session`, never in demo mode). A key is checked against the
   provider's `/models` before it is saved; no answer carries a key, only
   `last4`. The keys themselves live in `crate::providers`.
+- `mcp_server_settings.rs` - Settings -> MCP servers (`/api/ui/mcp-servers`,
+  `/:id`, `/:id/refresh`, all `LocalOnly` + `ConnectionAuth`): the remote MCP
+  servers of `crate::mcp_servers`, saved only after they answer, header
+  values never returned. Contract: `docs/subsystems/mcp-servers.md`.
+- `trace.rs` - the event trace (`event_trace` in `pom.db`, schema in
+  `SCHEMA`, created by `db.rs`): `record` queues an entry for one writer
+  thread (`install`, started with the gateway companions) and never waits;
+  `GET/POST /api/ui/trace` (`LocalOnly`) read it and take the browser's
+  entries (the Chat, the Jarvis). The node records plugin events
+  (`plugin_host_api.rs`, with the MCP sessions `McpSessions::publish` reached),
+  plugin messages and every plugin tool call (`plugin_tools::call_plugins`).
+  Contract: `http-api.md`, "Event trace".
 - `quota.rs` - token budgets before the pipeline: `admit` asks the local logs
   plugin, then each live admin (`peer.quota.check` over the signed peer call),
   and the inference handlers answer its `Denial` with 429 + `Retry-After` and
@@ -1078,7 +1124,9 @@ change lands in the right place.
   `DELETE /admin/nodes/:id`, `POST /admin/regenerate-key`, `GET+POST /admin/api-keys`,
   `DELETE /admin/api-keys/:key`, `POST /admin/api-keys/:key/plugin-tools {enabled}` (turns the
   `/mcp` permission on or off for an existing active key; 404 for an unknown or revoked one;
-  `PomDb::set_api_key_plugin_tools`), `GET /admin/transfer-offers` (the same offers as
+  `PomDb::set_api_key_plugin_tools`), `POST /admin/api-keys/:key/engine-scopes {scopes}` (the plugin
+  engine routes a key opens, `*`, `<code>`, `<code>/<path>`; `PomDb::set_api_key_engine_scopes`, the
+  `api_keys.engine_scopes` JSON column), `GET /admin/transfer-offers` (the same offers as
   `transfer.rs::list_offers`), `GET /admin/slots` (local `/health` view of KV snapshots plus
   `prefix_auto_cache` index stats when Phase 3 is on) and
   `POST /admin/slots/:name?action=save|restore|erase` (the deployment-wide KV snapshot via
@@ -1166,7 +1214,11 @@ change lands in the right place.
   followed by a parameter element, is `CallKind::NamedElement` (Gemma 4 under
   Hermes Agent): its closer depends on the name, so it is outside
   `CALL_FORMATS` and the scanner keeps the name (`element_opening`,
-  `named_element_call`). Flint's
+  `named_element_call`). A `<tool_call>` body whose opener lost its brackets, `function=NAME` or
+  `<function=NAME` with no `>`, is read by `parse_loose_function_call`
+  (seen in the Chat): no arguments, regular `<parameter=K>V</parameter>`, or
+  arguments written as attributes, `<parameter=parameter code="x">` and
+  `<parameter code="x"/>`. Flint's
   `<tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value></tool_call>`
   (verified against its GGUF template) is a `Wrapped` body read by
   `parse_arg_key_call`: a string value raw, any other JSON; a bare name is a
@@ -1271,6 +1323,13 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   `apply_network_settings` cannot serve a membership: it saves the config.
 
 ## Defects noted
+
+- `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
+  passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or
+  shared-state dependent, not traced. On 2026-12-10 it failed again in the full
+  `cargo test --workspace`, together with
+  `chat_capabilities_offer_thinking_on_a_plugin_engine_head` (`webui/tests/core_c.rs`); both
+  passed when run alone.
 
 - `webui::leave_tests::leaving_for_a_peer_is_forwarded_to_that_peer` (`webui/tests/early.rs`)
   passes alone and in the full `cargo test -p node --bin pom`, but failed twice in a row

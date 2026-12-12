@@ -427,6 +427,11 @@ pub(super) struct Session {
     /// mapping may run - see `positions_match_cells`.
     pub(super) contains_media: bool,
     pub(super) recent_tokens: Vec<i32>,
+    /// Tokens this turn may not generate (`ban_prefix` of the prefill that
+    /// opened it, on the last peer): every sampling of the session adds a
+    /// -100 bias to them. Set again by each final prefill chunk, so a ban
+    /// never outlives the request that asked for it.
+    pub(super) banned_tokens: std::sync::Arc<Vec<i32>>,
     /// Stored by the first peer so subsequent chunks don't re-tokenize.
     pub(super) prompt_tokens: Vec<i32>,
     /// UTF-8 tail for this request's token stream. It must never be shared
@@ -460,6 +465,7 @@ impl Session {
             n_past: 0,
             contains_media: false,
             recent_tokens: Vec::new(),
+            banned_tokens: Default::default(),
             prompt_tokens: Vec::new(),
             utf8: crate::llm::Utf8Assembler::new(),
             retained: false,
@@ -859,6 +865,8 @@ pub(crate) struct InferState {
     pub(super) seq_pool: Vec<u32>,
     pub(super) max_sessions: u32,
     pub(super) sampling: SamplingConfig,
+    /// The tokens of each text prefix asked of this model (`token_ban.rs`).
+    pub(super) prefix_tokens: HashMap<String, Arc<Vec<i32>>>,
     /// The model's template opens the thinking block in the prompt.
     pub(super) thinking_forced_open: bool,
     /// Control tokens rendered as text anyway: the thinking and tool call

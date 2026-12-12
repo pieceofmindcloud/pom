@@ -11,6 +11,7 @@ import { ToastProvider } from "../lib/toast";
 import { ChatSessionProvider } from "../lib/chatStore";
 import type { InferenceHeadsResponse } from "../lib/types";
 import type { McpTool, PluginEvent } from "../lib/mcpClient";
+import { postToChat } from "../lib/chatInbox";
 
 const headQuery = vi.hoisted(() => ({
   data: undefined as InferenceHeadsResponse | undefined,
@@ -37,6 +38,9 @@ const fake = vi.hoisted(() => ({
   gate: null as null | Promise<void>,
   /** A tool's text answer, `done` otherwise. */
   results: {} as Record<string, string>,
+  /** The node restarted: the first client's session is gone. */
+  staleFirst: false,
+  connects: 0,
 }));
 
 vi.mock("../lib/mcpClient", async (importOriginal) => {
@@ -47,8 +51,12 @@ vi.mock("../lib/mcpClient", async (importOriginal) => {
     { name: "pom.close_plugin", inputSchema: { type: "object" }, destructive: false },
   ];
   class FakeClient {
+    stale = false;
     static async connect() {
-      return new FakeClient();
+      const client = new FakeClient();
+      client.stale = fake.staleFirst && fake.connects === 0;
+      fake.connects += 1;
+      return client;
     }
     async plugins() {
       return [
@@ -57,6 +65,7 @@ vi.mock("../lib/mcpClient", async (importOriginal) => {
       ];
     }
     async listTools(): Promise<McpTool[]> {
+      if (this.stale) throw new Error("Unauthorized: Session not found");
       return fake.open.has("harness")
         ? [
             ...builtIns,
@@ -216,6 +225,8 @@ afterEach(() => {
   stream.toolCalls = [];
   fake.open.clear();
   fake.calls = [];
+  fake.staleFirst = false;
+  fake.connects = 0;
   fake.eventListener = null;
   fake.gate = null;
 });
@@ -274,6 +285,17 @@ describe("Chat with plugin tools", () => {
     await waitFor(() => expect(fake.eventListener).not.toBeNull());
     await sendText("oi");
     await screen.findByText("pronto");
+    expect(toolNames(stream.bodies[0])).toEqual(["pom__plugins", "pom__open_plugin", "pom__close_plugin"]);
+  });
+
+  it("a session the node forgot connects again instead of sending no tools", async () => {
+    fake.staleFirst = true;
+    mountChat();
+    await screen.findByRole("textbox");
+    await waitFor(() => expect(fake.eventListener).not.toBeNull());
+    await sendText("oi");
+    await screen.findByText("pronto");
+    expect(fake.connects).toBe(2);
     expect(toolNames(stream.bodies[0])).toEqual(["pom__plugins", "pom__open_plugin", "pom__close_plugin"]);
   });
 
@@ -374,6 +396,52 @@ describe("Chat with plugin tools", () => {
     expect(screen.getByText("pronto")).toBeTruthy();
     fireEvent.click(screen.getByTestId("chat-calm-toggle"));
     expect(screen.getByTestId("chat-tool-calls")).toBeTruthy();
+  });
+
+  it("a plugin's turns wait for the Chat, run one after the other with its tools and hand back each reply", async () => {
+    // sent before the Chat is mounted, and the second while the first is answered
+    const first = postToChat("abre um agente", { from: "jarvis", instruction: "fale pouco" });
+    const second = postToChat("e agora?", { from: "jarvis" });
+    mountChat();
+    await expect(first).resolves.toEqual({ text: "pronto" });
+    await expect(second).resolves.toEqual({ text: "pronto" });
+    expect(stream.bodies).toHaveLength(2);
+    const asked = (stream.bodies[0].messages as Array<{ role: string; content: string }>).at(-1)!;
+    expect(asked.content).toBe("abre um agente\n\n(fale pouco)");
+    // the Chat's own tools go with a plugin's turn
+    expect(toolNames(stream.bodies[0])).toContain("pom__open_plugin");
+    // the person's draft is left alone
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("a plugin's turn hears each tool call before it runs", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{\"text\":\"oi\"}" });
+    const heard: Array<{ name: string; arguments: string }> = [];
+    await expect(postToChat("manda oi", { from: "jarvis", onTool: (call) => heard.push(call) })).resolves.toEqual({ text: "pronto" });
+    expect(heard).toEqual([{ name: "harness__send_message", arguments: "{\"text\":\"oi\"}" }]);
+  });
+
+  it("a routine's request shows what the person said, with the request folded in a chip", async () => {
+    const first = postToChat("peça ao bot as notícias", { from: "jarvis", said: "me traga as notícias e a previsão do tempo" });
+    const second = postToChat("peça ao bot a previsão do tempo", { from: "jarvis", said: "" });
+    mountChat();
+    await expect(first).resolves.toEqual({ text: "pronto" });
+    await expect(second).resolves.toEqual({ text: "pronto" });
+    // the model gets the routine's requests
+    const asked = (stream.bodies[0].messages as Array<{ role: string; content: string }>).at(-1)!;
+    expect(asked.content).toBe("peça ao bot as notícias");
+    // the person sees what they said once, and the requests only as closed chips
+    // (the conversation's title is what was said, too)
+    const bubbles = screen.getAllByText("me traga as notícias e a previsão do tempo").filter((el) => el.closest(".rounded-br-md"));
+    expect(bubbles).toHaveLength(1);
+    expect(screen.queryAllByText("peça ao bot as notícias").filter((el) => el.closest(".rounded-br-md"))).toHaveLength(0);
+    const chips = screen.getAllByTestId("chat-delegated-request");
+    expect(chips).toHaveLength(2);
+    expect(chips.every((chip) => !(chip as HTMLDetailsElement).open)).toBe(true);
+    expect(chips[0].textContent).toContain("Pedido enviado por jarvis");
   });
 
   it("an event of an agent this conversation started goes back to the model, which answers", async () => {

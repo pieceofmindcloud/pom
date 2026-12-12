@@ -474,6 +474,7 @@ async fn needs_documents(
                 question: Some(question.id.clone()),
                 question_type: Some(question.type_name().to_owned()),
                 options: question.option_names(),
+                ..Default::default()
             }),
         },
     );
@@ -1134,12 +1135,19 @@ mod tests {
             stage_ranges: Vec::new(),
             draft_architectures: Vec::new(),
             hf_architectures: Vec::new(),
+            folder_formats: Vec::new(),
+            routes: Vec::new(),
+            basalt_architectures: Vec::new(),
+            gpu_compute_capabilities: Vec::new(),
             vision: false,
             pom_settings: Vec::new(),
             components: Vec::new(),
             workflows: Vec::new(),
             acp: None,
             logs: false,
+            audio_models: Vec::new(),
+            voices: Vec::new(),
+            in_flight: None,
         };
         assert_eq!(rag_plugin(&[service("rag", "ready")]), Some("qdrant"));
         assert_eq!(rag_plugin(&[service("rag", "starting")]), None);

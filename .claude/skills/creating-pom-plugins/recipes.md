@@ -153,6 +153,26 @@ The contract is `docs/subsystems/inference.md` 7.1 and
 (`src/engine.rs`, `src/proxy.rs`, `src/settings.rs`). Change both sides
 together.
 
+### H2. Routes of the engine's own (`engine_routes`)
+
+An engine whose API is more than text generation (embeddings, speech, a
+classifier, an ONNX model) may serve routes of its own, without a route in the
+POM core: declare them in the release manifest's `engine_routes` section
+(path, description, `max_body_kb`, `accept`, `produce`, `timeout_s`,
+`usage.unit` `gpu_ms|tokens|work`, `log_input`), repeat the paths in the
+service's `routes`, and serve `POST /pom/route/<path>` on `engine.upstream`.
+Clients call `POST /v1/engines/<code>/<path>` with an API key whose
+`engine_scopes` opens the engine; the POM routes the call to a machine serving
+the model, proxies it (body, type and status allowlists, hardened headers),
+audits every call (input and answer, or only type, size and hash of a media
+input with `log_input: false`) to the logs plugin, and meters the usage the
+answer reports (`x_pom.usage` or `x-pom-usage`), which the logs plugin's GPU
+millisecond budgets enforce. The install dialog lists the routes; an update
+that adds or widens one asks again. Free by default: a plugin that charges
+reads the `x-pom-caller-*` headers. The full contract is the
+`pom-inference-engine` skill's `engine-contract.md` and
+`docs/subsystems/security-model.md` ("Plugin engine routes").
+
 ## I. Slot inside a native screen
 
 ```json

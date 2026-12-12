@@ -47,6 +47,10 @@ mod auth;
 mod demo_slots;
 #[path = "backend/provider_settings.rs"]
 mod provider_settings;
+#[path = "backend/mcp_server_settings.rs"]
+mod mcp_server_settings;
+#[path = "backend/turn.rs"]
+mod turn;
 #[path = "backend/user_keys.rs"]
 mod user_keys;
 #[path = "backend/user_session.rs"]
@@ -62,6 +66,7 @@ pub use llama_engine::{collective, gguf, kv_budget, llm, mtp, multipart, sysmon,
 mod admin_trust;
 #[path = "network/anon_tunnel.rs"]
 mod anon_tunnel;
+mod audio;
 #[path = "backend/capabilities.rs"]
 mod capabilities;
 #[path = "models/catalog.rs"]
@@ -154,9 +159,6 @@ mod local_discovery_tests;
 #[cfg(target_os = "macos")]
 mod macos_status;
 mod mcp;
-mod provider_secrets;
-mod providers;
-mod workspace_files;
 mod membership;
 mod memberships;
 #[path = "backend/messages.rs"]
@@ -201,6 +203,8 @@ mod plan;
 mod plugin_dev;
 #[path = "inference/plugin_engine.rs"]
 mod plugin_engine;
+#[path = "inference/plugin_engine_route.rs"]
+mod plugin_engine_route;
 mod plugin_github;
 #[path = "plugin_host.rs"]
 mod plugin_host;
@@ -238,6 +242,8 @@ pub(crate) mod profile;
 #[cfg(test)]
 #[path = "profile_tests.rs"]
 mod profile_tests;
+mod provider_secrets;
+mod providers;
 #[path = "network/public_directory.rs"]
 mod public_directory;
 #[path = "network/quic.rs"]
@@ -246,6 +252,11 @@ pub mod quic;
 pub mod quic_policy;
 #[path = "backend/quota.rs"]
 mod quota;
+#[path = "backend/trace.rs"]
+mod trace;
+mod mcp_servers;
+mod web_tools;
+mod workspace_view;
 mod rag;
 #[path = "network/registry.rs"]
 mod registry;
@@ -272,6 +283,7 @@ mod serve;
 mod session;
 #[path = "inference/spec_lab.rs"]
 mod spec_lab;
+mod speech;
 #[path = "models/splitter.rs"]
 mod splitter;
 #[path = "models/storage.rs"]
@@ -301,6 +313,7 @@ pub(crate) mod windows_firewall;
 mod windows_firewall_tests;
 #[cfg(any(windows, test))]
 mod windows_status;
+mod workspace_files;
 
 use anyhow::{bail, Context, Result};
 use clap::Parser;
@@ -1910,6 +1923,8 @@ fn merged_bootstrap_nodes(from_config: &[String], cli: &str) -> Vec<String> {
 
 /// Background tasks that go with every gateway.
 fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, bind_port: u16) {
+    // what moved between the plugins, the Chat and the voice assistant (`trace`)
+    crate::trace::install(database.clone());
     crate::plugin_stage_link::install(gw_state.clone());
     // This machine's instances (`crate::instances`), as the host left them.
     crate::instances::start_all(database);
@@ -2252,6 +2267,10 @@ async fn start_node(
         mcp: Default::default(),
         pom_core_update: pom_core_update.clone(),
         providers: Arc::new(crate::providers::Providers::new(
+            database.clone(),
+            &authority_signing_key,
+        )),
+        mcp_servers: Arc::new(crate::mcp_servers::McpServers::new(
             database.clone(),
             &authority_signing_key,
         )),

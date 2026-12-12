@@ -2,9 +2,11 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub mod abi;
+pub mod engine_routes;
 pub mod sandbox;
 pub mod tools;
 
+pub use engine_routes::{EngineRouteSpec, EngineRoutes, RouteUsage};
 pub use sandbox::{
     sandbox_widens, HostSandboxPolicy, PluginSandbox, SandboxLevel, SandboxListen, SandboxNetwork,
     HOST_SANDBOX_ENV,
@@ -178,6 +180,10 @@ pub struct PluginManifest {
     /// (`tools.rs`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<PluginTools>,
+    /// The routes this release's inference engine serves beyond generation;
+    /// absent when it declares none (`engine_routes.rs`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_routes: Option<EngineRoutes>,
     pub key_id: String,
     pub signature: String,
 }

@@ -28,6 +28,44 @@ pub(crate) struct ComponentAssignment {
     pub plugin_code: String,
     #[serde(default)]
     pub options: Value,
+    /// Where it runs: `cpu`, `gpu:<index>` (the node's GPU index), or absent
+    /// for the plugin's main ComfyUI (what earlier records mean).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+}
+
+/// What `component.serve` receives: the assignment and, for a `gpu:<index>`
+/// device, that GPU's entry (`gpu_devices`, as `plugin_engine::node_gpus`
+/// lists it: index, vendor, vendor ordinal), so the plugin pins its ComfyUI
+/// to it.
+pub(crate) fn serve_payload(assignment: &ComponentAssignment, node_gpus: &[Value]) -> Value {
+    let mut payload = serde_json::to_value(assignment).unwrap_or(Value::Null);
+    if let Some(crate::audio::Device::Gpu(index)) = assignment
+        .device
+        .as_deref()
+        .and_then(crate::audio::Device::parse)
+    {
+        payload["gpu_devices"] = node_gpus
+            .iter()
+            .filter(|gpu| gpu["index"].as_u64() == Some(u64::from(index)))
+            .cloned()
+            .collect();
+    }
+    payload
+}
+
+/// Refuses a device that is not `cpu` or a GPU of `node_gpus`.
+pub(crate) fn check_device(device: Option<&str>, node_gpus: &[Value]) -> Result<(), String> {
+    match device.map(|text| (text, crate::audio::Device::parse(text))) {
+        None => Ok(()),
+        Some((text, None)) => Err(format!("invalid device {text}")),
+        Some((_, Some(crate::audio::Device::Gpu(index))))
+            if !crate::audio::has_gpu(node_gpus, index) =>
+        {
+            Err(format!("this machine has no GPU {index}"))
+        }
+        Some(_) => Ok(()),
+    }
 }
 
 /// A plugin operation: `(plugin_code, operation, payload)`. The live one opens
@@ -138,7 +176,14 @@ pub(crate) async fn apply_assignment(
             }
         }
     }
-    let payload = serde_json::to_value(&assignment).unwrap_or(Value::Null);
+    // The machine's GPUs only matter for a component given a device.
+    let node_gpus = match assignment.device {
+        Some(_) => crate::plugin_engine::node_gpus().await.1,
+        None => Vec::new(),
+    };
+    check_device(assignment.device.as_deref(), &node_gpus)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))?;
+    let payload = serve_payload(&assignment, &node_gpus);
     call(
         assignment.plugin_code.clone(),
         "component.serve".into(),
@@ -188,8 +233,14 @@ pub(crate) async fn release_deployment(
 /// Serve again what this node served before (at startup and periodically,
 /// `component.serve` being idempotent in the plugin).
 pub(crate) async fn restore(db: &crate::db::PomDb, call: &PluginCall) {
-    for assignment in load_assignments(db) {
-        let payload = serde_json::to_value(&assignment).unwrap_or(Value::Null);
+    let assignments = load_assignments(db);
+    let node_gpus = if assignments.iter().any(|a| a.device.is_some()) {
+        crate::plugin_engine::node_gpus().await.1
+    } else {
+        Vec::new()
+    };
+    for assignment in assignments {
+        let payload = serve_payload(&assignment, &node_gpus);
         if let Err(error) = call(
             assignment.plugin_code.clone(),
             "component.serve".into(),
@@ -292,6 +343,9 @@ pub(crate) struct MachineFacts {
     pub service_status: Option<String>,
     pub gpu_free_mb: u64,
     pub ram_free_mb: u64,
+    /// Its GPUs as its `/api/ui/node` reports them (`system.gpus`: `index`,
+    /// `name`, `vram_total_mb`...); empty on a machine without one.
+    pub gpus: Vec<Value>,
 }
 
 /// A call to a machine's component route: `(node_id, path, body)`.
@@ -463,6 +517,10 @@ pub(crate) async fn survey_machines(state: &GatewayState) -> Vec<MachineFacts> {
         };
         let (gpu_free_mb, ram_free_mb) =
             crate::deploy::memory_capacity(node.as_ref().and_then(|n| n.get("system")));
+        let gpus = node
+            .as_ref()
+            .and_then(|n| n["system"]["gpus"].as_array().cloned())
+            .unwrap_or_default();
         Some(MachineFacts {
             node_id: peer.node_id.clone(),
             hostname: peer.hostname.clone(),
@@ -475,6 +533,7 @@ pub(crate) async fn survey_machines(state: &GatewayState) -> Vec<MachineFacts> {
             service_status,
             gpu_free_mb,
             ram_free_mb,
+            gpus,
         })
     });
     futures::future::join_all(lookups)
@@ -646,7 +705,7 @@ pub(crate) fn view_of(
                 .map(|r| r.name.clone())
                 .or_else(|| live.first().map(|c| c.name.clone()))
                 .unwrap_or_default();
-            // (component, file name, size, [(node_id, path)]) per stage.
+            // (component, file name, size, [(node_id, device)]) per stage.
             type StageRow = (String, String, u64, Vec<(String, String)>);
             let mut stages: Vec<StageRow> = Vec::new();
             if let Some(record) = record {
@@ -655,7 +714,7 @@ pub(crate) fn view_of(
                         stage.component.clone(),
                         stage.file.name.clone(),
                         stage.file.size_bytes,
-                        stage.replicas.iter().map(|r| (r.node_id.clone(), r.path.clone())).collect(),
+                        stage.replicas.iter().map(|r| (r.node_id.clone(), r.device.clone().unwrap_or_default())).collect(),
                     ));
                 }
             }
@@ -682,7 +741,7 @@ pub(crate) fn view_of(
                 .map(|(component, file, size, replicas)| {
                     let replicas: Vec<Value> = replicas
                         .iter()
-                        .map(|(node_id, _)| {
+                        .map(|(node_id, device)| {
                             let found = live
                                 .iter()
                                 .find(|c| c.component == *component && c.node_id == *node_id);
@@ -693,6 +752,8 @@ pub(crate) fn view_of(
                                     .unwrap_or_else(|| node_id.clone()),
                                 "status": found.map(|c| c.status.clone()).unwrap_or_else(|| "missing".into()),
                                 "in_flight": found.and_then(|c| c.in_flight),
+                                // The device the record gave it; absent: automatic.
+                                "device": (!device.is_empty()).then_some(device),
                             })
                         })
                         .collect();
@@ -965,15 +1026,6 @@ async fn call_local_plugin(
     op: &str,
     body: Vec<u8>,
 ) -> Result<(u16, Vec<u8>), String> {
-    // An LLM on the same physical GPU comes first (`gpu_arbiter.rs`).
-    let need_mb: u64 = load_assignments(&state.database)
-        .iter()
-        .filter(|a| a.deploy_id == deploy_id && a.component == component)
-        .flat_map(|a| a.paths.iter())
-        .filter_map(|path| std::fs::metadata(path).ok())
-        .map(|meta| meta.len().div_ceil(1024 * 1024))
-        .sum();
-    crate::gpu_arbiter::admit_image(need_mb).await;
     let upstream = state
         .plugins
         .query_audit(
@@ -989,6 +1041,25 @@ async fn call_local_plugin(
             upstream["status"].as_str().unwrap_or("not ready")
         ));
     }
+    // An LLM on the same physical GPU comes first (`gpu_arbiter.rs`), weighed
+    // on the card this component runs on: its device, else the PyTorch build
+    // of the plugin's main ComfyUI (`backend`), else the node's first card.
+    let assignments = load_assignments(&state.database);
+    let mine = || {
+        assignments
+            .iter()
+            .filter(|a| a.deploy_id == deploy_id && a.component == component)
+    };
+    let need_mb: u64 = mine()
+        .flat_map(|a| a.paths.iter())
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|meta| meta.len().div_ceil(1024 * 1024))
+        .sum();
+    let card = crate::gpu_arbiter::Card::of(
+        mine().find_map(|a| a.device.as_deref()),
+        upstream["backend"].as_str(),
+    );
+    crate::gpu_arbiter::admit_image(&format!("{deploy_id}/{component}"), need_mb, card).await;
     let port = upstream["port"].as_u64().ok_or("the plugin gave no port")?;
     let token = upstream["token"].as_str().unwrap_or_default();
     let url = format!("http://127.0.0.1:{port}/pom/component/{deploy_id}/{component}/{op}");
@@ -1510,6 +1581,27 @@ mod tests {
         (dir, db)
     }
 
+    #[test]
+    fn a_gpu_device_sends_that_gpu_and_a_missing_one_is_refused() {
+        let gpus = vec![
+            serde_json::json!({"index": 0, "vendor": "nvidia", "ordinal": 0}),
+            serde_json::json!({"index": 1, "vendor": "nvidia", "ordinal": 1}),
+        ];
+        let mut on_gpu = assignment("img-1", "vae", "/m/ae.safetensors");
+        on_gpu.device = Some("gpu:1".into());
+        let payload = serve_payload(&on_gpu, &gpus);
+        assert_eq!(payload["device"], "gpu:1");
+        assert_eq!(payload["gpu_devices"], serde_json::json!([gpus[1]]));
+        let plain = serve_payload(&assignment("img-1", "vae", "/m/ae.safetensors"), &gpus);
+        assert!(plain.get("device").is_none() && plain.get("gpu_devices").is_none());
+        assert!(check_device(Some("cpu"), &[]).is_ok());
+        assert!(check_device(Some("gpu:1"), &gpus).is_ok());
+        assert!(check_device(Some("gpu:2"), &gpus)
+            .unwrap_err()
+            .contains("no GPU 2"));
+        assert!(check_device(Some("tpu"), &gpus).is_err());
+    }
+
     fn assignment(deploy_id: &str, component: &str, path: &str) -> ComponentAssignment {
         ComponentAssignment {
             deploy_id: deploy_id.into(),
@@ -1518,6 +1610,7 @@ mod tests {
             paths: vec![path.into()],
             plugin_code: "imagestudio".into(),
             options: Value::Null,
+            device: None,
         }
     }
 
@@ -2082,6 +2175,7 @@ mod tests {
                     hostname: String::new(),
                     path: format!("/m/{file}"),
                     lora_paths: Vec::new(),
+                    device: None,
                 })
                 .collect(),
             loras: Vec::new(),
@@ -2326,6 +2420,7 @@ mod tests {
             paths: vec!["/m/ae.safetensors".into()],
             plugin_code: "imagestudio".into(),
             options: Value::Null,
+            device: None,
         }];
         assert_eq!(
             serving_plugin(&assignments, "img-1", "vae"),

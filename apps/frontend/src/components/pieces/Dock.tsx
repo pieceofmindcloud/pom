@@ -9,6 +9,7 @@
  * screen and size; a chevron at its end hides it, leaving a thin bar at the
  * bottom edge that brings it back. The choice is kept in this browser.
  */
+import { ShellDockSlot } from "../ShellSlots";
 import { ChevronDown, Settings2, X } from "lucide-react";
 import { storageKey } from "../../lib/brand";
 import clsx from "clsx";
@@ -16,6 +17,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useI18n } from "../../i18n/provider";
 import type { ActivePluginUi } from "../../lib/pluginUi";
+import { ALWAYS_ON_PLUGINS, pluginSurface } from "../../lib/pluginUi";
 import { AppIcon } from "./shared";
 import { usePieces } from "./PiecesProvider";
 import { Launcher } from "./Launcher";
@@ -123,8 +125,12 @@ export function Dock() {
   }, [visible]);
 
   if (gone) return null;
-  const pinned = inOrder(docked.filter((plugin) => !plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
-  const closable = inOrder(docked.filter((plugin) => plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
+  // A `service` plugin keeps running but is not an app icon: it never appears
+  // as a pinned/closable tile here. The Notification Center lists it instead
+  // (`BackgroundServicesWidget`), where its settings gear lives.
+  const appDocked = docked.filter((plugin) => pluginSurface(plugin.code) !== "service");
+  const pinned = inOrder(appDocked.filter((plugin) => !plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
+  const closable = inOrder(appDocked.filter((plugin) => plugin.on_demand), (plugin) => `plugin:${plugin.code}`, order);
   const groups = [system.map((app) => `system:${app.key}`), pinned.map((p) => `plugin:${p.code}`), closable.map((p) => `plugin:${p.code}`)];
 
   /** Drag handlers for an icon: dragging over another of its group moves it there, live. */
@@ -261,7 +267,7 @@ export function Dock() {
             <Settings2 size={11} />
           </button>
         )}
-        {plugin.on_demand && isOpen(plugin) && (
+        {!ALWAYS_ON_PLUGINS.has(plugin.code) && isOpen(plugin) && (
           <button
             type="button"
             disabled={busy === plugin.code}
@@ -322,6 +328,8 @@ export function Dock() {
           {pinned.length > 0 && closable.length > 0 && divider("apps-divider")}
           {closable.map(tile)}
         </ul>
+        {/* A plugin's badge on the dock's right (`shell.dock`). */}
+        <ShellDockSlot />
         <button
           type="button"
           data-testid="dock-hide"

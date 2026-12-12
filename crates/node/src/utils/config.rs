@@ -458,6 +458,12 @@ pub struct ApiKey {
     /// models runs no plugin tool with this machine's data.
     #[serde(default)]
     pub plugin_tools: bool,
+    /// The plugin engine routes the key opens at `/v1/engines/<code>/<path>`
+    /// (`plugin_engine_route`): `*` for every engine, `<code>` for one
+    /// engine's routes, `<code>/<path>` for one route. Empty by default: a
+    /// key handed out for the models reaches no plugin engine route.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub engine_scopes: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2381,6 +2387,7 @@ mod tests {
                     created_at: "2026-01-01T00:00:00Z".into(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
                 ApiKey {
                     id: "active-id".into(),
@@ -2393,6 +2400,7 @@ mod tests {
                     created_at: "2026-02-01T00:00:00Z".into(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
             ],
             blocked_nodes: vec![],

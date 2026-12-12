@@ -352,14 +352,34 @@ pub(crate) struct RemoteDecodeStream {
     pub(super) plan: PipelinePlan,
     pub(crate) initial_trace: RequestTrace,
     pub(super) last_callback_at: Option<Instant>,
-    /// Deadline between two callbacks: one round of the remote head, with the tokens
-    /// it can decode together, across all the hops of the plan.
-    pub(super) callback_deadline: std::time::Duration,
+    /// What a round asks of the chain (`speculate`, one `next_hops` entry per
+    /// hop past the head), from which each callback's deadline is read
+    /// (`callback_deadline`).
+    pub(super) round_meta: serde_json::Value,
+}
+
+/// Deadline between two callbacks of the remote stream: one round of the head
+/// (its tokens across every hop, or the generation's measured step budget,
+/// `relay::frame_deadline_for`) plus, per hop, one default prefill chunk the
+/// round may wait behind. A hop's engine runs one frame at a time, so a
+/// round queues behind another session's prompt chunk on the same peer: the
+/// round's own work fit in 1.25 s, the wait did not, and the generation
+/// failed at its first token while the peer was only busy. A peer that went
+/// down is caught by the connection's end (`ticket.recv` yields `None`), not
+/// by this deadline; it only bounds a live head that stopped making progress.
+pub(crate) fn callback_deadline(round_meta: &serde_json::Value) -> std::time::Duration {
+    let hops = 1 + round_meta
+        .get("next_hops")
+        .and_then(serde_json::Value::as_array)
+        .map_or(0, Vec::len);
+    let queued_chunk = crate::relay::frame_deadline(DEFAULT_CHUNK_TOKENS as usize, 0, hops);
+    crate::relay::frame_deadline_for(round_meta, None).saturating_add(queued_chunk)
 }
 
 impl RemoteDecodeStream {
     pub(crate) async fn next(&mut self, cancellation: &Cancellation) -> Result<SpeculativeStep> {
-        let deadline = self.callback_deadline;
+        // Read each round: the step budget grows as the generation measures the engine.
+        let deadline = callback_deadline(&self.round_meta);
         let meta = cancelable(cancellation, async {
             tokio::time::timeout(deadline, self.ticket.recv())
                 .await
@@ -554,20 +574,17 @@ pub(crate) async fn step_stream(
         ack.bytes_received,
     );
     initial_trace.record_transport_fallback_from_sent(&ack);
-    let callback_deadline = crate::relay::frame_deadline_for(
-        &json!({
-            "speculate": meta.get("speculate").cloned().unwrap_or(serde_json::Value::Null),
-            "next_hops": vec![serde_json::Value::Null; plan.steps.len().saturating_sub(1)],
-        }),
-        None,
-    );
+    let round_meta = json!({
+        "speculate": meta.get("speculate").cloned().unwrap_or(serde_json::Value::Null),
+        "next_hops": vec![serde_json::Value::Null; plan.steps.len().saturating_sub(1)],
+    });
     Ok(RemoteDecodeStream {
         ticket,
         model: model.to_string(),
         plan: plan.clone(),
         initial_trace,
         last_callback_at: None,
-        callback_deadline,
+        round_meta,
     })
 }
 

@@ -366,6 +366,55 @@ last):
   An unknown `model` name (such as `jev-latest`) falls back to the active
   model. Same API key authentication as the rest of `/v1`. See
   `inference.md` 3.9.
+- **Micro-turn** (`turn.rs`): `POST /v1/turn`, one tick of a full-duplex
+  voice call (host SDK 16 `plugin(code).llm.turn`). Body: `messages` (1 to
+  512, roles system/user/assistant, text content), optional `model` (else the
+  active model), `max_tokens` (1 to 256, default 16), `stop`,
+  `listen_threshold` (0 to 1) and `listen_prefix` (default `<`). The caller
+  names no engine: a model a plugin engine serves goes to that engine's `turn`
+  route through the engine route rules below (limits, audit) except the key
+  scope: any inference credential may call `/v1/turn`, as it may
+  `/v1/chat/completions` on that model, so the engine's `turn` is its
+  implementation, not a route the key must be scoped for
+  (`plugin_engine_route::engine_route_for_core`). A `name@d-xxxxxxxx`
+  deployment selector resolves to that deployment; a model
+  of the llama.cpp pipeline is answered by the node with a prefix probe and,
+  when the answer starts with the prefix while `p_listen` is below the
+  threshold, a second generation with the prefix banned (`inference.md`
+  3.9.1). Answer: `text`, `listen`, `p_listen`, `attempts`, `top`,
+  `prompt_tokens`, `cached_tokens`, `completion_tokens`, `timings.total_ms`.
+  Refusals carry `error.code`: `invalid_request` / `invalid_json` (400),
+  `no_model`, `model_not_found`, `model_not_served` (404), `turn_unsupported`
+  (409, the serving plugin engine declares no `turn` route), `output_limit`,
+  `quota` (429), `generation_failed` and `probe_unsupported` (502, a peer too
+  old to report the probability or apply the ban). Like the decision routes it
+  leaves for a remote membership's entry node when its model is that
+  network's (`delegation::DECISION_ROUTES`).
+- **Engine routes** (`plugin_engine_route.rs`): `POST /v1/engines/:code/*path`,
+  the routes a plugin engine declares in its release manifest
+  (`engine_routes`, shown at install) and repeats in its running service
+  (`routes`). An API key whose `engine_scopes` opens the engine (`*`, `<code>`
+  or `<code>/<path>`) gets in. A logged-in panel user's short-lived chat token
+  carries exact `<code>/<path>` scopes from installed manifests, not a blanket
+  bypass; the requested model must still be served by that engine, and the
+  serving node checks the manifest and running service declaration. Other unscoped keys receive
+  `403 engine_scope_required`. Body: a JSON object whose `model` picks the machine, or a media
+  body (`audio/*`, `image/*`, `video/*` from the route's `accept`) with
+  `?model=`; at most 4 MiB, each route's `max_body_kb` checked on the serving
+  machine (413), an undeclared media type 415. The answer has a listed status
+  (200, 400, 404, 409, 413, 422, 429, 503; any other 502), a media type the
+  route declares in `produce` (never one a browser runs), and headers the
+  node sets (`nosniff`, `content-security-policy: sandbox; default-src
+  'none'`, `no-store`); an engine error keeps only its message. Every call is
+  audited with its input and answer (`inference.md` 7.1). Other refusals
+  carry `error.code`: `unknown_route` (404, a path that is not a relative route path),
+  `model_required` / `invalid_json` (400), `model_not_found` and
+  `model_not_served` (404), `engine_mismatch` (409, the model is not served by
+  plugin `:code`), `route_not_declared` (404), `engine_unavailable` (503),
+  `quota` (429). `/v1/models` marks local plugin-engine models with
+  `x_pom.engine` (or `x_pom.engines` for alternatives), which the host SDK 16
+  `plugin(code).engine.models(code)` uses for engine-specific model pickers.
+  See `inference.md` 7.1.
 - **Anthropic** (`messages.rs`): `POST /v1/messages` + OPTIONS,
   `POST /v1/messages/count_tokens` + OPTIONS.
 - **Dashboard** (`webui/`): the `/api/ui/*` plane (see below).
@@ -1033,7 +1082,13 @@ woken in parallel, with a 15-minute ceiling for the barrier.
 A model served by a plugin's inference service (`inference.md`, section 7.1)
 runs through `POST /api/internal/plugins/:code/engine/generate` on the machine
 that serves it: a signed call from a live peer, whose NDJSON answer streams
-back from the plugin's loopback generation server. Its conversation sessions
+back from the plugin's loopback generation server. A route its service
+declares (`POST /v1/engines/:code/*path`) travels as
+`POST /api/internal/plugins/:code/engine/route/*path` (a signed JSON envelope
+with the media type, the body in base64 and the caller; the serving machine
+checks the route against its own plugin and sends back the checked answer with
+the route's unit and audit rule), to a machine that announces
+`engine/plugin-routes-v1`. Its conversation sessions
 travel the same way: `POST /api/internal/plugins/:code/engine/session/file?key=&kind=`
 (one raw file, up to 1 GiB, `kind` = `full`, `delta`, `full_ids` or `delta_meta`)
 and `POST /api/internal/plugins/:code/engine/session/apply` (`{key}`), with the
@@ -1217,7 +1272,10 @@ cluster measurement.
 component on this node (`release` takes an optional `component`).
 `POST /api/ui/image-deploy/plan`, `POST /api/ui/image-deploy` (answers
 `{deploy_id, job_id}` and runs a `deploy` job),
-`POST /api/ui/image-deploy/:deploy_id/{add,remove,redeploy}`,
+`POST /api/ui/image-deploy/:deploy_id/{add,remove,redeploy}` (a stage's
+optional `devices` and `add`'s optional `device` pick `cpu` or `gpu:<index>`
+per machine; each plan verdict carries the machine's `gpus` and the
+`device`, each live replica its `device`),
 `GET /api/ui/image-deployments` and `POST /api/ui/image-undeploy`
 (`AnyAdmin`, except the list's GET, `ServingMember`: a worker's Dashboard
 shows the image models without any image plugin on it, since the view asks
@@ -1228,6 +1286,17 @@ node. The contracts are
 and undeploy through its loopback host API (`/api/plugin-host/image-*`,
 `plugins-ui.md`) only when its node is a principal or admin: the plugin acts
 with that node's own authority, and any other role answers 403.
+
+### Audio models
+
+`/api/ui/audio/{files,apply,release}`, `/api/ui/audio-{machines,deploy,undeploy,deployments}`,
+`POST /v1/audio/transcriptions`, `POST /v1/audio/translations`, `GET /v1/audio/models`,
+`POST /api/ui/chat/transcribe`, `GET /api/ui/chat/audio-models` and the internal
+`POST /api/internal/plugins/whisper/audio/transcribe`: scopes, bodies and refusals in
+`audio.md`.
+`POST /v1/audio/speech`, `GET /v1/audio/voices`, `POST /api/ui/chat/speak`,
+`GET /api/ui/chat/voices` and the internal
+`POST /api/internal/plugins/tts/speech/speak`: in `speech.md`.
 
 ### GPU arbiter
 
@@ -1304,6 +1373,20 @@ tool-call loop against POM; the gateway never runs a tool inside
 
 ### `/mcp`: installed plugins' tools over MCP
 
+A key's `engine_scopes` (`ApiKey.engine_scopes`, the `api_keys.engine_scopes`
+column, a JSON list, empty for keys from before it) are the plugin engine
+routes it opens at `/v1/engines/:code/*path`: `*`, `<code>` or
+`<code>/<path>`. A logged-in panel user's live chat token carries exact
+`<code>/<path>` scopes from installed manifests; it does not bypass scope
+checks. The serving machine still requires the requested model's resolved plan
+to use that engine and both its installed manifest and running service to
+declare the route. Limits, quota and request audit apply to both credential
+types; ordinary model API keys still need an explicit scope.
+Set scopes at creation (`POST /admin/api-keys {engine_scopes}`)
+or on an active key (`POST /admin/api-keys/:id/engine-scopes {scopes}` - an
+empty list closes them, 404 for an unknown or revoked key). The API keys
+screen offers one switch, "Engine routes", which sets `*`.
+
 `GET`/`POST`/`DELETE /mcp` is an MCP server (streamable HTTP, protocol
 versions 2024-11-05 to 2025-11-25) that serves the tools active plugins
 declare in their release manifest. `PluginToolsAuth` admits an active same-node
@@ -1346,7 +1429,7 @@ node's config - are refused, `src/workspace_files.rs`) and
 `pom.edit_file {path, old_string, new_string, replace_all?}` (destructive:
 replaces a string that must occur once unless `replace_all`, in a UTF-8 text
 file under the same rules, and answers how many replacements and the first
-line), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
+line), `pom.ask_user {question, details?, options?, recommended?, multiple?, allow_text?, expires_in_s?, wait_s?, notice_id?}` (asks this machine's operator in the bell and in the Chat: up to 6 options, `recommended` 1-based marks one, `multiple` lets several be chosen with a Send button, `allow_text` adds a free answer; the notice comes from origin `pom`, never persisted across restarts, expires after `expires_in_s` (default 3600). The call waits up to `wait_s` (default 50, at most 110) and returns the chosen labels and the person's words; unanswered it returns the `notice_id`, and calling again with it waits on the same question. `POST /api/ui/notifications/:id/answer` takes `{action}` or `{actions?, text?}`, and the `notification.answer` event carries `actions` and `text` when given; `PluginManager::ask_user`/`wait_answer`), `pom.fetch {url, max_chars?}` and `pom.web_search {query}` (a public web page as text, web search results; private addresses refused), `pom.list_mcp_servers`, `pom.add_mcp_server {name, url, headers?, id?, enabled?}` and `pom.remove_mcp_server {id}` (the last two only for the operator's panel session, never an API key; remote servers' tools are the `mcp-<id>` groups - `mcp-servers.md`), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
 `<code>.<name>`, and sends `notifications/tools/list_changed`. `?plugins=a,b`
 on the `initialize` request opens those plugins, and calling a closed plugin's
 tool opens it. The sessionless revision (2026-07-28, which Goose speaks) is
@@ -1365,10 +1448,49 @@ password only the session cookie opens `/mcp`. `POST /api/ui/notifications/:id/a
 the bell; the plugin receives `notification.answer` (`plugins-ui.md`). Code:
 `crates/node/src/mcp.rs`.
 
+### Remote MCP servers and the workspace file viewer
+
+`/api/ui/mcp-servers` (`LocalOnly`: list, add, change, remove, refresh the
+remote MCP servers the node's `/mcp` offers), `POST /api/ui/workspace/view`
+(`LocalOnly`: a link to a workspace file for the Chat's viewer) and
+`GET /api/workspace-view/:token/*path` (`HandlerAuth`, the link's token is the
+credential; HTML served under a CSP sandbox). Contract:
+`docs/subsystems/mcp-servers.md`.
+
+### Event trace: `/api/ui/trace`
+
+`crates/node/src/backend/trace.rs` keeps in `pom.db` (`event_trace`, the last
+50,000 rows) what moved between the plugins, the Chat and a voice assistant on
+this machine, so a run that went twice can be followed afterwards. The node
+records by itself: `plugin.event` (`POST /api/plugin-host/event`, with
+`mcp_sessions`, the ids of the MCP sessions - one per Chat with the plugin
+open - it reached), `plugin.message` (`POST /api/plugin-host/message`), and
+`tool.call` / `tool.result` for every plugin MCP tool call
+(`plugin_tools::call_plugins`: arguments, caller, outcome, milliseconds, one
+`call` number for both). Recording goes through a bounded queue and one writer
+thread; a full queue drops the entry, the caller never waits.
+
+- `GET /api/ui/trace?after=&limit=&source=&kind=` (`LocalOnly`) answers
+  `{entries, latest}`, oldest first: `{id, at_ms, source, kind, session,
+  summary, payload}`. `after` is the `latest` of the last read; `limit` takes
+  the newest (default 200, at most 2000); `kind` is a prefix (`tool.`).
+- `POST /api/ui/trace` (`LocalOnly`) takes one `{source, kind, session?,
+  summary?, payload?}` or a list of at most 50. `source` and `kind` are short
+  labels (letters, digits, `.`, `_`, `-`, `:`). The Chat writes `source: "chat"`
+  (`apps/frontend/src/lib/trace.ts`: `chat.inbox.deliver`, `chat.inbox.turn`,
+  `chat.event.received|not_open|answered|shown`, `chat.tool`), the Jarvis
+  `source: "plugin:jarvis"` (`jarvis.heard`, `jarvis.command`,
+  `jarvis.understood`, `jarvis.routine_step`, `jarvis.chat_send`,
+  `jarvis.chat_tool`, `jarvis.deliver`, `jarvis.reply`, `jarvis.error`).
+
+The logs plugin's Trace screen reads it.
+
 ### Token budgets, checked before the pipeline
 
 `/v1/chat/completions`, `/v1/completions`, `/v1/messages`, `/api/generate` and
 each question of `/v1/systemone` / `/v1/decisions` call `quota::admit`
+(an engine route, `/v1/engines/:code/*path`, calls it once with no prompt and
+zero tokens)
 (`backend/quota.rs`) after the output-limit check and before the generation
 starts. The POM owns no budget: plans, windows and consumption live in the logs
 plugin of an admin, over the request log the admins already replicate. The
@@ -1378,6 +1500,8 @@ then each live admin through the signed peer call
 `POST /api/internal/plugins/logs/peer/quota.check` (1.5 s each, with the
 request body cut to the system prompt and the newest turns so a project can be
 recognized); the first answer from a plugin with budgets configured decides.
+A plugin engine route call (`/v1/engines/<code>/<path>`) is admitted with `gpu_ms: 1` in the `quota.check` payload and its verdict cached apart (`<owner>|gpu`): the logs plugin measures it against the plan's GPU milliseconds budget, fed by the `usage.gpu_ms` the POM records for each call (bounded by its wall time), never its tokens. The cost is known only after the call, so the call that crosses the budget runs and the next ones are refused.
+
 A ComfyUI generation on network components is admitted the same way (`POST /api/plugin-host/image-job/begin`, `plugins-ui.md`), with `images` in the `quota.check` payload (`quota::check_params`): the logs plugin measures it against the plan's image budget, never its tokens. A refusal is HTTP 429 in the route's own error shape (`rate_limit_error` for
 Anthropic), with `Retry-After` when the window's end is known, and is recorded
 in the audit as a rejected request. With no plugin answering the request goes

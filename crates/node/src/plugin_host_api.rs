@@ -40,6 +40,10 @@
 //!   `POST .../image-deploy` and `POST .../image-undeploy`: the image deploy
 //!   screen's list, survey, deploy and undeploy, only on a principal or admin
 //!   node (403 otherwise), with the node's own authority.
+//! - `POST /api/plugin-host/gpu/lease`: `{gpu_ids: [String], active}` (1 to 16
+//!   card ids as `gpu_identity.rs` writes them) reports the cards the caller
+//!   uses; answers `{ok: true}`. A lease lives 30 s unless renewed (the plugin
+//!   renews every 10 s) and `active: false` drops it at once.
 //! - `POST /api/plugin-host/message`: `{target, type, payload}` delivers
 //!   `plugin.message {id, from, type, payload}` to another plugin of this
 //!   machine (its native backend and its screens); `from` is the caller's
@@ -61,6 +65,7 @@
 //!   `{notice_id}`. A notify with `actions` also adds `notice: {id, actions,
 //!   body}` to an object payload, so an MCP client can answer the same
 //!   confirmation. Payload at most 64 KiB.
+//! - `GET /api/plugin-host/tools`: the other plugins' MCP tools.
 //! - `POST /api/plugin-host/tools/call`: `{name, arguments}` calls another
 //!   plugin's MCP tool (`<code>.<tool>`) with this plugin as `caller_plugin`
 //!   and answers `{content, is_error}`. Calling its own tools is `409`.
@@ -179,6 +184,10 @@ pub(crate) fn routes() -> axum::Router<GatewayState> {
         )
         .route("/api/plugin-host/sign", post(crate::plugin_host_api::sign))
         .route(
+            "/api/plugin-host/gpu/lease",
+            post(crate::plugin_host_api::gpu_lease),
+        )
+        .route(
             "/api/plugin-host/message",
             post(crate::plugin_host_api::message),
         )
@@ -193,6 +202,10 @@ pub(crate) fn routes() -> axum::Router<GatewayState> {
         .route(
             "/api/plugin-host/tools/call",
             post(crate::plugin_host_api::tools_call),
+        )
+        .route(
+            "/api/plugin-host/tools",
+            get(crate::plugin_host_api::tools_list),
         )
         .route(
             "/api/plugin-host/catalog/images",
@@ -755,6 +768,13 @@ pub(crate) async fn message(
         return refuse(StatusCode::BAD_REQUEST, "target and type are required");
     };
     let payload = body.get("payload").cloned().unwrap_or(Value::Null);
+    crate::trace::record(
+        &format!("plugin:{code}"),
+        "plugin.message",
+        "",
+        &format!("{message_type} -> {target}"),
+        json!({ "target": target, "type": message_type, "payload": payload }),
+    );
     match state
         .plugins
         .send_plugin_message(&code, target, message_type, payload)
@@ -873,12 +893,36 @@ pub(crate) async fn event(
         Some(id) => with_notice(payload, id, &body["notify"]),
         None => payload,
     };
-    state.mcp.publish(&code, kind, payload);
+    let reached = state.mcp.publish(&code, kind, payload.clone());
+    crate::trace::record(
+        &format!("plugin:{code}"),
+        "plugin.event",
+        "",
+        &format!("{kind} -> {} Chat session(s)", reached.len()),
+        json!({ "type": kind, "payload": payload, "mcp_sessions": reached }),
+    );
     let answer = match notice_id {
         Some(id) => json!({ "notice_id": id }),
         None => json!({}),
     };
     (StatusCode::ACCEPTED, Json(answer)).into_response()
+}
+
+/// `GET /api/plugin-host/tools`: the other active plugins' MCP tools, so a
+/// plugin offers them as targets (`{groups: [{code, summary, tools: [{name,
+/// description, input_schema, destructive}]}]}`); the caller's own are left out.
+pub(crate) async fn tools_list(State(state): State<GatewayState>, headers: HeaderMap) -> Response {
+    let code = match caller_code(&state, &headers) {
+        Ok(code) => code,
+        Err(response) => return response,
+    };
+    let groups: Vec<Value> = crate::plugin_tools::all_groups(&state)
+        .await
+        .into_iter()
+        .filter(|group| group.code != code)
+        .map(|group| json!({"code": group.code, "summary": group.summary, "tools": group.tools}))
+        .collect();
+    Json(json!({ "groups": groups })).into_response()
 }
 
 /// `POST /api/plugin-host/tools/call`.
@@ -954,6 +998,42 @@ pub(crate) async fn sign(
     .into_response()
 }
 
+/// `POST /api/plugin-host/gpu/lease`.
+pub(crate) async fn gpu_lease(
+    State(state): State<GatewayState>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    let code = match caller_code(&state, &headers) {
+        Ok(code) => code,
+        Err(response) => return response,
+    };
+    let ids: Vec<String> = body["gpu_ids"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    let listed = body["gpu_ids"].as_array().map_or(0, Vec::len);
+    if ids.is_empty()
+        || listed != ids.len()
+        || ids.len() > 16
+        || ids.iter().any(|id| id.is_empty() || id.len() > 128)
+    {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "gpu_ids needs 1 to 16 card ids of 1 to 128 bytes",
+        );
+    }
+    let Some(active) = body["active"].as_bool() else {
+        return refuse(StatusCode::BAD_REQUEST, "active must be a boolean");
+    };
+    crate::gpu_arbiter::set_lease(&code, ids, active, std::time::Instant::now());
+    Json(json!({"ok": true})).into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1018,6 +1098,46 @@ mod tests {
         }
         let response = node(State(state.clone()), headers(&token)).await;
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn lease_route_needs_the_plugin_token() {
+        let (state, _) = state_with_plugin().await;
+        for h in [HeaderMap::new(), headers("not-the-token")] {
+            let response = gpu_lease(
+                State(state.clone()),
+                h,
+                Json(json!({"gpu_ids": ["GPU-x"], "active": true})),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+
+    #[tokio::test]
+    async fn lease_route_records_cards() {
+        let (state, token) = state_with_plugin().await;
+        let call = |body: Value| gpu_lease(State(state.clone()), headers(&token), Json(body));
+        let ok = call(json!({"gpu_ids": ["GPU-route"], "active": true})).await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(crate::gateway::testkit::body_of(ok).await["ok"], true);
+        assert!(crate::gpu_arbiter::leased_cards(std::time::Instant::now()).contains("GPU-route"));
+        let off = call(json!({"gpu_ids": ["GPU-route"], "active": false})).await;
+        assert_eq!(off.status(), StatusCode::OK);
+        assert!(!crate::gpu_arbiter::leased_cards(std::time::Instant::now()).contains("GPU-route"));
+        for bad in [
+            json!({"gpu_ids": ["GPU-route"]}),
+            json!({"gpu_ids": ["GPU-route"], "active": "yes"}),
+            json!({"gpu_ids": [""], "active": true}),
+            json!({"gpu_ids": ["x".repeat(129)], "active": true}),
+        ] {
+            assert_eq!(call(bad).await.status(), StatusCode::BAD_REQUEST);
+        }
+        let empty = call(json!({"gpu_ids": [], "active": true})).await;
+        assert_eq!(empty.status(), StatusCode::BAD_REQUEST);
+        let many: Vec<String> = (0..17).map(|i| format!("GPU-{i}")).collect();
+        let over = call(json!({"gpu_ids": many, "active": true})).await;
+        assert_eq!(over.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -1252,6 +1372,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: true,
+            engine_scopes: Vec::new(),
         };
         state.database.insert_api_key(&api_key).unwrap();
         state.auth.write().await.api_keys.push(api_key);
@@ -1450,7 +1571,9 @@ mod tests {
             State(state.clone()),
             axum::extract::Path(id.to_owned()),
             Json(crate::plugins::NoticeAnswerBody {
-                action: action.to_owned(),
+                action: Some(action.to_owned()),
+                actions: Vec::new(),
+                text: None,
             }),
         )
         .await

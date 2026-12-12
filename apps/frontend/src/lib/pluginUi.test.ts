@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { pluginAssetUrl, pluginDisplayName, pluginSlot, pluginLabel, pluginMenuItems, pluginRouteProfiles, pluginUiSnapshot, resolvePluginRoute, setPluginUi, type ActivePluginUi } from "./pluginUi";
+import { pluginAssetUrl, pluginDisplayName, pluginSlot, pluginLabel, pluginMenuItems, pluginRouteProfiles, pluginSurface, isServicePlugin, pluginUiSnapshot, resolvePluginRoute, setPluginUi, type ActivePluginUi } from "./pluginUi";
 import { canAccessRoute } from "./access";
 import { navForProfile } from "../components/nav";
 
@@ -469,5 +469,30 @@ describe("plugin slots", () => {
     ]);
 
     expect(pluginSlot("chat.telemetry")?.code).toBe("base");
+  });
+});
+
+describe("plugin surface", () => {
+  afterEach(() => setPluginUi([]));
+
+  it("defaults to app and reads a service manifest", () => {
+    setPluginUi([plugin]);
+    expect(pluginSurface("acme")).toBe("app");
+    expect(isServicePlugin("acme")).toBe(false);
+
+    setPluginUi([{ ...plugin, manifest: { ...plugin.manifest, surface: "service" } }]);
+    expect(pluginSurface("acme")).toBe("service");
+    expect(isServicePlugin("acme")).toBe(true);
+    expect(pluginUiSnapshot()[0].manifest.surface).toBe("service");
+  });
+
+  it("treats an unknown or absent surface as app, and keeps a valid one", () => {
+    setPluginUi([{ ...plugin, manifest: { ...plugin.manifest, surface: "widget" as "service" } }]);
+    // An invalid value is refused by the validator: the manifest is dropped.
+    expect(pluginUiSnapshot()).toHaveLength(0);
+
+    setPluginUi([{ ...plugin, manifest: { ...plugin.manifest, surface: undefined } }]);
+    expect(pluginSurface("acme")).toBe("app");
+    expect(pluginUiSnapshot()[0].manifest.surface).toBeUndefined();
   });
 });

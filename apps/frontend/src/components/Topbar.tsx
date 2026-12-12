@@ -22,6 +22,7 @@ import { SystemAppIcon, systemApps, useMenuSections } from "./pieces/systemApps"
 import { NotificationCenter } from "./pieces/NotificationCenter";
 import { NetworksMenu } from "./pieces/NetworksMenu";
 import { DemoClock } from "./DemoMode";
+import { ShellToolbarSlot } from "./ShellSlots";
 import { SidebarContent } from "./Sidebar";
 import { Badge, Dot, Skeleton } from "./ui";
 import { PomMenu } from "./pieces/PomMenu";
@@ -260,6 +261,8 @@ export function Topbar() {
             <DesktopModeButton />
           </span>
           <NetworksMenu />
+          {/* A plugin's control beside the date and time (`shell.toolbar`). */}
+          <ShellToolbarSlot />
           {/* The Notification Center, opened by the date and time (only the
               time on a phone), on every screen size: it holds the usage and
               the bell's activity that a phone used to show as two icons. */}

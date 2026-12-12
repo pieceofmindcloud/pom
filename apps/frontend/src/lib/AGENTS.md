@@ -26,6 +26,44 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   reconnects an MCP session that failed at mount.
   `queries.ts` `useChatAgents` reads `GET /api/ui/chat/agents`.
 
+- `chatAudio.ts` - the Chat's attached audio: `isAudioFile` (WAV, MP3, FLAC, Ogg),
+  `audioModels` and `transcribe` over `/api/ui/chat/audio-models` and
+  `/api/ui/chat/transcribe` with the node's chat key (`chatImage.ts` `withKey`).
+- `chatSpeech.ts` - the network's voices: `speechVoices` and `speakText` (a WAV
+  blob) over `/api/ui/chat/voices` and `/api/ui/chat/speak` with the chat key;
+  host SDK 13 `plugin(code).speech` (`docs/subsystems/speech.md`).
+- `chatEngine.ts` - host SDK 16 `plugin(code).engine.call` and `.models`:
+  declared plugin-engine routes and `/v1/models` entries tagged with
+  `x_pom.engine` or `x_pom.engines`, all through the same chat key and node
+  enforcement as the audio/speech helpers; and `llmTurn`
+  (`plugin(code).llm.turn`), a micro-turn on `/v1/turn` with the model
+  `chatAsk.ts` `pickModel` chooses.
+- `chatInbox.ts` - text a plugin hands to the Chat (`plugin(code).chat.send`, host
+  version 11): a queue on the panel's top window that `routes/Chat.tsx` drains while
+  mounted (`subscribeChatInbox`), sending a turn or filling the composer; with no
+  Chat mounted it opens `/chat`. Each message goes to **one** Chat, the last
+  mounted whose frame still exists (`frameAlive`: a closed window's iframe may
+  not have unsubscribed); every mounted Chat used to take it, and a Chat
+  window beside another Chat ran the same turn, its tools and their events
+  twice. Host version 14: a submitted text resolves with
+  the reply (waiters keyed by reply id, settled by the Chat when its stream
+  ends), carries an `instruction` added to the request, and `onChatReply` hears
+  the replies to events of a conversation the plugin spoke in.
+- `trace.ts` - the Chat's side of the node's event trace (`POST /api/ui/trace`,
+  `backend/trace.rs`): `traceChat` batches entries every 400 ms, tagged with
+  the Chat window's `chatInstance`, and drops a failed send; off under
+  Vitest. `Chat.tsx` records each plugin event received, answered or only
+  shown, each inbox turn and each tool call; `chatInbox.ts` each delivery
+  and how many Chats were live.
+- `chatAsk.ts` - `askChat`, a plugin's turn answered without the Chat screen
+  (`plugin(code).chat.ask`, host version 12): streams `/v1/chat/completions`
+  with the chat key and keeps the turns in the plugin's conversation
+  (`ChatSession.askedBy`) through `chatStore.ts` `saveChatSession`, which
+  writes outside React and tells every `useChatSessions` with a same-tab event.
+  An optional `system` instruction (host version 14) goes first and is not kept.
+- `voiceLeader.ts` - which tab of the browser may listen to the microphone
+  (`plugin(code).voice.leader`, host version 12): the tab focused last leads,
+  over a `BroadcastChannel`; tests in `voiceLeader.test.ts`.
 - `api.ts` - fetch wrapper over relative paths with same-origin credentials,
   connection-key auth, administrative-password auth only for `/api/ui/**`,
   `/api/transfer/**` and `/admin/**`, conditional JSON GETs with ETag caching, the SSE reader and the deployment
@@ -51,6 +89,18 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
+- `toolTrust.ts` - the prompt injection guard of the Chat's tool rounds:
+  `readsOutside` (`pom.fetch`, `pom.web_search`, `mcp-*`) and
+  `confirmReason(name, destructive, earlier)`: `destructive`, or `untrusted`
+  for a tool that acts after the reply read outside text (read-only `pom.*`
+  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person with
+  `chatPlugins.confirmUntrusted`. Test: `toolTrust.test.ts`.
+- `fileViewer.ts` - the Chat's file viewer: `FileOpenContext` (provided by
+  `routes/Chat.tsx`, read by `components/Markdown.tsx`), `looksLikeFile` (a
+  path or name with a known extension, never a web address),
+  `openWorkspaceFile` (`POST /api/ui/workspace/view`, answers
+  `{url, name, path, mime}`) and `needsNativeViewer`. Contract:
+  `docs/subsystems/mcp-servers.md` section 3.
 - `clipboard.ts` - `copyText(text)`: every copy button goes through it. It uses `navigator.clipboard` only in a secure context (HTTPS or localhost) and falls back to a hidden `<textarea>` + `document.execCommand("copy")`, so copying works when the UI is opened over plain HTTP. Never call `navigator.clipboard` directly.
 - `chatModels.ts` - presentation-only options for the chat; hides deployment-qualified ids containing `@d-` while leaving the backend catalog unchanged.
 - `chatStore.ts` - conversation sessions persisted in `localStorage`, cross-tab
@@ -72,7 +122,10 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `open`/`close`, `onEvent` (`notifications/message` data `{plugin, type,
   payload}`), `onToolsChanged`, `dispose`. `openAiTools`/`toOpenAiName` turn
   `harness.send_message` into the OpenAI-safe `harness__send_message` and back.
-  `chatMcp.ts` `useChatMcp` is the Chat's session: one connection per mount,
+  `chatVoice.ts` `splitVoice` takes a reply's `[voice]...[/voice]` parts (the
+  voice assistant's spoken text) out of the drawn text, for the Chat's Voice
+  chip; while streaming it also hides an open part and a half written tag.
+  `chatMcp.ts` `useChatMcp` is the Chat's session: one connection per mount (when `listTools` fails - the node restarted and forgot the session - `currentTools` connects again, reopens the conversation's plugins and `getClient` hands the new client to the tool runner; before, every turn went out with no tools until a reload),
   the server's open plugins synced to `ChatSession.openPlugins`. A
   `chatStore` `onToolCalls` that returns `{messages, tools?}` continues the
   request on the same reply (tool rounds).
@@ -106,7 +159,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   the slot, not in the POM.
 - `deleteModel.ts` - two-step delete of a GGUF with a warnings/force round trip.
 - `deployMemory.ts` - last deploy per model remembered in `localStorage` for the Deploy screen, including the operational name and strategy when available. Keys are namespaced by kind (`whole:<name>` for a whole model), because a shard set and a model routinely share a name.
-- `inferenceServices.ts` - `inferenceServicesOf` groups the `inference` services that plugins publish in `node.plugin_services` (Strata, for example) by plugin code, with the GGUF architectures the engine runs, the settings it publishes and the machines that can take a model; `serviceRunsModel` is the architecture filter the Deploy screen applies to whole models.
+- `inferenceServices.ts` - `inferenceServicesOf` groups the `inference` services that plugins publish in `node.plugin_services` (Strata, for example) by plugin code, with the GGUF architectures the engine runs, the settings it publishes and the machines that can take a model; `serviceRunsModel` is the filter the Deploy screen applies to whole models: the architecture for a GGUF, `hf_architectures` for a safetensors folder, `folder_formats` for a model package folder.
 - `wholeModels.ts` - `wholeModelsOf` names each un-sliced model of the cluster catalog once, collecting its holders and `source`, the Hugging Face repository and file any holder downloaded it from (matched by path in the peer's `hf_sources`), with the other parts of a split file. `tensorParallelModelsOf` groups `ShardSet.tp_parts` by source group and TP width, preserving rank holders for the Deploy screen. The menu the Deploy screen needs before it has a plan; a model whose GGUF header gave no layer count stays in the list on purpose, so the node can say what is wrong with the file.
 - `wholeModels.ts` `networkCatalogOf` - the cluster catalog as one `CatalogResponse` (one row per file name, failed peers skipped), the Models screen's source for a demonstration visitor.
 - `format.ts` - number/time formatting in the active locale plus node-state
@@ -306,6 +359,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   activate the license; apply a licensed update), `useMachinesPlugins` (each
   machine's plugins and repositories, query key `cluster-plugins`),
   and `runMachineAction`; releases come from `pluginReleases.ts`.
+- `pluginEngineRoutes.ts` - the `engine_routes` a plugin's release declares, for the install dialog:
+  `engineRoutePath`, `engineRouteDetail` (media, size, unit, whether the input is kept) and
+  `engineRoutesWiden` (an update that adds or widens a route).
 - `pluginCatalog.ts` - reads the public plugin catalog through this node
   (`/api/ui/plugin-catalog`, `api.ts`), so the page never leaves its own origin
   and the store's CORS policy does not matter; `fetchPublicPluginCatalog` takes an
@@ -538,8 +594,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   while running or 10s idle, `useTransfers(enabled)` 2s, `useOffers(enabled)` 2s while
   waiting or 10s idle, `useAdminNodes()` 8s, `usePluginUi()` 30s (the active
   plugins' `pom-plugin-ui/v1` manifests),
-  `useServableModels()` 30s. The latter preserves `context_length` and
-  `max_input_tokens` from `/v1/models` for the Chat attachment guard. A refusal
+  `useServableModels()` 30s. The latter preserves `context_length`,
+  `max_input_tokens` and `x_pom.engine`/`x_pom.engines` from `/v1/models` (the
+  Chat attachment guard and host SDK engine model picker). A refusal
   or transport failure in the capability read becomes the explicit
   `unavailable` state, never an empty capability.
 - `useCluster()` 5s with conditional GET, `useLocalCatalog()` 30s (stale 15s), `useClusterCatalog(enabled)` 60s, `usePaths()` (stale 30s), `useCacheTypes()` (stale 30s), `useJobs()` 2s while running or 10s idle, `useTransfers()` 2s, `useOffers()` 2s while waiting or 10s idle, `useAdminNodes()` 8s, `useRequestLog({node_id, user, api_key, model, prompt, from, to, limit, offset})` 3s, `useRequestStats({node_id, user, api_key, model, prompt, from, to}, enabled)` 30s while the statistics tab is open, `useServableModels()` 30s. The two catalogs switch to 2s polling while `metadata_complete` is false, so the quick inventory is replaced by the headers without waiting for the normal interval.
@@ -575,6 +632,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   telemetry snapshot.
 - `turnsOnly(messages)` - drops `role: "event"` entries (model-change marks) before the transcript travels in a request.
 - `turnsOnly(messages)` - drops event marks and substitutes `requestContent` when a visible chat message carries private telemetry-analysis content.
+- `historyContent(message)` - an earlier message as the request carries it: an image the model made as `[generated an image: ...]`, and an answer's tool runs as a leading `[before this answer the tools ... were called; call them again for a new request]` note (a text part first for multipart content). Without it the transcript kept only the text, and an answer like "one moment, I am checking" taught a small model to answer the same request again with that sentence alone, calling nothing.
 - `titleFrom(text)` / `emptySession(model)` / `newId()` - defaults and ids; `titleFrom` stops the first message from overwriting a `titled` session's chosen name.
 
 ### Attachments
@@ -767,7 +825,7 @@ would go.
 - `components/Notifications.tsx` and `routes/Transfers.tsx` use `transferStatus` and `transferLabel`.
 - `components/Sidebar.tsx` uses `theme`.
 - `i18n/locales.ts` is imported by `api.ts` and `chatStore.ts` (`getActiveLocale`) for non-React localized strings.
-- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`. The queries accept `user` and `model` besides the period and identity filters.
+- Backend endpoints hit from this folder: `/api/ui/node`, `/api/ui/cluster`, `/api/ui/models`, `/api/ui/cluster/models`, `/api/ui/peer/:node_id/runtime`, `/api/ui/paths`, `/api/ui/jobs`, `/api/ui/requests`, `/api/ui/requests/stats`, `/api/ui/network/info`, `/api/ui/network/geo/*`, `/api/ui/models/delete`, `/api/ui/deployments`, `/api/ui/deploy/node`, `/api/ui/deploy/node/remove`, `/api/ui/undeploy`, `/api/ui/leave`, `/api/ui/dev/update`, `/api/transfer/jobs`, `/api/transfer/offers`, `/admin/nodes`, `/admin/api-keys`, `/v1/models`, `/v1/engines/:code/*path` and `/v1/turn` (host SDK 16). The queries accept `user` and `model` besides the period and identity filters.
 - The Chat of any profile with a model selected reads
   `/api/ui/infer/heads?model=...`, which `AnyMember` authorizes and which
   returns only the layer-zero candidates, the chosen node, load and RTT with
@@ -812,7 +870,7 @@ The mechanism lives in `docs/subsystems/plugins-ui.md`; these are the files that
 - `pluginEvents.ts` - the `pom-plugin-events/v1` protocol: envelope, bus, delivery to
   `iframe[data-pom-plugin]`, the `notification.notify`/`confirm` commands, the `loader.*` commands
   (executed by `pluginLoader.ts` without the bridge) and `publishLoaderRetry`, `forwardNodeEvent`
-  for the node's own envelopes, and `scopedPluginApi(code).rpc`/`.loader`. The one that executes is the
+  for the node's own envelopes, and `scopedPluginApi(code).rpc`/`.loader`/`.engine`. The one that executes is the
   `PluginBridge` (`components/`).
 - `pluginInbox.ts` - the plugins' inbox in the bell: `notification.confirm` questions with
   Accept/Decline (this tab only) and `notification.notify` warnings without buttons, unread until

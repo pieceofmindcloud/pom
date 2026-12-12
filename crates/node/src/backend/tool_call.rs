@@ -1470,30 +1470,113 @@ fn parse_call_body(raw: &str, kind: CallKind) -> Result<(String, serde_json::Val
                     .ok_or_else(fallback);
             }
             if raw.trim_start().starts_with("<function=") {
-                return parse_function_call_xml(raw).ok_or_else(fallback);
+                return parse_function_call_xml(raw)
+                    .or_else(|| parse_loose_function_call(raw))
+                    .ok_or_else(fallback);
             }
             if let Some(repaired) = repair_parameter_opening(raw) {
                 if raw.trim_end().ends_with("</function>") {
                     return parse_function_call_xml(&repaired).ok_or_else(fallback);
                 }
             }
+            if let Some(call) = parse_loose_function_call(raw) {
+                return Ok(call);
+            }
             if let Some(call) = parse_arg_key_call(raw) {
                 return Ok(call);
             }
-            match serde_json::from_str::<serde_json::Value>(raw.trim()) {
-                Ok(v) => match v.get("name").and_then(|n| n.as_str()) {
-                    Some(name) if !name.is_empty() => Ok((
-                        name.to_string(),
-                        decode_json_arguments(
-                            v.get("arguments").cloned().unwrap_or_else(|| json!({})),
-                        ),
-                    )),
-                    _ => Err(fallback()),
-                },
-                Err(_) => Err(fallback()),
-            }
+            serde_json::from_str::<serde_json::Value>(raw.trim())
+                .ok()
+                .and_then(|value| parse_json_call(&value))
+                .ok_or_else(fallback)
         }
     }
+}
+
+/// A JSON `<tool_call>` body. The Hermes form is `{"name", "arguments"}`;
+/// models also write the name under `function` (a string, or an object with
+/// its own `name` and `arguments`) and the arguments under `parameters`, as
+/// the tool's definition names them: `{"function": "list_agents",
+/// "parameters": {}}`. Left as text, such a call reached the person instead
+/// of running.
+fn parse_json_call(value: &serde_json::Value) -> Option<(String, serde_json::Value)> {
+    let function = value.get("function");
+    let name = value
+        .get("name")
+        .and_then(|n| n.as_str())
+        .or_else(|| function.and_then(|f| f.as_str()))
+        .or_else(|| {
+            function
+                .and_then(|f| f.get("name"))
+                .and_then(|n| n.as_str())
+        })
+        .filter(|name| !name.is_empty())?;
+    let arguments = value
+        .get("arguments")
+        .or_else(|| value.get("parameters"))
+        .or_else(|| function.and_then(|f| f.get("arguments")))
+        .or_else(|| function.and_then(|f| f.get("parameters")))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    Some((name.to_string(), decode_json_arguments(arguments)))
+}
+
+/// A `<tool_call>` body whose function opener lost its brackets, seen from
+/// quantized models in the Chat: `function=NAME` (or `<function=NAME` with no
+/// `>`), then nothing, regular `<parameter=K>V</parameter>` parameters, or
+/// parameters written as attributes (`<parameter=parameter code="x">`,
+/// `<parameter code="x"/>`), whose `key="value"` pairs are the arguments.
+fn parse_loose_function_call(raw: &str) -> Option<(String, serde_json::Value)> {
+    let body = raw.trim();
+    let body = body.strip_prefix('<').unwrap_or(body);
+    let after = body.strip_prefix("function")?.trim_start();
+    let after = after.strip_prefix('=').or_else(|| after.strip_prefix(':'))?.trim_start();
+    let after = after.trim_start_matches(['"', '\'']);
+    let name_len = after
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')))
+        .unwrap_or(after.len());
+    let name = &after[..name_len];
+    if name.is_empty() {
+        return None;
+    }
+    let rest = after[name_len..]
+        .trim_start_matches(['"', '\''])
+        .trim_start()
+        .trim_start_matches('>');
+    let rest = rest.trim().trim_end_matches("</function>").trim();
+    if rest.is_empty() {
+        return Some((name.to_string(), json!({})));
+    }
+    // Regular parameters: read as the `<function=NAME>` form.
+    if rest.contains("</parameter>") {
+        return parse_function_call_xml(&format!("<function={name}>{rest}</function>"));
+    }
+    // Parameters as attributes of `<parameter...>` tags.
+    let mut args = serde_json::Map::new();
+    let mut tail = rest;
+    while let Some(open) = tail.find("<parameter") {
+        let tag_end = tail[open..].find('>').map(|i| open + i)?;
+        let tag = &tail[open + "<parameter".len()..tag_end];
+        let mut attrs = tag.trim_start_matches(|c: char| c == '=' || c.is_ascii_alphanumeric() || c == '_');
+        if tag.starts_with(char::is_whitespace) {
+            attrs = tag;
+        }
+        let mut rest_attrs = attrs.trim().trim_end_matches('/');
+        while let Some(eq) = rest_attrs.find("=\"") {
+            let key = rest_attrs[..eq].trim();
+            let value_start = eq + 2;
+            let close = rest_attrs[value_start..].find('"')? + value_start;
+            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+                args.insert(key.to_string(), decode_parameter_value(&rest_attrs[value_start..close]));
+            }
+            rest_attrs = &rest_attrs[close + 1..];
+        }
+        tail = &tail[tag_end + 1..];
+    }
+    if args.is_empty() && !tail.trim().is_empty() && tail.trim() != "</parameter>" {
+        return None;
+    }
+    Some((name.to_string(), serde_json::Value::Object(args)))
 }
 
 /// The `<tool_call>NAME<arg_key>K</arg_key><arg_value>V</arg_value>…</tool_call>`
@@ -2359,6 +2442,50 @@ pub(crate) fn parse_output_truncated_with_tools(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_bracketless_opener_with_named_parameters_and_a_function_closer_is_a_call() {
+        let parts = super::parse_output(
+            "<tool_call> function=DeepWiki <parameter name=\"target\">OpenCV - documentação geral</parameter> </function> </tool_call>",
+        );
+        assert!(
+            matches!(&parts[..], [super::OutputPart::ToolCall { name, arguments }]
+                if name == "DeepWiki" && arguments == &serde_json::json!({"target": "OpenCV - documentação geral"})),
+            "{parts:?}"
+        );
+    }
+
+    #[test]
+    fn a_function_opener_without_brackets_is_still_a_call() {
+        let plain = super::parse_output("Vou verificar.\n\n<tool_call> function=pom__list_mcp_servers </tool_call>");
+        assert!(
+            matches!(&plain[..], [super::OutputPart::Text(_), super::OutputPart::ToolCall { name, arguments }]
+                if name == "pom__list_mcp_servers" && arguments == &serde_json::json!({})),
+            "{plain:?}"
+        );
+        let attrs = super::parse_output(
+            "<tool_call> function=pom__open_plugin <parameter=parameter code=\"mcp-deepwiki\"> </tool_call>",
+        );
+        assert!(
+            matches!(&attrs[..], [super::OutputPart::ToolCall { name, arguments }]
+                if name == "pom__open_plugin" && arguments == &serde_json::json!({"code": "mcp-deepwiki"})),
+            "{attrs:?}"
+        );
+        let regular = super::parse_output(
+            "<tool_call>function=pom__fetch\n<parameter=url>https://a.example</parameter>\n</tool_call>",
+        );
+        assert!(
+            matches!(&regular[..], [super::OutputPart::ToolCall { name, arguments }]
+                if name == "pom__fetch" && arguments == &serde_json::json!({"url": "https://a.example"})),
+            "{regular:?}"
+        );
+        let attribute = super::parse_output("<tool_call><function=pom__close_plugin <parameter code=\"chat\"/></tool_call>");
+        assert!(
+            matches!(&attribute[..], [super::OutputPart::ToolCall { name, arguments }]
+                if name == "pom__close_plugin" && arguments == &serde_json::json!({"code": "chat"})),
+            "{attribute:?}"
+        );
+    }
+
     use super::*;
 
     #[test]
@@ -2748,6 +2875,37 @@ mod tests {
             }
             other => panic!("expected a tool call, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_json_call_with_function_and_parameters_is_a_call() {
+        // Qwen with many tools declared wrote this to the Ghostly phone assistant.
+        let raw = "<tool_call>\n{\"function\": \"harness__list_agents\", \"parameters\": {}}\n</tool_call>";
+        assert_eq!(
+            parse_output(raw),
+            vec![OutputPart::ToolCall {
+                name: "harness__list_agents".into(),
+                arguments: json!({}),
+            }]
+        );
+        let nested = r#"<tool_call>{"function":{"name":"Bash","arguments":"{\"command\":\"ls\"}"}}</tool_call>"#;
+        assert_eq!(
+            parse_output(nested),
+            vec![OutputPart::ToolCall {
+                name: "Bash".into(),
+                arguments: json!({"command": "ls"}),
+            }]
+        );
+        let mut scanner = TagScanner::new();
+        let mut events = Vec::new();
+        for piece in raw.as_bytes().chunks(7) {
+            events.extend(scanner.feed(std::str::from_utf8(piece).unwrap()));
+        }
+        events.extend(scanner.finish());
+        assert!(events.iter().any(|event| matches!(
+            event,
+            ScanEvent::ToolCallClose(Ok((name, _))) if name == "harness__list_agents"
+        )));
     }
 
     #[test]

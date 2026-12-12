@@ -55,7 +55,14 @@ impl RequestActivity {
     }
 
     pub fn mark_at(&self, timestamp_ms: u64) {
-        self.last_ms.store(timestamp_ms, Ordering::Relaxed);
+        // Zero means "never marked" (`is_quiet_for`).
+        self.last_ms.store(timestamp_ms.max(1), Ordering::Relaxed);
+    }
+
+    /// No request for `grace`, or none ever.
+    pub fn is_quiet_for(&self, grace: std::time::Duration) -> bool {
+        let last = self.last_ms.load(Ordering::Relaxed);
+        last == 0 || monotonic_ms().saturating_sub(last) >= grace.as_millis() as u64
     }
 
     pub fn is_idle(&self, idle_minutes: u32) -> bool {

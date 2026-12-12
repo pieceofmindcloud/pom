@@ -49,6 +49,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ImageDeployStudio } from "../components/ImageDeployStudio";
+import { AudioDeployStudio } from "../components/AudioDeployStudio";
 import {
   Check,
   ChevronDown,
@@ -77,7 +78,7 @@ import { DeployProgressModal } from "../components/DeployProgressModal";
 import { trackOf } from "../components/PipelineRail";
 import { fileSourceOn, tensorParallelModelsOf, wholeModelsOf } from "../lib/wholeModels";
 import { evenSplit, isWholeRangeSplit, splitOverMarked, validEnds, wholeRangesOf, type SplitBalance } from "../lib/wholeRanges";
-import { inferenceServicesOf, serviceRunsModel, defaultEngineRunsModel,
+import { inferenceServicesOf, serviceRunsModel, serviceGpus, defaultEngineRunsModel,
   serviceCutsRanges,
   serviceRunsSlices, serviceTakesDraft } from "../lib/inferenceServices";
 import {
@@ -365,6 +366,7 @@ export function DeployModel() {
   // `?mode=image`: the image model mode (a pipeline of three stages).
   const [searchParams, setSearchParams] = useSearchParams();
   const imageMode = searchParams.get("mode") === "image";
+  const audioMode = searchParams.get("mode") === "audio";
   const toast = useToast();
   const invalidate = useInvalidate();
   const jobs = useJobs();
@@ -1163,11 +1165,14 @@ export function DeployModel() {
   }
 
   /** The screen's picks as the request wants them; "link" sends nothing. */
+  // A Basalt pack is its own projector: vision is a switch, never another file.
+  const ownProjector = chosen.endsWith(".basalt");
+
   function sidecarChoices() {
     const choice = (pick: SidecarPick) =>
       pick.mode === "link" ? undefined : { mode: pick.mode, file: pick.mode === "file" ? pick.file ?? null : null };
     return {
-      ...(choice(visionPick) ? { vision_choice: choice(visionPick) } : {}),
+      ...(!ownProjector && choice(visionPick) ? { vision_choice: choice(visionPick) } : {}),
       ...(choice(mtpPick) ? { mtp_choice: choice(mtpPick) } : {}),
     };
   }
@@ -1191,7 +1196,7 @@ export function DeployModel() {
         // The projector only matters with vision on; without it, a path the
         // screen still holds must not reach (or refuse) the deployment. A
         // projector picked among the network's sidecars replaces the path.
-        ...(useVision && selectedMmprojPath && visionPick.mode === "link" && !planSidecars?.options.some((option) => option.kind === "mmproj")
+        ...(!ownProjector && useVision && selectedMmprojPath && visionPick.mode === "link" && !planSidecars?.options.some((option) => option.kind === "mmproj")
           ? { mmproj_path: selectedMmprojPath }
           : {}),
         ...sidecarChoices(),
@@ -1419,6 +1424,38 @@ export function DeployModel() {
     ? cacheTypes.data.choices
     : DEFAULT_CACHE_TYPES;
 
+  if (audioMode) {
+    return (
+      <AudioDeployStudio
+        modeBar={
+          <div className="mr-auto flex items-center gap-1 rounded-lg border border-line bg-ink p-1" role="radiogroup">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={false}
+              onClick={() => setSearchParams({})}
+              className="rounded-md px-3 py-1.5 text-[0.72rem] font-medium text-muted transition-colors hover:text-fg"
+            >
+              {t("deployStudio.kindPipeline")}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={false}
+              onClick={() => setSearchParams({ mode: "image" })}
+              className="rounded-md px-3 py-1.5 text-[0.72rem] font-medium text-muted transition-colors hover:text-fg"
+            >
+              {t("deployStudio.kindImage")}
+            </button>
+            <button type="button" role="radio" aria-checked className="rounded-md bg-iris px-3 py-1.5 text-[0.72rem] font-medium text-white">
+              {t("deployStudio.kindAudio")}
+            </button>
+          </div>
+        }
+      />
+    );
+  }
+
   if (imageMode) {
     return (
       <ImageDeployStudio
@@ -1435,6 +1472,15 @@ export function DeployModel() {
             </button>
             <button type="button" role="radio" aria-checked className="rounded-md bg-iris px-3 py-1.5 text-[0.72rem] font-medium text-white">
               {t("deployStudio.kindImage")}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={false}
+              onClick={() => setSearchParams({ mode: "audio" })}
+              className="rounded-md px-3 py-1.5 text-[0.72rem] font-medium text-muted transition-colors hover:text-fg"
+            >
+              {t("deployStudio.kindAudio")}
             </button>
           </div>
         }
@@ -1473,6 +1519,15 @@ export function DeployModel() {
                 className="rounded-md px-3 py-1.5 text-[0.72rem] font-medium text-muted transition-colors hover:text-fg"
               >
                 {t("deployStudio.kindImage")}
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={false}
+                onClick={() => setSearchParams({ mode: "audio" })}
+                className="rounded-md px-3 py-1.5 text-[0.72rem] font-medium text-muted transition-colors hover:text-fg"
+              >
+                {t("deployStudio.kindAudio")}
               </button>
             </div>
             <div className="flex min-w-[15rem] flex-1 gap-2">
@@ -1732,6 +1787,7 @@ export function DeployModel() {
                 path: mmprojPath,
                 candidates: mmprojCandidates,
                 reason: mmprojReason,
+                own: ownProjector,
                 onChange: setUseVision,
                 onPathChange: setSelectedMmprojPath,
               }}
@@ -1833,7 +1889,7 @@ export function DeployModel() {
             )}
             </> : (
             <MachinesTab
-              machines={orderedMapMachines}
+              machines={service ? orderedMapMachines.map((machine) => ({ ...machine, gpus: machine.gpus && serviceGpus(service, machine.gpus) })) : orderedMapMachines}
               rows={rows}
               total={wholeTotal}
               ends={wholeTotal == null ? [] : validEnds(wholeTotal, currentPlan?.layer_options?.cuts.map((cut) => cut.end_layer) ?? null)}

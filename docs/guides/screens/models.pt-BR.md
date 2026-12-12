@@ -24,6 +24,8 @@ Lidas do cabeçalho do GGUF, sem carregar o modelo. O número de camadas é o qu
 As abas **Visão (mmproj)** e **Rascunhos MTP** mostram arquivos locais, caminhos, metadados e tamanhos. O projetor de visão associado a um modelo também aparece em sua linha. **Visão e MTP** liga a este modelo um projetor ou rascunho MTP encontrado em qualquer máquina da rede.
 ### Modelos de imagem
 A aba **Imagem** lista os arquivos de imagem das mesmas pastas com o que cada um é: modelo de difusão, text encoder, VAE, checkpoint, LoRA, ControlNet, CLIP Vision ou upscaler, lido do cabeçalho do próprio arquivo, nunca do nome. Família e tipo de dado vêm do mesmo cabeçalho. Esses arquivos são apagados daqui; não são fatiados.
+### Modelos de áudio
+A aba **Áudio** lista os modelos de fala para texto (os arquivos `ggml-*.bin` do Whisper), reconhecidos pelo cabeçalho: o tamanho do Whisper (tiny, base, small, medium, large) e se o modelo é multilíngue ou só inglês. Um administrador vê os arquivos de todas as máquinas da rede, cada um com as máquinas que o têm; os demais veem os desta máquina. Quem os serve é o plugin Whisper, pelo modo **Modelo de áudio** da tela Implantar.
 :::
 
 :::note De onde vêm estes arquivos

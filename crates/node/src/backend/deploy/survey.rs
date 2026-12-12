@@ -104,17 +104,43 @@ pub(super) struct MachineGpu {
     pub(super) index: u32,
     pub(super) name: String,
     pub(super) vram_total_mb: Option<f64>,
+    /// `nvidia`, `amd`, ... as the node's `system.gpus[].vendor` says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) vendor: Option<String>,
+    /// The NVIDIA compute capability from the node's `gpu_ids`
+    /// (`gpu_identity.rs`); absent when the node does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) compute_capability: Option<String>,
 }
 
-pub(super) fn machine_gpus(system: Option<&serde_json::Value>) -> Vec<MachineGpu> {
-    system
+/// The GPUs of a node's `/api/ui/node` answer: `system.gpus`, each with the
+/// compute capability its `gpu_ids` entry of the same index carries.
+pub(super) fn machine_gpus(node: Option<&serde_json::Value>) -> Vec<MachineGpu> {
+    let capability = |index: u32| {
+        node.and_then(|node| node.get("gpu_ids"))
+            .and_then(|ids| ids.as_array())
+            .and_then(|ids| {
+                ids.iter()
+                    .find(|id| id.get("index").and_then(|i| i.as_u64()) == Some(index as u64))
+            })
+            .and_then(|id| id.get("compute_capability"))
+            .and_then(|cap| cap.as_str())
+            .map(str::to_owned)
+    };
+    node.and_then(|node| node.get("system"))
         .and_then(|system| system.get("gpus"))
         .and_then(|gpus| gpus.as_array())
         .map(|gpus| {
             gpus.iter()
                 .filter_map(|gpu| {
+                    let index = u32::try_from(gpu.get("index")?.as_u64()?).ok()?;
                     Some(MachineGpu {
-                        index: u32::try_from(gpu.get("index")?.as_u64()?).ok()?,
+                        index,
+                        vendor: gpu
+                            .get("vendor")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned),
+                        compute_capability: capability(index),
                         name: gpu
                             .get("name")
                             .and_then(|name| name.as_str())
@@ -864,7 +890,7 @@ pub(super) async fn survey(
                     },
                     mem_free_mb: free_memory_mb(node.get("system")),
                     gpu_free_mb,
-                    gpus: machine_gpus(node.get("system")),
+                    gpus: machine_gpus(Some(&node)),
                     machine_id: crate::instances::machine_of(&peer.node_id, peer.instance.as_ref()),
                     ram_free_mb,
                     // The peer's own reading beats the one it gossiped minutes ago,

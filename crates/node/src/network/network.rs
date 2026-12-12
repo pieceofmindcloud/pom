@@ -863,6 +863,11 @@ pub enum P2PMessage {
         /// Model unloaded by idle, keeping the deployment announced.
         #[serde(default)]
         idle: bool,
+        /// Idle because a plugin (Jupyter) leases the deployment's GPU: the
+        /// peer refuses to wake until the lease ends. Left out while false,
+        /// so the signature older nodes recompute stays the same.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        lent: bool,
         /// iroh is off on this node (`--no-iroh`, spec 2026-11-15): it is
         /// reached only on the addresses it announces - no relay home, no
         /// tunnel, no pkarr record. `serde(default)` keeps older nodes
@@ -1052,6 +1057,10 @@ pub struct PeerInfo {
     /// The peer is alive and announced, but without the weights in memory.
     #[serde(default)]
     pub idle: bool,
+    /// Idle and holding its GPU for a plugin's lease (Jupyter): planners
+    /// skip it instead of waking it (`P2PMessage::Announce::lent`).
+    #[serde(default)]
+    pub lent: bool,
     /// The peer runs with iroh off (`--no-iroh`, spec 2026-11-15): it is
     /// reached on the addresses it announced, holds no relay and no tunnel.
     /// Carried by the peer's own signed announce.
@@ -1590,6 +1599,7 @@ pub struct Network {
     /// reduce the effective context after llama.cpp loads the GGUF.
     runtime_capacity: std::sync::RwLock<RuntimeCapacityState>,
     idle: AtomicBool,
+    lent: AtomicBool,
     socket: Arc<UdpSocket>,
     /// Shared first-access LAN handshake state. It uses this same UDP socket
     /// so setup and configured runtime do not drift into separate protocols.
@@ -2180,6 +2190,7 @@ impl Network {
             tp: std::sync::RwLock::new(None),
             runtime_capacity: std::sync::RwLock::new(RuntimeCapacityState::default()),
             idle: AtomicBool::new(false),
+            lent: AtomicBool::new(false),
             socket,
             local_discovery,
             #[cfg(test)]
@@ -3016,6 +3027,7 @@ impl Network {
                 .capacity,
             cluster_logs_enabled: self.cluster_logs_enabled(),
             idle: self.is_idle(),
+            lent: self.is_lent(),
             direct_only: self.is_direct_only(),
             instance: self.instance_certificate(),
             network_chat_enabled: self.network_chat_enabled(),
@@ -3043,6 +3055,15 @@ impl Network {
 
     pub fn set_idle(&self, idle: bool) {
         self.idle.store(idle, Ordering::Relaxed);
+    }
+
+    /// True while a plugin's lease holds this deployment's GPU.
+    pub fn is_lent(&self) -> bool {
+        self.lent.load(Ordering::Relaxed)
+    }
+
+    pub fn set_lent(&self, lent: bool) {
+        self.lent.store(lent, Ordering::Relaxed);
     }
 
     /// Called once `Discovery::new` has actually succeeded (or failed) —
@@ -3136,6 +3157,7 @@ impl Network {
                 .iter()
                 .map(|cap| cap.to_string()),
         );
+        caps.push(crate::plugin_engine::ROUTES_CAPABILITY.into());
         if let Some(role) = self.external_engine_role() {
             caps.push(crate::plugin_engine::role_capability(role));
         }
@@ -4169,6 +4191,7 @@ impl Network {
                 runtime_capacity,
                 cluster_logs_enabled,
                 idle,
+                lent,
                 direct_only,
                 instance,
                 network_chat_enabled,
@@ -4233,6 +4256,7 @@ impl Network {
                     tp,
                     runtime_capacity,
                     idle,
+                    lent,
                     direct_only,
                     instance,
                 };
@@ -4412,6 +4436,7 @@ impl Network {
                         peer.inference_frame_capabilities =
                             previous.inference_frame_capabilities.clone();
                         peer.idle = previous.idle;
+                        peer.lent = previous.lent;
                         peer.runtime_capacity = previous.runtime_capacity.clone();
                         peer.tp = previous.tp.clone();
                         peer.cluster_id = previous.cluster_id.clone();
@@ -6115,6 +6140,7 @@ mod tests {
             tp: None,
             runtime_capacity: None,
             idle: false,
+            lent: false,
             direct_only: false,
             instance: None,
         };
@@ -6174,6 +6200,7 @@ mod tests {
             tp: None,
             runtime_capacity: None,
             idle: false,
+            lent: false,
             direct_only: false,
             instance: None,
         };
@@ -6320,6 +6347,7 @@ mod tests {
             tp: None,
             runtime_capacity: None,
             idle: false,
+            lent: false,
             direct_only: false,
             instance: None,
         }
@@ -6463,6 +6491,7 @@ mod tests {
                 tp: None,
                 runtime_capacity: None,
                 idle: false,
+                lent: false,
                 cluster_logs_enabled: false,
                 network_chat_enabled: false,
                 direct_only: false,
@@ -6788,6 +6817,7 @@ mod tests {
             tp: None,
             runtime_capacity: None,
             idle: false,
+            lent: false,
             direct_only: false,
             instance: None,
         }
@@ -6909,6 +6939,7 @@ mod tests {
             tp: None,
             runtime_capacity: None,
             idle: false,
+            lent: false,
             direct_only: false,
             instance: None,
         }
@@ -7245,6 +7276,7 @@ mod tests {
                 tp: None,
                 runtime_capacity: None,
                 idle: false,
+                lent: false,
                 direct_only: true,
                 instance: None,
                 cluster_logs_enabled: false,
@@ -8476,6 +8508,7 @@ mod tests {
             runtime_capacity: None,
             cluster_logs_enabled: false,
             idle: false,
+            lent: false,
             network_chat_enabled: false,
             direct_only: false,
             instance: None,

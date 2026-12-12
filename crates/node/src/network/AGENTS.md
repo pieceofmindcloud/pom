@@ -286,7 +286,9 @@ dedicated or member, with iroh's hole punching), are in
   names; the admin capability does not come from the announcement but
   from the chain in `admin_trust.rs`. The `idle` field is also announced per peer
   to tell an unloaded model from a deployment that is down; it does not change the
-  liveness rule.
+  liveness rule. `lent` (`set_lent`/`is_lent`) rides beside it while a plugin's
+  GPU lease (Jupyter) holds the deployment; it is skipped from the announce
+  while false so older nodes verify the same signature.
 - `local_discovery.rs` - the temporary UDP handshake of the initial setup and the
   administrative preference of local discovery. The admin announces only the
   fingerprint and the document's size metadata, receives a `Proof` bound to the

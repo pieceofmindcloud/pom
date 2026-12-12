@@ -1,8 +1,9 @@
 import clsx from "clsx";
-import { LayoutGrid, Maximize2, Minimize2, Minus, PanelRightClose, PanelRightOpen, Plus, RotateCcw , Image as ImageIcon } from "lucide-react";
+import { LayoutGrid, Maximize2, Minimize2, Minus, PanelRightClose, PanelRightOpen, Plus, RotateCcw } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { gpuDisplayName, machineKind, MachineIcon } from "./MachineIcon";
 import { PeerDetailDialog } from "./PeerDetailCard";
+import { ModelKindIcon, type ModelKind } from "./ImagePipelineMap";
 import { GpuTemperature } from "./GpuTemperature";
 import { AlertTooltip, Button, Dot } from "./ui";
 import { canSeePeerDetails } from "../lib/access";
@@ -81,7 +82,7 @@ function rangeForEdge(ranges: GraphRange[], edge: RoutingEdge, side: "from" | "t
     ?? ranges.find((range) => range.node_id === id);
 }
 
-function Meter({ label, used, total, unknown = false, detail }: { label: string; used: number | null; total: number | null; unknown?: boolean; detail?: string }) {
+export function Meter({ label, used, total, unknown = false, detail }: { label: string; used: number | null; total: number | null; unknown?: boolean; detail?: string }) {
   const { t } = useI18n();
   const percent = used != null && total != null && total > 0 ? Math.min(100, (used / total) * 100) : null;
   const tone = percent != null && percent >= 90 ? "bg-rose" : percent != null && percent >= 70 ? "bg-amber" : "bg-aqua";
@@ -368,8 +369,8 @@ export function ModelNetworkCanvas({
    */
   model?: string;
   onModelChange?: (model: string) => void;
-  /** Image deployments, listed after the LLMs in the bar; picking one calls `onModelChange` with its id. */
-  extraModels?: Array<{ id: string; label: string }>;
+  /** Image and audio deployments, listed after the LLMs in the bar; picking one calls `onModelChange` with its id. */
+  extraModels?: Array<{ id: string; label: string; kind?: ModelKind }>;
 }) {
   const { t } = useI18n();
   const graph = useMemo(() => graphFromCluster(cluster), [cluster]);
@@ -563,7 +564,7 @@ export function ModelNetworkCanvas({
   // scrolls, so they stay put while the map is panned or zoomed.
   return <section className="relative h-full min-h-0 w-full overflow-hidden">
     <div className="absolute left-4 top-3 z-20 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2 rounded-xl border border-line bg-ink/90 p-1.5 shadow-panel backdrop-blur-md">
-      <div className="flex max-w-[min(46rem,60vw)] overflow-x-auto" role="group" aria-label={t("canvas.modelGroupAria")}>{modelIds.length ? modelIds.map((name) => <button key={name} title={name} onClick={() => setModel(name)} aria-pressed={selected === name} className={clsx("h-8 shrink-0 rounded-md px-3 font-mono text-xs", selected === name ? "bg-iris text-white" : "text-muted hover:bg-raised hover:text-fg")}>{canvasModelLabel(cluster, name)}</button>) : <span className="px-2 text-xs text-muted">{t("canvas.noModel")}</span>}{extraModels.map((extra) => <button key={extra.id} type="button" onClick={() => setModel(extra.id)} aria-pressed={false} className="flex h-8 shrink-0 items-center gap-1 rounded-md px-3 font-mono text-xs text-muted hover:bg-raised hover:text-fg"><ImageIcon className="h-3 w-3" aria-label={t("imageMap.badge")} />{extra.label}</button>)}</div>
+      <div className="flex max-w-[min(46rem,60vw)] overflow-x-auto" role="group" aria-label={t("canvas.modelGroupAria")}>{modelIds.length ? modelIds.map((name) => <button key={name} title={name} onClick={() => setModel(name)} aria-pressed={selected === name} className={clsx("flex h-8 shrink-0 items-center gap-1 rounded-md px-3 font-mono text-xs", selected === name ? "bg-iris text-white" : "text-muted hover:bg-raised hover:text-fg")}><ModelKindIcon kind="llm" />{canvasModelLabel(cluster, name)}</button>) : <span className="px-2 text-xs text-muted">{t("canvas.noModel")}</span>}{extraModels.map((extra) => <button key={extra.id} type="button" onClick={() => setModel(extra.id)} aria-pressed={false} className="flex h-8 shrink-0 items-center gap-1 rounded-md px-3 font-mono text-xs text-muted hover:bg-raised hover:text-fg"><ModelKindIcon kind={extra.kind ?? "image"} />{extra.label}</button>)}</div>
       {/*
         Full coverage with an unreadable machine is not complete (see Dashboard).
         The badge loses the green and gains the `?` glued to the number, which is what

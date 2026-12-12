@@ -79,6 +79,30 @@ pub(crate) struct PluginService {
     /// Empty: it runs GGUF files only (`architectures`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hf_architectures: Vec<String>,
+    /// Kind `inference`: the `format`s of model package folders (the descriptor's `format`,
+    /// `catalog::describe_package_folder`) its engine runs whole. A package is a folder of the engine's own
+    /// files (graphs, a tokenizer, head files) that is neither a GGUF nor a Hugging Face `config.json` folder.
+    /// Empty: it runs no package.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folder_formats: Vec<String>,
+    /// For a service of kind `inference`: the routes its engine serves beyond
+    /// generation. A client reaches one at `POST /v1/engines/:code/<path>`,
+    /// and the engine receives it at `POST /pom/route/<path>`
+    /// (`plugin_engine_route`). Empty: the engine serves generation only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<EngineRoute>,
+    /// Kind `inference`: the architectures (`general.architecture` of the
+    /// source GGUF) whose Basalt packs (`*.basalt`,
+    /// `catalog::describe_basalt`) its engine runs whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub basalt_architectures: Vec<String>,
+    /// Kind `inference`: the NVIDIA compute capabilities its engine runs on
+    /// (`"12.0"`, `"12.1"`). Empty: any GPU. The deploy screen offers only
+    /// the cards whose `gpu_ids` capability is listed (a card whose
+    /// capability is unknown stays offered) and the node hands the engine
+    /// only those (`plugin_engine::chosen_gpus`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gpu_compute_capabilities: Vec<String>,
     /// For a service of kind `inference`: its engine reads images through the
     /// deployment's vision projector (`mmproj_path`), so the deploy screen
     /// offers the projector for it.
@@ -107,6 +131,158 @@ pub(crate) struct PluginService {
     /// the `log` its `status` returns.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub logs: bool,
+    /// For a service of kind `audio`: the audio models it serves now
+    /// (`audio.rs`), as the plugin publishes them in `models`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audio_models: Vec<AudioModel>,
+    /// For a service of kind `speech`: the voices it speaks (`speech.rs`), as
+    /// the plugin publishes them in `voices`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voices: Vec<SpeechVoice>,
+    /// For a service of kind `speech`: the utterances being made now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub in_flight: Option<u32>,
+}
+
+/// One voice a `speech` service speaks (`pom-plugin-tts`): `id` is
+/// `<engine>:<name>`, the name the Chat and `/v1/audio/speech` ask for.
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub(crate) struct SpeechVoice {
+    pub id: String,
+    #[serde(default)]
+    pub engine: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub lang: String,
+    #[serde(default)]
+    pub gender: String,
+}
+
+/// Most voices one speech service may publish.
+const MAX_VOICES: usize = 256;
+
+fn parse_voices(kind: &str, value: &Value) -> Vec<SpeechVoice> {
+    if kind != "speech" {
+        return Vec::new();
+    }
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_VOICES)
+        .filter_map(|v| {
+            let id =
+                text(&v["id"]).filter(|id| id.len() <= 128 && !id.contains(char::is_whitespace))?;
+            let field = |key: &str| text(&v[key]).unwrap_or_default();
+            Some(SpeechVoice {
+                id,
+                engine: field("engine"),
+                name: field("name"),
+                lang: field("lang"),
+                gender: field("gender"),
+            })
+        })
+        .collect()
+}
+
+/// One audio model an `audio` service serves (`pom-plugin-whisper.cpp`).
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub(crate) struct AudioModel {
+    pub deploy_id: String,
+    pub name: String,
+    pub file: String,
+    /// `loading`, `ready` or `error`.
+    pub state: String,
+    #[serde(default)]
+    pub in_flight: u32,
+}
+
+/// Most audio models one service may publish.
+const MAX_AUDIO_MODELS: usize = 64;
+
+fn parse_audio_models(kind: &str, value: &Value) -> Vec<AudioModel> {
+    if kind != "audio" {
+        return Vec::new();
+    }
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_AUDIO_MODELS)
+        .filter_map(|m| {
+            let deploy_id = m["deploy_id"]
+                .as_str()
+                .filter(|id| crate::audio::valid_deploy_id(id))?;
+            let state = m["state"]
+                .as_str()
+                .filter(|s| ["loading", "ready", "error"].contains(s))?;
+            Some(AudioModel {
+                deploy_id: deploy_id.to_owned(),
+                name: text(&m["name"]).unwrap_or_else(|| deploy_id.to_owned()),
+                file: text(&m["file"]).unwrap_or_default(),
+                state: state.to_owned(),
+                in_flight: m["in_flight"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(u64::from(u32::MAX)) as u32,
+            })
+        })
+        .collect()
+}
+
+/// One route an inference service serves beyond generation: a relative
+/// `path` (`decide`, `image/decide`), the part after `/v1/engines/:code/`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct EngineRoute {
+    pub path: String,
+}
+
+/// Longest route path accepted, and how many routes one service may declare.
+const MAX_ROUTE_PATH: usize = 128;
+const MAX_ROUTES: usize = 32;
+
+/// Whether `path` is a relative route path: segments of lowercase letters,
+/// digits, `.`, `_` and `-` joined by single `/`, no segment made only of dots
+/// (so no `.` or `..`), at most 128 bytes. A client path is checked with the
+/// same rule before it is matched against what a service declares.
+pub(crate) fn valid_route_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= MAX_ROUTE_PATH
+        && path.split('/').all(|segment| {
+            !segment.is_empty()
+                && !segment.bytes().all(|byte| byte == b'.')
+                && segment.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'_' | b'-')
+                })
+        })
+}
+
+/// `routes` of an `inference` entry: `[{"path": "decide"}]` (a bare string
+/// is read too). An entry that is not a valid relative path is dropped, a
+/// path declared twice counts once, and the list stops at `MAX_ROUTES`.
+fn parse_routes(kind: &str, value: &Value) -> Vec<EngineRoute> {
+    let mut routes: Vec<EngineRoute> = Vec::new();
+    if kind != "inference" {
+        return routes;
+    }
+    for entry in value.as_array().into_iter().flatten() {
+        let Some(path) = entry.as_str().or_else(|| entry["path"].as_str()) else {
+            continue;
+        };
+        if !valid_route_path(path) || routes.iter().any(|route| route.path == path) {
+            continue;
+        }
+        if routes.len() == MAX_ROUTES {
+            break;
+        }
+        routes.push(EngineRoute {
+            path: path.to_owned(),
+        });
+    }
+    routes
 }
 
 /// An ACP agent a plugin serves: `path` on its own upstream (`ui.upstream`),
@@ -214,12 +390,19 @@ impl PluginService {
             stage_ranges: Vec::new(),
             draft_architectures: Vec::new(),
             hf_architectures: Vec::new(),
+            folder_formats: Vec::new(),
+            routes: Vec::new(),
+            basalt_architectures: Vec::new(),
+            gpu_compute_capabilities: Vec::new(),
             vision: false,
             pom_settings: Vec::new(),
             components: Vec::new(),
             workflows: Vec::new(),
             acp: None,
             logs: false,
+            audio_models: Vec::new(),
+            voices: Vec::new(),
+            in_flight: None,
         }
     }
 }
@@ -633,6 +816,8 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
         let pom_settings = parse_pom_settings(&kind, &entry["pom_settings"]);
         let components = parse_components(&kind, &entry["components"]);
         let workflows = parse_workflows(&kind, &entry["workflows"]);
+        let routes = parse_routes(&kind, &entry["routes"]);
+        let kind_for_audio = kind.clone();
         services.push(PluginService {
             plugin_code: plugin_code.to_owned(),
             id,
@@ -652,6 +837,39 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
                 .unwrap_or_default(),
             settings: parse_settings(&entry["settings"]),
             hf_architectures: entry["hf_architectures"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(slug)
+                        .take(MAX_ARCHITECTURES)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            folder_formats: entry["folder_formats"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(slug)
+                        .take(MAX_ARCHITECTURES)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            gpu_compute_capabilities: entry["gpu_compute_capabilities"]
+                .as_array()
+                .map(|list| {
+                    list.iter()
+                        .filter_map(|value| value.as_str())
+                        .filter(|cap| {
+                            !cap.is_empty()
+                                && cap.len() <= 8
+                                && cap.chars().all(|c| c.is_ascii_digit() || c == '.')
+                        })
+                        .map(str::to_owned)
+                        .take(MAX_ARCHITECTURES)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            basalt_architectures: entry["basalt_architectures"]
                 .as_array()
                 .map(|list| {
                     list.iter()
@@ -695,6 +913,7 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
             } else {
                 Vec::new()
             },
+            routes,
             stages,
             vision,
             pom_settings,
@@ -702,6 +921,14 @@ pub(crate) fn parse_services(plugin_code: &str, answer: &Value) -> Vec<PluginSer
             workflows,
             acp,
             logs: entry["logs"] == true,
+            audio_models: parse_audio_models(&kind_for_audio, &entry["models"]),
+            voices: parse_voices(&kind_for_audio, &entry["voices"]),
+            in_flight: (kind_for_audio == "speech").then(|| {
+                entry["in_flight"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .min(u64::from(u32::MAX)) as u32
+            }),
         });
     }
     services
@@ -1030,6 +1257,51 @@ mod tests {
     }
 
     #[test]
+    fn audio_models_are_parsed_from_an_audio_service_only() {
+        let services = parse_services(
+            "whisper",
+            &json!({"services": [
+                {"id": "whisper", "kind": "audio", "name": "Whisper", "status": "ready", "models": [
+                    {"deploy_id": "aud-1", "name": "W", "file": "ggml-base.bin", "state": "ready", "in_flight": 2},
+                    {"deploy_id": "bad id", "name": "X", "state": "ready"},
+                    {"deploy_id": "aud-2", "state": "sleeping"}]},
+                {"id": "other", "kind": "rag", "name": "R", "status": "ready",
+                 "models": [{"deploy_id": "aud-3", "state": "ready"}]}
+            ]}),
+        );
+        assert_eq!(services[0].audio_models.len(), 1);
+        assert_eq!(services[0].audio_models[0].in_flight, 2);
+        assert!(services[1].audio_models.is_empty());
+        let published = serde_json::to_value(&services[0]).unwrap();
+        assert_eq!(published["audio_models"][0]["state"], "ready");
+    }
+
+    #[test]
+    fn voices_are_parsed_from_a_speech_service_and_reach_the_speech_router() {
+        let services = parse_services(
+            "tts",
+            &json!({"services": [
+                {"id": "speech", "kind": "speech", "name": "Text to Speech", "status": "ready", "in_flight": 1,
+                 "voices": [
+                    {"id": "piper:pt_BR-faber-medium", "engine": "piper", "name": "faber", "lang": "pt-BR", "gender": "male"},
+                    {"id": "bad id"},
+                    {"engine": "kokoro"}]},
+                {"id": "other", "kind": "rag", "name": "R", "status": "ready", "voices": [{"id": "x:y"}]}
+            ]}),
+        );
+        assert_eq!(services[0].voices.len(), 1);
+        assert_eq!(services[0].in_flight, Some(1));
+        assert!(services[1].voices.is_empty());
+        assert_eq!(services[1].in_flight, None);
+        // what `node_services` hands to `speech::voices_of`, here and over the wire
+        let published = serde_json::to_value(&services).unwrap();
+        let voices = crate::speech::voices_of("n", "h", published.as_array().unwrap());
+        assert_eq!(voices.len(), 1);
+        assert_eq!(voices[0].id, "piper:pt_BR-faber-medium");
+        assert_eq!(voices[0].in_flight, 1);
+    }
+
+    #[test]
     fn components_are_parsed_from_an_image_service() {
         let answer = json!({"services": [
             {"id": "comfyui-image", "kind": "image", "name": "ComfyUI", "status": "ready",
@@ -1260,5 +1532,105 @@ mod tests {
         ]});
         let workflow = &parse_services("imagestudio", &older)[0].workflows[0];
         assert!(workflow.params.is_empty() && workflow.description.is_none());
+    }
+
+    #[test]
+    fn an_inference_service_lists_the_package_formats_it_runs() {
+        let answer = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready", "folder_formats": ["s1s2", "Bad Name", 3, "onnx-pack"]}]});
+        let service = &parse_services("s1s2", &answer)[0];
+        assert_eq!(service.folder_formats, ["s1s2", "onnx-pack"]);
+        // the saved form of an on-demand engine is read back by `parse_services`
+        let shown = serde_json::to_value(service).unwrap();
+        assert_eq!(shown["folder_formats"], json!(["s1s2", "onnx-pack"]));
+        let again = parse_services("s1s2", &json!({"services": [shown]}));
+        assert_eq!(again[0].folder_formats, service.folder_formats);
+        let plain = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready"}]});
+        let service = &parse_services("s1s2", &plain)[0];
+        assert!(service.folder_formats.is_empty());
+        assert!(serde_json::to_value(service)
+            .unwrap()
+            .get("folder_formats")
+            .is_none());
+    }
+
+    fn inference_with_routes(kind: &str, routes: serde_json::Value) -> serde_json::Value {
+        json!({"services": [{"id": "s1s2", "kind": kind, "name": "S1S2", "status": "ready",
+            "routes": routes}]})
+    }
+
+    #[test]
+    fn an_inference_service_declares_the_routes_it_serves() {
+        let answer = inference_with_routes(
+            "inference",
+            json!([{"path": "decide"}, {"path": "decide/many"}, "forecast", {"path": "decide"}]),
+        );
+        let service = &parse_services("s1s2", &answer)[0];
+        let paths: Vec<_> = service.routes.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(paths, ["decide", "decide/many", "forecast"]);
+        // the saved form of an on-demand engine is read back by `parse_services`
+        let shown = serde_json::to_value(service).unwrap();
+        let again = parse_services("s1s2", &json!({"services": [shown]}));
+        assert_eq!(again[0].routes, service.routes);
+    }
+
+    #[test]
+    fn a_service_without_routes_serves_none() {
+        let answer = json!({"services": [{"id": "s1s2", "kind": "inference", "name": "S1S2",
+            "status": "ready"}]});
+        let service = &parse_services("s1s2", &answer)[0];
+        assert!(service.routes.is_empty());
+        assert!(serde_json::to_value(service)
+            .unwrap()
+            .get("routes")
+            .is_none());
+    }
+
+    #[test]
+    fn only_an_inference_service_has_routes() {
+        let answer = inference_with_routes("rag", json!([{"path": "decide"}]));
+        assert!(parse_services("qdrant", &answer)[0].routes.is_empty());
+    }
+
+    #[test]
+    fn a_route_that_is_not_a_relative_path_is_dropped() {
+        let long = "a".repeat(129);
+        let bad = [
+            "",
+            "/decide",
+            "decide/",
+            "a//b",
+            ".",
+            "..",
+            "a/../b",
+            "a/./b",
+            "Decide",
+            "a b",
+            "a?x",
+            "a%2fb",
+            long.as_str(),
+        ];
+        for path in bad {
+            let answer = inference_with_routes("inference", json!([{"path": path}]));
+            let service = &parse_services("s1s2", &answer)[0];
+            assert!(service.routes.is_empty(), "{path:?} was kept");
+        }
+        let answer = inference_with_routes(
+            "inference",
+            json!([{"path": 3}, {"nope": "x"}, null, {"path": "image/decide"}]),
+        );
+        let service = &parse_services("s1s2", &answer)[0];
+        assert_eq!(service.routes.len(), 1);
+        assert!(valid_route_path("v1.2/a_b-c"));
+    }
+
+    #[test]
+    fn a_service_declares_at_most_max_routes() {
+        let many: Vec<_> = (0..MAX_ROUTES + 8)
+            .map(|index| json!({"path": format!("r{index}")}))
+            .collect();
+        let answer = inference_with_routes("inference", json!(many));
+        assert_eq!(parse_services("s1s2", &answer)[0].routes.len(), MAX_ROUTES);
     }
 }

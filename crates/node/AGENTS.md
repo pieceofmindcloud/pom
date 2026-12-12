@@ -537,7 +537,10 @@ On-demand plugins (`lifecycle: "on_demand"` in the `ui.manifest`, see
 heartbeat or by restore: `PluginRuntime::on_demand()` reads the flag from the
 last manifest saved in `plugin_ui_manifest:<code>`, and `open_on_demand` /
 `close_on_demand` start and stop only the process, without touching the license
-or the installation. While the host is stopped, `ui_manifest()` returns the saved
+or the installation. `close_on_demand` also stops a resident plugin (all but
+`ALWAYS_ON_PLUGINS`), marking it `operator_stopped` in memory so boot, the
+heartbeat and restore leave it down (`stopped_by_choice`) until
+`open_on_demand` or the next start of POM. While the host is stopped, `ui_manifest()` returns the saved
 manifest so the menu keeps listing the plugin, and the assets route serves
 the i18n catalogs and the menu icon (`PluginUiManifest::shell_assets`) from
 the copy kept in `plugin_ui_asset:<code>:<path>`: written from every live
@@ -576,6 +579,13 @@ reply that is not `{content}` becomes one text block). `call` returns a
 timeout, failed. `PluginManager::tools_changed()` fires on activation,
 deactivation, update, installation and a failed heartbeat (which may stop the host).
 
+`plugin_tools::all_groups` adds the remote MCP servers' groups
+(`src/mcp_servers.rs`, `GatewayState.mcp_servers`) to the plugins' ones, and
+`call` sends a `mcp-<id>.<name>` tool to that server (`call_remote`, traced
+with source `mcp:<code>`). `src/web_tools.rs` is `pom.fetch` and
+`pom.web_search` (public addresses only), and `src/workspace_view.rs` the
+Chat's file viewer links. See `docs/subsystems/mcp-servers.md`.
+
 `src/providers/` and `src/provider_secrets.rs` are the commercial model
 providers: per-owner API keys sealed with a key derived from the node
 identity, `<model>@<provider>` entries in `/v1/models`, chat requests sent
@@ -595,7 +605,7 @@ one `StreamableHttpService` kept in `GatewayState.mcp` (`McpSessions`). Each
 session is a `PomMcp` handler with its own open-plugin set and peer: a new
 session lists only `pom.plugins`, `pom.open_plugin`, `pom.close_plugin`,
 `pom.plugin_tools {code}` (describes a plugin's tools and schemas, opens
-nothing) and `pom.call {tool, arguments}` (runs `<code>.<name>` through the
+nothing) and `pom.ask_user` (a question to this machine's operator in the bell and the Chat, options, `multiple`, `allow_text`, waits up to 110 s and is re-waited by `notice_id`; `PluginManager::ask_user`/`wait_answer`, origin `CORE_NOTICE_ORIGIN`) and `pom.call {tool, arguments}` (runs `<code>.<name>` through the
 same `run_plugin_tool` as a direct call, without opening the plugin; `pom.*`
 refused), for clients that do not refresh tools on `list_changed`, and
 `pom.read_file {path, start_line?, end_line?}`, which reads a text file of
@@ -604,8 +614,14 @@ absolute inside the workspace, no `..`, canonicalized and still inside, no
 secret-looking component; `read`: no binary, 16 MiB cap, numbered lines,
 256 KiB per answer); `edit`, behind `pom.edit_file`: the same
 rules, then a string replaced once - it must be unique - or everywhere with
-`replace_all`), and `pom.list_models`, the `/v1/models` rows from
-`openai::model_rows` as text lines). The built-in
+`replace_all`), `pom.list_models`, the `/v1/models` rows from
+`openai::model_rows` as text lines, `pom.fetch`/`pom.web_search`
+(`web_tools.rs`) and `pom.list_mcp_servers`/`pom.add_mcp_server`/
+`pom.remove_mcp_server` (the closed groups, with their tools, are listed in
+`pom.open_plugin`'s description by `list_tools`), the last two only for a request
+`auth::PluginToolsAuth` marked `auth::PanelOperator` (`from_operator`)).
+`McpSessions::tools_changed` tells every live session the list changed (a
+remote MCP server added, changed or removed). The built-in
 tool descriptions guide clients from `pom.plugins` to either `pom.open_plugin`
 (for clients that refresh) or `pom.plugin_tools` + `pom.call` (any client).
 Opening a plugin (the tool, `?plugins=a,b` on `initialize`, or calling one of
@@ -626,7 +642,11 @@ spawned with a 2 s timeout and dropped on timeout.
 `ui.manifest` (`PluginUiManifest::parse`, `validate_catalog` for the i18n
 catalogs), and serves `GET /api/ui/plugins/ui` (only active plugins with a valid
 manifest) and `GET /api/ui/plugins/:code/assets/*path` (only listed assets, via
-`ui.asset`). The manifest may declare `icon_image` as the menu's PNG,
+`ui.asset`). The manifest accepts `surface`: `"app"` (the default) pins the
+plugin as an app icon in the dock/Pieces, `"service"` keeps the process running
+but hides the app icon (the shell draws a settings gear for it); `service`
+requires `lifecycle: "resident"` - the parser refuses `surface: "service"`
+with `lifecycle: "on_demand"`. The manifest may declare `icon_image` as the menu's PNG,
 `documentation` with guides and Markdown reference under `docs/`, `description`
 per language, `screenshots` (repository paths or `https://`, never served by the
 node) and `menu[].children` for submenus; MIME types and declarations are checked
@@ -672,7 +692,8 @@ validates the optional `host.services` answer of every running plugin into
 machine) and serves `POST /api/internal/plugins/:code/peer/:op`, which forwards
 a signed call from a live peer to the plugin's `peer.<op>` operation together
 with the caller (`node_id`, `head`). A call without the signed envelope is
-refused. A service of kind `inference` may also list the GGUF
+refused. A service of kind `inference` may also list the `routes` it serves
+beyond generation (`POST /v1/engines/:code/*path`, `src/inference/plugin_engine_route.rs`) and the GGUF
 `architectures` its engine runs and the POM deployment settings that apply to
 it (`pom_settings`, checked against `POM_SETTINGS`: `prefill_max_inflight_chunks`,
 `hidden_state_dtype`, `inference_role`). See `docs/subsystems/plugins-ui.md`, "Services

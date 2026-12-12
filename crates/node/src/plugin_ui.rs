@@ -138,6 +138,14 @@ pub(crate) struct PluginUiManifest {
     /// when the operator opens the plugin from the menu, and stops it with the X badge.
     #[serde(default, skip_serializing_if = "Lifecycle::is_resident")]
     pub lifecycle: Lifecycle,
+    /// How the plugin is presented in the shell. `app` (the default) pins the
+    /// plugin as an app icon in the dock/Pieces. `service` keeps the process
+    /// running (it must be `resident`) but hides the app icon: the operator
+    /// reaches its configuration screen through a settings gear instead. The
+    /// field is additive: an older host ignores it and the plugin still works as
+    /// an app.
+    #[serde(default, skip_serializing_if = "Surface::is_app")]
+    pub surface: Surface,
 }
 
 /// How the plugin process is kept running.
@@ -158,6 +166,28 @@ impl Lifecycle {
 
     pub(crate) fn is_on_demand(self) -> bool {
         self == Lifecycle::OnDemand
+    }
+}
+
+/// How the plugin appears in the shell (dock/Pieces).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Surface {
+    /// Pinned as an app icon (the default, the behaviour of hosts before this field).
+    #[default]
+    App,
+    /// Runs resident but with no app icon: configuration is opened through a
+    /// settings gear the host draws for it.
+    Service,
+}
+
+impl Surface {
+    fn is_app(&self) -> bool {
+        *self == Surface::App
+    }
+
+    pub(crate) fn is_service(self) -> bool {
+        self == Surface::Service
     }
 }
 
@@ -440,6 +470,11 @@ impl PluginUiManifest {
                 }
             }
         }
+        // A service keeps running as a resident process: an on-demand plugin has
+        // no place to hang the configuration gear, so refuse the combination.
+        if manifest.surface.is_service() && manifest.lifecycle.is_on_demand() {
+            return Err("a service surface requires a resident lifecycle".into());
+        }
         Ok(manifest)
     }
 
@@ -624,8 +659,9 @@ pub(crate) async fn plugin_open(
     plugin_lifecycle(&state, &code, &headers, true).await
 }
 
-/// `POST /api/ui/plugins/:code/close`: stops the process of an on-demand plugin
-/// (the X badge). The plugin stays installed and comes back with `open`.
+/// `POST /api/ui/plugins/:code/close`: stops the process of a plugin (the X
+/// badge), on demand or resident. The plugin stays installed and comes back
+/// with `open`; a resident one also comes back when POM starts again.
 pub(crate) async fn plugin_close(
     State(state): State<crate::gateway::GatewayState>,
     Path(code): Path<String>,
@@ -647,11 +683,20 @@ async fn plugin_lifecycle(
         )
             .into_response();
     }
-    let status = state.plugins.status(code).await;
-    if !status.as_ref().is_some_and(|status| status.on_demand) {
+    // Any installed plugin may be opened or closed here: a resident one
+    // stopped by the operator stays down until opened again or until POM
+    // starts again; only the always-on ones (`ALWAYS_ON_PLUGINS`) refuse.
+    if state.plugins.status(code).await.is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "error": "unknown plugin on this node" })),
+        )
+            .into_response();
+    }
+    if !open && crate::plugins::ALWAYS_ON_PLUGINS.contains(&code) {
         return (
             StatusCode::CONFLICT,
-            axum::Json(json!({ "error": "plugin is not on demand" })),
+            axum::Json(json!({ "error": "plugin is always on" })),
         )
             .into_response();
     }
@@ -1159,6 +1204,58 @@ mod tests {
         let mut unknown = base;
         unknown["lifecycle"] = json!("always");
         assert!(PluginUiManifest::parse("harness", unknown).is_err());
+    }
+
+    /// `surface` is optional and additive: absent means `app`; `service` is
+    /// accepted on a resident plugin; `service` + `on_demand` is refused; any
+    /// other value is refused. An older host ignores the field.
+    #[test]
+    fn surface_comes_from_the_manifest_defaults_to_app_and_pairs_only_with_resident() {
+        let base = json!({
+            "schema": "pom-plugin-ui/v1",
+            "plugin_code": "tts",
+            "screens": {},
+            "assets": []
+        });
+        let app = PluginUiManifest::parse("tts", base.clone()).expect("no surface");
+        assert_eq!(app.surface, Surface::App);
+        assert!(app.surface.is_app());
+
+        let mut service = base.clone();
+        service["surface"] = json!("service");
+        let parsed = PluginUiManifest::parse("tts", service.clone())
+            .expect("service is resident by default");
+        assert!(parsed.surface.is_service());
+        let shown = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(shown["surface"], "service");
+
+        // The default is not serialized (keeps old manifests byte-identical).
+        let app_shown = serde_json::to_value(app).unwrap();
+        assert!(app_shown.get("surface").is_none());
+
+        // service + on_demand is refused.
+        let mut bad = service;
+        bad["lifecycle"] = json!("on_demand");
+        assert!(PluginUiManifest::parse("tts", bad).is_err());
+
+        // An unknown value is refused.
+        let mut unknown = base;
+        unknown["surface"] = json!("widget");
+        assert!(PluginUiManifest::parse("tts", unknown).is_err());
+    }
+
+    /// A manifest with a field this host does not know still parses: additive
+    /// contract fields never break an older host reading a newer manifest.
+    #[test]
+    fn unknown_fields_do_not_break_parsing() {
+        let value = json!({
+            "schema": "pom-plugin-ui/v1",
+            "plugin_code": "tts",
+            "screens": {},
+            "assets": [],
+            "future_field": { "a": 1 }
+        });
+        assert!(PluginUiManifest::parse("tts", value.clone()).is_ok());
     }
 
     /// The public pom-plugin-base release currently ships this UI manifest shape.

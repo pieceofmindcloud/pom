@@ -9,11 +9,12 @@ import { keepInDock, removeFromDock } from "../lib/dockPrefs";
 import { BackgroundServicesWidget } from "../components/pieces/NotificationCenter";
 import { Dock } from "../components/pieces/Dock";
 import { openLauncher } from "../lib/launcher";
+import { setPluginUi } from "../lib/pluginUi";
 import { useLocation } from "react-router-dom";
 import { ProfileProvider } from "../lib/profile";
 import type { Profile } from "../lib/profile";
 
-const manifest = (code: string) => ({ schema: "pom-plugin-ui/v1", plugin_code: code, menu: [], routes: [], screens: {}, assets: [] });
+const manifest = (code: string, surface?: "app" | "service") => ({ schema: "pom-plugin-ui/v1", plugin_code: code, menu: [], routes: [], screens: {}, assets: [], ...(surface ? { surface } : {}) });
 
 const mocks = vi.hoisted(() => ({
   wallpaper: null as null | { choice: { kind: string }; url: string | null; ready: boolean; credit: { author: string; photoUrl: string } | null },
@@ -72,6 +73,7 @@ function mount(profile?: Profile) {
 
 afterEach(() => {
   cleanup();
+  setPluginUi([]);
   mocks.openPlugin.mockReset();
   mocks.closePlugin.mockReset();
   mocks.refetch.mockReset();
@@ -166,6 +168,23 @@ describe("Services", () => {
     expect(within(notes).getByRole("button", { name: "Close Vllm" })).toBeTruthy();
     expect(within(screen.getByTestId("services-dock")).queryByTestId("background-service-vllm")).toBeNull();
     mocks.node = { plugin_services: [], config: null };
+  });
+
+  it("lists an open service plugin in the Notification Center with a settings gear, not on the dock", () => {
+    // A `service` plugin keeps its screen/route but is not an app tile: it is
+    // listed in the Notification Center, where the settings gear opens its config.
+    menu.items = [{ code: "whisper", id: "whisper", to: "/whisper/main" }];
+    mocks.plugins = [{ code: "whisper", version: "1.0.0", manifest: manifest("whisper", "service"), on_demand: false, running: true }];
+    setPluginUi(mocks.plugins as never);
+    mount();
+    // Not an app tile on the dock, even though it has a route.
+    expect(within(screen.getByTestId("services-dock")).queryByTestId("background-service-whisper")).toBeNull();
+    // Listed in the Notification Center, with its settings gear.
+    const notes = screen.getByTestId("services-notifications");
+    expect(within(notes).getByTestId("background-service-whisper")).toBeTruthy();
+    fireEvent.click(within(notes).getByRole("button", { name: "Settings of Whisper" }));
+    expect(screen.getByTestId("app-settings")).toBeTruthy();
+    menu.items = [];
   });
 
   it("opens an operating-system-like menu on a right click", async () => {

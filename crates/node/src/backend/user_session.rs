@@ -865,6 +865,7 @@ async fn plugin_auth_response(
 
 struct ChatToken {
     caller: crate::reqlog::Caller,
+    engine_scopes: Vec<String>,
     expires_at: Instant,
 }
 
@@ -890,6 +891,19 @@ pub fn chat_token_caller(token: &str) -> Option<crate::reqlog::Caller> {
         .map(|token| token.caller.clone())
 }
 
+/// The engine routes a live panel chat token is authorized to call.
+pub(crate) fn chat_token_engine_scopes(token: &str) -> Option<Vec<String>> {
+    if !token.starts_with("sk-pom-u-") {
+        return None;
+    }
+    let mut tokens = chat_tokens().lock().ok()?;
+    let now = Instant::now();
+    tokens.retain(|_, token| token.expires_at > now);
+    tokens
+        .get(&token_digest(token))
+        .map(|token| token.engine_scopes.clone())
+}
+
 pub fn caller_for(user: &UserIdentity) -> crate::reqlog::Caller {
     crate::reqlog::Caller {
         key_id: format!("user:{}", user.user_id),
@@ -901,7 +915,7 @@ pub fn caller_for(user: &UserIdentity) -> crate::reqlog::Caller {
 
 /// A fresh inference token for this person's session. It lives in memory
 /// only, as long as a session, and carries the person's id.
-fn issue_chat_token(user: &UserIdentity) -> String {
+fn issue_chat_token(user: &UserIdentity, engine_scopes: Vec<String>) -> String {
     let token = format!(
         "sk-pom-u-{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -914,11 +928,17 @@ fn issue_chat_token(user: &UserIdentity) -> String {
             token_digest(&token),
             ChatToken {
                 caller: caller_for(user),
+                engine_scopes,
                 expires_at: now + crate::auth::ADMIN_SESSION_TTL,
             },
         );
     }
     token
+}
+
+#[cfg(test)]
+pub(crate) fn issue_chat_token_for_test(user: &UserIdentity, engine_scopes: Vec<String>) -> String {
+    issue_chat_token(user, engine_scopes)
 }
 
 // ── The user surface ─────────────────────────────────────────────────────────
@@ -1558,9 +1578,10 @@ pub(crate) async fn after_gate(
         return user_quota(state, user).await;
     }
     if path == "/api/ui/chat-key" {
+        let scopes = crate::plugin_engine_route::panel_chat_scopes(state).await;
         return (
             StatusCode::OK,
-            Json(json!({ "key": issue_chat_token(user) })),
+            Json(json!({ "key": issue_chat_token(user, scopes) })),
         )
             .into_response();
     }
@@ -2105,10 +2126,15 @@ mod tests {
             provider: "google".into(),
             plugin: "logs".into(),
         };
-        let token = issue_chat_token(&user);
+        let token = issue_chat_token(&user, vec!["basalt/turn".into()]);
         let caller = chat_token_caller(&token).unwrap();
         assert_eq!(caller.user_id.as_deref(), Some("u1"));
+        assert_eq!(
+            chat_token_engine_scopes(&token),
+            Some(vec!["basalt/turn".into()])
+        );
         assert!(chat_token_caller("sk-pom-u-unknown").is_none());
+        assert!(chat_token_engine_scopes("sk-pom-u-unknown").is_none());
     }
 
     mod gate {

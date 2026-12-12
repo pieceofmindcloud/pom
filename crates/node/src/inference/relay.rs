@@ -3685,14 +3685,15 @@ mod tests {
     async fn prefill_retries_a_connection_refused_before_the_chunk_reaches_the_peer() {
         use axum::{body::Bytes, routing::post, Router};
 
-        let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = reservation.local_addr().unwrap();
-        drop(reservation);
+        // The port stays bound but not listening, so a connection is refused and no
+        // other test can take the port before the server starts listening on it.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = socket.local_addr().unwrap();
 
-        let server_address = address;
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
-            let listener = tokio::net::TcpListener::bind(server_address).await.unwrap();
+            let listener = socket.listen(1024).unwrap();
             let response =
                 Bytes::from(wire::encode(&json!({"done": true}), None, WireDtype::F16).unwrap());
             let app = Router::new().route(

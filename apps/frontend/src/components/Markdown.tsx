@@ -4,7 +4,8 @@
  * The model writes markdown, so the chat reads it: fenced code is highlighted,
  * tables scroll inside themselves rather than widening the thread, and every
  * code block has a copy button — the answers here are mostly commands the
- * operator is about to run.
+ * operator is about to run. Inside the Chat (`FileOpenContext`), a file name
+ * in inline code or a link to a relative path opens the file viewer.
  */
 import { Check, Copy } from "lucide-react";
 import { memo, useState } from "react";
@@ -12,6 +13,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../lib/clipboard";
+import { looksLikeFile, useFileOpener } from "../lib/fileViewer";
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -40,7 +42,27 @@ function CopyButton({ text }: { text: string }) {
 const COMPACT =
   "min-w-0 text-[0.72rem] leading-[1.55] text-fg [&_h1]:mb-1 [&_h1]:mt-2.5 [&_h1]:text-[0.8rem] [&_h2]:mb-1 [&_h2]:mt-2.5 [&_h2]:text-[0.76rem] [&_h3]:mb-1 [&_h3]:mt-2 [&_h3]:text-[0.74rem] [&_p]:my-1.5 [&_ul]:my-1.5 [&_ol]:my-1.5 [&_ul]:pl-4 [&_ol]:pl-4";
 
+/** A file name that opens the Chat's file viewer. */
+function FileLink({ path, open, children, code }: { path: string; open: (path: string) => void; children: React.ReactNode; code?: boolean }) {
+  return (
+    <button
+      type="button"
+      data-testid="file-link"
+      title={path}
+      onClick={() => open(path)}
+      className={
+        code
+          ? "rounded border border-iris/40 bg-iris/10 px-1 py-0.5 font-mono text-[0.82em] text-iris hover:bg-iris/20"
+          : "text-iris underline decoration-iris/40 underline-offset-2 hover:decoration-iris"
+      }
+    >
+      {children}
+    </button>
+  );
+}
+
 export const Markdown = memo(function Markdown({ children, compact = false }: { children: string; compact?: boolean }) {
+  const openFile = useFileOpener();
   return (
     <div className={compact ? COMPACT : "min-w-0 text-[0.9rem] leading-[1.7] text-fg"}>
       <ReactMarkdown
@@ -71,7 +93,10 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
               {children}
             </ol>
           ),
-          a: ({ children, href }) => (
+          a: ({ children, href }) =>
+            openFile && href && looksLikeFile(href) ? (
+              <FileLink path={decodeURI(href)} open={openFile}>{children}</FileLink>
+            ) : (
             <a
               href={href}
               target="_blank"
@@ -80,7 +105,7 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
             >
               {children}
             </a>
-          ),
+            ),
           blockquote: ({ children }) => (
             <blockquote className="my-3 border-l-2 border-iris/40 pl-3 text-muted">
               {children}
@@ -107,6 +132,9 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
             // Fenced blocks arrive with a language class; anything else is
             // inline and stays in the run of text.
             const fenced = /language-/.test(className ?? "") || text.includes("\n");
+            if (!fenced && openFile && looksLikeFile(text)) {
+              return <FileLink path={text} open={openFile} code>{children}</FileLink>;
+            }
             if (!fenced) {
               return (
                 <code

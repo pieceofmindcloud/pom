@@ -184,10 +184,12 @@ where
 {
     use futures::StreamExt;
     let guard = InFlight::start(code);
-    futures::stream::unfold((upstream, guard), |(mut upstream, guard)| async move {
+    let stream = futures::stream::unfold((upstream, guard), |(mut upstream, guard)| async move {
         let next = upstream.next().await?;
         Some((next, (upstream, guard)))
-    })
+    });
+    // Polled again after its end (the HTTP stack may), a bare `Unfold` panics.
+    StreamExt::fuse(stream)
 }
 
 /// The gateway side: the stage links the head reported in its `done` event join this machine's totals.

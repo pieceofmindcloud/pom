@@ -772,6 +772,7 @@ async fn direct_pipeline_reproduces_both_missing_credentials() {
             created_at: "2026-09-07T00:00:00Z".into(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         });
     }
     let http = crate::peer_client::PeerClients::new(Duration::from_secs(600));

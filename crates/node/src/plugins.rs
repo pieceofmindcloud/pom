@@ -54,7 +54,7 @@ use tokio::sync::{Mutex, RwLock};
 pub(crate) const LOGS_PLUGIN_CODE: &str = "logs";
 /// First-party agent integrations that receive a separate, node-local key for
 /// `/mcp`; the model key in `gateway.api_key` remains inference-only.
-const MCP_AGENT_PLUGIN_CODES: &[&str] = &["goose", "harness", "openmausbot"];
+const MCP_AGENT_PLUGIN_CODES: &[&str] = &["ghostly", "goose", "harness", "openmausbot"];
 
 /// Pauses between the attempts to hand an audit event to its plugin (one more attempt follows the last).
 const AUDIT_RETRY_PAUSES: [std::time::Duration; 3] = [
@@ -814,6 +814,8 @@ pub(crate) struct PersistedPluginState {
     /// The installed release's MCP tools; `None` when it declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tools: Option<enterprise_protocol::PluginTools>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_routes: Option<enterprise_protocol::EngineRoutes>,
     /// Last installation/handshake failure, without changing the license state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub installation_error: Option<String>,
@@ -840,6 +842,8 @@ struct PublicPluginInstallState {
     sandbox: Option<enterprise_protocol::PluginSandbox>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<enterprise_protocol::PluginTools>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_routes: Option<enterprise_protocol::EngineRoutes>,
     installed_at: String,
 }
 
@@ -857,6 +861,8 @@ struct DevelopmentPluginInstallState {
     sandbox: Option<enterprise_protocol::PluginSandbox>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tools: Option<enterprise_protocol::PluginTools>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_routes: Option<enterprise_protocol::EngineRoutes>,
 }
 
 /// A version update available for installation - of the plugin itself, never of
@@ -922,6 +928,10 @@ pub(crate) struct PluginStatus {
     /// screen must not claim an isolation the node does not give yet.
     #[serde(default)]
     pub sandbox_enforced: bool,
+    /// The engine routes the installed release declares (`engine_routes`),
+    /// listed on the plugin's card; `None` when it declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_routes: Option<enterprise_protocol::EngineRoutes>,
     /// The level the running host reported: `baseline` or `pid_namespace`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_level: Option<enterprise_protocol::SandboxLevel>,
@@ -968,6 +978,7 @@ impl PluginStatus {
             preferences: None,
             sandbox: None,
             sandbox_enforced: false,
+            engine_routes: None,
             sandbox_level: None,
             on_demand: false,
             lifecycle_default: None,
@@ -1027,6 +1038,11 @@ pub(crate) struct PluginRuntime {
     /// The operator's lifecycle for this machine: 0 none (the manifest
     /// decides), 1 on demand, 2 resident (`set_lifecycle`).
     lifecycle_override: std::sync::atomic::AtomicU8,
+    /// A resident plugin the operator stopped (`close_on_demand`): neither the
+    /// heartbeat nor an update brings its process back until it is opened
+    /// again. In memory only, so the next start of POM starts it, as always on
+    /// promises.
+    operator_stopped: std::sync::atomic::AtomicBool,
     /// This plugin's secret for the node's loopback API (`crate::plugin_host_api`),
     /// new at every start of the node and handed over in `host.configure`.
     host_api_token: String,
@@ -1113,6 +1129,7 @@ impl PluginRuntime {
             shell_assets_kept: std::sync::atomic::AtomicBool::new(false),
             on_demand: std::sync::atomic::AtomicBool::new(on_demand),
             lifecycle_override: std::sync::atomic::AtomicU8::new(lifecycle_override),
+            operator_stopped: std::sync::atomic::AtomicBool::new(false),
             host_api_token: hex::encode(rand::random::<[u8; 32]>()),
             tools_changed: std::sync::OnceLock::new(),
         }
@@ -1133,6 +1150,16 @@ impl PluginRuntime {
             2 => false,
             _ => self.manifest_on_demand(),
         }
+    }
+
+    /// Whether the process is meant to be down: an on-demand plugin, or a
+    /// resident one the operator stopped. Its menu and manifest come from the
+    /// cache, and it counts as ready without a process.
+    fn stopped_by_choice(&self) -> bool {
+        self.on_demand()
+            || self
+                .operator_stopped
+                .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The manifest's own `lifecycle: "on_demand"`.
@@ -1178,6 +1205,10 @@ impl PluginRuntime {
             },
             std::sync::atomic::Ordering::Release,
         );
+        if !self.on_demand() {
+            self.operator_stopped
+                .store(false, std::sync::atomic::Ordering::Release);
+        }
         if !self.on_demand() && self.status.read().await.active && self.host.lock().await.is_none()
         {
             self.start_installed_host().await?;
@@ -1307,6 +1338,31 @@ impl PluginRuntime {
             .as_ref()
             .filter(|installed| installed.fingerprint == self.fingerprint)
             .and_then(|installed| installed.tools.clone())
+    }
+
+    /// The engine routes the installed release declares in its manifest
+    /// (`engine_routes`); `None` when it declares none.
+    pub(crate) async fn installed_engine_routes(
+        &self,
+    ) -> Option<enterprise_protocol::EngineRoutes> {
+        if let Some(development) = self
+            .development_install
+            .lock()
+            .await
+            .as_ref()
+            .filter(|installed| installed.fingerprint == self.fingerprint)
+        {
+            return development.engine_routes.clone();
+        }
+        if let Some(persisted) = self.persisted.lock().await.as_ref() {
+            return persisted.engine_routes.clone();
+        }
+        self.public_install
+            .lock()
+            .await
+            .as_ref()
+            .filter(|installed| installed.fingerprint == self.fingerprint)
+            .and_then(|installed| installed.engine_routes.clone())
     }
 
     /// Confirmations that were open when the node last stopped
@@ -1513,6 +1569,7 @@ impl PluginRuntime {
             .filter(|installed| installed.fingerprint == self.fingerprint);
         status.development_install = development_install.is_some();
         status.sandbox = self.installed_sandbox().await;
+        status.engine_routes = self.installed_engine_routes().await;
         let level = self
             .host
             .lock()
@@ -1863,7 +1920,7 @@ impl PluginRuntime {
 
     async fn restore_ready(&self, persisted: &PersistedPluginState) {
         // On demand, "ready" means installed and licensed: the process starts when opened.
-        let host_ready = self.host.lock().await.is_some() || self.on_demand();
+        let host_ready = self.host.lock().await.is_some() || self.stopped_by_choice();
         let development_install = self.development_install.lock().await.is_some();
         let mut status = self.status.write().await;
         status.active = host_ready;
@@ -1988,6 +2045,7 @@ impl PluginRuntime {
         persisted.preferences_schema = manifest.manifest.preferences.clone();
         persisted.sandbox = manifest.manifest.sandbox.clone();
         persisted.tools = manifest.manifest.tools.clone();
+        persisted.engine_routes = manifest.manifest.engine_routes.clone();
         persisted.installation_error = None;
         persisted.last_success_at = Some(chrono::Utc::now().to_rfc3339());
         if let Some(database) = &self.database {
@@ -2138,6 +2196,7 @@ impl PluginRuntime {
             preferences_schema: response.plugin_manifest.preferences.clone(),
             sandbox: response.plugin_manifest.sandbox.clone(),
             tools: response.plugin_manifest.tools.clone(),
+            engine_routes: response.plugin_manifest.engine_routes.clone(),
             installation_error: None,
         };
         if let Some(database) = &self.database {
@@ -2322,8 +2381,9 @@ impl PluginRuntime {
     }
 
     async fn ensure_host_running(&self, persisted: &PersistedPluginState) {
-        // On demand, neither boot nor heartbeat starts the process: only `open_on_demand` does.
-        if self.on_demand() || self.host.lock().await.is_some() {
+        // On demand, or a resident plugin the operator stopped, neither boot nor
+        // heartbeat starts the process: only `open_on_demand` does.
+        if self.stopped_by_choice() || self.host.lock().await.is_some() {
             return;
         }
         let Some(path) = persisted.plugin_path.clone().map(std::path::PathBuf::from) else {
@@ -2484,7 +2544,7 @@ impl PluginRuntime {
     /// invalid manifest.
     pub(crate) async fn ui_manifest(&self) -> Option<crate::plugin_ui::PluginUiManifest> {
         // On-demand plugin with its process stopped: the menu uses the saved manifest.
-        if self.on_demand() && self.host.lock().await.is_none() {
+        if self.stopped_by_choice() && self.host.lock().await.is_none() {
             let raw = self.ui_manifest_raw.lock().await.clone()?;
             return crate::plugin_ui::PluginUiManifest::parse(&self.code, raw).ok();
         }
@@ -2584,12 +2644,12 @@ impl PluginRuntime {
         }
     }
 
-    /// Starts the process of an on-demand plugin that is already installed and active. Does not touch
-    /// the license: only the host.
+    /// Starts the process of an installed and active plugin that is down: an
+    /// on-demand one, or a resident one the operator stopped. A resident plugin
+    /// already running is left as it is. Does not touch the license: only the host.
     pub(crate) async fn open_on_demand(&self) -> Result<(), String> {
-        if !self.on_demand() {
-            return Err("this plugin is not on demand".into());
-        }
+        self.operator_stopped
+            .store(false, std::sync::atomic::Ordering::Release);
         self.start_installed_host().await
     }
 
@@ -2615,16 +2675,24 @@ impl PluginRuntime {
         Ok(())
     }
 
-    /// Stops the process of an on-demand plugin. The plugin stays installed and
-    /// active, and comes back with `open_on_demand`.
+    /// Stops the plugin's process. The plugin stays installed and active, and
+    /// comes back with `open_on_demand`. A resident plugin may be stopped too:
+    /// it stays down until opened again or until POM starts again (always on
+    /// is how it loads with POM, not a lock); only `ALWAYS_ON_PLUGINS` refuse.
     pub(crate) async fn close_on_demand(&self) -> Result<(), String> {
-        if !self.on_demand() {
-            return Err("this plugin is not on demand".into());
+        if ALWAYS_ON_PLUGINS.contains(&self.code.as_str()) {
+            return Err("this plugin is always on and cannot be stopped".into());
         }
         let _guard = self.update_lock.lock().await;
+        if !self.on_demand() {
+            self.operator_stopped
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
         if let Some(host) = self.host.lock().await.take() {
             if let Err(error) = host.stop().await {
                 *self.host.lock().await = Some(host);
+                self.operator_stopped
+                    .store(false, std::sync::atomic::Ordering::Release);
                 return Err(format!("the process could not be stopped: {error:#}"));
             }
         }
@@ -2825,7 +2893,7 @@ impl PluginRuntime {
                 let mut status = self.status.write().await;
                 let license_was_active = status.state == LicenseState::Active;
                 // On demand, installed and licensed is enough; the process starts when opened.
-                status.active = host_running || self.on_demand();
+                status.active = host_running || self.stopped_by_choice();
                 status.state = LicenseState::Active;
                 status.features = features;
                 status.lease_expires_at = Some(lease_expires_at);
@@ -3103,6 +3171,7 @@ impl PluginRuntime {
         persisted.preferences_schema = manifest.manifest.preferences.clone();
         persisted.sandbox = manifest.manifest.sandbox.clone();
         persisted.tools = manifest.manifest.tools.clone();
+        persisted.engine_routes = manifest.manifest.engine_routes.clone();
         persisted.installed_at = Some(chrono::Utc::now().to_rfc3339());
         persisted.last_success_at = Some(chrono::Utc::now().to_rfc3339());
         if let Some(database) = &self.database {
@@ -3201,6 +3270,7 @@ impl PluginRuntime {
             preferences_schema: manifest.preferences.clone(),
             sandbox: manifest.sandbox.clone(),
             tools: manifest.tools.clone(),
+            engine_routes: manifest.engine_routes.clone(),
             installed_at: chrono::Utc::now().to_rfc3339(),
         };
         if let Some(old_host) = self.host.lock().await.take() {
@@ -3293,9 +3363,10 @@ impl PluginRuntime {
         bytes: &[u8],
         sandbox: Option<enterprise_protocol::PluginSandbox>,
         tools: Option<enterprise_protocol::PluginTools>,
+        engine_routes: Option<enterprise_protocol::EngineRoutes>,
     ) -> Result<String, LicenseClientError> {
         let result = self
-            .install_development_artifact_inner(bytes, sandbox, tools)
+            .install_development_artifact_inner(bytes, sandbox, tools, engine_routes)
             .await;
         self.notify_tools_changed();
         result
@@ -3306,6 +3377,7 @@ impl PluginRuntime {
         bytes: &[u8],
         sandbox: Option<enterprise_protocol::PluginSandbox>,
         tools: Option<enterprise_protocol::PluginTools>,
+        engine_routes: Option<enterprise_protocol::EngineRoutes>,
     ) -> Result<String, LicenseClientError> {
         let _guard = self.update_lock.lock().await;
         if bytes.is_empty() || bytes.len() as u64 > 512 * 1024 * 1024 {
@@ -3392,6 +3464,7 @@ impl PluginRuntime {
             installed_at: installed_at.clone(),
             sandbox,
             tools,
+            engine_routes,
         };
 
         let save_result = if let Some(database) = &self.database {
@@ -3501,7 +3574,14 @@ struct Confirms {
     events: Arc<PluginEventHub>,
     runtimes: Arc<StdRwLock<HashMap<String, Arc<PluginRuntime>>>>,
     database: Option<Arc<crate::db::PomDb>>,
+    /// The answer that closed each recent confirmation (`{action, actions?,
+    /// text?, by}`), for whoever waits on it in this process (`pom.ask_user`).
+    answers: StdMutex<HashMap<String, serde_json::Value>>,
+    answered: tokio::sync::Notify,
 }
+
+/// The origin of the node's own questions (`pom.ask_user`), in the place of a plugin code.
+pub(crate) const CORE_NOTICE_ORIGIN: &str = "pom";
 
 /// Local setting with the confirmation ids a plugin has open, kept so a node
 /// restart can tell the plugin they expired.
@@ -3521,10 +3601,14 @@ impl Confirms {
     }
 
     /// Writes the plugin's open ids to the local store (none: the key goes).
+    /// The node's own questions are not kept: nobody waits on them after a restart.
     fn persist(&self, plugin: &str) {
         let Some(database) = &self.database else {
             return;
         };
+        if plugin == CORE_NOTICE_ORIGIN {
+            return;
+        }
         // The lock is held across computing and writing, so an older snapshot
         // can never be written after a newer one.
         let pending = self.lock();
@@ -3583,6 +3667,7 @@ impl Confirms {
         notice_id: &str,
         action: &str,
         by: serde_json::Value,
+        reply: Option<&NoticeReply>,
     ) -> Result<(), NoticeAnswerError> {
         let plugin = {
             let mut pending = self.lock();
@@ -3601,12 +3686,29 @@ impl Confirms {
         tokio::spawn(async move {
             tokio::time::sleep(CLOSED_CONFIRM_GRACE).await;
             confirms.lock().remove(&id);
+            confirms
+                .answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&id);
         });
-        let envelope = plugin_event_envelope(
-            "notification.answer",
-            &plugin,
-            serde_json::json!({ "notice_id": notice_id, "action": action, "by": by }),
-        );
+        // `actions` (more than one choice) and `text` (a free answer) are
+        // added only when given, so a plugin reading `action` sees no change.
+        let mut answer = serde_json::json!({ "notice_id": notice_id, "action": action, "by": by });
+        if let Some(reply) = reply {
+            if reply.actions.len() > 1 {
+                answer["actions"] = serde_json::json!(reply.actions);
+            }
+            if let Some(text) = &reply.text {
+                answer["text"] = serde_json::json!(text);
+            }
+        }
+        self.answers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(notice_id.to_owned(), answer.clone());
+        self.answered.notify_waiters();
+        let envelope = plugin_event_envelope("notification.answer", &plugin, answer);
         self.events.push(envelope.clone());
         let runtime = self
             .runtimes
@@ -3626,6 +3728,9 @@ impl Confirms {
 pub(crate) struct NoticeAction {
     pub id: String,
     pub label: String,
+    /// The option the asker recommends; the interface marks it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub recommended: bool,
 }
 
 /// A plugin notice with buttons the operator has not answered yet.
@@ -3634,6 +3739,92 @@ struct PendingConfirm {
     plugin: String,
     actions: Vec<String>,
     closed: bool,
+    /// More than one option may be chosen (`pom.ask_user`'s `multiple`).
+    multiple: bool,
+    /// A free text answer is taken (`pom.ask_user`'s `allow_text`).
+    text: bool,
+}
+
+/// An answer beyond one button: several options, a free text, or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct NoticeReply {
+    pub actions: Vec<String>,
+    pub text: Option<String>,
+}
+
+/// What `pom.ask_user` asks: a question with 0 to 6 options.
+#[derive(Debug, Clone)]
+pub(crate) struct CoreQuestion {
+    pub question: String,
+    pub details: Option<String>,
+    pub options: Vec<String>,
+    /// Index into `options` of the recommended one.
+    pub recommended: Option<usize>,
+    pub multiple: bool,
+    pub allow_text: bool,
+    pub expires_in_s: u64,
+}
+
+/// The most options `pom.ask_user` offers (a plugin's notice keeps 3).
+pub(crate) const MAX_QUESTION_OPTIONS: usize = 10;
+/// The longest `pom.ask_user` question: a model writes a sentence or two, the
+/// bell folds it and its details open on a click.
+pub(crate) const MAX_QUESTION_BYTES: usize = 1000;
+/// The longest `pom.ask_user` option: a model describes each choice in a
+/// sentence; the bell and the Chat wrap it (a plugin's actions keep 40).
+pub(crate) const MAX_QUESTION_OPTION_CHARS: usize = 300;
+/// The longest free text answer.
+const MAX_ANSWER_TEXT_CHARS: usize = 4000;
+
+/// What is wrong with a `pom.ask_user` question, in words the model can fix.
+pub(crate) fn question_problem(question: &CoreQuestion) -> Option<String> {
+    let title = question.question.trim();
+    if title.is_empty() {
+        return Some("the question is empty".into());
+    }
+    if title.len() > MAX_QUESTION_BYTES {
+        return Some(format!(
+            "the question has {} bytes, at most {MAX_QUESTION_BYTES}: put the rest in details",
+            title.len()
+        ));
+    }
+    if question
+        .details
+        .as_ref()
+        .is_some_and(|details| details.len() > MAX_NOTICE_BODY_BYTES)
+    {
+        return Some(format!("details are at most {MAX_NOTICE_BODY_BYTES} bytes"));
+    }
+    if question.options.len() > MAX_QUESTION_OPTIONS {
+        return Some(format!(
+            "{} options, at most {MAX_QUESTION_OPTIONS}",
+            question.options.len()
+        ));
+    }
+    if question.options.is_empty() && !question.allow_text {
+        return Some("no options: give options or allow_text true".into());
+    }
+    if let Some((number, _)) = question.options.iter().enumerate().find(|(_, label)| {
+        label.trim().is_empty() || label.chars().count() > MAX_QUESTION_OPTION_CHARS
+    }) {
+        return Some(format!(
+            "option {} is empty or longer than {MAX_QUESTION_OPTION_CHARS} characters",
+            number + 1
+        ));
+    }
+    if question
+        .recommended
+        .is_some_and(|index| index >= question.options.len())
+    {
+        return Some(format!(
+            "recommended must be the number of an option (1 to {})",
+            question.options.len()
+        ));
+    }
+    if !(1..=MAX_CONFIRM_EXPIRY_S).contains(&question.expires_in_s) {
+        return Some(format!("expires_in_s is 60 to {MAX_CONFIRM_EXPIRY_S}"));
+    }
+    None
 }
 
 /// How long a confirmation waits when the plugin names no expiry.
@@ -3663,7 +3854,8 @@ pub(crate) enum NoticeAnswerError {
     NotFound,
     /// Answered already, or expired.
     Closed,
-    /// Not one of the notice's buttons.
+    /// Not one of the notice's buttons, several for a single choice, or a
+    /// text the notice does not take.
     InvalidAction,
 }
 
@@ -3847,6 +4039,8 @@ impl PluginManager {
                     plugin: from.to_owned(),
                     actions: actions.iter().map(|action| action.id.clone()).collect(),
                     closed: false,
+                    multiple: false,
+                    text: false,
                 },
             );
             self.confirms.persist(from);
@@ -3855,7 +4049,7 @@ impl PluginManager {
             tokio::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_secs(expires_in_s)).await;
                 let _ = confirms
-                    .close(&notice_id, "expired", serde_json::Value::Null)
+                    .close(&notice_id, "expired", serde_json::Value::Null, None)
                     .await;
             });
         }
@@ -3883,8 +4077,148 @@ impl PluginManager {
             }
         }
         self.confirms
-            .close(notice_id, action, serde_json::json!(by))
+            .close(notice_id, action, serde_json::json!(by), None)
             .await
+    }
+
+    /// An answer with several options and/or a free text (the bell's answer
+    /// to a `pom.ask_user` question). `action` stays the first chosen option,
+    /// or `text` when only a text was given.
+    pub(crate) async fn answer_notice_with(
+        &self,
+        notice_id: &str,
+        reply: NoticeReply,
+        by: &str,
+    ) -> Result<(), NoticeAnswerError> {
+        let reply = NoticeReply {
+            actions: reply.actions,
+            text: reply
+                .text
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty()),
+        };
+        {
+            let confirms = self.confirms.lock();
+            let pending = confirms.get(notice_id).ok_or(NoticeAnswerError::NotFound)?;
+            if pending.closed {
+                return Err(NoticeAnswerError::Closed);
+            }
+            let mut seen = HashSet::new();
+            let known = reply.actions.iter().all(|action| {
+                pending.actions.iter().any(|known| known == action) && seen.insert(action)
+            });
+            let text_ok = match &reply.text {
+                None => true,
+                Some(text) => pending.text && text.chars().count() <= MAX_ANSWER_TEXT_CHARS,
+            };
+            if !known
+                || !text_ok
+                || (reply.actions.len() > 1 && !pending.multiple)
+                || (reply.actions.is_empty() && reply.text.is_none())
+            {
+                return Err(NoticeAnswerError::InvalidAction);
+            }
+        }
+        let action = reply
+            .actions
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "text".to_owned());
+        self.confirms
+            .close(notice_id, &action, serde_json::json!(by), Some(&reply))
+            .await
+    }
+
+    /// Raises the node's own question (`pom.ask_user`) in the bell: options
+    /// `opt_1`..`opt_6`, the recommended one marked, and the payload fields
+    /// `multiple` and `allow_text` the interface reads. Answers the notice id.
+    pub(crate) fn ask_user(&self, question: &CoreQuestion) -> Result<String, PluginMessageError> {
+        if question_problem(question).is_some() {
+            return Err(PluginMessageError::Invalid);
+        }
+        let title = question.question.trim();
+        let actions: Vec<NoticeAction> = question
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, label)| NoticeAction {
+                id: format!("opt_{}", index + 1),
+                label: label.trim().to_owned(),
+                recommended: question.recommended == Some(index),
+            })
+            .collect();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let expires_at =
+            chrono::Utc::now() + chrono::Duration::seconds(question.expires_in_s as i64);
+        let payload = serde_json::json!({
+            "message_id": id,
+            "plugin_code": CORE_NOTICE_ORIGIN,
+            "title": title,
+            "body": question.details.as_deref().unwrap_or_default(),
+            "level": "info",
+            "sent_at": chrono::Utc::now().to_rfc3339(),
+            "actions": actions,
+            "expires_at": expires_at.to_rfc3339(),
+            "multiple": question.multiple,
+            "allow_text": question.allow_text,
+        });
+        self.confirms.lock().insert(
+            id.clone(),
+            PendingConfirm {
+                plugin: CORE_NOTICE_ORIGIN.to_owned(),
+                actions: actions.iter().map(|action| action.id.clone()).collect(),
+                closed: false,
+                multiple: question.multiple,
+                text: question.allow_text,
+            },
+        );
+        let confirms = self.confirms.clone();
+        let notice_id = id.clone();
+        let expires_in_s = question.expires_in_s;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(expires_in_s)).await;
+            let _ = confirms
+                .close(&notice_id, "expired", serde_json::Value::Null, None)
+                .await;
+        });
+        self.events.push(plugin_event_envelope(
+            "plugin.notice",
+            CORE_NOTICE_ORIGIN,
+            payload,
+        ));
+        Ok(id)
+    }
+
+    /// Waits up to `timeout` for the answer to the node's own question:
+    /// `Ok(Some(answer))` once answered or expired, `Ok(None)` while it is still
+    /// open, `Err(NotFound)` for an id this node never asked (or forgot).
+    pub(crate) async fn wait_answer(
+        &self,
+        notice_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<Option<serde_json::Value>, NoticeAnswerError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.confirms.answered.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(answer) = self
+                .confirms
+                .answers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(notice_id)
+            {
+                return Ok(Some(answer.clone()));
+            }
+            match self.confirms.lock().get(notice_id) {
+                Some(pending) if pending.plugin == CORE_NOTICE_ORIGIN => {}
+                _ => return Err(NoticeAnswerError::NotFound),
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return Ok(None);
+            }
+        }
     }
 
     /// Events with a sequence greater than `after`. Without `after`, only the
@@ -3962,6 +4296,8 @@ impl PluginManager {
             events: events.clone(),
             runtimes: runtimes.clone(),
             database: database.clone(),
+            answers: StdMutex::default(),
+            answered: tokio::sync::Notify::new(),
         });
         let manager = Arc::new(Self {
             fingerprint,
@@ -4162,6 +4498,21 @@ impl PluginManager {
         crate::process_memory::resident_tree_bytes(pid)
     }
 
+    /// The engine route `path` of plugin `code`, as its installed release's
+    /// manifest declares it; `None` when the plugin is not active or does not
+    /// declare it.
+    pub(crate) async fn engine_route_spec(
+        &self,
+        code: &str,
+        path: &str,
+    ) -> Option<enterprise_protocol::EngineRouteSpec> {
+        let runtime = self.runtime_for(code)?;
+        if !runtime.status().await.active {
+            return None;
+        }
+        runtime.installed_engine_routes().await?.get(path).cloned()
+    }
+
     pub(crate) fn runtime_for(&self, code: &str) -> Option<Arc<PluginRuntime>> {
         self.runtimes
             .read()
@@ -4281,7 +4632,12 @@ impl PluginManager {
                 exit_code: None,
             })?;
         let installed_at = runtime
-            .install_development_artifact(&built.bytes, built.sandbox.clone(), built.tools.clone())
+            .install_development_artifact(
+                &built.bytes,
+                built.sandbox.clone(),
+                built.tools.clone(),
+                built.engine_routes.clone(),
+            )
             .await
             .map_err(|_| crate::plugin_dev::DevPluginError {
                 code: crate::plugin_dev::DevPluginErrorCode::InstallFailed,
@@ -5260,7 +5616,15 @@ pub(crate) async fn list_plugin_events(
 
 #[derive(Debug, Deserialize)]
 pub(crate) struct NoticeAnswerBody {
-    pub action: String,
+    /// One button (every notice). Optional when `actions` or `text` answer.
+    #[serde(default)]
+    pub action: Option<String>,
+    /// Several options, for a question that takes more than one.
+    #[serde(default)]
+    pub actions: Vec<String>,
+    /// A free answer, for a question that takes one.
+    #[serde(default)]
+    pub text: Option<String>,
 }
 
 /// Whether a request comes from the panel itself, not from another process
@@ -5357,11 +5721,19 @@ pub(crate) async fn answer_plugin_notice(
             "only this machine's operator answers",
         );
     }
-    match state
-        .plugins
-        .answer_notice(&id, &body.action, "operator")
-        .await
-    {
+    let answered = match (body.action, body.actions.is_empty(), body.text) {
+        (Some(action), true, None) => state.plugins.answer_notice(&id, &action, "operator").await,
+        (action, _, text) => {
+            let mut actions: Vec<String> = action.into_iter().collect();
+            actions.extend(body.actions);
+            actions.dedup();
+            state
+                .plugins
+                .answer_notice_with(&id, NoticeReply { actions, text }, "operator")
+                .await
+        }
+    };
+    match answered {
         Ok(()) => axum::Json(serde_json::json!({ "ok": true })).into_response(),
         Err(NoticeAnswerError::NotFound) => refuse(StatusCode::NOT_FOUND, "no such notice"),
         Err(NoticeAnswerError::Closed) => refuse(StatusCode::CONFLICT, "already_answered"),
@@ -5566,6 +5938,7 @@ pub(crate) fn spawn_host_context(state: crate::gateway::GatewayState) {
                     let call =
                         crate::components::live_plugins(std::sync::Arc::clone(&state.plugins));
                     crate::components::restore(&state.database, &call).await;
+                    crate::audio::restore(&state.database, &call).await;
                     REFRESH
                 }
                 Err(error) => {
@@ -6631,6 +7004,11 @@ fn validate_manifest_for_runtime(
             .validate()
             .map_err(|error| LicenseClientError::new(LicenseErrorCode::ServerError, error))?;
     }
+    if let Some(routes) = &manifest.engine_routes {
+        routes
+            .validate()
+            .map_err(|error| LicenseClientError::new(LicenseErrorCode::ServerError, error))?;
+    }
     Ok(())
 }
 
@@ -7189,6 +7567,7 @@ pub(crate) mod tests {
             installed_at: "now".into(),
             sandbox: None,
             tools: None,
+            engine_routes: None,
         };
         let key = format!("{DEVELOPMENT_INSTALL_SETTING_PREFIX}strata");
         host.save_local_setting(&key, &serde_json::to_value(&installed).unwrap())
@@ -7289,6 +7668,7 @@ pub(crate) mod tests {
                 preferences: None,
                 sandbox: None,
                 tools: None,
+                engine_routes: None,
                 key_id: "test".into(),
                 signature: "test-signature".into(),
             },
@@ -7755,6 +8135,7 @@ pub(crate) mod tests {
             installed_at: "now".into(),
             sandbox: sandbox.clone(),
             tools: None,
+            engine_routes: None,
         };
         let public = PublicPluginInstallState {
             fingerprint,
@@ -7769,6 +8150,7 @@ pub(crate) mod tests {
             preferences_schema: None,
             sandbox,
             tools: None,
+            engine_routes: None,
             installed_at: "now".into(),
         };
         // What an older node saved: the same state without the field.
@@ -7821,6 +8203,7 @@ pub(crate) mod tests {
             preferences_schema: None,
             sandbox: None,
             tools: None,
+            engine_routes: None,
             installed_at: "2026-09-24T00:00:00Z".into(),
         };
         database
@@ -8670,7 +9053,7 @@ pub(crate) mod tests {
         );
         let receiver = manager.runtime_for("receiver").expect("runtime");
         receiver
-            .install_development_artifact(b"receiver build", None, None)
+            .install_development_artifact(b"receiver build", None, None, None)
             .await
             .expect("install the receiving plugin");
         let (before, _) = manager.events_after(None);
@@ -8791,7 +9174,7 @@ pub(crate) mod tests {
     /// Installs `runtime` with the declared tools, for tests outside this module.
     pub(crate) async fn plugin_tools_install(runtime: &PluginRuntime) {
         runtime
-            .install_development_artifact(b"tools build", None, Some(plugin_tools_declared()))
+            .install_development_artifact(b"tools build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
     }
@@ -8814,7 +9197,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let (manager, chat, _environment) = plugin_tools_manager(&directory).await;
         assert!(crate::plugin_tools::groups(&manager).await.is_empty());
-        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()))
+        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
         let groups = crate::plugin_tools::groups(&manager).await;
@@ -8831,7 +9214,7 @@ pub(crate) mod tests {
         let _serial = REAL_HOST.lock().await;
         let directory = tempfile::tempdir().expect("tempdir");
         let (manager, chat, _environment) = plugin_tools_manager(&directory).await;
-        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()))
+        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
         let blocks = crate::plugin_tools::call_plugins(
@@ -8876,7 +9259,7 @@ pub(crate) mod tests {
         let _serial = REAL_HOST.lock().await;
         let directory = tempfile::tempdir().expect("tempdir");
         let (manager, chat, _environment) = plugin_tools_manager(&directory).await;
-        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()))
+        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
         let big = crate::plugin_tools::call_plugins(
@@ -8917,7 +9300,7 @@ pub(crate) mod tests {
         let _serial = REAL_HOST.lock().await;
         let directory = tempfile::tempdir().expect("tempdir");
         let (manager, chat, _environment) = plugin_tools_manager(&directory).await;
-        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()))
+        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
         let output = crate::plugin_tools::call_plugins(
@@ -8933,16 +9316,19 @@ pub(crate) mod tests {
             output.content,
             vec![serde_json::json!({"type": "text", "text": "no such chat"})]
         );
-        // A resident plugin whose process stopped cannot be started for a call.
+        // A resident plugin whose process stopped (crashed, or closed by the
+        // operator) is started for the call, as an on-demand one would be.
         chat.stop_host_for_test().await;
-        let stopped = crate::plugin_tools::call_plugins(
+        let restarted = crate::plugin_tools::call_plugins(
             &manager,
             "chat.send_message",
             serde_json::json!({}),
             plugin_tools_caller(None),
         )
-        .await;
-        assert_eq!(stopped, Err(crate::plugin_tools::ToolError::NotRunning));
+        .await
+        .expect("the stopped resident plugin starts for the call");
+        assert!(!restarted.is_error);
+        assert!(chat.status().await.running);
         chat.deactivate().await.expect("uninstall");
     }
 
@@ -8952,7 +9338,7 @@ pub(crate) mod tests {
         let directory = tempfile::tempdir().expect("tempdir");
         let (manager, chat, _environment) = plugin_tools_manager(&directory).await;
         let mut changed = manager.tools_changed();
-        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()))
+        chat.install_development_artifact(b"chat build", None, Some(plugin_tools_declared()), None)
             .await
             .expect("install");
         changed.try_recv().expect("installing fires it");
@@ -9072,6 +9458,7 @@ pub(crate) mod tests {
             .install_development_artifact(
                 b"local development artifact",
                 Some(sandbox.clone()),
+                None,
                 None,
             )
             .await
@@ -9794,10 +10181,25 @@ pub(crate) mod tests {
         let status = runtime.status().await;
         assert!(!status.on_demand && status.running, "{status:?}");
         assert_eq!(status.lifecycle_override.as_deref(), Some("resident"));
-        assert!(
-            runtime.open_on_demand().await.is_err(),
-            "an always-on plugin is not opened by hand"
-        );
+        runtime
+            .open_on_demand()
+            .await
+            .expect("opening a running always-on plugin changes nothing");
+        assert!(runtime.status().await.running);
+
+        // The operator may stop an always-on plugin: it stays down, active, and
+        // neither the heartbeat nor a restore brings it back until it is opened.
+        manager.close_on_demand("harness").await.expect("stop always on");
+        let persisted = runtime.persisted.lock().await.clone().expect("persisted");
+        runtime.ensure_host_running(&persisted).await;
+        runtime.restore_ready(&persisted).await;
+        let status = runtime.status().await;
+        assert!(!status.running && status.active && !status.on_demand, "{status:?}");
+        manager.open_on_demand("harness").await.expect("open again");
+        assert!(runtime.status().await.running);
+        // A plugin no operator may stop.
+        let logs = PluginManager::test_manager_with_database(&["logs"], Arc::new(MockLicenseService::single("logs", activation("logs", "ent-2"))), db.clone());
+        assert!(logs.runtime_for("logs").expect("logs").close_on_demand().await.is_err());
 
         // The choice is kept in pom.db for the next start.
         let restarted = PluginManager::test_manager_with_database(&["harness"], service, db);

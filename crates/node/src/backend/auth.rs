@@ -1168,6 +1168,14 @@ impl ApiKeyAuth {
             token: "test-api-key".into(),
         }
     }
+
+    #[cfg(test)]
+    pub fn for_test_token(caller: crate::reqlog::Caller, token: &str) -> Self {
+        Self {
+            caller,
+            token: token.into(),
+        }
+    }
 }
 
 #[async_trait]
@@ -1250,6 +1258,11 @@ where
 /// entry node runs (`delegation::Delegated`), a control signature or the
 /// node-to-node marker (`403 local_only`).
 pub struct PluginToolsAuth;
+
+/// Set on a `/mcp` request `PluginToolsAuth` let in as the operator's panel
+/// session, never on one that came with an API key.
+#[derive(Clone, Copy, Debug)]
+pub struct PanelOperator;
 
 pub enum PluginToolsRejection {
     Missing,
@@ -1361,6 +1374,9 @@ where
         if crate::plugins::operator_panel_request(&gateway, principal.as_ref(), &parts.headers)
             .await
         {
+            // The node's own operator at the panel (the Chat), not a plugin's key:
+            // `/mcp` lets only this caller change the node (`pom.add_mcp_server`).
+            parts.extensions.insert(PanelOperator);
             return Ok(PluginToolsAuth);
         }
         if candidates.is_empty() {
@@ -1861,6 +1877,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         assert_eq!(api_key_identity(&key), "finance-id");
         assert_ne!(api_key_identity(&key), "sk-secret");
@@ -1935,6 +1952,7 @@ mod tests {
                     created_at: String::new(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
                 crate::config::ApiKey {
                     id: "revoked-id".into(),
@@ -1947,6 +1965,7 @@ mod tests {
                     created_at: String::new(),
                     user_id: String::new(),
                     plugin_tools: false,
+                    engine_scopes: Vec::new(),
                 },
             ],
             blocked_nodes: vec![],
@@ -2018,6 +2037,7 @@ mod tests {
                 created_at: String::new(),
                 user_id: String::new(),
                 plugin_tools: false,
+                engine_scopes: Vec::new(),
             }],
             blocked_nodes: vec![],
             quic_enabled: false,
@@ -2065,6 +2085,7 @@ mod tests {
             created_at: String::new(),
             user_id: String::new(),
             plugin_tools: false,
+            engine_scopes: Vec::new(),
         };
         state.database.insert_api_key(&key).unwrap();
         state.auth.write().await.api_keys.push(key);

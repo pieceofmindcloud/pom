@@ -13,7 +13,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { storageKey } from "./brand";
-import type { ConfirmRequest, NotificationLevel } from "./pluginEvents";
+import type { ConfirmRequest, NoticeOption, NotificationLevel } from "./pluginEvents";
 
 export interface PendingPluginConfirm {
   id: string;
@@ -34,11 +34,17 @@ export interface PluginNotice {
   senderNodeId?: string;
   read: boolean;
   /** Confirmation buttons a plugin's own process asked for (`notify.actions`). */
-  actions?: { id: string; label: string }[];
+  actions?: NoticeOption[];
   /** When an unanswered confirmation expires (ISO 8601). */
   expiresAt?: string;
+  /** More than one option may be chosen (the node's `pom.ask_user`). */
+  multiple?: boolean;
+  /** A free text answer is taken (the node's `pom.ask_user`). */
+  allowText?: boolean;
   /** The action that closed the confirmation, `expired` included. */
   answered?: string;
+  /** How the answer reads, when it was given here (several options, a text). */
+  answeredLabel?: string;
 }
 
 type Entry = PendingPluginConfirm & { resolve: (action: "accepted" | "cancelled") => void };
@@ -123,9 +129,9 @@ export function markPluginNoticesRead() {
 }
 
 /** Records how a confirmation notice closed: its buttons go away. */
-export function markPluginNoticeAnswered(id: string, action: string) {
-  if (!notices.some((item) => item.id === id && item.answered !== action)) return;
-  notices = notices.map((item) => (item.id === id ? { ...item, answered: action } : item));
+export function markPluginNoticeAnswered(id: string, action: string, label?: string) {
+  if (!notices.some((item) => item.id === id && (item.answered !== action || (label && item.answeredLabel !== label)))) return;
+  notices = notices.map((item) => (item.id === id ? { ...item, answered: action, ...(label && { answeredLabel: label }) } : item));
   emit();
 }
 

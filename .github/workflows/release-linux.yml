@@ -59,12 +59,6 @@ jobs:
     runs-on: [self-hosted, Linux, X64, ksia]
     env:
       LLAMA_SOURCE: ${{ github.workspace }}/.ci-cache/llama.cpp
-      SCCACHE_GHA_ENABLED: "true"
-      RUSTC_WRAPPER: sccache
-      CMAKE_C_COMPILER_LAUNCHER: sccache
-      CMAKE_CXX_COMPILER_LAUNCHER: sccache
-      CMAKE_CUDA_COMPILER_LAUNCHER: sccache
-      CCACHE: sccache
     steps:
       - uses: actions/checkout@v4
 
@@ -72,57 +66,15 @@ jobs:
         id: llama-cache
         uses: ./.github/actions/llama-cache
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Enable the build cache
-        uses: mozilla-actions/sccache-action@v0.0.11
-
-      # No `Swatinem/rust-cache`: it exists to hand a `target/` to a
-      # runner that starts empty. Here the workspace persists between runs, the
-      # `target/` is already there, and restoring over it would only spend time and disk -
-      # which on this machine is exactly the scarce resource.
-
-      # The toolkit is installed on ksia under /usr/local/cuda, but the runner's PATH does
-      # not include it.
-      - name: Put the CUDA toolkit on PATH
-        if: inputs.gpu
-        shell: bash
-        run: |
-          if [ -x /usr/local/cuda/bin/nvcc ]; then
-            echo "/usr/local/cuda/bin" >> "$GITHUB_PATH"
-          fi
-
+      # Nothing is compiled on the machine itself: the release binaries are built in the
+      # Ubuntu 24.04 toolchain image of `packaging/linux-build/Dockerfile` (see "Compile").
+      # The machine needs only Docker, which the runner's user may use, and git.
       - name: Check the machine's dependencies
         run: |
-          # On a self-hosted runner the dependencies are provisioned once on the
-          # machine, not installed on every run: the runner runs as the user
-          # `github-runner`, without sudo, on purpose. Failing here, naming what
-          # is missing, is better than dying deep inside the llama.cpp build.
-          #
-          # `mold` is not optional: `.cargo/config.toml` forces `-fuse-ld=mold`
-          # on Linux, so without it the link fails. `libclang` is for bindgen. The Vulkan
-          # backend needs the headers and `glslc` (the shader compiler).
-          faltou=""
-          for p in cmake clang mold git; do
-            command -v "$p" >/dev/null || faltou="$faltou $p"
+          for p in docker git objdump; do
+            command -v "$p" >/dev/null || { echo "missing on the runner: $p" >&2; exit 1; }
           done
-          if [ "${{ inputs.gpu }}" = true ]; then
-            command -v glslc >/dev/null || faltou="$faltou glslc"
-            [ -f /usr/include/vulkan/vulkan.h ] || faltou="$faltou libvulkan-dev"
-          fi
-          # The window of the desktop feature: GTK 3 and WebKitGTK 4.1 headers and libraries.
-          for m in gtk+-3.0 webkit2gtk-4.1 libsoup-3.0; do
-            pkg-config --exists "$m" || faltou="$faltou $m(pkg-config)"
-          done
-          [ -n "$(ldconfig -p 2>/dev/null | grep libclang)" ] || faltou="$faltou libclang-dev"
-          if [ "${{ inputs.gpu }}" = true ]; then
-            command -v nvcc >/dev/null || faltou="$faltou nvcc(cuda-toolkit)"
-          fi
-          if [ -n "$faltou" ]; then
-            echo "missing on ksia:$faltou" >&2
-            echo "install as root: apt-get install -y cmake clang mold libclang-dev libvulkan-dev glslc libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev pkg-config" >&2
-            exit 1
-          fi
+          docker info >/dev/null
 
       - name: Disk space
         run: |
@@ -153,34 +105,25 @@ jobs:
         # llama.cpp's wide list under CUDA 12.9 written out, because a release goes to machines
         # that are not this one. An empty value would not do: CMake takes it as unset and picks
         # this same list, but POM's MoE kernels then get only nvcc's default target (sm_52).
-        # CUDA 13 drops the first three (see "GPU architectures"), so the run step
-        # trims them when the runner's nvcc is 13 or newer.
+        # CUDA 13 drops the first three (see "GPU architectures"); the script trims them.
         #
         # The line also protects this **self-hosted** runner: the machine is a development
         # one and may have `CUDAARCHS` in the environment to shorten the local build
         # (`pom-ksia.sh` does that). Inheriting that value here would silently produce a
         # release that only runs on the GPU of whoever compiled.
+        #
+        # The build runs in Ubuntu 24.04 (`scripts/linux-release-build.sh`), whatever the
+        # machine runs: a binary needs at least the glibc it was linked against, and the
+        # v1.0.5 AppImage, built on the machine after it moved to a newer Ubuntu, did not start
+        # in the Docker image nor on any older system. The script fails when the binary asks
+        # for a newer glibc than 24.04's.
         env:
-          CUDAARCHS: '50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real;121a-real'
-        run: |
-          # sccache cannot wrap nvcc for the wide list of architectures (it fails with
-          # "Missing cubin file output"); nvcc runs directly. The first variable is the wrapper
-          # of llama.cpp's CMake, the second the one of POM's MoE kernels (`llama-engine`'s
-          # build.rs). C and C++ keep the cache.
-          unset CMAKE_CUDA_COMPILER_LAUNCHER CCACHE
-          # CUDA 13 no longer builds compute_50/61/70 ("Unsupported gpu architecture").
-          if command -v nvcc >/dev/null; then
-            cuda_major=$(nvcc --version | sed -n 's/.*release \([0-9]*\)\..*/\1/p')
-            if [ "${cuda_major:-0}" -ge 13 ]; then
-              export CUDAARCHS='75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real;121a-real'
-            fi
-            echo "nvcc ${cuda_major:-?}: CUDAARCHS=$CUDAARCHS"
-          fi
+          CUDAARCHS: ${{ inputs.gpu && '50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real;90-virtual;120a-real;121a-real' || '' }}
           # Every nvcc of the llama.cpp build takes gigabytes; with all 16 cores the kernel
           # ran out of memory on ksia (exit 137) and killed a process of the running node.
           # cargo passes this count to the CMake build as well.
-          export CARGO_BUILD_JOBS=4
-          cargo build --release --locked -p node -p pom-plugin-host --features "$CARGO_FEATURES"
+          CARGO_BUILD_JOBS: 4
+        run: ./scripts/linux-release-build.sh
 
       - name: Get appimagetool
         shell: bash
@@ -202,7 +145,7 @@ jobs:
           # previous release avoids uploading the old file along with it.
           rm -rf dist-linux pom-*.AppImage
           ./scripts/make-linux-appimage.sh \
-            target/release/pom target/release/pom-plugin-host \
+            target-linux-release/release/pom target-linux-release/release/pom-plugin-host \
             "${{ inputs.version }}" dist-linux "$APPIMAGE_NAME"
 
       - uses: actions/upload-artifact@v4

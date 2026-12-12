@@ -323,14 +323,29 @@ fn copy_plugin_settings(host: &crate::db::PomDb, instance: &crate::db::PomDb) ->
     Ok(())
 }
 
+/// The network an instance joins when it is not the host's own: the host is
+/// a member of another network (a remote membership) and the instance was
+/// asked for from that network's screens. Its config is that membership's
+/// (key, settings), and this carries the rest: the network's trust chain,
+/// which names the admins the instance looks for and trusts, and the
+/// addresses of the members the host sees there, to bootstrap on. Without it
+/// the instance got the host's own chain and only the host's own port, held
+/// another network's key against them and never connected.
+pub struct NetworkSeed {
+    pub trust: crate::admin_trust::AdminTrustDocument,
+    pub bootstrap: Vec<String>,
+}
+
 /// Creates instance `n`: its home, key, certificate, config, trust chain and
 /// plugin settings. Returns its record. The process is started by [`start`].
+/// `seed` is the joined network the instance belongs to; `None`: the host's own.
 pub fn create(
     host_cfg: &crate::config::Config,
     host_name: &str,
     host_key: &SigningKey,
     database: &crate::db::PomDb,
     plugin_codes: &[String],
+    seed: Option<&NetworkSeed>,
 ) -> Result<InstanceRecord> {
     let mut list = records(database);
     let n = (1..=MAX_INSTANCES)
@@ -346,12 +361,25 @@ pub fn create(
     let now = chrono::Utc::now().timestamp();
     let cert = InstanceCertificate::sign(host_key, &node_id, now);
     std::fs::write(home.join(CERT_FILENAME), serde_json::to_vec_pretty(&cert)?)?;
-    let cfg = instance_config(host_cfg, host_name, n, p2p, gateway);
+    let mut cfg = instance_config(host_cfg, host_name, n, p2p, gateway);
+    if let Some(seed) = seed {
+        for address in &seed.bootstrap {
+            if !cfg.bootstrap_nodes.contains(address) {
+                cfg.bootstrap_nodes.push(address.clone());
+            }
+        }
+    }
     cfg.write_to(&home.join(crate::brand::config_filename()))?;
-    let trust = crate::config::admin_trust_path();
-    if trust.exists() {
-        std::fs::copy(&trust, home.join(crate::config::admin_trust_filename()))
-            .context("copying the trust chain")?;
+    let instance_trust = home.join(crate::config::admin_trust_filename());
+    match seed {
+        Some(seed) => std::fs::write(&instance_trust, serde_json::to_vec_pretty(&seed.trust)?)
+            .context("writing the network's trust chain")?,
+        None => {
+            let trust = crate::config::admin_trust_path();
+            if trust.exists() {
+                std::fs::copy(&trust, &instance_trust).context("copying the trust chain")?;
+            }
+        }
     }
     let host_home = crate::config::project_root();
     mirror_home(&host_home, &home, plugin_codes)?;
@@ -367,6 +395,21 @@ pub fn create(
     list.push(record.clone());
     save_records(database, &list)?;
     Ok(record)
+}
+
+/// The UDP addresses of the members `peers` names (never `self_id`, never a
+/// relay URL), for an instance to bootstrap on.
+fn bootstrap_of(peers: &[crate::network::PeerInfo], self_id: &str) -> Vec<String> {
+    let mut addresses: Vec<String> = Vec::new();
+    for peer in peers.iter().filter(|peer| peer.node_id != self_id) {
+        for address in std::iter::once(&peer.addr).chain(peer.addr_candidates.iter()) {
+            let is_socket = address.parse::<std::net::SocketAddr>().is_ok();
+            if is_socket && !addresses.contains(address) {
+                addresses.push(address.clone());
+            }
+        }
+    }
+    addresses
 }
 
 /// The running processes, by instance number.
@@ -750,8 +793,16 @@ pub(crate) mod http {
         let host_name = state.network.hostname();
         let key = state.authority_signing_key.clone();
         let database = state.database.clone();
+        let seed = seed_of(&state).await;
         let created = tokio::task::spawn_blocking(move || {
-            create(&cfg, &host_name, &key, &database, &plugin_codes())
+            create(
+                &cfg,
+                &host_name,
+                &key,
+                &database,
+                &plugin_codes(),
+                seed.as_ref(),
+            )
         })
         .await;
         match created {
@@ -769,6 +820,21 @@ pub(crate) mod http {
             Ok(Err(error)) => refused("instance_not_created", format!("{error:#}")),
             Err(error) => refused("instance_not_created", error.to_string()),
         }
+    }
+
+    /// The joined network this call came through, when it is not the host's
+    /// own: the router of a remote membership carries that network's trust
+    /// chain (`GatewayState::for_membership`), kept somewhere else than the
+    /// host's own chain. `None` on the host's own network.
+    async fn seed_of(state: &GatewayState) -> Option<NetworkSeed> {
+        let own = crate::config::admin_trust_path();
+        if state.admin_trust.path().is_none_or(|path| path == own) {
+            return None;
+        }
+        Some(NetworkSeed {
+            trust: state.admin_trust.document(),
+            bootstrap: bootstrap_of(&state.network.alive_peers().await, &state.network.node_id),
+        })
     }
 
     pub async fn remove_route(

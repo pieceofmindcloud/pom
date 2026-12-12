@@ -227,6 +227,11 @@ pub struct RuntimeParams {
     /// next request reloads it (POM settings, off by default for every engine).
     #[serde(default)]
     pub yield_gpu_to_images: bool,
+    /// Lets the GPU arbiter unload this deployment while a Jupyter plugin
+    /// leases one of its cards; it returns when the last lease ends (POM
+    /// settings, off by default for every engine).
+    #[serde(default)]
+    pub yield_gpu_to_jupyter: bool,
     /// Minutes of inactivity before releasing RAM/VRAM.
     #[serde(default = "d_idle_minutes")]
     pub idle_minutes: u32,
@@ -383,6 +388,7 @@ impl Default for RuntimeParams {
             adaptive_prefill_chunks: true,
             unload_if_idle: false,
             yield_gpu_to_images: false,
+            yield_gpu_to_jupyter: false,
             idle_minutes: d_idle_minutes(),
         }
     }
@@ -450,6 +456,7 @@ impl From<&NodeConfig> for RuntimeParams {
             adaptive_prefill_chunks: c.adaptive_prefill_chunks,
             unload_if_idle: c.unload_if_idle,
             yield_gpu_to_images: c.yield_gpu_to_images,
+            yield_gpu_to_jupyter: c.yield_gpu_to_jupyter,
             idle_minutes: c.idle_minutes,
         }
     }
@@ -575,4 +582,21 @@ pub(super) fn model_label(req: &ApplyRequest) -> String {
 pub(super) fn deployment_name(req: &ApplyRequest) -> String {
     normalize_deployment_name(Some(&req.deployment_name), &req.base_name)
         .unwrap_or_else(|_| req.base_name.clone())
+}
+
+#[cfg(test)]
+mod yield_jupyter_tests {
+    use super::*;
+
+    #[test]
+    fn yield_gpu_to_jupyter_defaults_off_and_maps() {
+        let off: RuntimeParams = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(!off.yield_gpu_to_jupyter);
+        let on: RuntimeParams =
+            serde_json::from_value(serde_json::json!({"yield_gpu_to_jupyter": true})).unwrap();
+        assert!(on.yield_gpu_to_jupyter);
+        let cfg = NodeConfig::from_params(&on, false);
+        assert!(cfg.yield_gpu_to_jupyter);
+        assert!(RuntimeParams::from(&cfg).yield_gpu_to_jupyter);
+    }
 }

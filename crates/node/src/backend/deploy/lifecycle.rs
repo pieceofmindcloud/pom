@@ -500,6 +500,7 @@ pub(super) async fn run(
                 target.mmproj_file = Some(file.clone());
             }
         }
+        whole_replicas_read_images(&mut targets, total);
     }
     if let Some(slot) = plan.sidecars.mtp.as_ref() {
         if let Some(file) = slot
@@ -1572,5 +1573,48 @@ mod launch_result_tests {
             message.contains("m: HTTP 409: serving_elsewhere"),
             "{message}"
         );
+    }
+}
+
+/// A whole model on several machines whose projector is no separate file (a
+/// Basalt pack carries its own): `vision_heads` holds only file projectors, so
+/// every replica but the head used to start without images and answered "this
+/// server was started without image input". Each other replica that already
+/// knows its own projector (its copy of the model, from the survey) reads
+/// images with it.
+pub(super) fn whole_replicas_read_images(targets: &mut [LaunchTarget], total: u32) {
+    for target in targets.iter_mut() {
+        let whole = target.start_layer == 0 && target.end_layer.saturating_add(1) == total;
+        if whole && !target.use_mmproj && target.mmproj_path.is_some() && target.tp.is_none() {
+            target.use_mmproj = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod whole_replica_vision_tests {
+    use super::whole_replicas_read_images;
+
+    fn target(node: &str, end: u32, use_mmproj: bool, mmproj: Option<&str>) -> super::LaunchTarget {
+        serde_json::from_value(serde_json::json!({
+            "node_id": node, "source_model_path": "/m/pack.basalt",
+            "start_layer": 0, "end_layer": end,
+            "use_mmproj": use_mmproj, "mmproj_path": mmproj,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn every_whole_replica_with_its_own_projector_reads_images() {
+        let mut targets = vec![
+            target("head", 39, true, Some("/a/pack.basalt")),
+            target("other", 39, false, Some("/b/pack.basalt")),
+            target("no-projector", 39, false, None),
+            target("slice", 19, false, Some("/c/pack.basalt")),
+        ];
+        whole_replicas_read_images(&mut targets, 40);
+        let reading: Vec<bool> = targets.iter().map(|t| t.use_mmproj).collect();
+        assert_eq!(reading, [true, true, false, false]);
+        assert_eq!(targets[1].mmproj_path.as_deref(), Some("/b/pack.basalt"));
     }
 }

@@ -591,6 +591,7 @@ mod tests {
             adaptive_prefill_chunks: true,
             unload_if_idle: false,
             yield_gpu_to_images: false,
+            yield_gpu_to_jupyter: false,
             idle_minutes: 60,
             tp: None,
         }

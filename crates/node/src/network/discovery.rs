@@ -1465,53 +1465,21 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
     if network.is_detached() {
         return;
     }
-    let P2PMessage::Announce {
-        node_id,
-        deploy_id,
-        deployment_name,
-        pubkey,
-        addr,
-        addr_candidates,
-        model,
-        start_layer,
-        end_layer,
-        total_layers,
-        memory_mb,
-        timestamp,
-        inference_port,
-        inference_quic_port,
-        inference_frame_capabilities,
-        gateway_port,
-        gateway_quic_port,
-        profile,
-        tls,
-        quic,
-        hostname,
-        capabilities,
-        disk_total_mb,
-        disk_free_mb,
-        endpoint_id,
-        endpoint_addrs,
-        tp,
-        runtime_capacity,
-        cluster_logs_enabled,
-        idle,
-        direct_only,
-        instance,
-        network_chat_enabled,
-        cluster_id,
-        trust_version,
-        pom_version,
-        pom_build,
-        protocol,
-        relay,
-        anon_tunnel,
-        ..
-    } = message
-    else {
+    let (cluster_logs_enabled, quic, network_chat_enabled) = match &message {
+        P2PMessage::Announce {
+            cluster_logs_enabled,
+            quic,
+            network_chat_enabled,
+            ..
+        } => (*cluster_logs_enabled, *quic, *network_chat_enabled),
+        _ => return,
+    };
+    let Some(peer) = peer_from_announce(message) else {
         return;
     };
-    let Some(author) = endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) else {
+    let node_id = peer.node_id.clone();
+    let (pubkey, tls) = (peer.pubkey.clone(), peer.tls);
+    let Some(author) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) else {
         warn!("p2p: dropped an Announce without an endpoint id");
         return;
     };
@@ -1526,51 +1494,6 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
         return;
     }
 
-    let peer = PeerInfo {
-        deploy_id,
-        deployment_name,
-        node_id: node_id.clone(),
-        pubkey: pubkey.clone(),
-        cluster_id,
-        trust_version,
-        pom_version,
-        pom_build,
-        protocol,
-        relay,
-        anon_tunnel,
-        // The gossip path has no source address to rewrite, and the announced
-        // one is usually the literal `0.0.0.0`. With candidates there is
-        // something to use: the first of them is a real address, and
-        // `0.0.0.0` only survives when the peer announced none.
-        addr: addr_candidates.first().cloned().unwrap_or(addr),
-        addr_candidates,
-        model,
-        start_layer,
-        end_layer,
-        total_layers,
-        memory_mb,
-        last_seen: timestamp,
-        inference_port,
-        inference_quic_port,
-        inference_frame_capabilities,
-        gateway_port,
-        gateway_quic_port,
-        profile,
-        tls,
-        hostname,
-        capabilities,
-        connection_verified: false,
-        disk_total_mb,
-        disk_free_mb,
-        api_keys_active: 0,
-        endpoint_id: endpoint_id.clone(),
-        endpoint_addrs,
-        tp,
-        runtime_capacity,
-        idle,
-        direct_only,
-        instance,
-    };
     network.remember_public_discovery_peer(&peer).await;
     // Never `admit_peer` here: the probe may need the tunnel, and a probe per
     // announce would stall the gossip loop. Without a verdict in the cache,
@@ -1624,6 +1547,101 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
             }
         });
     }
+}
+
+/// The `PeerInfo` an announce describes, before its signature or membership
+/// is checked. `None` for any other message.
+fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
+    let P2PMessage::Announce {
+        node_id,
+        deploy_id,
+        deployment_name,
+        pubkey,
+        addr,
+        addr_candidates,
+        model,
+        start_layer,
+        end_layer,
+        total_layers,
+        memory_mb,
+        timestamp,
+        inference_port,
+        inference_quic_port,
+        inference_frame_capabilities,
+        gateway_port,
+        gateway_quic_port,
+        profile,
+        tls,
+        hostname,
+        capabilities,
+        disk_total_mb,
+        disk_free_mb,
+        endpoint_id,
+        endpoint_addrs,
+        tp,
+        runtime_capacity,
+        idle,
+        lent,
+        direct_only,
+        instance,
+        cluster_id,
+        trust_version,
+        pom_version,
+        pom_build,
+        protocol,
+        relay,
+        anon_tunnel,
+        ..
+    } = message
+    else {
+        return None;
+    };
+    Some(PeerInfo {
+        deploy_id,
+        deployment_name,
+        node_id: node_id.clone(),
+        pubkey: pubkey.clone(),
+        cluster_id,
+        trust_version,
+        pom_version,
+        pom_build,
+        protocol,
+        relay,
+        anon_tunnel,
+        // The gossip path has no source address to rewrite, and the announced
+        // one is usually the literal `0.0.0.0`. With candidates there is
+        // something to use: the first of them is a real address, and
+        // `0.0.0.0` only survives when the peer announced none.
+        addr: addr_candidates.first().cloned().unwrap_or(addr),
+        addr_candidates,
+        model,
+        start_layer,
+        end_layer,
+        total_layers,
+        memory_mb,
+        last_seen: timestamp,
+        inference_port,
+        inference_quic_port,
+        inference_frame_capabilities,
+        gateway_port,
+        gateway_quic_port,
+        profile,
+        tls,
+        hostname,
+        capabilities,
+        connection_verified: false,
+        disk_total_mb,
+        disk_free_mb,
+        api_keys_active: 0,
+        endpoint_id: endpoint_id.clone(),
+        endpoint_addrs,
+        tp,
+        runtime_capacity,
+        idle,
+        lent,
+        direct_only,
+        instance,
+    })
 }
 
 /// One request that arrived through the tunnel, answered by one of this node's
@@ -2474,6 +2492,25 @@ mod tests {
     }
 
     use super::*;
+
+    /// A signed announce carrying `lent` keeps it on the gossip path, and
+    /// leaves it out of the wire while false (older nodes verify the same bytes).
+    #[tokio::test]
+    async fn a_lent_announce_reaches_the_peer_info() {
+        let net =
+            crate::network::Network::testkit("lender".into(), "pk".into(), vec![], None, None)
+                .await
+                .expect("UDP socket on an ephemeral port");
+        let quiet = serde_json::to_value(net.self_announce(None)).unwrap();
+        assert!(quiet.get("lent").is_none(), "{quiet}");
+        net.set_idle(true);
+        net.set_lent(true);
+        let bytes = net.gossip_announce_bytes(None).unwrap();
+        let message: P2PMessage = serde_json::from_slice(&bytes).unwrap();
+        let peer = peer_from_announce(message).expect("an announce");
+        assert!(peer.idle);
+        assert!(peer.lent);
+    }
 
     fn key(seed: u8) -> SecretKey {
         SecretKey::from_bytes(&[seed; 32])

@@ -7,26 +7,34 @@
  */
 import { useState } from "react";
 import { MessageCircleQuestion } from "lucide-react";
-import clsx from "clsx";
 import { api, ApiError } from "../lib/api";
 import { useI18n } from "../i18n/provider";
 import type { PluginEvent } from "../lib/mcpClient";
+import { readNoticeOptions, type NoticeOption } from "../lib/pluginEvents";
+import { NoticeAnswer, type NoticeAnswerBody } from "./NoticeAnswer";
 
 export interface EventNotice {
   id: string;
-  actions: { id: string; label: string }[];
+  actions: NoticeOption[];
   body?: string;
+  multiple?: boolean;
+  allowText?: boolean;
 }
 
 /** The confirmation an event carries, when it is one. */
 export function noticeOf(event: PluginEvent): EventNotice | undefined {
-  const notice = (event.payload as { notice?: unknown } | null)?.notice as Partial<EventNotice> | undefined;
+  const notice = (event.payload as { notice?: unknown } | null)?.notice as (Partial<EventNotice> & { allow_text?: unknown }) | undefined;
   if (!notice || typeof notice.id !== "string" || !Array.isArray(notice.actions)) return undefined;
-  const actions = notice.actions.filter(
-    (action): action is { id: string; label: string } => typeof action?.id === "string" && typeof action?.label === "string",
-  );
-  if (actions.length === 0) return undefined;
-  return { id: notice.id, actions, body: typeof notice.body === "string" ? notice.body : undefined };
+  const actions = readNoticeOptions(notice.actions);
+  const allowText = notice.allow_text === true;
+  if (actions.length === 0 && !allowText) return undefined;
+  return {
+    id: notice.id,
+    actions,
+    body: typeof notice.body === "string" ? notice.body : undefined,
+    ...(notice.multiple === true && { multiple: true }),
+    ...(allowText && { allowText: true }),
+  };
 }
 
 type State = { kind: "open" } | { kind: "sending" } | { kind: "answered"; label: string } | { kind: "closed" } | { kind: "failed"; message: string };
@@ -38,11 +46,11 @@ export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; noti
   const who = typeof payload.name === "string" ? payload.name : event.plugin;
   const question = notice.body ?? (typeof payload.summary === "string" ? payload.summary : "");
 
-  async function answer(action: { id: string; label: string }) {
+  async function answer(body: NoticeAnswerBody, label: string) {
     setState({ kind: "sending" });
     try {
-      await api.post(`/api/ui/notifications/${encodeURIComponent(notice.id)}/answer`, { action: action.id });
-      setState({ kind: "answered", label: action.label });
+      await api.post(`/api/ui/notifications/${encodeURIComponent(notice.id)}/answer`, body);
+      setState({ kind: "answered", label });
     } catch (error) {
       // 409: answered elsewhere (the bell, another tab) or expired.
       if (error instanceof ApiError && (error.status === 409 || error.status === 404)) setState({ kind: "closed" });
@@ -62,20 +70,14 @@ export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; noti
       ) : state.kind === "closed" ? (
         <p className="mt-2 text-xs text-muted">{t("chatPlugins.answerClosed")}</p>
       ) : (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {notice.actions.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              disabled={state.kind === "sending"}
-              onClick={() => void answer(action)}
-              className={clsx(
-                "rounded-full border border-amber/40 bg-surface px-3 py-1 text-xs font-medium text-fg transition-colors hover:bg-amber/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber disabled:opacity-50",
-              )}
-            >
-              {action.label}
-            </button>
-          ))}
+        <div className="mt-2">
+          <NoticeAnswer
+            options={notice.actions}
+            multiple={notice.multiple}
+            allowText={notice.allowText}
+            disabled={state.kind === "sending"}
+            onAnswer={(body, label) => void answer(body, label)}
+          />
         </div>
       )}
       {state.kind === "failed" && <p className="mt-1.5 text-xs text-rose">{state.message}</p>}

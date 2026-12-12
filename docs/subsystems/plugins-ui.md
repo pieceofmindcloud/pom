@@ -46,7 +46,8 @@ namespace. The real code of Request Logs and Statistics lives in
 | `icon_image` | optional; path of a `.png` asset. The frontend uses it in the menu and falls back to `menu[].icon` when the image fails or is missing. It replaces the icon of every menu entry of the plugin |
 | `app_icon` | optional; path of a declared `.png` asset: the app's own icon on Services and Plugins, apart from the menu (a plugin with several entries keeps their Lucide icons). Without it those screens use `icon_image`; the store's icon, when the store lists the plugin, comes first |
 | `display_name` | optional; the product's name per language (`en` required, up to 60 bytes each): what Services, notices and loaders call the plugin, instead of its first menu label. The store's name, when it lists the plugin, comes first on Services |
-| `lifecycle` | optional; `resident` (default, the process starts with POM and the heartbeat restarts it) or `on_demand` (see "On-demand processes"). Any other value refuses the manifest |
+| `lifecycle` | optional; `resident` (default, the process starts with POM and the heartbeat restarts it, unless the operator closed it) or `on_demand` (see "On-demand processes"). Any other value refuses the manifest |
+| `surface` | optional; how the plugin appears in the shell. `app` (default, the behaviour of hosts before this field) pins the plugin as an app icon on the dock and Pieces. `service` keeps the process running but hides the app icon: the dock draws a settings gear for it that opens the configuration window declared in `menu`/`routes`. A `service` requires a `resident` lifecycle (`surface: "service"` with `on_demand` refuses the manifest). The field is additive: an older host ignores it and the plugin still works as an app |
 | `description` | optional; short text per language (`en` required, up to 2000 bytes each), shown on the Plugins screen card |
 | `screenshots` | optional; up to 8 images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`) as paths relative to the root of the plugin's GitHub repository or `https://` URLs without credentials. They are not assets and the node never serves them: relative paths become `https://raw.githubusercontent.com/<owner>/<repo>/HEAD/<path>` and the browser loads them straight from GitHub |
 | `menu[]` | `id` (unique in the manifest, including children), `label` per language (`en` required), `icon` (a known name, otherwise generic), `to`, optional `roles` (`admin`/`worker`/`visitor`) or legacy `profiles`; both fields are validated and retained for compatibility, but do not restrict plugin UI visibility in the current POM. `group` is accepted but does not organize items. Optional `section: "settings"` puts a leaf item inside POM's Settings section, before About (older hosts ignore it and keep it at the root) |
@@ -195,6 +196,18 @@ runs on a click; the call returns the function that removes the buttons
 A screen in a dock window's iframe registers through the top window's store
 (`lib/windowActions.ts`). A screen's preferences go there instead of floating
 over its content; on an older host it keeps its own buttons.
+Version 16 adds `plugin(code).engine.call(engineCode, path, body, {signal?})`
+and `plugin(code).engine.models(engineCode)` (`lib/chatEngine.ts`). Calls post
+JSON through the node's `/v1/engines/:code/*path` with the panel's chat key;
+models lists the `/v1/models` ids whose `x_pom.engine` or `x_pom.engines`
+includes `engineCode`. Non-2xx route answers reject with the node's message.
+For a logged-in panel user, the server's live session chat key carries exact
+route scopes from installed plugin manifests; the chosen model must still be
+served by that engine, and the serving plugin must declare the route in its
+installed manifest and running service. Route limits, quota and audit remain
+server-enforced. Other inference API keys still require an explicit
+`engine_scopes` grant.
+
 The plugin's CSS uses the same color tokens (CSS variables) as POM.
 
 ## A plugin's log on the Logs screen
@@ -356,8 +369,14 @@ engine needs a node that has it.
 - A running on-demand plugin shows an X badge in the menu; `POST
   /api/ui/plugins/<code>/close` stops the process and leaves the plugin
   installed and licensed.
-- Both routes refuse plugins whose manifest is not on demand (409) and are
-  same-origin only.
+- A resident (always on) plugin can be closed too, from the same X (the
+  Notification Center, the dock, the right-click menu, its settings window):
+  always on is how it loads when POM starts, not a lock. The runtime marks it
+  stopped by the operator (`operator_stopped`, in memory only): boot, the
+  heartbeat and restore do not start it again and it stays `active`, until
+  `open` (by hand, or a caller that needs it, as an on-demand one) or the next
+  start of POM. Only `ALWAYS_ON_PLUGINS` refuse `/close` (409); `/open` on a
+  running resident plugin changes nothing. Both routes are same-origin only.
 - Installing a plugin still starts its process, as before. A plugin whose
   manifest has never been saved has no menu entry until it runs once; the
   saved manifest is what keeps the menu after a restart.
@@ -395,6 +414,9 @@ error card. Hosts ignore slot ids they do not offer.
 | Slot | Where | Props |
 |---|---|---|
 | `chat.telemetry` | end of the compact telemetry line under each Chat answer (not for `visitor`, not while streaming) | `ChatTelemetrySlotProps` in `lib/chatTelemetry.ts`: `messageId`, `trace`, `timings`, `source`, `environment` (cluster snapshot, network RTT, runtimes - fetched only while a plugin claims the slot), `model`, `onAsk({visibleText, requestContent})`, `askDisabled` |
+| `shell.overlay` | over every screen of the shell, mounted once per tab (`components/ShellOverlay.tsx`, never inside a dock window's frame), host version 12 | none. The wrapper is `fixed inset-0` with `pointer-events: none`: the component positions itself and gives its own elements `pointer-events: auto`. The claimant should be `resident`, since the slot mounts on every screen |
+| `shell.toolbar` | the top bar, before the date and time (`components/ShellSlots.tsx`), host version 14 | none. Drawn inline at the bar's 24 px height: one or two icon buttons. Claim it from a `resident` plugin |
+| `shell.dock` | inside the dock's row, on its right, before the hide chevron (`components/ShellSlots.tsx`), host version 14 | none. Takes no room while the component renders nothing and hides with the dock; keep it about the height of a dock icon |
 
 ~~~json
 {
@@ -416,6 +438,21 @@ card, only while the plugin is active, and shows the reason returned by the
 node when saving is refused. An absolute storage directory that does not exist
 yet is created on save. After saving, the node resends `host.configure` and
 sends `host.event` with `preferences.changed`.
+
+### Engine routes (`engine_routes`)
+
+An inference engine plugin may declare, in its release manifest, the routes
+it serves beyond generation (`PluginManifest.engine_routes`,
+`enterprise_protocol::engine_routes`; the contract is in the
+`pom-inference-engine` skill's `engine-contract.md` and `inference.md` 7.1).
+The install dialog lists them under "Routes this plugin registers"
+(`installEngineRoutesNote` in `Plugins.tsx`, `lib/pluginEngineRoutes.ts`):
+the public path, what each takes and returns, how it is metered and whether
+its input is kept. A trusted plugin that declares routes is not installed
+without that dialog, and an update that adds a route, takes a larger body,
+changes the unit or stops keeping the input is marked in amber, in the dialog
+and in the updates check (`engineRoutesWiden`). The plugin's status carries
+the installed release's `engine_routes`.
 
 ### Tools (`tools`)
 
@@ -633,7 +670,8 @@ always accepted, even with TLS). `api_key` is the node's chat key
 (`pom-<node_id>`), the same one the UI Chat uses, so it also works on a node
 without administrative authority. The optional `mcp` object is a distinct
 node-local key with `plugin_tools` permission. POM currently provisions one
-for `harness` and one for `openmausbot`, stores each secret in its local secret
+each for `ghostly` (its phone assistant), `goose`, `harness` and
+`openmausbot`, stores each secret in its local secret
 vault, and selects only the matching key for that plugin's `host.configure`;
 the inference-only `gateway.api_key` is never upgraded or reused for `/mcp`.
 The node hands the context to every host that starts and again when it changes
@@ -695,6 +733,11 @@ on-demand plugin is stopped, with `status: "stopped"` (a value only this
 listing produces); choosing one opens the plugin. A plugin that is not
 installed has no agents, whatever was saved, and uninstalling it deletes the
 saved list. The pure merge is `plugin_services::chat_agents`.
+
+A service of kind `audio` (the Whisper plugin's) lists the audio models it
+serves, `models: [{deploy_id, name, file, state, in_flight}]`, republished by
+the node as `audio_models`, and answers `audio.serve`, `audio.release`,
+`audio.status` and `audio.upstream` (`audio.md`).
 
 A service of kind `image` (the ComfyUI plugin's) also lists the image model
 components it serves now, `components: [{deploy_id, name, component, files,
@@ -832,6 +875,7 @@ reaches loopback may keep using `base_url`.
 | `GET /api/plugin-host/node` | `{node_id, hostname, public_key, did_key, role, principal_node_id}`: the node key in hex and as a `did:key`, the node's role in the trust chain (`principal`, `admin`, `visitor` or `member`) |
 | `GET /api/plugin-host/peers` | `{peers: [{node_id, hostname, principal, visitor}]}`: the live peers |
 | `GET /api/plugin-host/plugins` | `{plugins: [{code, version, lifecycle, running}]}`: the plugins installed (active) on this machine, the caller included, in code order; no license, path, token or preference. A plugin offers what depends on another one from it (Harness opens its Goose tab only while `goose` is installed) |
+| `POST /api/plugin-host/gpu/lease` | body `{gpu_ids: [String], active}` (1 to 16 card ids as `gpu_identity.rs` writes them) -> `{ok: true}`; 400 otherwise. Reports the cards the plugin uses (Jupyter). The lease expires after 30 s unless renewed (the plugin renews every 10 s); `active: false` drops it at once. Recorded per `(plugin_code, card)` in `gpu_arbiter.rs`; the runtime acts on it in a later change |
 | `POST /api/plugin-host/peer` | `{node_id, op, params}` runs `peer.<op>` of **the same plugin** on that machine, through the signed peer call above (or locally, with `caller.local: true`, for this node's own `node_id`), and answers `{reply}`; 404 when the node is not a live peer, 502 when its plugin refused |
 | `GET /api/plugin-host/catalog/images` | `{image_files, metadata_complete}`: the image model files of this node's whole-model folders (the `image_files` entries of `GET /api/ui/models`), read fresh on each call |
 | `POST /api/plugin-host/catalog/refresh` | `{ok: true}` after asking the node to rescan its catalog, so a file the plugin just wrote reaches the screens and the deploy survey |
@@ -845,8 +889,9 @@ reaches loopback may keep using `base_url`.
 | `POST /api/plugin-host/image-undeploy` | `{deploy_id}` releases it everywhere: `{released: [{node_id, ok, error?}]}` |
 | `POST /api/plugin-host/sign` | `{statement}` signed by the node key: `{signature, public_key, did_key}` (hex) |
 | `POST /api/plugin-host/message` | `{target, type, payload}` delivers `plugin.message {id, from, type, payload}` to another plugin of this machine: to its native backend (`host.event`) and to its screens only (the event's `target` is the receiver). `from` is the caller's token, never a field it fills; `type` is `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`; `payload` at most 64 KiB (413). Answers `{id}`; 404 `not_installed`, 409 `not_running` (an on-demand plugin that is closed), 400 `invalid` (`PluginManager::send_plugin_message`) |
-| `POST /api/plugin-host/notify` | `{title, body?, level?}` (`info` default, `success`, `warning`, `error`; title at most 200 bytes, body 4000) shows a notice of the caller in the bell and as a toast, like the screen's `notification.notify` with `scope: "local"`: the node queues a `plugin.notice` that `PluginBridge` turns into the notice (`readNodeNotice`) instead of relaying it to the screens. Answers `{id}` | With `actions: [{id, label}]` (1 to 3, `id` matching `^[a-z][a-z0-9_]{0,31}$`, `expired` reserved, label at most 40 characters) and `expires_in_s?` (1 to 86400, default 900) the notice is a **confirmation**: the bell shows the buttons, the first answer (`POST /api/ui/notifications/:id/answer {action}`) wins, and the node delivers the native event `notification.answer {notice_id, action, by: "operator"}` to the plugin (`host.event`, and the same envelope in the screens' queue). Only this machine's operator answers: the request must have passed the panel's administrative gate (`AdminAuth`, marked `SessionPrincipal::Operator`); and come from the panel itself: a live administrative session cookie, or, in local mode where the gate admits any loopback request, the browser's `Sec-Fetch-Site: same-origin` with a matching `Origin` (`plugin_proxy::same_origin`). With no panel password, local mode trusts the processes of the machine (a local process can forge those browser headers); with a password only the session cookie works. The connection key alone, a peer-signed or node-to-node request, a request carrying a plugin host token and a person's provider session get 403. A plugin's lost `host.event` for an expired-at-restart confirmation is kept and retried at the next host start. `by` is fixed to `"operator"` for now. A second answer, or one after expiry, is 409; a closed entry is dropped 10 minutes later, after which a late answer is 404. With no answer in time the plugin gets `action: "expired"`, `by: null`. The open ids are kept per plugin in the local settings (`plugin_open_confirms:<code>`): after a node restart they move to `plugin_stale_confirms:<code>` and the plugin gets each one as `expired` when its host next starts. A plugin should still apply its own timeout and never wait on an answer forever (`PluginManager::plugin_confirm`/`answer_notice`, `Confirms`) |
+| `POST /api/plugin-host/notify` | `{title, body?, level?}` (`info` default, `success`, `warning`, `error`; title at most 200 bytes, body 4000) shows a notice of the caller in the bell and as a toast, like the screen's `notification.notify` with `scope: "local"`: the node queues a `plugin.notice` that `PluginBridge` turns into the notice (`readNodeNotice`) instead of relaying it to the screens. Answers `{id}` | With `actions: [{id, label}]` (1 to 3, `id` matching `^[a-z][a-z0-9_]{0,31}$`, `expired` reserved, label at most 40 characters) and `expires_in_s?` (1 to 86400, default 900) the notice is a **confirmation**: the bell shows the buttons, the first answer (`POST /api/ui/notifications/:id/answer {action}`) wins, and the node delivers the native event `notification.answer {notice_id, action, by: "operator"}` to the plugin (`host.event`, and the same envelope in the screens' queue). Only this machine's operator answers: the request must have passed the panel's administrative gate (`AdminAuth`, marked `SessionPrincipal::Operator`); and come from the panel itself: a live administrative session cookie, or, in local mode where the gate admits any loopback request, the browser's `Sec-Fetch-Site: same-origin` with a matching `Origin` (`plugin_proxy::same_origin`). With no panel password, local mode trusts the processes of the machine (a local process can forge those browser headers); with a password only the session cookie works. The connection key alone, a peer-signed or node-to-node request, a request carrying a plugin host token and a person's provider session get 403. A plugin's lost `host.event` for an expired-at-restart confirmation is kept and retried at the next host start. `by` is fixed to `"operator"` for now. An action may carry `recommended: true` (marked in the bell); the node's own `pom.ask_user` questions also use `multiple` and `allow_text`, answered with `{actions, text}`, and the event then carries `actions` and `text` (`http-api.md`). A second answer, or one after expiry, is 409; a closed entry is dropped 10 minutes later, after which a late answer is 404. With no answer in time the plugin gets `action: "expired"`, `by: null`. The open ids are kept per plugin in the local settings (`plugin_open_confirms:<code>`): after a node restart they move to `plugin_stale_confirms:<code>` and the plugin gets each one as `expired` when its host next starts. A plugin should still apply its own timeout and never wait on an answer forever (`PluginManager::plugin_confirm`/`answer_notice`, `Confirms`) |
 | `POST /api/plugin-host/event` | `{type, payload, notify?}` sends the event to the MCP sessions (`/mcp`, `http-api.md`) that opened this plugin, as `notifications/message` with `data: {plugin, type, payload}` (`McpSessions::publish`, each send bounded 2 s), and answers `202`. `type` is `[A-Za-z0-9._-]{1,64}`, `payload` at most 64 KiB (413). With `notify` (the body of `notify` above, actions included) the node also shows it to the operator through the same path as `notify`, so the plugin decides per event whether the person hears of it, and answers `{notice_id}`; a bad `notify` refuses the whole event (400). Without `notify` nothing reaches the bell: the agent connected over MCP decides what to do with the event |
+| `GET /api/plugin-host/tools` | `{groups: [{code, summary, tools: [{name, description, input_schema, destructive}]}]}`: the other active plugins' MCP tools (the caller's own left out), so a plugin offers them as targets, as the Whisper plugin's voice commands do |
 | `POST /api/plugin-host/tools/call` | `{name, arguments}` calls another plugin's MCP tool (`<code>.<tool>`, `plugin_tools::call`) with the caller as `caller_plugin` and this node's profile, and answers `{content, is_error}`. A plugin calling its own tools through the node is 409 (it calls them directly; this avoids self loops); 404 unknown tool, 409 `not_running`, 504 timeout, 502 failed call |
 
 The node key also signs announces, control envelopes, grants and the pkarr
@@ -941,6 +986,104 @@ service of kind `rag`; the gateway knows no plugin by name.
   off on the gateway.
 
 `/v1/messages`, `/v1/completions` and `/api/generate` do not retrieve.
+
+## Speech to text and the Chat from a screen (host version 11)
+
+`plugin(code).audio.models()` lists the network's ready audio models and
+`plugin(code).audio.transcribe(blob, {model, language?})` transcribes a file
+(WAV, MP3, FLAC, Ogg) on one of them, through `POST /api/ui/chat/transcribe`
+with this node's chat key (`lib/chatAudio.ts`, `audio.md`), answering `{text,
+language, duration}`. `plugin(code).chat.send(text, {submit?})` hands text to
+the POM Chat (`lib/chatInbox.ts`): with `submit` (the default) the Chat sends
+it as a turn, otherwise it lands in the message box; the inbox lives on the
+panel's top window, so a screen in a dock window's iframe reaches the main
+Chat, and a message waits (the Chat screen is opened) until the Chat is
+mounted. Text beginning with `@<code>` is routed by the Chat like a typed
+mention. The Whisper plugin's voice commands use the three.
+
+From host version 14 a submitted `chat.send` resolves with the reply,
+`{text, error?}`, once the turn's stream ended (its tool rounds included), and
+takes `instruction`: text added to the turn's request content and not shown
+(the voice assistant asks for short spoken replies there). The turn is the
+Chat's own, in its open conversation, with its model, plugin tools and events;
+it leaves the person's draft and attachments alone. A turn waits its time in
+the Chat, one at a time and each after the previous one's reply: while the
+Chat answers, has no model yet or has not read its plugin tools (it was just
+opened). After two minutes still waiting it resolves with an `error`. `onProgress` hears the reply's text so far while
+it is written, across its tool rounds (the voice assistant says each step the
+model announces). The voice assistant asks the model to mark its spoken text
+between `[voice]` and `[/voice]`; the Chat draws those parts as a Voice chip
+above the answer, never as text with the tags (`lib/chatVoice.ts`). `chat.onReply(handler)`
+hears the Chat's later replies to events of a conversation the plugin sent a
+turn in (`followUp: true`), so a voice assistant can say that an agent it had
+started finished. `routes/Chat.tsx` reports the turn (`chatTurnStarted`, or
+`chatEventTurnStarted` for an event turn) and hands the reply back when the
+stream ends (`chatTurnsSettled`).
+
+From host version 15 a submitted `chat.send` takes `said`: what the person
+said when `text` is a request made on their behalf (a voice routine's step).
+The Chat shows `said` as the person's message and folds `text` into a closed
+chip under it ("Request sent by <code>", `ChatMessage.delegated`), while the
+model still receives `text`; an empty `said` leaves only the chip, for a
+second routine run by the same phrase. Without `said` the turn shows `text`,
+as before. The same version adds `onTool`: it hears each tool call of the
+turn (`{name, arguments}`, the OpenAI name such as `harness__read_agent`) as
+the Chat starts it, before it runs (`chatToolsStarted`), so a voice assistant
+can say what is being done without asking the model to announce it.
+
+## The voice assistant's calls (host version 12)
+
+`plugin(code).chat.ask(text, {model?, signal?})` runs a turn without the Chat
+screen and resolves with `{text, model, session}` once the reply ends
+(`lib/chatAsk.ts`): it streams `/v1/chat/completions` with this node's chat
+key, on the model asked for, else the model of the latest conversation if the
+network still serves it, else the first of `/v1/models`. The turns are kept
+in one conversation of the Chat history per plugin (`ChatSession.askedBy`,
+titled `<code>: voice`), whose last 12 turns go with the next question; an
+open Chat on that conversation follows the writes (`saveChatSession`
+dispatches a same-tab event `useChatSessions` listens to). A failure rejects
+with the node's reason, which also stays on the reply. Host version 14 adds
+`system`: an instruction sent as the first message of the turn and never
+kept in the conversation (the assistant asks for short spoken replies).
+
+Slots of one plugin load the same module URL, so `shell.overlay`,
+`shell.toolbar` and `shell.dock` share the module's state: the assistant keeps
+one listener for its three places.
+
+`plugin(code).voice.leader(onChange?)` answers `{leading, unsubscribe}`:
+whether this tab is the one of the browser that may listen to the microphone
+(`lib/voiceLeader.ts`). The tab focused last leads; the others hear its claim
+on a `BroadcastChannel` and step down, a new unfocused tab leads only when no
+leader answers within 300 ms, and a leader that closes hands over to a visible
+tab. `shell.overlay` (the slot table above) is where an assistant draws itself.
+
+## The network's voices (host version 13)
+
+`plugin(code).speech.voices()` lists the voices the network offers
+(`[{id, engine, name, lang, gender, machines}]`) and
+`plugin(code).speech.speak(text, {voice, speed?, signal?})` resolves with a WAV
+blob (`lib/chatSpeech.ts`, this node's chat key); a refusal rejects with the
+node's reason. The voices come from the TTS plugin's `speech` service
+(`speech.md`).
+
+## Plugin inference engine routes (host version 16)
+
+`plugin(code).engine.call(engineCode, path, body, {signal?})` posts a JSON
+request to `POST /v1/engines/:code/*path` with the same chat key used by
+`plugin(code).audio` and `plugin(code).speech`. It resolves to parsed JSON;
+route refusals reject with an `Error` containing the server's message. The node
+checks that the model is served by `engineCode`, both the installed manifest
+and its running inference service declare `path`, and applies the route's body,
+media and timeout limits, quota and audit. `plugin(code).engine.models(engineCode)`
+returns the listed model ids whose `x_pom.engine` or `x_pom.engines` in
+`/v1/models` includes the engine code, for a settings picker.
+`plugin(code).llm.turn(body, {signal?})` runs one micro-turn of a full-duplex
+voice call on the model the Chat would use (`chatAsk.ts` `pickModel`: the
+last conversation's model while served, else the first served one), whatever
+engine serves it: it posts to `POST /v1/turn` (`http-api.md`) and resolves
+the parsed answer. The route scopes
+on panel chat tokens and the unchanged route checks are described in
+`http-api.md` and `security-model.md`.
 
 ## Events and notifications (`pom-plugin-events/v1`)
 

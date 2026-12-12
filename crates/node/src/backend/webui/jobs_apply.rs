@@ -1400,6 +1400,8 @@ pub(super) async fn run_apply(
         }
         // A Hugging Face model folder carries its own MTP head; no GGUF sibling.
         None if std::path::Path::new(&model_path).is_dir() => None,
+        // A Basalt pack carries its drafter in its own sections.
+        None if model_path.ends_with(".basalt") => None,
         None => crate::catalog::find_mtp_draft_sibling(std::path::Path::new(&model_path)),
     };
 

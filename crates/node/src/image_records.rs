@@ -53,6 +53,10 @@ pub(crate) struct Replica {
     /// in a record written before LoRAs (and on a stage without them).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub lora_paths: Vec<String>,
+    /// Where this machine runs the stage: `cpu` or `gpu:<index>`; absent, its
+    /// main ComfyUI (and in a record written before devices).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -151,6 +155,7 @@ impl ImageDeployment {
                 hostname: String::new(),
                 path: choice.path.clone(),
                 lora_paths: Vec::new(),
+                device: None,
             };
             match stages.iter_mut().find(|s| s.component == choice.component) {
                 Some(stage) => stage.replicas.push(replica),
@@ -261,6 +266,7 @@ mod tests {
                     hostname: (*n).into(),
                     path: format!("/m/{component}.safetensors"),
                     lora_paths: Vec::new(),
+                    device: None,
                 })
                 .collect(),
             loras: Vec::new(),

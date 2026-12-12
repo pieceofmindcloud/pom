@@ -523,6 +523,12 @@ while the node does not answer.
   carries Approve / Decline for its pending request (`useAdmissions`,
   `admissionsApi.decide`). `?lobby=<node_id>` (the bell's link) opens the lobby
   on that thread and is then dropped from the address.
+### Files beside the Chat
+
+`ChatScreen` keeps `viewedFile` and provides `FileOpenContext`, so a file name
+in an answer opens `components/FileViewer.tsx` as a panel on the right of the
+conversation (`docs/subsystems/mcp-servers.md` section 3).
+
 ### Plugin tools (MCP)
 
 `Chat.tsx` is an MCP client of its own node (`/mcp`, `crates/node/src/mcp.rs`)
@@ -537,7 +543,7 @@ plus the open plugins' ones; `pom.plugin_tools` and `pom.call`, the way in for c
 `openAiTools`). A plugin call runs through MCP (a `destructiveHint` tool asks
 first in a `Confirm`), the results go back as `tool` messages and the model
 writes again on the same reply (`chatStore` tool rounds, at most 8); the reply
-keeps them in `toolRuns`. A Calm mode button in the title bar (`useCalmMode`, per browser) hides the chips, the event groups and the telemetry, leaving the conversation and the agents' questions. An event whose payload carries `notice: {id, actions, body}` (the node adds it to a confirmation's event, e.g. an agent's `ask_user`) is drawn under the answer by `components/ChatNoticeQuestion.tsx`, whose buttons answer that same notice (`POST /api/ui/notifications/:id/answer`; 409/404 reads as answered elsewhere or expired). Above each answer `AnswerActivity` draws up to three closed chips - thinking, tool calls (a count, red when one failed) and events - each only when it has something, and one opens its panel below the row. In a mixed round each
+keeps them in `toolRuns`. A Calm mode button in the title bar (`useCalmMode`, per browser) hides the chips, the event groups and the telemetry, leaving the conversation and the agents' questions. An event whose payload carries `notice: {id, actions, body}` (the node adds it to a confirmation's event, e.g. an agent's `ask_user`) is drawn under the answer by `components/ChatNoticeQuestion.tsx` (the node's own `pom.ask_user`, raised while this turn streams, is drawn under the conversation by `components/ChatPendingQuestions.tsx` from the bell's inbox, answering the same notice; long options stack as wrapping rows in `NoticeAnswer`, and a long notice in the bell folds behind More details), whose buttons answer that same notice (`POST /api/ui/notifications/:id/answer`; 409/404 reads as answered elsewhere or expired). Above each answer `AnswerActivity` draws up to four closed chips - thinking, tool calls (a count, red when one failed), Voice and events - each only when it has something, and one opens its panel below the row. A plugin's turn sent with `said` (a voice routine's step, host 15) shows what the person said as their message, with the request the model got in a closed chip under it (`DelegatedRequest`, `ChatMessage.delegated`); an empty `said` draws the chip alone. Voice holds the reply's `[voice]...[/voice]` parts, the text the voice assistant says aloud, which `lib/chatVoice.ts` `splitVoice` takes out of the drawn text (an open part and a tag half streamed included). After outside text in a reply (a web page, a search, a remote MCP server's answer) a tool that acts asks first even when not destructive (`lib/toolTrust.ts`, the `Confirm` says why). A call to a tool the model was not given answers `unknownToolText`: the offered names, those that hold what it asked for first (a server's name, `DeepWiki`, finds `mcp-deepwiki__*`), and how to open a closed group. In a mixed round each
 call goes to its own runner (image or MCP); two tools that map to the same
 OpenAI name keep the first and warn in the console. Earlier turns' tool calls
 and results are not replayed: only the reply text is sent in later turns. A
@@ -550,7 +556,9 @@ synced set in step. Events (`notifications/message`) of an open plugin wait for 
 stream to end. When one names something a tool of this conversation started
 (`lib/chatEvents.ts` `eventBelongsTo`: a top-level id of the payload appears in
 a run's arguments or result of that plugin, e.g. the agent `pi-2` that
-`harness.start_agent` returned), the batch goes back to the model as a hidden
+`harness.start_agent` returned; when the payload names its own occurrence - an
+`id` or `*_id` field such as OpenMausBot's `run_id` - only that id counts, so a
+second conversation that asked the same bot does not answer this run), the batch goes back to the model as a hidden
 user turn (`eventTurn`, text from `eventTurnText`, not drawn) sent with no tools - the person may have caused the event (closed an agent), so the model only reports it and acting waits for the person - and the reply
 carries them in `pluginEvents`; at most `MAX_EVENT_TURNS` (4) such turns in a
 row before the Chat waits for the person. Events of nothing this conversation
@@ -737,6 +745,7 @@ other Chat test files mock `McpClient.connect` to fail at once.
   on the right, using the same layout and the same values configured in the Deploy
   Studio. On the `admin` profile, `DeploymentLogDock` stays collapsed in the footer and
   expands upwards with the logs in real time and auto-scroll.
+- `Dashboard.tsx` - audio deployments (`useAudioDeployments`) sit in the same model bar after the image ones as `audio:<deploy_id>`; picking one (or having neither an LLM nor an image model served) draws `components/AudioPipelineMap.tsx` and puts `AudioUndeployButton` in the toolbar's Undeploy place (admin, recorded deployments). Not listed on another network's Dashboard. Image and audio maps draw each machine with `ServingMachineCard`, the LLM card's meters.
 - `Dashboard.tsx` - image deployments (`useImageDeployments`) are listed after the LLMs in the map's model chip as `image:<deploy_id>` (`ModelNetworkCanvas` `extraModels`); picking one, or having no LLM served, draws `components/ImagePipelineMap.tsx` (three stage columns, replicas with status, RTT from this node and in-flight calls) and swaps Add/Undeploy for `ImageAddReplicaButton` and `ImageUndeploy`.
 - In `Dashboard`, node and infer profiles do not reuse the administrator's
   cluster verdict: they show the local model, its real layer slice and local
@@ -961,6 +970,19 @@ other Chat test files mock `McpClient.connect` to fail at once.
   asks to paste again) and the fallback model select over the owner's
   `<model>@<provider>` ids. Reads and writes `/api/ui/providers*`, which scope
   everything to the node or to the signed-in user. Test: `Providers.test.tsx`.
+- `McpServers.tsx` - Settings -> MCP servers (`/config/mcp-servers`, every
+  profile's own machine): one row per remote MCP server (name, `mcp-<id>`
+  group, URL, tool count or the last error, Test, Change, Remove) and the add
+  form (name, URL, header rows with hidden values, enabled). A change sends
+  `headers` only after "Replace headers", so the saved ones are kept.
+  Each server row folds its tools (`tool_list`, name and description). Above
+  the list, `PomMcpPanel` shows this node's own `/mcp` (its address from the
+  page's origin, every tool grouped by built-ins, plugin and server, from the
+  listing's `pom`) and "Connect a pi agent", a `Modal` (`PiGuide`): the
+  Harness's pi agents are already connected; otherwise a plugin-tools key,
+  the address, an MCP adapter extension for pi with a sample `mcpServers`
+  block, and the first calls.
+  Reads and writes `/api/ui/mcp-servers*`. Test: `McpServers.test.tsx`.
 - `Preferences.tsx` - Local settings screen under Settings (`Configurações`): owns the
   administrative exposure mode and gateway port (`POST /api/ui/access`, the
   principal's; the panel hides where the node refuses it), and refuses the
@@ -1021,7 +1043,8 @@ other Chat test files mock `McpClient.connect` to fail at once.
   `SidecarLinkEditor` in a window. `ScannedRoots`
   lists the scanned folders and per-folder file counts. Full-bleed shell.
   The `Tabs` under the header switch among "LLM (GGUF)", "Image", "Vision
-  (mmproj)" and "MTP drafts"; `?kind=` preserves the choice across reloads.
+  (mmproj)", "MTP drafts" and "Audio" (`components/AudioDeployStudio.tsx`
+  `AudioModelTable`, the whisper files); `?kind=` preserves the choice across reloads.
   Multipart LLMs keep one logical model row; a "N files" toggle beside the
   name (folded by default) opens a nested card listing each
   physical `multipart_parts` file, its one-based `0001-of-0004` index, path and

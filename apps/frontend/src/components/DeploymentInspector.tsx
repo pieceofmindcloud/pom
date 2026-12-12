@@ -227,6 +227,8 @@ export interface VisionControl {
   path?: string | null;
   candidates: string[];
   reason?: string | null;
+  /** The model carries its own projector (a Basalt pack): only the switch, no file to pick. */
+  own?: boolean;
   onChange: (next: boolean) => void;
   onPathChange: (next: string) => void;
 }
@@ -680,7 +682,9 @@ export function DeploymentInspector({
               onToggle={() => vision.onChange(!vision.enabled)}
             />
           </InspectorRow>
-          {vision.enabled && sidecars && !readOnly ? (
+          {vision.own ? (
+            <p className="px-0.5 text-[0.6rem] leading-relaxed text-faint">{t("deploy.visionOwnProjector")}</p>
+          ) : vision.enabled && sidecars && !readOnly ? (
             <div className="px-0.5 py-1.5">
               <p className="mb-1 text-[0.6rem] text-muted">{t("sidecars.vision")}</p>
               <SidecarPicker
@@ -865,6 +869,14 @@ export function DeploymentInspector({
               checked: value.yield_gpu_to_images ?? false,
               onToggle: (next) => set({ yield_gpu_to_images: next }),
               tip: t("inspector.yieldGpuToImagesHint"),
+            })}
+            {toggle({
+              key: "yield_gpu_to_jupyter",
+              label: t("inspector.yieldGpuToJupyter"),
+              alwaysVisible: true,
+              checked: value.yield_gpu_to_jupyter ?? false,
+              onToggle: (next) => set({ yield_gpu_to_jupyter: next }),
+              tip: t("inspector.yieldGpuToJupyterHint"),
             })}
             {pomSettings.includes("prefill_max_inflight_chunks") && numeric("prefill_max_inflight_chunks")}
             {pomSettings.includes("hidden_state_dtype") && hiddenStateField()}
@@ -1061,6 +1073,14 @@ export function DeploymentInspector({
           checked: value.yield_gpu_to_images ?? false,
           onToggle: (next) => set({ yield_gpu_to_images: next }),
           tip: t("inspector.yieldGpuToImagesHint"),
+        })}
+        {toggle({
+          key: "yield_gpu_to_jupyter",
+          label: t("inspector.yieldGpuToJupyter"),
+          alwaysVisible: true,
+          checked: value.yield_gpu_to_jupyter ?? false,
+          onToggle: (next) => set({ yield_gpu_to_jupyter: next }),
+          tip: t("inspector.yieldGpuToJupyterHint"),
         })}
         {merge && (
           <InspectorRow label={t("deploy.merge")} tip={t("deploy.mergeHint")}>

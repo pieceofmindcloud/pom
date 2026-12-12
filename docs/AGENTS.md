@@ -32,6 +32,9 @@ separately). Layout:
   inference engine; the node keeps using the internal planner
   (`crates/node/src/routing/pipeline.rs`) while equivalence coverage grows.
   The root README.md points to it.
+- `outside-pull-requests.md` - how outside pull requests are handled: target
+  `develop`, tests, the security questions, core or plugin, finishing them on
+  the author's branch without rewriting their commits.
 - `kv-cache-device-placement.md` - investigation of separating the weights
   device from the KV cache device, including the pending decision that needs a
   new API in the llama.cpp fork.
@@ -76,6 +79,9 @@ separately). Layout:
   seven defects it found.
 - `2026-11-29-multi-network-release-notes.md` - draft notes for the release
   that ships multi-network membership, with the protocol 2 break.
+- `2026-12-10-first-outside-pull-requests.md` - the review of the first
+  outside pull requests (engine routes, model packages, an ARM fix): the
+  operator's questions, the security findings and the decisions.
 - `pipeline-telemetry.md` - distributed pipeline telemetry: the
   `outside-node` math, the missing second peer in decode and the
   `remote-stream` instrumentation.
@@ -198,6 +204,11 @@ Notable pairs:
   own sandbox on Linux, macOS and Windows, applied by `pom-plugin-host`: the
   manifest's `sandbox` section, the shared workspace and plugin-to-plugin
   messages through `host_api`.
+- `2026-12-09-engine-operations-design.md` - proposed: operations an
+  inference engine plugin declares beyond generation, served at
+  `/v1/engines/<code>/<operation>` with media allowlists, key scopes,
+  per-operation metering and routing between machines; model package folders
+  (`pom-model.json`) in the catalog.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

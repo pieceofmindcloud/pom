@@ -71,6 +71,18 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/ui/image-deployments",
             axum::routing::get(crate::components::image_deployments_route),
         )
+        .route("/api/ui/audio/apply", post(crate::audio::apply_route))
+        .route("/api/ui/audio/release", post(crate::audio::release_route))
+        .route("/api/ui/audio-deploy", post(crate::audio::deploy_route))
+        .route("/api/ui/audio-undeploy", post(crate::audio::undeploy_route))
+        .route(
+            "/api/ui/audio-deployments",
+            axum::routing::get(crate::audio::deployments_route),
+        )
+        .route(
+            "/api/ui/audio-machines",
+            axum::routing::get(crate::audio::machines_route),
+        )
         .route("/api/ui/launch", post(launch))
         .route("/api/ui/stop-inference", post(stop_inference))
         .route("/api/ui/unload", post(unload_model))
@@ -180,4 +192,6 @@ pub(super) fn routes() -> Router<GatewayState> {
         .merge(crate::model_provider_backend::routes())
         .merge(crate::devupdate::router())
         .merge(crate::provider_settings::routes())
+        .merge(crate::mcp_server_settings::routes())
+        .merge(crate::workspace_view::routes())
 }

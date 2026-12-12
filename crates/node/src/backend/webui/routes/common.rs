@@ -33,6 +33,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(crate::plugins::list_plugin_events),
         )
         .route(
+            "/api/ui/trace",
+            get(crate::trace::list).post(crate::trace::append),
+        )
+        .route(
             "/api/ui/notifications/:id/answer",
             post(crate::plugins::answer_plugin_notice),
         )
@@ -81,6 +85,18 @@ pub(super) fn routes() -> Router<GatewayState> {
             ),
         )
         .route(
+            "/api/internal/plugins/whisper/audio/transcribe",
+            post(crate::audio::internal_route).layer(axum::extract::DefaultBodyLimit::max(
+                crate::audio::MAX_AUDIO_BODY,
+            )),
+        )
+        .route(
+            "/api/internal/plugins/tts/speech/speak",
+            post(crate::speech::internal_route).layer(axum::extract::DefaultBodyLimit::max(
+                crate::speech::MAX_SPEECH_BODY,
+            )),
+        )
+        .route(
             "/api/internal/plugins/:code/component/:deploy_id/:component/:op",
             post(crate::components::internal_component_route).layer(
                 axum::extract::DefaultBodyLimit::max(crate::components::MAX_COMPONENT_BODY),
@@ -90,6 +106,12 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/internal/plugins/:code/engine/generate",
             post(crate::plugin_engine::engine_generate_route).layer(
                 axum::extract::DefaultBodyLimit::max(crate::plugin_engine::MAX_GENERATION_BODY),
+            ),
+        )
+        .route(
+            "/api/internal/plugins/:code/engine/route/*path",
+            post(crate::plugin_engine_route::internal_route).layer(
+                axum::extract::DefaultBodyLimit::max(crate::plugin_engine_route::MAX_ENVELOPE_BODY),
             ),
         )
         .route(
@@ -150,6 +172,24 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/ui/chat/image/:hash",
             get(crate::chat_image::image_route),
         )
+        .route("/api/ui/audio/files", get(crate::audio::files_route))
+        .route(
+            "/api/ui/chat/transcribe",
+            post(crate::audio::chat_route).layer(axum::extract::DefaultBodyLimit::max(
+                crate::audio::MAX_AUDIO_BODY,
+            )),
+        )
+        .route(
+            "/api/ui/chat/audio-models",
+            get(crate::audio::chat_models_route),
+        )
+        .route(
+            "/api/ui/chat/speak",
+            post(crate::speech::chat_route).layer(axum::extract::DefaultBodyLimit::max(
+                crate::speech::MAX_SPEECH_BODY,
+            )),
+        )
+        .route("/api/ui/chat/voices", get(crate::speech::chat_voices_route))
         .route("/api/ui/cluster/models", get(cluster_models))
         .route(
             "/api/ui/model-sidecar-links",

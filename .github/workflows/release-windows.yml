@@ -144,12 +144,15 @@ jobs:
           # a remote host ("Cannot connect to D: resolve failed").
           root="$(cygpath -u "$RUNNER_TEMP")/llama"
           mkdir -p "$root/prebuilt" "$root/source"
+          # The runner's Git Bash no longer ships `unzip`; 7-Zip is on every
+          # Windows runner and takes Windows paths.
+          unpack() { 7z x -y -bso0 -bsp0 "$(cygpath -w "$1")" -o"$(cygpath -w "$2")"; }
           gh release download "$tag" -R "$LLAMA_REPOSITORY" -p "$package" -D "$root"
-          unzip -q "$root/$package" -d "$root/prebuilt"
+          unpack "$root/$package" "$root/prebuilt"
           if [ "${{ matrix.variante }}" = gpu ]; then
             gh release download "$tag" -R "$LLAMA_REPOSITORY" -p 'cudart-llama-bin-win-cuda-13.5-x64.zip' -D "$root"
             mkdir -p "$root/cudart"
-            unzip -q "$root/cudart-llama-bin-win-cuda-13.5-x64.zip" -d "$root/cudart"
+            unpack "$root/cudart-llama-bin-win-cuda-13.5-x64.zip" "$root/cudart"
           fi
           curl -fsSL -o "$root/source.tar.gz" "https://github.com/$LLAMA_REPOSITORY/archive/refs/tags/$tag.tar.gz"
           tar --force-local -xzf "$root/source.tar.gz" --strip-components=1 -C "$root/source"

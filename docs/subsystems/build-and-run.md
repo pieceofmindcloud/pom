@@ -1210,7 +1210,8 @@ affecting the other two. `release-windows.yml` has two variants (input
   its `pom` branch, instead of failing later inside the engine's wrapper), links the `.lib` import libraries in it
   (`POM_LLAMA_CPP_PREBUILT_LIB_DIR`) and ships its DLLs next to `pom.exe`,
   except the llama.cpp tools' `*-impl.dll`. The tag's source archive is
-  `LLAMA_SOURCE`, for the headers.
+  `LLAMA_SOURCE`, for the headers. The zips are unpacked with `7z`, because
+  the runner's Git Bash has no `unzip`.
 - **`gpu`** (default): `--features cuda,vulkan` in the same `pom.exe`, package
   `pom-<v>-x86_64-pc-windows-msvc-cuda-vulkan.zip`. CUDA 13.5 for NVIDIA, the
   same as the fork package; Vulkan covers NVIDIA, AMD

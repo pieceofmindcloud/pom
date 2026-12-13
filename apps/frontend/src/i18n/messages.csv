@@ -2763,6 +2763,7 @@ notifications.noticeRecommended,recommended,recomendada
 notifications.noticeSend,Send,Enviar
 notifications.moreDetails,More details,Mais detalhes
 notifications.lessDetails,Less,Menos
+notifications.networkNotice,{name} changed how this machine takes part,{name} mudou como esta máquina participa
 notifications.noticeYourAnswer,Your answer,Sua resposta
 notifications.pluginNoticeDismiss,Remove notice,Remover aviso
 notifications.pluginNoticeExpired,No longer takes an answer,Não aceita mais resposta

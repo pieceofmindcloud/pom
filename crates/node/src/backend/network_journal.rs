@@ -185,6 +185,90 @@ pub(crate) fn note_in(
     write(&state.database, network_id, level, kind, summary, detail);
 }
 
+/// The kinds the bell shows as well (`GET /api/ui/memberships/notices`):
+/// what a network's admins changed about this machine's standing there, which
+/// a member would otherwise only notice by its effects.
+pub(crate) const NOTICE_KINDS: &[&str] = &["settings.changed", "access.deployments", "vouch.consume"];
+/// How far back the notices go.
+pub(crate) const NOTICE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// The notice entries of every network newer than `since_ms`, newest first,
+/// each with its `network_id`.
+pub(crate) fn read_notices(db: &crate::db::PomDb, since_ms: i64) -> anyhow::Result<Vec<Value>> {
+    let kinds = serde_json::to_string(NOTICE_KINDS)?;
+    db.with_read("network journal notices", |c| {
+        let mut stmt = c.prepare(
+            "SELECT id, network_id, at_ms, last_at_ms, repeats, level, kind, summary, detail FROM network_journal
+             WHERE last_at_ms > ?1 AND kind IN (SELECT value FROM json_each(?2))
+             ORDER BY id DESC LIMIT 100",
+        )?;
+        let rows = stmt
+            .query_map(params![since_ms, kinds], |row| {
+                let detail: String = row.get(8)?;
+                Ok(json!({
+                    "id": row.get::<_, i64>(0)?,
+                    "network_id": row.get::<_, String>(1)?,
+                    "at_ms": row.get::<_, i64>(2)?,
+                    "last_at_ms": row.get::<_, i64>(3)?,
+                    "repeats": row.get::<_, i64>(4)?,
+                    "level": row.get::<_, String>(5)?,
+                    "kind": row.get::<_, String>(6)?,
+                    "summary": row.get::<_, String>(7)?,
+                    "detail": serde_json::from_str::<Value>(&detail).unwrap_or(Value::Null),
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
+/// `GET /api/ui/memberships/notices` - the notice entries of the last week,
+/// every network, newest first, each with the network's name as this machine
+/// knows it: `{notices}`. The browser keeps which it showed and dismissed.
+pub(crate) async fn notices(
+    _auth: crate::auth::ConnectionAuth,
+    State(state): State<GatewayState>,
+) -> Response {
+    let since = chrono::Utc::now().timestamp_millis() - NOTICE_WINDOW_MS;
+    let mut entries = match read_notices(&state.database, since) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": error.to_string() })),
+            )
+                .into_response()
+        }
+    };
+    let own = network_of(&state);
+    let config = state.auth.read().await;
+    for entry in &mut entries {
+        let id = entry["network_id"].as_str().unwrap_or_default().to_string();
+        let name = if id == own {
+            Some(config.network.public_name.clone())
+        } else {
+            config
+                .memberships
+                .remote
+                .iter()
+                .find(|m| m.network_id.as_str() == id)
+                .map(|m| crate::openai::memberships_label(&config.memberships, m))
+                .or_else(|| {
+                    config
+                        .memberships
+                        .ended
+                        .iter()
+                        .find(|m| m.network_id.as_str() == id)
+                        .map(|m| m.name.clone())
+                })
+        };
+        entry["network_name"] = json!(name
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| crate::network::short(&id).to_string()));
+    }
+    Json(json!({ "notices": entries })).into_response()
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct JournalQuery {
     /// Only entries older than this id (paging back).
@@ -296,6 +380,18 @@ mod tests {
         // And so does a repeat past the window.
         insert(&db, "a", 123_000 + REPEAT_WINDOW_MS + 1, Level::Warn, "principal.unreachable", "no answer", &json!({})).unwrap();
         assert_eq!(read(&db, "a", &JournalQuery::default()).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn notices_are_the_notice_kinds_of_every_network_in_the_window() {
+        let (_dir, db) = db();
+        insert(&db, "a", 1_000, Level::Info, "settings.changed", "privacy off", &json!({})).unwrap();
+        insert(&db, "b", 2_000, Level::Info, "vouch.consume", "may use models", &json!({})).unwrap();
+        insert(&db, "b", 3_000, Level::Info, "admin.seen", "admin back", &json!({})).unwrap();
+        insert(&db, "c", 10, Level::Info, "access.deployments", "too old", &json!({})).unwrap();
+        let notices = read_notices(&db, 500).unwrap();
+        let kinds: Vec<_> = notices.iter().map(|n| (n["network_id"].as_str().unwrap(), n["kind"].as_str().unwrap())).collect();
+        assert_eq!(kinds, vec![("b", "vouch.consume"), ("a", "settings.changed")]);
     }
 
     #[test]

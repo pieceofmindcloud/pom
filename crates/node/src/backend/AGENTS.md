@@ -541,7 +541,10 @@ boundary.
   keeper records `Memberships::note_ended` (`settle_remote_revocations`);
   with no admin of the network in sight it asks the principal over the lobby
   (`revocations_from_principal`, a `ClaimKey` once a minute), the only path an
-  expiry reaches a visitor that was away. `memberships_ui.rs::dismiss_ended`
+  expiry reaches a visitor that was away. With an admin in sight the same
+  keeper also trades this machine's own vouch with it (`refresh_own_vouch`,
+  only the entry naming this machine is sent and kept): admins push vouches
+  only at approval, so a membership's own copy aged out after 4 h. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
 - Visitors apart: `webui/cluster.rs::cluster` partitions them out of `peers`
   into `visitors` (by `Network::peer_is_visitor`, the vouched role);
@@ -556,8 +559,12 @@ boundary.
   a repeat of the newest entry within 6 h is folded into it. Read by
   `GET /api/ui/memberships/journal/:id` (`list`). `webui/network_watch.rs`
   (`spawn_network_watch`) looks at the own network and every membership every
-  30 s and writes the changes (`view_changes`). Kinds and contract:
-  `http-api.md`, "Network timeline".
+  30 s and writes the changes (`view_changes`), and every 5 min asks a
+  member's admins what it may see (`network_view::refresh_access`, which
+  with the Dashboard's reads writes `access.deployments`). Saved network
+  settings write their changes (`webui::network::settings_changes`).
+  `GET /api/ui/memberships/notices` (`notices`) is the bell's share of it
+  (`NOTICE_KINDS`). Kinds and contract: `http-api.md`, "Network timeline".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
   delegation (applied to running contexts), `DELETE` to leave.
@@ -1353,6 +1360,11 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   `apply_network_settings` cannot serve a membership: it saves the config.
 
 ## Defects noted
+
+- `prefix_reuse_lab::unknown_session_recovery_is_bounded` failed in two
+  full `cargo test -p node` runs on 2026-12-13 and passed alone and in
+  repeated runs of its module: timing dependent under the full suite's
+  load, not traced.
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

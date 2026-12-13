@@ -234,65 +234,170 @@ pub(crate) struct ViewQuery {
     pub network: Option<String>,
 }
 
+/// Asks the admins of the own network (`None`) or of a remote membership for
+/// this machine's view of the deployments: the first admin that answers.
+/// `Err` is the refusal to hand the screen.
+async fn ask_admins(
+    state: &GatewayState,
+    remote: Option<&crate::memberships::NetworkId>,
+) -> Result<reqwest::Response, Response> {
+    let mut last = None;
+    let Some(network) = remote else {
+        for peer in crate::delegation::entry_nodes(state).await {
+            match crate::admin::post_internal_json(state, &peer, PATH, &json!({}), TIMEOUT).await {
+                Ok(answer) => return Ok(answer),
+                Err(error) => last = Some(error.to_string()),
+            }
+        }
+        return Err(refuse(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no_admin",
+            &last.unwrap_or_else(|| "no admin of this network is in sight".into()),
+        ));
+    };
+    let Some(context) = crate::registry::get().and_then(|registry| registry.get(network)) else {
+        return Err(refuse(StatusCode::NOT_FOUND, "network_unknown", "this machine is not a member of that network"));
+    };
+    for peer in crate::delegation::membership_entry_nodes(&context).await {
+        match crate::admin::post_internal_json_in(state, &context, network, &peer, PATH, &json!({}), TIMEOUT).await {
+            Ok(answer) => return Ok(answer),
+            Err(error) => last = Some(error.to_string()),
+        }
+    }
+    Err(refuse(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "no_admin",
+        &last.unwrap_or_else(|| "no admin of that network is in sight".into()),
+    ))
+}
+
 /// `GET /api/ui/network-deployments`: the deployments this machine may see
 /// in its own network or in one of its remote memberships.
 pub(crate) async fn ui_network_deployments(
     State(state): State<GatewayState>,
     Query(query): Query<ViewQuery>,
 ) -> Response {
-    let remote = query.network.filter(|id| !id.trim().is_empty());
-    let Some(id) = remote else {
-        if crate::webui::is_admin(&state) {
-            return Json(own_admin_view(&state).await).into_response();
-        }
-        let entries = crate::delegation::entry_nodes(&state).await;
-        let mut last = None;
-        for peer in entries {
-            match crate::admin::post_internal_json(&state, &peer, PATH, &json!({}), TIMEOUT).await {
-                Ok(answer) => return relay_view(answer).await,
-                Err(error) => last = Some(error.to_string()),
-            }
-        }
-        return refuse(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "no_admin",
-            &last.unwrap_or_else(|| "no admin of this network is in sight".into()),
-        );
-    };
-    let network = crate::memberships::NetworkId::new(id);
-    let Some(context) = crate::registry::get().and_then(|registry| registry.get(&network)) else {
-        return refuse(StatusCode::NOT_FOUND, "network_unknown", "this machine is not a member of that network");
-    };
-    let mut last = None;
-    for peer in crate::delegation::membership_entry_nodes(&context).await {
-        match crate::admin::post_internal_json_in(&state, &context, &network, &peer, PATH, &json!({}), TIMEOUT).await {
-            Ok(answer) => return relay_view(answer).await,
-            Err(error) => last = Some(error.to_string()),
-        }
+    let remote = query
+        .network
+        .filter(|id| !id.trim().is_empty())
+        .map(crate::memberships::NetworkId::new);
+    if remote.is_none() && crate::webui::is_admin(&state) {
+        return Json(own_admin_view(&state).await).into_response();
     }
-    refuse(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "no_admin",
-        &last.unwrap_or_else(|| "no admin of that network is in sight".into()),
-    )
+    let network_id = remote
+        .as_ref()
+        .map(|id| id.as_str().to_string())
+        .unwrap_or_else(|| crate::network_journal::network_of(&state));
+    match ask_admins(&state, remote.as_ref()).await {
+        Ok(answer) => relay_view(&state, &network_id, answer).await,
+        Err(refusal) => refusal,
+    }
+}
+
+/// Asks the admins again and notes a change of what this machine may see
+/// (`note_access`). Run by the network watch for a member, so the change is
+/// heard even with no screen open.
+pub(crate) async fn refresh_access(
+    state: &GatewayState,
+    network_id: &str,
+    remote: Option<&crate::memberships::NetworkId>,
+) {
+    let Ok(answer) = ask_admins(state, remote).await else { return };
+    if !answer.status().is_success() {
+        return;
+    }
+    if let Ok(view) = answer.json::<DeploymentsView>().await {
+        note_access(state, network_id, view.full);
+    }
+}
+
+/// `local_settings` key of the last view this machine had of a network.
+fn access_key(network_id: &str) -> String {
+    format!("network_access:{network_id}")
+}
+
+/// Notes in the network's timeline when the admins opened every deployment
+/// to this machine, or took that back. The last view is kept in `pom.db`, so
+/// a change made while this machine was off is heard at the next read; the
+/// first view of a network is only kept.
+pub(crate) fn note_access(state: &GatewayState, network_id: &str, full: bool) {
+    let key = access_key(network_id);
+    let before = state
+        .database
+        .local_setting_json(&key)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<bool>(&text).ok());
+    if before == Some(full) {
+        return;
+    }
+    if let Err(error) = state.database.save_local_setting(&key, &full) {
+        tracing::debug!("could not keep the network view: {error:#}");
+    }
+    if before.is_none() {
+        return;
+    }
+    crate::network_journal::note_in(
+        state,
+        network_id,
+        crate::network_journal::Level::Info,
+        "access.deployments",
+        if full {
+            "The network's admins opened every deployment to this machine: its Dashboard shows them all, with the machines and layers of each"
+        } else {
+            "The network's admins closed the deployment list: this machine now sees only the deployments it serves a part of"
+        },
+        json!({ "full": full }),
+    );
 }
 
 /// An admin's answer, read whole and checked against the shape before it
 /// reaches the screen.
-async fn relay_view(answer: reqwest::Response) -> Response {
+async fn relay_view(state: &GatewayState, network_id: &str, answer: reqwest::Response) -> Response {
     if !answer.status().is_success() {
         let status = StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
         let body = answer.json::<serde_json::Value>().await.unwrap_or_else(|_| json!({}));
         return (status, Json(body)).into_response();
     }
     match answer.json::<DeploymentsView>().await {
-        Ok(view) => Json(view).into_response(),
+        Ok(view) => {
+            note_access(state, network_id, view.full);
+            Json(view).into_response()
+        }
         Err(error) => refuse(StatusCode::BAD_GATEWAY, "invalid_answer", &error.to_string()),
     }
 }
 
 fn refuse(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
+}
+
+#[cfg(test)]
+mod access_tests {
+    use super::*;
+    use crate::gateway::testkit::state_with;
+
+    /// The first view of a network is only kept; a later change is written in
+    /// that network's timeline, and the same view again writes nothing.
+    #[tokio::test]
+    async fn a_change_of_what_the_admins_show_is_written_once() {
+        let state = state_with("me", vec![]).await;
+        note_access(&state, "net", false);
+        note_access(&state, "net", false);
+        let entries = || crate::network_journal::read(&state.database, "net", &Default::default()).unwrap();
+        assert!(entries().is_empty());
+        note_access(&state, "net", true);
+        note_access(&state, "net", true);
+        let written = entries();
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0]["kind"], "access.deployments");
+        assert_eq!(written[0]["detail"]["full"], true);
+        note_access(&state, "net", false);
+        assert_eq!(entries().len(), 2);
+        // Another network starts from its own first view.
+        note_access(&state, "other", true);
+        assert!(crate::network_journal::read(&state.database, "other", &Default::default()).unwrap().is_empty());
+    }
 }
 
 #[cfg(test)]

@@ -224,6 +224,129 @@ pub(crate) async fn apply_network_settings(
     apply_network_settings_with_key(state, settings, true, None, None).await
 }
 
+fn roles_text(roles: &[crate::config::EnrollmentRole]) -> String {
+    let names: Vec<&str> = roles
+        .iter()
+        .map(|role| match role {
+            crate::config::EnrollmentRole::Worker => "workers",
+            crate::config::EnrollmentRole::Visitor => "visitors",
+        })
+        .collect();
+    if names.is_empty() {
+        "nobody".to_string()
+    } else {
+        names.join(" and ")
+    }
+}
+
+/// What changed between two copies of the network settings, in words, for
+/// the network's timeline. Only what a member or the operator would care
+/// about; the demonstration flag, which only the principal's environment
+/// sets, is left out.
+pub(crate) fn settings_changes(before: &NetworkSettings, after: &NetworkSettings) -> Vec<String> {
+    use crate::config::{NetworkAccessPolicy, RelayPolicy};
+    let mut out = Vec::new();
+    let flag = |on: bool, yes: &str, no: &str| if on { yes.to_string() } else { no.to_string() };
+    if before.public_name != after.public_name {
+        out.push(format!("renamed to \"{}\"", after.public_name));
+    }
+    if before.privacy != after.privacy {
+        out.push(flag(
+            after.privacy,
+            "privacy turned on: members see only the deployments they serve",
+            "privacy turned off",
+        ));
+    }
+    let shown_before = if before.privacy { Vec::new() } else { before.deployments_visible_to.clone() };
+    let shown_after = if after.privacy { Vec::new() } else { after.deployments_visible_to.clone() };
+    if shown_before != shown_after {
+        out.push(format!(
+            "every deployment is now visible to {}",
+            roles_text(&shown_after)
+        ));
+    }
+    if before.workers_consume != after.workers_consume {
+        out.push(flag(
+            after.workers_consume,
+            "workers may now use the network's models",
+            "workers may no longer use the network's models",
+        ));
+    }
+    if before.chat_visitors != after.chat_visitors {
+        out.push(flag(
+            after.chat_visitors,
+            "visitors may now use the network Chat",
+            "visitors may no longer use the network Chat",
+        ));
+    }
+    if before.visibility != after.visibility {
+        out.push(format!(
+            "discovery set to {}",
+            match after.visibility {
+                NetworkVisibility::Public => "public",
+                NetworkVisibility::Private => "hidden",
+                NetworkVisibility::Local => "off",
+            }
+        ));
+    }
+    if before.access_policy != after.access_policy {
+        out.push(format!(
+            "who can join: {}",
+            match after.access_policy {
+                NetworkAccessPolicy::Authorized => "approved by an admin",
+                NetworkAccessPolicy::AutoApprove => "anyone, without approval",
+                NetworkAccessPolicy::AnyoneWithAnchor => "anyone with the trust document",
+                NetworkAccessPolicy::LocalOnly => "this machine only",
+            }
+        ));
+    }
+    if before.accepted_enrollments != after.accepted_enrollments {
+        out.push(if after.accepted_enrollments.0.is_empty() {
+            "closed to new members".to_string()
+        } else {
+            format!("accepting new {}", roles_text(&after.accepted_enrollments.0))
+        });
+    }
+    if before.public_stats != after.public_stats {
+        out.push(flag(after.public_stats, "publishes its statistics", "stopped publishing its statistics"));
+    }
+    if before.relay_policy != after.relay_policy {
+        out.push(format!(
+            "relays allowed: {}",
+            match after.relay_policy {
+                RelayPolicy::All => "any",
+                RelayPolicy::Members => "only the network's members",
+                RelayPolicy::None => "none",
+            }
+        ));
+    }
+    for (name, old, new) in [
+        ("description", &before.description, &after.description),
+        ("rules", &before.rules, &after.rules),
+        ("channels", &before.channels, &after.channels),
+        ("organization", &before.organization, &after.organization),
+    ] {
+        if old != new {
+            out.push(format!("{name} updated"));
+        }
+    }
+    if before.location != after.location || before.city != after.city {
+        out.push("location changed".to_string());
+    }
+    if as_json(&before.metering) != as_json(&after.metering) {
+        out.push("metering settings changed".to_string());
+    }
+    if as_json(&before.payments) != as_json(&after.payments) {
+        out.push("payment settings changed".to_string());
+    }
+    out
+}
+
+/// A settings block compared through its JSON, so it needs no `PartialEq`.
+fn as_json<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    serde_json::to_value(value).unwrap_or_default()
+}
+
 async fn apply_network_settings_with_key(
     state: &GatewayState,
     mut settings: NetworkSettings,
@@ -238,7 +361,8 @@ async fn apply_network_settings_with_key(
     settings.channels = settings.channels.trim().to_string();
     crate::geo::apply_location(&mut settings)?;
     settings.accepted_enrollments = settings.accepted_enrollments.normalized();
-    let discovery_before = state.auth.read().await.network.visibility != NetworkVisibility::Local;
+    let settings_before = state.auth.read().await.network.clone();
+    let discovery_before = settings_before.visibility != NetworkVisibility::Local;
     let workers_consume_before = state.auth.read().await.network.workers_consume;
     let discovery_after = settings.visibility != NetworkVisibility::Local;
     if settings.visibility == NetworkVisibility::Public {
@@ -284,6 +408,22 @@ async fn apply_network_settings_with_key(
         .database
         .save_network_settings(&settings)
         .map_err(|error| format!("save network details: {error:#}"))?;
+    let changes = settings_changes(&settings_before, &settings);
+    if !changes.is_empty() {
+        // The principal's own edit, or what reached this node from it.
+        let (kind, who) = if super::membership::is_principal(state) {
+            ("settings.saved", "Network settings saved")
+        } else {
+            ("settings.changed", "The network's admins changed its settings")
+        };
+        crate::network_journal::note(
+            state,
+            crate::network_journal::Level::Info,
+            kind,
+            &format!("{who}: {}", changes.join("; ")),
+            json!({ "changes": changes }),
+        );
+    }
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.relay_policy);
     // "Workers may use the models" lives in every worker's vouch: an admin
@@ -1216,5 +1356,34 @@ mod tests {
         drop(private_config);
 
         std::fs::remove_file(config_path).ok();
+    }
+}
+
+#[cfg(test)]
+mod settings_changes_tests {
+    use super::settings_changes;
+    use crate::config::{EnrollmentRole, NetworkSettings};
+
+    #[test]
+    fn the_privacy_options_are_named_in_words() {
+        let before = NetworkSettings::default();
+        let mut after = before.clone();
+        assert!(settings_changes(&before, &after).is_empty());
+        after.privacy = false;
+        after.deployments_visible_to = vec![EnrollmentRole::Worker, EnrollmentRole::Visitor];
+        after.workers_consume = !before.workers_consume;
+        let changes = settings_changes(&before, &after);
+        assert!(changes.contains(&"privacy turned off".to_string()));
+        assert!(changes.contains(&"every deployment is now visible to workers and visitors".to_string()));
+        assert!(changes.iter().any(|c| c.starts_with("workers may")));
+    }
+
+    #[test]
+    fn the_visible_roles_do_not_count_while_privacy_is_on() {
+        let before = NetworkSettings::default();
+        assert!(before.privacy);
+        let mut after = before.clone();
+        after.deployments_visible_to = vec![EnrollmentRole::Worker];
+        assert!(settings_changes(&before, &after).is_empty());
     }
 }

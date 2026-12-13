@@ -596,6 +596,12 @@ Per-file list:
   token: pulsing dots and a message that rotates (`lib/chatWaiting.ts`), with
   the "starting our engines" set while the deployment wakes from idle. It is
   not drawn while the model is thinking, which has its own line.
+- `Notifications.tsx` lists the network notices (`useNetworkNotices`,
+  `GET /api/ui/memberships/notices`: a network's admins changed its
+  settings, the deployments this machine may see, or whether it may use the
+  models), unread until the bell opens and dismissed per browser
+  (`lib/networkNotices.ts`), each with Timeline opening
+  `NetworkJournalDialog`, rendered outside the popover so it stays open.
 - `Notifications.tsx` lists the memberships a network ended
   (`MembershipsView.ended`: banned, or a visitor's approval expired after a
   day unseen), with "Ask again" (to `/networks`) for an expiry and Dismiss

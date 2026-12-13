@@ -1933,6 +1933,16 @@ the lobby closed and on unlisted networks. A node that was removed is
 answered without a grant. Both the rotation and the claim need the principal
 online, and a claim is tried once a minute.
 
+The answer to a `ClaimKey` also carries the revocations of the network that
+name the caller (`LobbyResponse.revocations`, optional; older principals send
+none). It is how a member removed while it was away learns it - a visitor
+that expired offline, above all: once revoked, the admins stop counting it as
+a peer, so the revocation exchange between members never reaches it. The own
+network's reclaimer merges them (`webui::membership::take_revocations`), and a
+remote membership with no admin in sight asks its principal the same way
+(`spawn_remote_revocation_keeper`, once a minute), ending the membership with
+a notice when one bans it since it joined.
+
 **What gates membership.** `NetworkSettings::open_admission` is true only for
 a public network left on `anyone_with_anchor`, the mode networks created
 before admission requests use: there the trust anchor alone admits

@@ -460,6 +460,20 @@ pub(crate) async fn expire_visitor(
     Ok(revocation)
 }
 
+/// Merges revocations that reached this node outside the exchange between
+/// members (the principal's answer to a `ClaimKey`) and acts on the new ones,
+/// as the revocation keeper does.
+pub(crate) async fn take_revocations(
+    state: &GatewayState,
+    entries: Vec<crate::membership::Revocation>,
+) {
+    if entries.is_empty() {
+        return;
+    }
+    let added = state.admin_trust.merge_revocations(entries);
+    on_revoked(state, &added).await;
+}
+
 /// What a node does with revocations it just learned. Every node stops
 /// counting the member at once, since roles are checked against the list.
 /// The principal also takes the member off its admission list and rotates
@@ -851,6 +865,9 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(KEEPER_TICK);
         let mut turn = 0usize;
+        // Per membership: when the principal was last asked over the lobby.
+        let mut asked: std::collections::HashMap<crate::memberships::NetworkId, std::time::Instant> =
+            std::collections::HashMap::new();
         loop {
             ticker.tick().await;
             let Some(registry) = crate::registry::get() else {
@@ -875,8 +892,24 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
                     })
                     .collect();
                 if admins.is_empty() {
+                    // No admin in sight: maybe this machine was revoked while
+                    // it was away (a visitor that expired offline), and the
+                    // admins stopped counting it as a peer, so the exchange
+                    // below never runs. The principal still answers a
+                    // `ClaimKey` over the lobby, with the revocations that
+                    // name the caller.
+                    let now = std::time::Instant::now();
+                    if asked.get(&id).is_some_and(|at| now.duration_since(*at) < LOBBY_REVOCATION_CHECK) {
+                        continue;
+                    }
+                    asked.insert(id.clone(), now);
+                    let Some(entries) = revocations_from_principal(&trust).await else {
+                        continue;
+                    };
+                    settle_remote_revocations(&state, &id, &context, &trust, entries).await;
                     continue;
                 }
+                asked.remove(&id);
                 let peer = &admins[turn % admins.len()];
                 let sent = crate::admin::post_internal_json_in(
                     &state,
@@ -907,47 +940,91 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
                         continue;
                     }
                 };
-                let added = trust.merge_revocations(entries);
-                let joined_at = state
-                    .auth
-                    .read()
-                    .await
-                    .memberships
-                    .get(&id)
-                    .map(|m| m.joined_at)
-                    .unwrap_or(0);
-                if let Some(revocation) = ban_of(&added, &context.node_id, joined_at) {
-                    let reason = if revocation.reason.as_deref() == Some(crate::membership::REASON_EXPIRED) {
-                        crate::membership::REASON_EXPIRED
-                    } else {
-                        "banned"
-                    };
-                    warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), reason, "a remote network ended this membership");
-                    let name = state
-                        .auth
-                        .read()
-                        .await
-                        .memberships
-                        .get(&id)
-                        .map(|m| m.display_name.clone())
-                        .unwrap_or_else(|| id.short().to_string());
-                    let _ = super::lifecycle::end_membership(&state, &id, false).await;
-                    // Kept for the operator's notice until dismissed.
-                    let mut config = state.auth.write().await;
-                    let mut updated = config.clone();
-                    updated.memberships.note_ended(crate::memberships::EndedMembership {
-                        network_id: id.clone(),
-                        name,
-                        reason: reason.to_string(),
-                        at: chrono::Utc::now().timestamp(),
-                    });
-                    if updated.save().is_ok() {
-                        *config = updated;
-                    }
-                }
+                settle_remote_revocations(&state, &id, &context, &trust, entries).await;
             }
         }
     });
+}
+
+/// How often a remote membership with no admin in sight asks that network's
+/// principal, over the lobby, whether it was revoked.
+const LOBBY_REVOCATION_CHECK: Duration = Duration::from_secs(60);
+
+/// The revocations naming this machine that the principal of `trust`'s
+/// network answers to a `ClaimKey` over the lobby, or `None` when it could
+/// not be asked or did not answer. An older principal answers none.
+async fn revocations_from_principal(
+    trust: &crate::admin_trust::AdminTrust,
+) -> Option<Vec<crate::membership::Revocation>> {
+    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.current_primary().pubkey)?;
+    let client = crate::network_lobby::client().await.ok()?;
+    let request = crate::network_lobby::LobbyRequest::ClaimKey {
+        identity: client.proof(),
+    };
+    match client.request(&key, request).await {
+        Ok(response) => Some(response.revocations),
+        Err(error) => {
+            debug!("revocation check: the principal did not answer: {error:#}");
+            None
+        }
+    }
+}
+
+/// Merges `entries` into the membership's chain (each is checked there
+/// against that network's admins) and, when one bans this machine since it
+/// joined, ends that membership and keeps the notice for the operator.
+pub(crate) async fn settle_remote_revocations(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    context: &crate::network::Network,
+    trust: &crate::admin_trust::AdminTrust,
+    entries: Vec<crate::membership::Revocation>,
+) {
+    let added = trust.merge_revocations(entries);
+    let joined_at = state
+        .auth
+        .read()
+        .await
+        .memberships
+        .get(id)
+        .map(|m| m.joined_at)
+        .unwrap_or(0);
+    let Some(revocation) = ban_of(&added, &context.node_id, joined_at) else {
+        return;
+    };
+    let reason = ended_reason(revocation);
+    warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), reason, "a remote network ended this membership");
+    let name = state
+        .auth
+        .read()
+        .await
+        .memberships
+        .get(id)
+        .map(|m| m.display_name.clone())
+        .unwrap_or_else(|| id.short().to_string());
+    let _ = super::lifecycle::end_membership(state, id, false).await;
+    // Kept for the operator's notice until dismissed.
+    let mut config = state.auth.write().await;
+    let mut updated = config.clone();
+    updated.memberships.note_ended(crate::memberships::EndedMembership {
+        network_id: id.clone(),
+        name,
+        reason: reason.to_string(),
+        at: chrono::Utc::now().timestamp(),
+    });
+    if updated.save().is_ok() {
+        *config = updated;
+    }
+}
+
+/// The reason an ended membership is noted with: `expired` for a visitor
+/// revoked for inactivity, `banned` for any other revocation.
+pub(crate) fn ended_reason(revocation: &crate::membership::Revocation) -> &'static str {
+    if revocation.reason.as_deref() == Some(crate::membership::REASON_EXPIRED) {
+        crate::membership::REASON_EXPIRED
+    } else {
+        "banned"
+    }
 }
 
 /// Reads the principal's admission list into the mirror. Returns it.

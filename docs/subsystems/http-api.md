@@ -997,6 +997,15 @@ in `pom.json` `memberships.ended` (`{network_id, name, reason, at}`),
 listed by `GET /api/ui/memberships` as `ended` and dismissed with
 `DELETE /api/ui/memberships/ended/{id}` (404 `no_notice`); joining that
 network again clears it. The bell shows it, with "Ask again" for an expiry.
+A visitor expires because the principal did not see it, so it usually hears
+of it later, when it comes back: by then the admins no longer count it as a
+peer and the revocation exchange never reaches it. The membership's keeper
+(`spawn_remote_revocation_keeper`), with no admin of that network in sight,
+asks the principal once a minute with a `ClaimKey` over the lobby, whose
+answer carries the revocations naming the caller (`LobbyResponse.revocations`,
+absent from older principals); a revocation newer than the membership ends it
+as above. Before that, such a visitor stayed listed as a member, was refused
+by the admins, and the join screen refused it as "already a member".
 
 **Visitors apart.** Visitors are not part of the cluster. `/api/ui/cluster`
 leaves them out of `peers` (and so out of the map, the coverage and the

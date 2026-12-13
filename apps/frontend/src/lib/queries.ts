@@ -117,6 +117,7 @@ export const keys = {
   myQuota: ["quota", "mine"] as const,
   memberships: ["memberships"] as const,
   networkJournal: ["networkJournal"] as const,
+  networkNotices: ["networkNotices"] as const,
   peerRuntime: (nodeId: string) => ["peer-runtime", nodeId] as const,
   chatTelemetry: (executionId: string | undefined, nodeIds: string[]) => ["chat-telemetry", executionId ?? "idle", ...nodeIds] as const,
   networkRtt: (nodeIds: string[]) => ["network-rtt", ...nodeIds] as const,
@@ -1020,6 +1021,24 @@ export function useNetworkJournal(networkId: string | null, enabled = true) {
       ),
     enabled: enabled && Boolean(networkId),
     refetchInterval: 15_000,
+  });
+}
+
+/** A timeline entry the bell shows (`GET /api/ui/memberships/notices`). */
+export interface NetworkNotice extends NetworkJournalEntry {
+  network_id: string;
+  /** The network's name as this machine knows it. */
+  network_name: string;
+}
+
+/** What the networks' admins changed about this machine's standing there, the last week. */
+export function useNetworkNotices(enabled = true) {
+  return useQuery<NetworkNotice[]>({
+    queryKey: keys.networkNotices,
+    queryFn: async () => (await api.get<{ notices: NetworkNotice[] }>("/api/ui/memberships/notices")).notices ?? [],
+    enabled,
+    refetchInterval: 30_000,
+    retry: false,
   });
 }
 

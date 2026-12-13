@@ -14,6 +14,7 @@ const queryMocks = vi.hoisted(() => ({
   jobs: { data: { jobs: [] } },
   memberships: { data: { ended: [] as Array<{ network_id: string; name: string; reason: "banned" | "expired"; at: number }> }, refetch: vi.fn() },
   dismissed: [] as string[],
+  networkNotices: { data: [] as unknown[] },
   transfers: { data: { jobs: [] }, refetch: vi.fn() },
   offers: { data: { offers: [] as NetworkOffer[] }, refetch: vi.fn() },
   jobsEnabled: [] as boolean[],
@@ -38,6 +39,8 @@ vi.mock("../lib/queries", () => ({
     return queryMocks.jobs;
   },
   useMemberships: () => queryMocks.memberships,
+  useNetworkNotices: () => queryMocks.networkNotices,
+  useNetworkJournal: () => ({ data: { entries: [] }, isLoading: false, isError: false }),
   dismissEndedMembership: (id: string) => queryMocks.dismissed.push(id),
   useTransfers: (enabled = true) => {
     queryMocks.transfersEnabled.push(enabled);
@@ -119,6 +122,30 @@ describe("Notifications network offers", () => {
     fireEvent.click(screen.getByText(/Dismiss|Dispensar/));
     expect(queryMocks.dismissed).toEqual(["net-b"]);
     queryMocks.memberships.data.ended = [];
+  });
+
+  it("tells a member what a network's admins changed, counts it until seen, and dismisses it", async () => {
+    queryMocks.networkNotices.data = [{
+      id: 7, network_id: "net-b", network_name: "Lab", at_ms: 1, last_at_ms: 1, repeats: 0, level: "info",
+      kind: "access.deployments", summary: "The network's admins opened every deployment to this machine", detail: null,
+    }];
+    renderNotifications([]);
+    const bell = () => screen.getByRole("button", { name: /atividade/i });
+    expect(bell().textContent).toBe("1");
+    fireEvent.click(bell());
+    const row = await screen.findByTestId("network-notice-7");
+    expect(row.textContent).toMatch(/Lab mudou como esta máquina participa/);
+    expect(row.textContent).toMatch(/opened every deployment/);
+    // Seen once the bell opened.
+    await waitFor(() => expect(bell().textContent).toBe(""));
+    fireEvent.click(screen.getByRole("button", { name: "Linha do tempo" }));
+    expect(await screen.findByText("Linha do tempo de Lab")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "Fechar" })[0]);
+    fireEvent.click(bell());
+    fireEvent.click(bell());
+    fireEvent.click(screen.getByText(/Dismiss|Dispensar/));
+    expect(screen.queryByTestId("network-notice-7")).toBeNull();
+    queryMocks.networkNotices.data = [];
   });
 
   it("warns about the default password once per start of the node", () => {

@@ -28,6 +28,7 @@ import {
   Info,
   ListX,
   Scissors,
+  Settings2,
   ShieldAlert,
   Upload,
   UserPlus,
@@ -37,7 +38,9 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../lib/api";
 import { bytes, duration, rate, since } from "../lib/format";
-import { dismissEndedMembership, useAdminAccess, useJobs, useMemberships, useOffers, useTransfers } from "../lib/queries";
+import { dismissEndedMembership, useAdminAccess, useJobs, useMemberships, useNetworkNotices, useOffers, useTransfers } from "../lib/queries";
+import { dismissNetworkNotices, markNetworkNoticesSeen, readDismissedNetworkNotices, readSeenNetworkNotices } from "../lib/networkNotices";
+import { NetworkJournalDialog } from "./NetworkJournal";
 import {
   dismissDefaultPasswordNotice,
   markDefaultPasswordNoticeRead,
@@ -272,6 +275,15 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
       toast.fromError(t("notifications.endedDismissFailed"), e);
     }
   }
+  // What a network's admins changed about this machine's standing there
+  // (settings, the deployments it may see, whether it may use the models),
+  // from the networks' timelines. Unread until the bell opens; removed here only.
+  const networkNotices = useNetworkNotices();
+  const [seenNetworkNotices, setSeenNetworkNotices] = useState<ReadonlySet<number>>(() => readSeenNetworkNotices());
+  const [dismissedNetworkNotices, setDismissedNetworkNotices] = useState<ReadonlySet<number>>(() => readDismissedNetworkNotices());
+  const shownNetworkNotices = (networkNotices.data ?? []).filter((notice) => !dismissedNetworkNotices.has(notice.id));
+  const unreadNetworkNotices = shownNetworkNotices.filter((notice) => !seenNetworkNotices.has(notice.id));
+  const [timeline, setTimeline] = useState<{ id: string; name: string } | null>(null);
   const [joinKey, setJoinKey] = useState<string | null>(null);
   async function joinApproved(key: string) {
     setJoinKey(key);
@@ -317,10 +329,10 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   const [passwordNoticeFresh, setPasswordNoticeFresh] = useState(false);
   const count = running.length + unreadFinished.length + moving.length + waiting.length + pluginConfirms.length + unreadNotices
     + pendingAdmissions.length + answeredRequests.length + endedMemberships.length
-    + (passwordNoticeUnread ? 1 : 0);
+    + unreadNetworkNotices.length + (passwordNoticeUnread ? 1 : 0);
   const hasItems = passwordNotice
     || running.length + finished.length + moving.length + waiting.length + pluginConfirms.length + pluginNotices.length
-      + pendingAdmissions.length + answeredRequests.length + endedMemberships.length > 0;
+      + pendingAdmissions.length + answeredRequests.length + endedMemberships.length + shownNetworkNotices.length > 0;
 
   useEffect(() => {
     if (!open) {
@@ -331,6 +343,11 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
     setPasswordNoticeFresh(true);
     markDefaultPasswordNoticeRead(bootId);
   }, [open, passwordNoticeUnread, bootId]);
+
+  useEffect(() => {
+    if (!open || unreadNetworkNotices.length === 0) return;
+    setSeenNetworkNotices(markNetworkNoticesSeen(unreadNetworkNotices.map((notice) => notice.id)));
+  }, [open, unreadNetworkNotices]);
 
   useEffect(() => {
     if (!open || unreadFinished.length === 0) return;
@@ -389,7 +406,7 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   // What can go without an answer: finished jobs, plugin notices, ended
   // memberships and the default-password notice. Offers, questions,
   // admissions and running work stay until they are answered or end.
-  const clearable = finished.length + pluginNotices.length + endedMemberships.length + (passwordNotice ? 1 : 0);
+  const clearable = finished.length + pluginNotices.length + endedMemberships.length + shownNetworkNotices.length + (passwordNotice ? 1 : 0);
   const clearAll = () => {
     let dismissed: ReadonlySet<string> = dismissedJobs;
     for (const job of finished) dismissed = dismissJob(job.id);
@@ -397,6 +414,7 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
     for (const notice of pluginNotices) dismissPluginNotice(notice.id);
     if (passwordNotice) dismissDefaultPasswordNotice(bootId);
     for (const ended of endedMemberships) void dismissEnded(ended.network_id);
+    if (shownNetworkNotices.length > 0) setDismissedNetworkNotices(dismissNetworkNotices(shownNetworkNotices.map((notice) => notice.id)));
   };
   const downloadsRoute = modelSearchRoute();
   const go = (path: string) => {
@@ -490,6 +508,26 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
                           </Button>
                         )}
                         <Button size="sm" variant="ghost" onClick={() => void dismissEnded(ended.network_id)}>
+                          {t("notifications.dismiss")}
+                        </Button>
+                      </>
+                    }
+                  />
+                </div>
+              ))}
+
+              {shownNetworkNotices.map((notice) => (
+                <div key={notice.id} data-testid={`network-notice-${notice.id}`}>
+                  <Row
+                    icon={<Settings2 className="h-3.5 w-3.5 text-sky" />}
+                    title={t("notifications.networkNotice", { name: notice.network_name })}
+                    detail={notice.summary}
+                    footer={
+                      <>
+                        <Button size="sm" variant="primary" onClick={() => setTimeline({ id: notice.network_id, name: notice.network_name })}>
+                          {t("networkJournal.open")}
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setDismissedNetworkNotices(dismissNetworkNotices([notice.id]))}>
                           {t("notifications.dismiss")}
                         </Button>
                       </>
@@ -830,13 +868,22 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
     </>
   );
 
+  // Outside the popover, which closes on a click elsewhere: the timeline
+  // stays open over the screen once it is asked for.
+  const timelineDialog = timeline
+    ? <NetworkJournalDialog networkId={timeline.id} name={timeline.name} onClose={() => setTimeline(null)} />
+    : null;
+
   if (variant === "center") {
     // Nothing to show: no card at all in the Notification Center.
-    if (!open || !hasItems) return null;
+    if (!open || !hasItems) return timelineDialog;
     return (
-      <section data-testid="center-notifications" className="pom-widget overflow-hidden">
-        {content}
-      </section>
+      <>
+        <section data-testid="center-notifications" className="pom-widget overflow-hidden">
+          {content}
+        </section>
+        {timelineDialog}
+      </>
     );
   }
 
@@ -872,6 +919,7 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
           </motion.div>
         )}
       </AnimatePresence>
+      {timelineDialog}
     </div>
   );
 }

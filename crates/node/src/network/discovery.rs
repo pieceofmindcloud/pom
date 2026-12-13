@@ -2098,6 +2098,19 @@ async fn accept_original_chat(
 
 /// A node's admission record as it is answered to that node, with the grant
 /// when it is approved.
+/// The revocations in `trust` that name `node_id`, for the answer to a
+/// `ClaimKey`: a member removed while it was away hears of it nowhere else.
+pub(crate) fn revocations_naming(
+    trust: &crate::admin_trust::AdminTrust,
+    node_id: &str,
+) -> Vec<crate::membership::Revocation> {
+    trust
+        .revocations()
+        .into_iter()
+        .filter(|revocation| revocation.sub == node_id)
+        .collect()
+}
+
 async fn lobby_admission_view(
     network: &Network,
     chat: &Arc<NetworkChat>,
@@ -2250,10 +2263,15 @@ async fn answer_lobby_request(
             return LobbyResponse::rejected("node_blocked");
         }
         let admission = lobby_admission_view(network, chat, &node_id).await;
+        let revocations = network
+            .admission_parts()
+            .map(|(_, trust)| revocations_naming(&trust, &node_id))
+            .unwrap_or_default();
         return LobbyResponse {
             accepted: true,
             node_id,
             admission,
+            revocations,
             ..LobbyResponse::default()
         };
     }

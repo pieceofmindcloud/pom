@@ -520,6 +520,14 @@ pub struct LobbyResponse {
     /// The home statement a `HomeStatement` request asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
+    /// Only in the answer to `ClaimKey`: the revocations of the network that
+    /// name the caller. This is how a member removed while it was away (a
+    /// visitor that expired offline) learns it: once revoked, the admins no
+    /// longer count it as a peer, so the revocation exchange never reaches
+    /// it. Each entry is signed on its own and the member checks it against
+    /// the network's chain. Older principals send none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) revocations: Vec<crate::membership::Revocation>,
 }
 
 impl LobbyResponse {
@@ -1415,6 +1423,7 @@ mod tests {
                 admission: None,
                 messages_closed: false,
                 statement: None,
+                revocations: Vec::new(),
                 messages: vec![LobbyMessage {
                     message_id: "m1".into(),
                     sender_node_id: node_id,

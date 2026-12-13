@@ -535,7 +535,10 @@ boundary.
   `AdmissionRecord.last_seen_at`) and revokes those unseen for
   `membership::VISITOR_EXPIRY_SECS` (`expired_visitors`, `expire_visitor`:
   `membership::revoke_for` with `REASON_EXPIRED`). The visitor's revocation
-  keeper records `Memberships::note_ended`; `memberships_ui.rs::dismiss_ended`
+  keeper records `Memberships::note_ended` (`settle_remote_revocations`);
+  with no admin of the network in sight it asks the principal over the lobby
+  (`revocations_from_principal`, a `ClaimKey` once a minute), the only path an
+  expiry reaches a visitor that was away. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
 - Visitors apart: `webui/cluster.rs::cluster` partitions them out of `peers`
   into `visitors` (by `Network::peer_is_visitor`, the vouched role);

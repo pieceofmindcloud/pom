@@ -32,7 +32,7 @@ On a worker: whether the network's admins may download models and manage plugins
 
 ## Other networks
 
-When this machine is in networks besides its own, **Other networks** lists them. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. For that network and for any network where it is a validator, set the most disk the models it brings may take here (empty is no limit); only the network it works for may also manage this machine. **Save** applies it at once. Every network shows the credit left there and what was spent, with a total below. What this machine earned as a worker is not recorded on it yet.
+When this machine is in networks besides its own, **Other networks** lists them. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. For that network and for any network where it is a validator, set the most disk the models it brings may take here (empty is no limit); only the network it works for may also manage this machine. **Save** applies it at once. Every network shows the credit left there and what was spent, with a total below. What this machine earned as a worker is not recorded on it yet. **Timeline** on a network's row shows what happened there, as on the Networks screen.
 
 ![Other networks on My machine: the network this machine works for (serving) with its disk limit and delegation, a validator network with its disk limit, and a visitor one with its credit.](../images/en/my-machine-networks.webp)
 

@@ -296,7 +296,14 @@ Per-file list:
   `shared.tsx` (`AppIcon`, `displayName`, `formatMemory`).
 - `MembershipsPanel.tsx` - My Machine's other networks panel (plan task
   6.5): disk limit, delegation (serving worker only), credit per membership
-  and a total.
+  and a total; each row's Timeline opens `NetworkJournalDialog`.
+- `NetworkJournal.tsx` - a network's timeline (`useNetworkJournal`,
+  `GET /api/ui/memberships/journal/:id`): one row per entry with its level
+  icon, the node's English summary, the error of its detail, the time and
+  how many times it repeated; "Warnings and errors only" filters.
+  `NetworkJournalDialog` puts it in a `Modal`; opened from My Machine's
+  memberships and the Networks screen's side panel. Tests in
+  `NetworkJournal.test.tsx`.
 - `pieces/NetworksMenu.tsx` - the top bar's networks icon (plan task 6.2),
   drawn only with at least one membership: the own network and each joined
   network with role, link state and peers (`useMemberships`), and Leave with

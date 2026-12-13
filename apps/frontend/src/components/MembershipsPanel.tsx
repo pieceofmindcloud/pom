@@ -13,6 +13,7 @@ import { api } from "../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { Button, Panel, PanelHeader } from "./ui";
+import { NetworkJournalDialog } from "./NetworkJournal";
 
 const GIB = 1024 ** 3;
 
@@ -38,6 +39,7 @@ function MembershipRow({ membership }: { membership: RemoteMembershipView }) {
   const [disk, setDisk] = useState(gib(membership.quotas.disk_bytes));
   const [delegated, setDelegated] = useState(membership.delegated);
   const [saving, setSaving] = useState(false);
+  const [timeline, setTimeline] = useState(false);
   useEffect(() => {
     setDisk(gib(membership.quotas.disk_bytes));
     setDelegated(membership.delegated);
@@ -70,8 +72,12 @@ function MembershipRow({ membership }: { membership: RemoteMembershipView }) {
     <li data-testid={`membership-${membership.network_id}`} className="grid gap-3 border-t border-line px-5 py-4 first:border-t-0">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-sm font-semibold text-fg">{membership.label}</p>
-        <p className="text-xs text-muted">{t(`memberships.role.${membership.validator ? "validator" : membership.role}`)}{membership.serving ? ` · ${t("memberships.serving")}` : ""} · {t(`memberships.state.${membership.state}`)}</p>
+        <div className="flex items-center gap-2">
+          <p className="text-xs text-muted">{t(`memberships.role.${membership.validator ? "validator" : membership.role}`)}{membership.serving ? ` · ${t("memberships.serving")}` : ""} · {t(`memberships.state.${membership.state}`)}</p>
+          <Button size="sm" variant="ghost" data-testid={`membership-timeline-${membership.network_id}`} onClick={() => setTimeline(true)}>{t("networkJournal.open")}</Button>
+        </div>
       </div>
+      {timeline && <NetworkJournalDialog networkId={membership.network_id} name={membership.label} onClose={() => setTimeline(false)} />}
       {worker && (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="grid gap-1 text-xs text-muted">

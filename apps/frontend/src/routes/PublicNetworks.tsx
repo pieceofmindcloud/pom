@@ -3,9 +3,10 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemoUser } from "../lib/session";
 import type { ReactNode } from "react";
-import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
+import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, History, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
 import { ConnectionBadge } from "../components/ConnectionStatus";
 import { Confirm, Modal } from "../components/Confirm";
+import { NetworkJournalDialog } from "../components/NetworkJournal";
 import { LobbyChat } from "../components/LobbyChat";
 import { useSearchParams } from "react-router-dom";
 import { NetworkChat } from "./NetworkChat";
@@ -1026,6 +1027,7 @@ function NetworkSidePanel({ row, membership, leaving, onClose, onExpand, onLobby
   // Same source as the row (the cache answers the second ask): the panel lists every served model.
   const publishedStats = usePublicStats("/api/ui/network-chat/lobby/info", network.publisher_key, membership === "none" && Boolean(network.public_stats), refreshKey);
   const stats = kind === "own" ? localStats : publishedStats;
+  const [timeline, setTimeline] = useState(false);
   return (
     <aside className="absolute inset-0 z-40 flex w-full shrink-0 flex-col overflow-hidden bg-surface sm:left-auto sm:max-w-[21rem] sm:border-l sm:border-line sm:shadow-lift lg:static lg:z-auto lg:bg-surface/80 lg:shadow-none" aria-label={t("publicNetworks.panelLabel", { name })} data-testid="network-side-panel">
       {/* On a phone the panel is the whole screen: Back, like a page. */}
@@ -1074,10 +1076,12 @@ function NetworkSidePanel({ row, membership, leaving, onClose, onExpand, onLobby
         {membership === "member" && !isDemoUser() && <Button size="sm" variant="danger" loading={leaving} disabled={leaving} onClick={onLeave} icon={<LogOut className="h-3.5 w-3.5" />}>{t("network.leave")}</Button>}
         <div className="flex flex-wrap gap-1">
           <Button size="sm" variant="ghost" onClick={onExpand} icon={<Maximize2 className="h-3.5 w-3.5" />}>{t("publicNetworks.moreDetails")}</Button>
+          {!isDemoUser() && network.fingerprint && <Button size="sm" variant="ghost" data-testid="network-panel-timeline" onClick={() => setTimeline(true)} icon={<History className="h-3.5 w-3.5" />}>{t("networkJournal.open")}</Button>}
           {kind === "own" && !isDemoUser() && <Button size="sm" variant="ghost" disabled={!network.trust_document} title={t("publicNetworks.exportTrustDetail")} onClick={onExport} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}
           {kind === "custom" && !isDemoUser() && <Button size="sm" variant="ghost" onClick={onRemove} icon={<Trash2 className="h-3.5 w-3.5" />}>{t("publicNetworks.remove")}</Button>}
         </div>
       </div>
+      {timeline && <NetworkJournalDialog networkId={network.fingerprint} name={name} onClose={() => setTimeline(false)} />}
     </aside>
   );
 }

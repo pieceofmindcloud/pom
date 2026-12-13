@@ -593,6 +593,19 @@ pub(super) async fn join_network(
         own_serving,
         unload_own: query.unload_own,
     };
+    // From here the network is known: what goes wrong is written in its
+    // journal, beside the approval.
+    let journal_refuse = |status: StatusCode, reason: &str, error: String| {
+        crate::network_journal::note_in(
+            &state,
+            target_id.as_str(),
+            crate::network_journal::Level::Error,
+            "join.failed",
+            &format!("Approved, but joining failed: {error}"),
+            json!({ "reason": reason }),
+        );
+        refuse(status, reason, error)
+    };
     let mut config = state.auth.write().await;
     if let Err(refusal) = config
         .memberships
@@ -603,12 +616,12 @@ pub(super) async fn join_network(
                 .check_worker_join(membership.role, membership.validator, context)
         })
     {
-        return refuse(StatusCode::CONFLICT, refusal.code(), refusal.to_string());
+        return journal_refuse(StatusCode::CONFLICT, refusal.code(), refusal.to_string());
     }
     let trust_path = crate::memberships::membership_trust_path(&target_id);
     if let Some(dir) = trust_path.parent() {
         if let Err(error) = std::fs::create_dir_all(dir) {
-            return refuse(
+            return journal_refuse(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "trust_not_saved",
                 format!("could not create {}: {error}", dir.display()),
@@ -617,7 +630,7 @@ pub(super) async fn join_network(
     }
     let _ = std::fs::remove_file(&trust_path);
     if let Err(error) = crate::admin_trust::AdminTrust::install_document(&trust_path, document) {
-        return refuse(
+        return journal_refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             "trust_not_saved",
             format!("could not keep the granted trust chain: {error:#}"),
@@ -640,10 +653,10 @@ pub(super) async fn join_network(
         .ended
         .retain(|entry| entry.network_id != target_id);
     if let Err(refusal) = updated.memberships.insert(&own_id, membership.clone()) {
-        return refuse(StatusCode::CONFLICT, refusal.code(), refusal.to_string());
+        return journal_refuse(StatusCode::CONFLICT, refusal.code(), refusal.to_string());
     }
     if let Err(error) = updated.save() {
-        return refuse(
+        return journal_refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             "config_not_saved",
             format!("{error:#}"),
@@ -664,6 +677,14 @@ pub(super) async fn join_network(
         if let Err(error) = crate::registry::start_membership(registry, &updated, &membership).await
         {
             warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %membership.display_name, "joined, but the context did not start: {error:#}");
+            crate::network_journal::note_in(
+                &state,
+                target_id.as_str(),
+                crate::network_journal::Level::Error,
+                "join.not_started",
+                &format!("Joined, but the connection to the network did not start: {error:#}"),
+                serde_json::Value::Null,
+            );
             return (
                 StatusCode::ACCEPTED,
                 Json(json!({
@@ -685,6 +706,19 @@ pub(super) async fn join_network(
         .remove(&key);
     sync_requests(&state.database, true);
     info!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %membership.display_name, "admitted: joined the network beside the own one");
+    let admitted_as = match (membership.role, membership.validator) {
+        (_, true) => "validator",
+        (crate::memberships::RemoteRole::Worker, false) => "worker",
+        (crate::memberships::RemoteRole::Visitor, false) => "visitor",
+    };
+    crate::network_journal::note_in(
+        &state,
+        target_id.as_str(),
+        crate::network_journal::Level::Info,
+        "join.admitted",
+        &format!("Admitted as {admitted_as}: joined the network"),
+        json!({ "role": admitted_as }),
+    );
     Json(json!({ "joined": true, "restart": false, "network_id": target_id.as_str() }))
         .into_response()
 }

@@ -309,12 +309,47 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
     if revoked {
         if let Err(error) = ban(state, node_id).await {
             warn!("could not sign the revocation of {node_id}: {error:#}");
+            crate::network_journal::note(
+                state,
+                crate::network_journal::Level::Error,
+                "revocation.failed",
+                &format!(
+                    "Could not sign the revocation of {}: {error:#}",
+                    crate::network::short(node_id)
+                ),
+                json!({ "node_id": node_id }),
+            );
         }
         state.network_chat.member_departed(node_id);
         state.network_chat.request_rotation(node_id);
     } else if !state.network_chat.decide_admission(node_id, status) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    let decided = match status {
+        Some(AdmissionStatus::Approved) => "approved",
+        Some(AdmissionStatus::Rejected) => "declined",
+        _ => "removed",
+    };
+    let role = state
+        .network_chat
+        .admission_of(node_id)
+        .map(|record| match record.role {
+            crate::config::EnrollmentRole::Worker => "worker",
+            crate::config::EnrollmentRole::Visitor => "visitor",
+        });
+    crate::network_journal::note(
+        state,
+        crate::network_journal::Level::Info,
+        "admission.decided",
+        &match role {
+            Some(role) => format!(
+                "Admission {decided}: {} as {role}",
+                crate::network::short(node_id)
+            ),
+            None => format!("Admission {decided}: {}", crate::network::short(node_id)),
+        },
+        json!({ "node_id": node_id, "decision": decided }),
+    );
     if status == Some(AdmissionStatus::Approved) {
         let account = state
             .network_chat
@@ -479,6 +514,7 @@ pub(crate) async fn take_revocations(
 /// The principal also takes the member off its admission list and rotates
 /// the connection key, as when a member leaves.
 async fn on_revoked(state: &GatewayState, added: &[crate::membership::Revocation]) {
+    journal_revocations(state, &crate::network_journal::network_of(state), &state.network.node_id, added);
     for revocation in added {
         warn!(
             "member {} revoked by admin {}",
@@ -493,6 +529,55 @@ async fn on_revoked(state: &GatewayState, added: &[crate::membership::Revocation
         {
             state.network_chat.member_departed(&revocation.sub);
             state.network_chat.request_rotation(&revocation.sub);
+        }
+    }
+}
+
+/// Writes each revocation this node just learned into that network's
+/// journal: one naming this machine as an error, any other as information.
+fn journal_revocations(
+    state: &GatewayState,
+    network_id: &str,
+    own_node_id: &str,
+    added: &[crate::membership::Revocation],
+) {
+    for revocation in added {
+        let why = match revocation.reason.as_deref() {
+            Some(crate::membership::REASON_EXPIRED) => "its visitor approval expired",
+            Some(other) => other,
+            None => "banned",
+        };
+        let detail = json!({
+            "node_id": revocation.sub,
+            "admin": revocation.iss,
+            "revoked_at": revocation.revoked_at,
+            "reason": revocation.reason,
+        });
+        if revocation.sub == own_node_id {
+            crate::network_journal::note_in(
+                state,
+                network_id,
+                crate::network_journal::Level::Error,
+                "revocation.self",
+                &format!(
+                    "This machine was revoked by admin {} ({why})",
+                    crate::network::short(&revocation.iss)
+                ),
+                detail,
+            );
+        } else {
+            crate::network_journal::note_in(
+                state,
+                network_id,
+                crate::network_journal::Level::Info,
+                "revocation",
+                &format!(
+                    "{} revoked by admin {} ({why})",
+                    crate::network::short(&revocation.sub),
+                    crate::network::short(&revocation.iss)
+                ),
+                detail,
+            );
         }
     }
 }
@@ -965,6 +1050,13 @@ async fn revocations_from_principal(
         Ok(response) => Some(response.revocations),
         Err(error) => {
             debug!("revocation check: the principal did not answer: {error:#}");
+            crate::network_journal::record(
+                crate::memberships::NetworkId::of_document(&trust.document()).as_str(),
+                crate::network_journal::Level::Warn,
+                "principal.unreachable",
+                "No admin in sight, and the principal did not answer over the lobby",
+                json!({ "error": format!("{error:#}") }),
+            );
             None
         }
     }
@@ -981,6 +1073,7 @@ pub(crate) async fn settle_remote_revocations(
     entries: Vec<crate::membership::Revocation>,
 ) {
     let added = trust.merge_revocations(entries);
+    journal_revocations(state, id.as_str(), &context.node_id, &added);
     let joined_at = state
         .auth
         .read()
@@ -1002,6 +1095,18 @@ pub(crate) async fn settle_remote_revocations(
         .get(id)
         .map(|m| m.display_name.clone())
         .unwrap_or_else(|| id.short().to_string());
+    crate::network_journal::note_in(
+        state,
+        id.as_str(),
+        crate::network_journal::Level::Error,
+        "membership.ended",
+        if reason == crate::membership::REASON_EXPIRED {
+            "Membership ended: the visitor approval expired (unseen for a day); ask to join again"
+        } else {
+            "Membership ended: an admin banned this machine"
+        },
+        json!({ "reason": reason, "admin": revocation.iss, "revoked_at": revocation.revoked_at }),
+    );
     let _ = super::lifecycle::end_membership(state, id, false).await;
     // Kept for the operator's notice until dismissed.
     let mut config = state.auth.write().await;
@@ -1216,6 +1321,13 @@ pub(crate) fn spawn_membership_keeper(state: GatewayState) {
                     debug!("relay passes renewed");
                 }
                 Err(error) => {
+                    crate::network_journal::note(
+                        &state,
+                        crate::network_journal::Level::Warn,
+                        "membership.request_failed",
+                        &format!("An admin did not renew this machine's relay passes: {error:#}"),
+                        Value::Null,
+                    );
                     note_membership_error(Some(format!("{error:#}")));
                     wait = backoff;
                     backoff = (backoff * 2).min(KEEPER_TICK);

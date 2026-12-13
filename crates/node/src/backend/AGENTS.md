@@ -550,6 +550,14 @@ boundary.
 - `webui/lobby.rs::network_info_from_cluster` (what a network publishes to
   the directory: models, machines, VRAM) leaves visitors out
   (`is_visitor_peer`): they are not part of the cluster.
+- `network_journal.rs` - one timeline per network (`network_journal` in
+  `pom.db`, schema created by `db.rs`): `note`/`note_in` write through a
+  `GatewayState`'s database, `record` through the one `install`ed at startup;
+  a repeat of the newest entry within 6 h is folded into it. Read by
+  `GET /api/ui/memberships/journal/:id` (`list`). `webui/network_watch.rs`
+  (`spawn_network_watch`) looks at the own network and every membership every
+  30 s and writes the changes (`view_changes`). Kinds and contract:
+  `http-api.md`, "Network timeline".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
   delegation (applied to running contexts), `DELETE` to leave.

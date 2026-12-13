@@ -2706,6 +2706,17 @@ networkChat.unread,{count} unread network chat messages,{count} mensagens não l
 "networkDeployments.ready","Ready","Pronta"
 "networkDeployments.unavailable","No admin of this network answered, so its deployments are unknown for now.","Nenhum administrador desta rede respondeu, então as implantações estão desconhecidas por enquanto."
 "networkDeployments.yourLayers","Your layers {ranges} of {total}","Suas camadas {ranges} de {total}"
+networkJournal.empty,Nothing recorded for this network yet.,Nada registrado para esta rede ainda.
+networkJournal.failed,Could not read this network's timeline.,Não deu para ler a linha do tempo desta rede.
+networkJournal.level.error,Error,Erro
+networkJournal.level.info,Information,Informação
+networkJournal.level.warn,Warning,Aviso
+networkJournal.loading,Loading the timeline…,Carregando a linha do tempo…
+networkJournal.noProblems,No warnings or errors recorded.,Nenhum aviso ou erro registrado.
+networkJournal.open,Timeline,Linha do tempo
+networkJournal.problemsOnly,Warnings and errors only,Só avisos e erros
+networkJournal.repeats,"{count, plural, one {repeated once} other {repeated # times}}, last at {last}","{count, plural, one {repetiu 1 vez} other {repetiu # vezes}}, a última em {last}"
+networkJournal.title,Timeline of {name},Linha do tempo de {name}
 notFound.back,Back to dashboard,Voltar ao painel
 notFound.detail,The address does not match any screen in this app.,O endereço digitado não corresponde a nenhuma tela deste aplicativo.
 notFound.title,This page does not exist,Esta tela não existe

@@ -996,6 +996,7 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
                 }
                 asked.remove(&id);
                 let peer = &admins[turn % admins.len()];
+                refresh_own_vouch(&state, &context, &id, &trust, peer).await;
                 let sent = crate::admin::post_internal_json_in(
                     &state,
                     &context,
@@ -1029,6 +1030,53 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
             }
         }
     });
+}
+
+/// Trades vouches with `peer`, an admin of a remote membership's network,
+/// and keeps the one naming this machine. The admins re-sign it every tick
+/// but push it only at approval, so without this a membership's own vouch
+/// aged out after `membership::VOUCH_FRESH_SECS` on this machine (its
+/// standing, as the network watch reads it), while the admins still held
+/// it. Only this machine's entry is sent and kept: a member has no use for
+/// the rest of that network's roster.
+async fn refresh_own_vouch(
+    state: &GatewayState,
+    context: &crate::network::Network,
+    id: &crate::memberships::NetworkId,
+    trust: &crate::admin_trust::AdminTrust,
+    peer: &crate::network::PeerInfo,
+) {
+    let own: Vec<_> = own_vouches(trust.vouches(), &context.node_id);
+    let sent = crate::admin::post_internal_json_in(
+        state,
+        context,
+        id,
+        peer,
+        VOUCHES_PATH,
+        &own,
+        MEMBERSHIP_TIMEOUT,
+    )
+    .await;
+    match sent {
+        Ok(response) if response.status().is_success() => {
+            match response.json::<Vec<crate::membership::Vouch>>().await {
+                Ok(entries) => {
+                    trust.merge_vouches(own_vouches(entries, &context.node_id));
+                }
+                Err(error) => debug!("unreadable roster vouches: {error:#}"),
+            }
+        }
+        Ok(response) => debug!("{} answered {} to the vouch exchange", peer.node_id, response.status()),
+        Err(error) => debug!("vouch exchange failed: {error:#}"),
+    }
+}
+
+/// The vouches in `entries` that name `node_id`.
+pub(crate) fn own_vouches(
+    entries: Vec<crate::membership::Vouch>,
+    node_id: &str,
+) -> Vec<crate::membership::Vouch> {
+    entries.into_iter().filter(|vouch| vouch.sub == node_id).collect()
 }
 
 /// How often a remote membership with no admin in sight asks that network's

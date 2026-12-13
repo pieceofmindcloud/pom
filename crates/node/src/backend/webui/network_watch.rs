@@ -15,6 +15,9 @@ use serde_json::Value;
 
 /// How often the watch looks.
 const WATCH_TICK: Duration = Duration::from_secs(30);
+/// How often a member asks its admins what it may see of the deployments
+/// (`network_view::refresh_access`), in watch ticks: every 5 minutes.
+const ACCESS_EVERY_TICKS: u32 = 10;
 /// A vouch renewal is written at most once in this long per network; the
 /// journal folds the renewals that follow each other into one line.
 const RENEWAL_NOTE_SECS: i64 = 10 * 60;
@@ -30,6 +33,9 @@ pub(crate) struct NetworkView {
     /// This machine's own roster vouch there that holds now: role, approval
     /// time, issue time.
     pub vouch: Option<(EnrollmentRole, i64, i64)>,
+    /// A worker's vouch also lets it use the network's models
+    /// (`Vouch.also_visitor`, the network's `workers_consume`).
+    pub consumes: bool,
     pub chain_version: String,
     pub principal: String,
     pub admins: usize,
@@ -169,6 +175,24 @@ pub(crate) fn view_changes(
             }
             (None, None) => {}
         }
+        // Only a worker's vouch carries it, and only while both looks had one
+        // of the same role: a new vouch is already written above.
+        let same_worker = matches!(
+            (before.vouch, now.vouch),
+            (Some((EnrollmentRole::Worker, ..)), Some((EnrollmentRole::Worker, ..)))
+        );
+        if same_worker && before.consumes != now.consumes {
+            entries.push((
+                Level::Info,
+                "vouch.consume",
+                if now.consumes {
+                    "The network now lets this machine use its models, as a visitor would".to_string()
+                } else {
+                    "The network no longer lets this machine use its models: it only serves them".to_string()
+                },
+                json!({ "consumes": now.consumes }),
+            ));
+        }
     }
     if before.chain_version != now.chain_version {
         let mut summary = format!(
@@ -243,14 +267,17 @@ async fn look(
                 .vouches()
                 .into_iter()
                 .find(|vouch| vouch.sub == context.node_id)
-                .map(|vouch| (vouch.role, vouch.admitted_at, vouch.issued_at))
+                .map(|vouch| (vouch.role, vouch.admitted_at, vouch.issued_at, vouch.also_visitor))
         })
     };
+    let consumes = vouch.is_some_and(|(role, _, _, also)| role == EnrollmentRole::Worker && also);
+    let vouch = vouch.map(|(role, admitted, issued, _)| (role, admitted, issued));
     NetworkView {
         peers: others.len(),
         admin_in_sight,
         is_admin,
         vouch,
+        consumes,
         chain_version: crate::admin_trust::chain_version_of(&document),
         principal: document.primary.node_id.clone(),
         admins: admin_count(&document),
@@ -263,12 +290,18 @@ pub(crate) fn spawn_network_watch(state: GatewayState) {
         let mut ticker = tokio::time::interval(WATCH_TICK);
         let mut views: std::collections::HashMap<String, NetworkView> =
             std::collections::HashMap::new();
+        let mut tick: u32 = 0;
         loop {
             ticker.tick().await;
+            tick = tick.wrapping_add(1);
+            let ask_access = tick % ACCESS_EVERY_TICKS == 1;
             let mut seen = Vec::new();
             if !state.network.is_detached() {
                 let id = crate::network_journal::network_of(&state);
                 let view = look(&state.network, &state.admin_trust, is_admin(&state)).await;
+                if ask_access && !view.is_admin && view.admin_in_sight {
+                    crate::network_view::refresh_access(&state, &id, None).await;
+                }
                 seen.push((id, view));
             }
             if let Some(registry) = crate::registry::get() {
@@ -279,6 +312,9 @@ pub(crate) fn spawn_network_watch(state: GatewayState) {
                     }
                     let Some((_, trust)) = context.admission_parts() else { continue };
                     let view = look(&context, &trust, false).await;
+                    if ask_access && view.admin_in_sight {
+                        crate::network_view::refresh_access(&state, id.as_str(), Some(&id)).await;
+                    }
                     seen.push((id.as_str().to_string(), view));
                 }
             }
@@ -307,6 +343,7 @@ mod network_watch_tests {
             admin_in_sight: true,
             is_admin: false,
             vouch: Some((EnrollmentRole::Visitor, 1_000, 2_000)),
+            consumes: false,
             chain_version: "1.0.0.0-aaaa".into(),
             principal: "p".repeat(64),
             admins: 1,
@@ -368,6 +405,19 @@ mod network_watch_tests {
         let (entries, _) = view_changes(Some(&view()), &now);
         assert_eq!(kinds(&entries), vec!["vouch.changed", "trust.updated"]);
         assert!(entries[1].2.contains("2 admin(s) (was 1)"));
+    }
+
+    #[test]
+    fn a_worker_hears_when_the_network_lets_it_use_the_models() {
+        let mut before = view();
+        before.vouch = Some((EnrollmentRole::Worker, 1_000, 2_000));
+        let mut now = before.clone();
+        now.consumes = true;
+        let (entries, _) = view_changes(Some(&before), &now);
+        assert_eq!(kinds(&entries), vec!["vouch.consume"]);
+        assert!(entries[0].2.contains("now lets"));
+        let (entries, _) = view_changes(Some(&now), &before);
+        assert!(entries[0].2.contains("no longer"));
     }
 
     #[test]

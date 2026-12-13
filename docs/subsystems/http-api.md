@@ -1027,8 +1027,28 @@ watch (`webui::network_watch`, every 30 s, own network and memberships)
 writes what changed between looks: `watch.started`, `peers.seen` /
 `peers.lost`, `admin.seen` / `admin.lost`, `vouch.granted`,
 `vouch.renewed` (at most once in 10 min), `vouch.changed`, `vouch.lapsed`,
-`trust.updated` and `role.admin`. The summaries are English, written by the
-node; nothing in the journal leaves the machine.
+`trust.updated`, `role.admin` and, for a worker, `vouch.consume` (its vouch
+gained or lost the right to use the models, the network's
+`workers_consume`). Saving or receiving the network settings writes what
+changed, in words (`webui::network::settings_changes`): `settings.saved` on
+the principal, `settings.changed` on any other node. A member's
+`access.deployments` is written when its admins' answer to
+`/api/internal/network-deployments` turns from its own parts to every
+deployment or back: on each Dashboard read and every 5 min from the watch
+(`network_view::refresh_access`); the last view is kept in `local_settings`
+(`network_access:<id>`), so the first view of a network writes nothing and
+a change made while the machine was off is heard at the next read. A remote
+membership never receives its network's settings (see `backend/AGENTS.md`,
+Open items), so its members learn a privacy change only through
+`access.deployments` and `vouch.consume`. The summaries are English, written
+by the node; nothing in the journal leaves the machine.
+
+`GET /api/ui/memberships/notices` (LocalOnly) answers `{notices}`: the
+entries of the kinds in `network_journal::NOTICE_KINDS`
+(`settings.changed`, `access.deployments`, `vouch.consume`) of every
+network in the last 7 days, newest first (at most 100), each with
+`network_id` and `network_name`. The bell lists them; which it showed and
+which the operator dismissed stay in the browser.
 
 **Visitors apart.** Visitors are not part of the cluster. `/api/ui/cluster`
 leaves them out of `peers` (and so out of the map, the coverage and the

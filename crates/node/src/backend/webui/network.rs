@@ -604,11 +604,25 @@ pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
                 }
                 Err(error) => {
                     tracing::debug!("network key: the principal did not answer: {error:#}");
+                    crate::network_journal::note(
+                        &state,
+                        crate::network_journal::Level::Warn,
+                        "principal.unreachable",
+                        "The principal is not in sight and did not answer over the lobby",
+                        json!({ "error": format!("{error:#}") }),
+                    );
                     continue;
                 }
             };
             let Some(grant) = granted else {
                 tracing::debug!("network key: this machine is not in the member list");
+                crate::network_journal::note(
+                    &state,
+                    crate::network_journal::Level::Warn,
+                    "key.refused",
+                    "The principal answered, but this machine is not in its member list: no connection key",
+                    serde_json::Value::Null,
+                );
                 continue;
             };
             let new_key = grant.connection_key.trim();
@@ -618,8 +632,26 @@ pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
             }
             config.connection_key = new_key.to_string();
             match config.save() {
-                Ok(()) => info!("network connection key renewed from the principal"),
-                Err(error) => warn!("could not save the new connection key: {error:#}"),
+                Ok(()) => {
+                    info!("network connection key renewed from the principal");
+                    crate::network_journal::note(
+                        &state,
+                        crate::network_journal::Level::Info,
+                        "key.renewed",
+                        "Connection key renewed from the principal",
+                        serde_json::Value::Null,
+                    );
+                }
+                Err(error) => {
+                    warn!("could not save the new connection key: {error:#}");
+                    crate::network_journal::note(
+                        &state,
+                        crate::network_journal::Level::Error,
+                        "key.not_saved",
+                        &format!("Could not save the connection key the principal sent: {error:#}"),
+                        serde_json::Value::Null,
+                    );
+                }
             }
         }
     });

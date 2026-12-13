@@ -258,6 +258,8 @@ pub mod quic_policy;
 mod quota;
 #[path = "backend/trace.rs"]
 mod trace;
+#[path = "backend/network_journal.rs"]
+mod network_journal;
 mod mcp_servers;
 mod web_tools;
 mod workspace_view;
@@ -1941,6 +1943,8 @@ fn merged_bootstrap_nodes(from_config: &[String], cli: &str) -> Vec<String> {
 fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, bind_port: u16) {
     // what moved between the plugins, the Chat and the voice assistant (`trace`)
     crate::trace::install(database.clone());
+    // one timeline per network, for the operator (`network_journal`)
+    crate::network_journal::install(database.clone());
     crate::plugin_stage_link::install(gw_state.clone());
     // This machine's instances (`crate::instances`), as the host left them.
     crate::instances::start_all(database);
@@ -1980,6 +1984,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::webui::spawn_vouch_keeper(gw_state.clone());
     crate::webui::spawn_key_reclaimer(gw_state.clone());
     crate::admin::spawn_trust_chain_keeper(gw_state.clone());
+    crate::webui::spawn_network_watch(gw_state.clone());
     crate::webui::spawn_departure_worker(gw_state.clone());
     crate::gateway::spawn_admission_warmup(gw_state.clone());
 }

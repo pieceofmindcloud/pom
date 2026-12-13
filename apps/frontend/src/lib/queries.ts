@@ -116,6 +116,7 @@ export const keys = {
   pomCoreUpdate: ["pom-core-update"] as const,
   myQuota: ["quota", "mine"] as const,
   memberships: ["memberships"] as const,
+  networkJournal: ["networkJournal"] as const,
   peerRuntime: (nodeId: string) => ["peer-runtime", nodeId] as const,
   chatTelemetry: (executionId: string | undefined, nodeIds: string[]) => ["chat-telemetry", executionId ?? "idle", ...nodeIds] as const,
   networkRtt: (nodeIds: string[]) => ["network-rtt", ...nodeIds] as const,
@@ -990,6 +991,36 @@ export interface EndedMembership {
 /** Dismisses the notice of a membership a network ended. */
 export function dismissEndedMembership(networkId: string) {
   return api.del(`/api/ui/memberships/ended/${encodeURIComponent(networkId)}`);
+}
+
+/** One entry of a network's timeline (`GET /api/ui/memberships/journal/:id`). */
+export interface NetworkJournalEntry {
+  id: number;
+  /** When it first happened, Unix milliseconds. */
+  at_ms: number;
+  /** The last time it repeated; equal to `at_ms` when it did not. */
+  last_at_ms: number;
+  /** How many more times the same entry happened, folded into this one. */
+  repeats: number;
+  level: "info" | "warn" | "error";
+  /** A stable label: `join.admitted`, `vouch.renewed`, `revocation.self`... */
+  kind: string;
+  /** Written by the node, in English. */
+  summary: string;
+  detail: Record<string, unknown> | string | null;
+}
+
+/** A network's timeline, newest first; the operator's own view only. */
+export function useNetworkJournal(networkId: string | null, enabled = true) {
+  return useQuery<{ network_id: string; entries: NetworkJournalEntry[] }>({
+    queryKey: [...keys.networkJournal, networkId],
+    queryFn: () =>
+      api.get<{ network_id: string; entries: NetworkJournalEntry[] }>(
+        `/api/ui/memberships/journal/${encodeURIComponent(networkId ?? "")}?limit=500`,
+      ),
+    enabled: enabled && Boolean(networkId),
+    refetchInterval: 15_000,
+  });
 }
 
 /** The own network and the memberships; the operator's own view only. */

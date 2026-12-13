@@ -120,7 +120,10 @@ Per-file list:
   the actions: "Quick setup" (see below), "Ask to join" and "Lobby" for
   another network (closed ones only get the lobby), "Leave network" for a
   member, "More details", the trust document export (own network only) and,
-  for an imported network, remove. "More details" opens
+  for an imported network, remove, and "Timeline" (`network-panel-timeline`,
+  any row but a demonstration visitor's) opening
+  `../components/NetworkJournal.tsx` for the row's fingerprint, which is the
+  network id. "More details" opens
   `PublicNetworkDetails`, a `Modal size="full"` with every field, technical
   ones (fingerprint, publisher key, relays, trust document) included.
   A lobby opens in place of the list and the page header (`LobbyChat

@@ -731,6 +731,34 @@ mod leave_membership_tests {
         assert_eq!(config.memberships.ended[0].network_id.as_str(), "bbbb");
         assert_eq!(config.memberships.ended[0].name, "B");
         assert_eq!(config.memberships.ended[0].reason, "expired");
+        drop(config);
+
+        // The operator reads it in that network's timeline, newest first.
+        let resp = crate::network_journal::list(
+            ConnectionAuth,
+            State(state.clone()),
+            axum::extract::Path("bbbb".to_string()),
+            Query(Default::default()),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = crate::gateway::testkit::body_of(resp).await;
+        let kinds: Vec<&str> = body["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, vec!["membership.ended", "revocation.self"]);
+        assert_eq!(body["entries"][0]["level"], "error");
+        assert_eq!(body["entries"][0]["detail"]["reason"], "expired");
+        assert!(body["entries"][1]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("visitor approval expired"));
+        // Another network's timeline does not see it.
+        let other = crate::network_journal::read(&state.database, "cccc", &Default::default()).unwrap();
+        assert!(other.is_empty());
     }
 
     /// An expiry older than the membership is the one a later approval

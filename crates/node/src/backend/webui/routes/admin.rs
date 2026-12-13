@@ -98,6 +98,10 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/api/ui/memberships/:id/unload", post(unload_membership))
         .route(
+            "/api/ui/memberships/journal/:id",
+            get(crate::network_journal::list),
+        )
+        .route(
             "/api/ui/memberships/ended/:id",
             axum::routing::delete(dismiss_ended),
         )

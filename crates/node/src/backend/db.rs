@@ -2006,6 +2006,7 @@ fn ensure_schema(connection: &Connection) -> Result<()> {
     connection.execute_batch(crate::metering::SCHEMA)?;
     connection.execute_batch(crate::payments::SCHEMA)?;
     connection.execute_batch(crate::trace::SCHEMA)?;
+    connection.execute_batch(crate::network_journal::SCHEMA)?;
     connection.execute_batch(crate::mcp_servers::SCHEMA)?;
     let has_origin_node_id = connection
         .prepare("PRAGMA table_info(api_keys)")?

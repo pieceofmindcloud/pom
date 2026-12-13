@@ -596,7 +596,12 @@ pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
                 identity: client.proof(),
             };
             let granted = match client.request(&key, request).await {
-                Ok(response) => response.admission.and_then(|view| view.grant),
+                Ok(response) => {
+                    // A revocation of this machine reaches it here when the
+                    // admins already stopped counting it as a peer.
+                    super::membership::take_revocations(&state, response.revocations).await;
+                    response.admission.and_then(|view| view.grant)
+                }
                 Err(error) => {
                     tracing::debug!("network key: the principal did not answer: {error:#}");
                     continue;

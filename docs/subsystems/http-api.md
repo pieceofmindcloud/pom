@@ -1007,6 +1007,29 @@ absent from older principals); a revocation newer than the membership ends it
 as above. Before that, such a visitor stayed listed as a member, was refused
 by the admins, and the join screen refused it as "already a member".
 
+**Network timeline.** `GET /api/ui/memberships/journal/{id}?before=&limit=`
+(LocalOnly, under the memberships prefix; `id` is the network id, the
+anchor's fingerprint, for the own network as well as a membership or a
+network only asked to join) answers `{network_id, entries}`, newest first
+(default 200, at most 1000; `before` pages back by `id`). Each entry is
+`{id, at_ms, last_at_ms, repeats, level: info|warn|error, kind, summary,
+detail}`, kept in `pom.db` `network_journal` (`crate::network_journal`, at
+most 2000 per network). An entry repeating the newest one of its network
+(same `kind` and `summary`) within 6 h is folded into it: `repeats` grows
+and `last_at_ms` moves. Written where they happen: `join.admitted`,
+`join.failed`, `join.not_started` (`webui::lobby::join_network`),
+`membership.left`, `membership.ended`, `revocation` / `revocation.self`
+(any revocation this node learns, by any path), `admission.decided` and
+`revocation.failed` (on an admin), `principal.unreachable`, `key.refused`,
+`key.renewed`, `key.not_saved` (the key reclaimer and the lobby revocation
+check) and `membership.request_failed` (relay passes refused). The network
+watch (`webui::network_watch`, every 30 s, own network and memberships)
+writes what changed between looks: `watch.started`, `peers.seen` /
+`peers.lost`, `admin.seen` / `admin.lost`, `vouch.granted`,
+`vouch.renewed` (at most once in 10 min), `vouch.changed`, `vouch.lapsed`,
+`trust.updated` and `role.admin`. The summaries are English, written by the
+node; nothing in the journal leaves the machine.
+
 **Visitors apart.** Visitors are not part of the cluster. `/api/ui/cluster`
 leaves them out of `peers` (and so out of the map, the coverage and the
 routes) and lists them in `visitors: [{node_id, short_id, hostname,

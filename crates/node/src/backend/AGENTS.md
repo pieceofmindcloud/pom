@@ -413,7 +413,10 @@ boundary.
   control-envelope entries expire with the envelope's `CONTROL_WINDOW_SECS`
   (5 min) window, admin-mutation entries (grants, demotions, transfers, infer
   promotion) have no clock and are kept. `ControlEnvelope.issued_at` is signed
-  and checked against that window on both verify paths. A profile set to `admin` without a valid local chain remains
+  and checked against that window on both verify paths. The chain and its
+  ledgers are written through a temporary file and a rename (`persist_json`):
+  a failed write removes its temporary file, and each write sweeps that
+  file's leftovers older than a minute (`remove_stale_temps`). A profile set to `admin` without a valid local chain remains
   without administrative capability. `is_anchored`/`anchor_file_exists` are the
   anchored-versus-not judgement the UI shows; `parse_transported`,
   `anchor_fingerprint` and `fingerprint_matches` are the single manual check

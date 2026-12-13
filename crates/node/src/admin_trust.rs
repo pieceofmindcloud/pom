@@ -2043,32 +2043,68 @@ fn persist_document(document: &AdminTrustDocument, path: Option<&Path>) -> Resul
     persist_json(document, path, true)
 }
 
+/// How old a temporary file of [`persist_json`] must be before a later write
+/// of the same file takes it for a leftover. Far longer than one write, so a
+/// concurrent write's file is never taken.
+const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Writes through a temporary file + rename, with `0600` permission on Unix.
+/// A write that fails removes its temporary file (a full disk used to leave
+/// an empty one behind on every keeper tick), and each write sweeps the
+/// leftovers of earlier ones, such as a process killed mid-write.
 fn persist_json<T: Serialize>(value: &T, path: Option<&Path>, pretty: bool) -> Result<()> {
     let Some(path) = path else { return Ok(()) };
     let parent = path
         .parent()
         .ok_or_else(|| anyhow::anyhow!("trust file without a parent folder"))?;
     std::fs::create_dir_all(parent)?;
-    let temp = parent.join(format!(
-        ".{}.tmp-{}",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        Uuid::new_v4().simple()
-    ));
+    let prefix = format!(".{}.tmp-", path.file_name().unwrap_or_default().to_string_lossy());
+    remove_stale_temps(parent, &prefix);
+    let temp = parent.join(format!("{prefix}{}", Uuid::new_v4().simple()));
     let bytes = if pretty {
         serde_json::to_vec_pretty(value)?
     } else {
         serde_json::to_vec(value)?
     };
-    std::fs::write(&temp, bytes)?;
+    let written = write_private(&temp, &bytes).and_then(|()| {
+        std::fs::rename(&temp, path)
+            .with_context(|| format!("could not install {}", path.display()))
+    });
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    written
+}
+
+/// Writes `bytes` to `temp` with `0600` permission on Unix.
+fn write_private(temp: &Path, bytes: &[u8]) -> Result<()> {
+    std::fs::write(temp, bytes)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::set_permissions(temp, std::fs::Permissions::from_mode(0o600))?;
     }
-    std::fs::rename(&temp, path)
-        .with_context(|| format!("could not install {}", path.display()))?;
     Ok(())
+}
+
+/// Removes the files in `dir` named `prefix...` older than [`STALE_TEMP_AGE`]:
+/// temporary files of earlier writes that never reached their rename.
+fn remove_stale_temps(dir: &Path, prefix: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(prefix) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age >= STALE_TEMP_AGE);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2094,6 +2130,58 @@ mod tests {
                 let _ = std::fs::remove_dir_all(&self.0);
             }
         }
+    }
+
+    fn temps_of(dir: &Path, name: &str) -> Vec<String> {
+        let prefix = format!(".{name}.tmp-");
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|file| file.starts_with(&prefix))
+            .collect()
+    }
+
+    /// A write that fails takes its temporary file with it: a full disk used
+    /// to leave an empty one beside the chain on every keeper tick.
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        let dir = TempDir::new();
+        // A non-empty folder where the file goes: the rename fails.
+        let path = dir.path().join("trust.json");
+        std::fs::create_dir_all(path.join("inside")).unwrap();
+
+        assert!(persist_json(&serde_json::json!({"a": 1}), Some(&path), false).is_err());
+        assert!(temps_of(dir.path(), "trust.json").is_empty());
+    }
+
+    /// A write sweeps the leftovers of earlier writes of the same file, and
+    /// leaves a fresh one alone (it may be a concurrent write's).
+    #[test]
+    fn a_write_sweeps_old_temporary_files_of_the_same_file() {
+        let dir = TempDir::new();
+        let path = dir.path().join("trust.json");
+        let old = dir.path().join(".trust.json.tmp-old");
+        let fresh = dir.path().join(".trust.json.tmp-fresh");
+        let other = dir.path().join(".other.json.tmp-old");
+        for file in [&old, &fresh, &other] {
+            std::fs::write(file, b"").unwrap();
+        }
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for file in [&old, &other] {
+            std::fs::File::options()
+                .write(true)
+                .open(file)
+                .unwrap()
+                .set_modified(long_ago)
+                .unwrap();
+        }
+
+        persist_json(&serde_json::json!({"a": 1}), Some(&path), false).unwrap();
+
+        assert_eq!(temps_of(dir.path(), "trust.json"), vec![".trust.json.tmp-fresh".to_string()]);
+        assert!(other.exists(), "another file's leftovers are not this write's to sweep");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), r#"{"a":1}"#);
     }
 
     fn key(seed: u8) -> SigningKey {

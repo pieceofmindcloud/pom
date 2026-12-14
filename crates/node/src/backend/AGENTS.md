@@ -559,12 +559,20 @@ boundary.
   a repeat of the newest entry within 6 h is folded into it. Read by
   `GET /api/ui/memberships/journal/:id` (`list`). `webui/network_watch.rs`
   (`spawn_network_watch`) looks at the own network and every membership every
-  30 s and writes the changes (`view_changes`), and every 5 min asks a
-  member's admins what it may see (`network_view::refresh_access`, which
+  30 s and writes the changes (`view_changes`), and every 5 min, while the
+  membership feed of that network is down, asks a member's admins what it may see (`network_view::refresh_access`, which
   with the Dashboard's reads writes `access.deployments`). Saved network
   settings write their changes (`webui::network::settings_changes`).
   `GET /api/ui/memberships/notices` (`notices`) is the bell's share of it
   (`NOTICE_KINDS`). Kinds and contract: `http-api.md`, "Network timeline".
+- `webui/membership_feed.rs` - the membership feed: a member's long-lived
+  `POST /api/internal/membership/feed` to an admin, which pushes the chain,
+  revocations, the member's own vouch, relay passes, the principal's
+  settings and the deployment view as NDJSON lines when they change
+  (`feed_changed`, called from the hooks that change them). The member
+  side (`spawn_membership_feeds`, one per network) applies the frames, and
+  `safety_net_due` holds the exchanges to one run per 10 min while the feed
+  is live. Contract: `http-api.md`, "Membership feed".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
   delegation (applied to running contexts), `DELETE` to leave.
@@ -1353,11 +1361,11 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   provider model there is `model_not_found`. Serving it needs the Anthropic
   request turned into a chat completion and the answer back (spec
   `2026-12-03-model-providers-design.md`).
-- A remote membership's `NetworkSettings` are the snapshot taken at
-  admission (`registry::membership_config`) and are never re-synced from that
-  network's principal; only a demonstration's `demo_mode_active` is polled
-  (`webui::network::spawn_demo_membership_authorizer`). The own
-  `apply_network_settings` cannot serve a membership: it saves the config.
+- A remote membership's `NetworkSettings` are re-synced only through the
+  membership feed from that network's principal
+  (`webui::network::apply_remote_settings`); with an admin on an earlier
+  build, or the principal out of sight (a secondary's feed carries no
+  settings), they stay at the last copy.
 
 ## Defects noted
 

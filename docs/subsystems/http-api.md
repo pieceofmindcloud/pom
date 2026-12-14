@@ -312,6 +312,42 @@ last):
   A banned node stays out of an admin's peers table until then; once it is
   approved again the admin admits it
   (`Network::set_readmission`, checked by `Network::is_revoked`).
+- **Membership feed** (`webui/membership_feed.rs`). Every node that is a
+  member of a network without being one of its admins (the own network
+  while not an admin, and each remote membership) keeps one long-lived
+  `POST /api/internal/membership/feed` open to an admin of that network,
+  the principal first (`spawn_membership_feeds`). It is an ordinary signed
+  internal call, so it goes over a direct HTTPS address or the streamed p2p
+  tunnel like the others; the admin refuses an unsigned caller, another
+  admin (`admins_keep_their_own`) and a caller its roster does not admit
+  (`not_admitted`). The body `{have_chain}` names the member's chain
+  version. The answer is NDJSON, one `{"kind": ...}` object per line:
+  `hello` (`admin`, `principal`), then only what the member lacks and later
+  each change - `trust` (the chain document, when the version differs),
+  `revocations` (the whole list), `vouches` (the member's own vouch only,
+  again when renewed an hour later), `relays` (its relay passes, again at
+  half their 10 min life), `settings` (the `NetworkSettingsEnvelope` with
+  the key and a pending rotation's `key_effective_at`, from the principal
+  only) and `access` (`full`, whether it sees every deployment) - and a
+  `ping` on a 30 s tick with nothing to send. The admin looks at once when
+  something changes (`feed_changed`: a revocation learned, vouches
+  published, the chain adopted or fanned out, settings saved, the key
+  rotated) and ends the stream after a ban, after which the member's
+  revocations frame has arrived, or after 20 min, when the member opens
+  another. The member applies each frame as the exchanges would: the chain
+  through `adopt_trust_chain` (a membership's through its own chain), the
+  revocations through `take_revocations` / `settle_remote_revocations`,
+  settings only from the principal (`apply_settings_from_feed`; a remote
+  membership's are kept in `memberships.remote[].network` and its context,
+  `apply_remote_settings`, writing `settings.changed` in its timeline), and
+  `access` through `network_view::note_access`. A stream silent for 90 s is
+  dropped and reopened. The exchanges stay as the safety net: while a
+  network's feed is live a non-admin runs the vouch, revocation and relay
+  exchanges and the watch's deployment check once every 10 min
+  (`safety_net_due`), and at their old pace while it is not - an admin on an
+  earlier build answers the route with an error, is left alone for 10 min,
+  and the member keeps polling it. Admins keep trading with each other as
+  before.
   Since every node-to-node call proves the caller's key (`p2p-network.md`,
   section 5), the connection key it still holds opens nothing. Demoting an admin voids every vouch it signed at the next chain
   sync. A visitor is never made an admin: the principal's promotion refuses
@@ -1037,10 +1073,10 @@ the principal, `settings.changed` on any other node. A member's
 deployment or back: on each Dashboard read and every 5 min from the watch
 (`network_view::refresh_access`); the last view is kept in `local_settings`
 (`network_access:<id>`), so the first view of a network writes nothing and
-a change made while the machine was off is heard at the next read. A remote
-membership never receives its network's settings (see `backend/AGENTS.md`,
-Open items), so its members learn a privacy change only through
-`access.deployments` and `vouch.consume`. The summaries are English, written
+a change made while the machine was off is heard at the next read; the
+membership feed's `access` frames write it as well, and while the feed is
+live the watch does not ask. A remote membership's settings arrive on its
+feed from that network's principal and write `settings.changed` there. The summaries are English, written
 by the node; nothing in the journal leaves the machine.
 
 `GET /api/ui/memberships/notices` (LocalOnly) answers `{notices}`: the

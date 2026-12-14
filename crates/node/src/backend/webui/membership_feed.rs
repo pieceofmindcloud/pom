@@ -1,0 +1,822 @@
+//! The membership feed: one long-lived stream from each member to an admin
+//! of its network, over which the admin pushes what the member needs to
+//! hold - the trust chain, the revocations, the member's own roster vouch,
+//! its relay passes, the network settings (from the principal only) and
+//! what the member may see of the deployments - the moment any of it
+//! changes.
+//!
+//! `POST /api/internal/membership/feed` is an ordinary signed internal call
+//! (`InternalNodeAuth`), so it reaches the admin the way every other one
+//! does: a direct HTTPS address, else the streamed p2p tunnel. Its answer
+//! never ends on its own account: one JSON object per line
+//! (`FeedFrame`), first a snapshot of what the member lacks, then each
+//! change, and a `ping` every `FEED_TICK` so a dead stream is noticed.
+//! The admin closes it after `FEED_LIFETIME` and the member opens another,
+//! which re-signs the call.
+//!
+//! Nothing on the feed is trusted for coming from it: every revocation,
+//! vouch and chain is signed and checked on its own, as when it arrives by
+//! the exchanges. Those exchanges stay as the safety net: while a network's
+//! feed is live they run once every `SAFETY_NET` (`safety_net_due`), and at
+//! their old pace when it is not - an admin on an earlier build answers the
+//! feed with a refusal and the member keeps polling it.
+
+use super::*;
+use crate::auth::InternalNodeAuth;
+use axum::extract::State;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
+use tracing::debug;
+
+pub(crate) const FEED_PATH: &str = "/api/internal/membership/feed";
+/// How often the admin looks at a subscriber's view with nothing changed:
+/// a vouch renewal, relay passes getting old, a peer that left. Local work;
+/// the line it writes when nothing changed is the `ping`.
+const FEED_TICK: Duration = Duration::from_secs(30);
+/// How long one stream lives before the admin ends it and the member opens
+/// another.
+const FEED_LIFETIME: Duration = Duration::from_secs(20 * 60);
+/// How long the member waits for a line before it takes the stream for dead.
+const FEED_SILENCE: Duration = Duration::from_secs(90);
+/// The exchanges' pace while the feed of their network is live.
+pub(crate) const SAFETY_NET: Duration = Duration::from_secs(10 * 60);
+/// How long an admin that refused the feed is left alone before the member
+/// asks it again (an older build, which may be updated meanwhile).
+const REFUSED_WAIT: Duration = Duration::from_secs(10 * 60);
+/// A vouch is sent again when the admin renewed it this much later than the
+/// copy the member holds: well inside `membership::VOUCH_FRESH_SECS`.
+const VOUCH_RESEND_SECS: i64 = 60 * 60;
+/// Relay passes are sent again at half their life.
+const PASSES_RESEND_SECS: i64 = crate::relay_pass::PASS_TTL_SECS / 2;
+
+// ── Change signal (admin side) ───────────────────────────────────────────────
+
+fn changes() -> &'static tokio::sync::watch::Sender<u64> {
+    static CHANGES: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
+    CHANGES.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+/// Something a member holds changed on this node: every open feed looks at
+/// its subscriber's view now instead of at its next tick.
+pub(crate) fn feed_changed() {
+    changes().send_modify(|count| *count = count.wrapping_add(1));
+}
+
+fn key_rotation() -> &'static Mutex<Option<i64>> {
+    static ROTATION: OnceLock<Mutex<Option<i64>>> = OnceLock::new();
+    ROTATION.get_or_init(|| Mutex::new(None))
+}
+
+/// The principal rotated the connection key, effective at `effective_at`:
+/// the feed hands the new key with that instant while it is ahead, as the
+/// settings push does.
+pub(crate) fn note_key_rotation(effective_at: i64) {
+    if let Ok(mut rotation) = key_rotation().lock() {
+        *rotation = Some(effective_at);
+    }
+    feed_changed();
+}
+
+fn pending_rotation() -> Option<i64> {
+    ahead(key_rotation().lock().ok().and_then(|rotation| *rotation), chrono::Utc::now().timestamp())
+}
+
+/// A rotation's instant while it is still ahead of `now`.
+fn ahead(rotation: Option<i64>, now: i64) -> Option<i64> {
+    rotation.filter(|at| *at > now)
+}
+
+// ── Liveness and the safety net (member side) ────────────────────────────────
+
+fn last_frames() -> &'static Mutex<HashMap<String, Instant>> {
+    static FRAMES: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    FRAMES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn note_frame(network_id: &str) {
+    if let Ok(mut frames) = last_frames().lock() {
+        frames.insert(network_id.to_string(), Instant::now());
+    }
+}
+
+fn note_down(network_id: &str) {
+    if let Ok(mut frames) = last_frames().lock() {
+        frames.remove(network_id);
+    }
+}
+
+/// Whether the feed of `network_id` delivered a line within `FEED_SILENCE`.
+pub(crate) fn feed_is_live(network_id: &str) -> bool {
+    last_frames()
+        .lock()
+        .ok()
+        .and_then(|frames| frames.get(network_id).copied())
+        .is_some_and(|at| at.elapsed() < FEED_SILENCE)
+}
+
+fn safety_runs() -> &'static Mutex<HashMap<(&'static str, String), Instant>> {
+    static RUNS: OnceLock<Mutex<HashMap<(&'static str, String), Instant>>> = OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Whether the exchange `slot` of `network_id` should run now: always while
+/// that network's feed is down, and once every `SAFETY_NET` while it is
+/// live. A `true` counts as the run.
+pub(crate) fn safety_net_due(slot: &'static str, network_id: &str) -> bool {
+    let live = feed_is_live(network_id);
+    let Ok(mut runs) = safety_runs().lock() else {
+        return true;
+    };
+    let key = (slot, network_id.to_string());
+    if live && runs.get(&key).is_some_and(|at| at.elapsed() < SAFETY_NET) {
+        return false;
+    }
+    runs.insert(key, Instant::now());
+    true
+}
+
+// ── Frames ───────────────────────────────────────────────────────────────────
+
+/// What the member says it already holds when it subscribes.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct FeedRequest {
+    /// Its trust chain version: the chain is sent only when it differs.
+    #[serde(default)]
+    pub have_chain: String,
+}
+
+/// One line of the feed.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum FeedFrame {
+    /// The first line: who answers, and whether it is the principal.
+    Hello { admin: String, principal: bool },
+    Trust { document: crate::admin_trust::AdminTrustDocument },
+    Revocations { entries: Vec<crate::membership::Revocation> },
+    /// This member's own vouch, never another's.
+    Vouches { entries: Vec<crate::membership::Vouch> },
+    Relays { relays: Vec<crate::network::AnonymousRelay> },
+    /// From the principal only, as the settings push.
+    Settings { envelope: super::network::NetworkSettingsEnvelope },
+    /// Whether the member sees every deployment (`network_view::sees_all`).
+    Access { full: bool },
+    Ping,
+}
+
+/// What a feed already sent its subscriber, to send only what changed.
+#[derive(Default)]
+struct Sent {
+    chain: String,
+    revocations: String,
+    vouch: Option<(crate::config::EnrollmentRole, bool, i64, i64)>,
+    relays: Option<(Vec<String>, i64)>,
+    settings: String,
+    access: Option<bool>,
+}
+
+/// The frames that bring `member` up to date with this admin, and whether
+/// the stream should end after them (the member is no longer admitted).
+async fn frames_for(
+    state: &GatewayState,
+    member: &crate::admin_trust::AuthorityPrincipal,
+    sent: &mut Sent,
+) -> (Vec<FeedFrame>, bool) {
+    let mut frames = Vec::new();
+    let chain = state.admin_trust.chain_version();
+    if chain != sent.chain {
+        frames.push(FeedFrame::Trust { document: state.admin_trust.document() });
+        sent.chain = chain;
+    }
+    let revocations = state.admin_trust.revocations();
+    let text = serde_json::to_string(&revocations).unwrap_or_default();
+    if text != sent.revocations {
+        sent.revocations = text;
+        frames.push(FeedFrame::Revocations { entries: revocations });
+    }
+    // Revoked, or dropped from the roster: the revocations above tell it,
+    // and nothing else is handed over.
+    let Some(role) = super::membership::member_role(state, member).await else {
+        return (frames, true);
+    };
+    let own: Vec<_> = super::membership::own_vouches(state.admin_trust.vouches(), &member.node_id);
+    if let Some(vouch) = own.iter().max_by_key(|vouch| vouch.issued_at) {
+        let key = (vouch.role, vouch.also_visitor, vouch.admitted_at, vouch.issued_at);
+        let resend = match sent.vouch {
+            None => true,
+            Some((role, also, admitted, issued)) => {
+                (role, also, admitted) != (key.0, key.1, key.2) || key.3 - issued >= VOUCH_RESEND_SECS
+            }
+        };
+        if resend {
+            sent.vouch = Some(key);
+            frames.push(FeedFrame::Vouches { entries: own.clone() });
+        }
+    }
+    let relays = super::membership::relay_passes(state, &member.node_id).await;
+    let mut urls: Vec<String> = relays.iter().map(|relay| relay.url.clone()).collect();
+    urls.sort();
+    let now = chrono::Utc::now().timestamp();
+    let resend = match &sent.relays {
+        None => true,
+        Some((sent_urls, at)) => *sent_urls != urls || (!urls.is_empty() && now - at >= PASSES_RESEND_SECS),
+    };
+    if resend {
+        sent.relays = Some((urls, now));
+        frames.push(FeedFrame::Relays { relays });
+    }
+    if super::membership::is_principal(state) {
+        let envelope = settings_envelope(state).await;
+        let text = serde_json::to_string(&envelope).unwrap_or_default();
+        if text != sent.settings {
+            sent.settings = text;
+            frames.push(FeedFrame::Settings { envelope });
+        }
+    }
+    let full = {
+        let settings = &state.auth.read().await.network;
+        crate::network_view::sees_all(settings, crate::network_view::Viewer::Member(role))
+    };
+    if sent.access != Some(full) {
+        sent.access = Some(full);
+        frames.push(FeedFrame::Access { full });
+    }
+    (frames, false)
+}
+
+/// The settings as the principal pushes them: the saved document with this
+/// node's demonstration flag, and the key unless the network admits without
+/// one.
+async fn settings_envelope(state: &GatewayState) -> super::network::NetworkSettingsEnvelope {
+    let (configured, key) = {
+        let config = state.auth.read().await;
+        (config.network.clone(), config.connection_key.clone())
+    };
+    let mut network = state
+        .database
+        .network_settings()
+        .ok()
+        .flatten()
+        .unwrap_or(configured);
+    network.demo_mode_active = crate::user_session::demo_mode_active_env();
+    let open = network.open_admission();
+    super::network::NetworkSettingsEnvelope {
+        network,
+        connection_key: if open { String::new() } else { key },
+        key_effective_at: if open { None } else { pending_rotation() },
+    }
+}
+
+fn line(frame: &FeedFrame) -> Option<bytes::Bytes> {
+    let mut text = serde_json::to_vec(frame).ok()?;
+    text.push(b'\n');
+    Some(bytes::Bytes::from(text))
+}
+
+/// `POST /api/internal/membership/feed` - on an admin: the stream described
+/// in the module's header, for the member that signed the call. An admin
+/// caller is refused (`admins_keep_their_own`): admins keep each other in
+/// step through the exchanges.
+pub(crate) async fn internal_feed(
+    auth: InternalNodeAuth,
+    State(state): State<GatewayState>,
+    body: Option<Json<FeedRequest>>,
+) -> Response {
+    let Some(caller) = auth.principal().cloned() else {
+        return feed_refused("signature_required");
+    };
+    if !super::membership::is_admin(&state) {
+        return feed_refused("not_an_admin");
+    }
+    if crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), &caller) {
+        return feed_refused("admins_keep_their_own");
+    }
+    if super::membership::member_role(&state, &caller).await.is_none() {
+        return feed_refused("not_admitted");
+    }
+    let request = body.map(|Json(request)| request).unwrap_or_default();
+    let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(32);
+    tokio::spawn(serve_feed(state, caller, request, tx));
+    let body = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|chunk| (Ok::<_, std::io::Error>(chunk), rx))
+    });
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/x-ndjson")],
+        axum::body::Body::from_stream(body),
+    )
+        .into_response()
+}
+
+fn feed_refused(reason: &'static str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": reason, "reason": reason })),
+    )
+        .into_response()
+}
+
+async fn serve_feed(
+    state: GatewayState,
+    member: crate::admin_trust::AuthorityPrincipal,
+    request: FeedRequest,
+    tx: tokio::sync::mpsc::Sender<bytes::Bytes>,
+) {
+    let mut changed = changes().subscribe();
+    let mut sent = Sent { chain: request.have_chain, ..Default::default() };
+    let hello = FeedFrame::Hello {
+        admin: state.network.node_id.clone(),
+        principal: super::membership::is_principal(&state),
+    };
+    if let Some(chunk) = line(&hello) {
+        if tx.send(chunk).await.is_err() {
+            return;
+        }
+    }
+    let ends = tokio::time::Instant::now() + FEED_LIFETIME;
+    loop {
+        let (frames, done) = frames_for(&state, &member, &mut sent).await;
+        let quiet = frames.is_empty();
+        for frame in frames.iter().chain(quiet.then_some(&FeedFrame::Ping)) {
+            let Some(chunk) = line(frame) else { continue };
+            if tx.send(chunk).await.is_err() {
+                return;
+            }
+        }
+        if done {
+            debug!("membership feed of {} ended: no longer admitted", member.node_id);
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep_until(ends) => return,
+            _ = tokio::time::sleep(FEED_TICK) => {}
+            changed_now = changed.changed() => {
+                if changed_now.is_err() {
+                    return;
+                }
+                // Changes come in bursts (a ban, its rotation, its settings
+                // push): one look after the burst.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                changed.borrow_and_update();
+            }
+        }
+    }
+}
+
+// ── Member side ──────────────────────────────────────────────────────────────
+
+/// Keeps one feed open per network this node is a member of without being
+/// one of its admins: the own network while not an admin, and every remote
+/// membership.
+pub(crate) fn spawn_membership_feeds(state: GatewayState) {
+    tokio::spawn(async move {
+        let mut running: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
+        let mut ticker = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            ticker.tick().await;
+            let mut wanted: Vec<(String, Option<crate::memberships::NetworkId>)> = Vec::new();
+            if !state.network.is_detached() && !super::membership::is_admin(&state) {
+                wanted.push((crate::network_journal::network_of(&state), None));
+            }
+            if let Some(registry) = crate::registry::get() {
+                for id in registry.remote_ids() {
+                    wanted.push((id.as_str().to_string(), Some(id)));
+                }
+            }
+            running.retain(|key, task| {
+                let keep = !task.is_finished() && wanted.iter().any(|(id, _)| id == key);
+                if !keep {
+                    task.abort();
+                    note_down(key);
+                }
+                keep
+            });
+            for (key, remote) in wanted {
+                if running.contains_key(&key) {
+                    continue;
+                }
+                let task = tokio::spawn(run_feed(state.clone(), key.clone(), remote));
+                running.insert(key, task);
+            }
+        }
+    });
+}
+
+/// The context a feed belongs to.
+struct Target {
+    network_id: String,
+    remote: Option<crate::memberships::NetworkId>,
+    context: Arc<crate::network::Network>,
+    trust: Arc<crate::admin_trust::AdminTrust>,
+}
+
+fn target_of(
+    state: &GatewayState,
+    network_id: &str,
+    remote: &Option<crate::memberships::NetworkId>,
+) -> Option<Target> {
+    match remote {
+        None => Some(Target {
+            network_id: network_id.to_string(),
+            remote: None,
+            context: state.network.clone(),
+            trust: state.admin_trust.clone(),
+        }),
+        Some(id) => {
+            let context = crate::registry::get()?.get(id)?;
+            let (_, trust) = context.admission_parts()?;
+            Some(Target {
+                network_id: network_id.to_string(),
+                remote: Some(id.clone()),
+                context,
+                trust,
+            })
+        }
+    }
+}
+
+/// One network's feed, kept open for as long as the membership lasts.
+async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate::memberships::NetworkId>) {
+    let mut refused: HashMap<String, Instant> = HashMap::new();
+    let mut wait = Duration::from_secs(1);
+    loop {
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(FEED_TICK);
+        let Some(target) = target_of(&state, &network_id, &remote) else {
+            note_down(&network_id);
+            continue;
+        };
+        if target.context.is_detached() {
+            note_down(&network_id);
+            continue;
+        }
+        if remote.is_none() && super::membership::is_admin(&state) {
+            note_down(&network_id);
+            return;
+        }
+        refused.retain(|_, at| at.elapsed() < REFUSED_WAIT);
+        let document = target.trust.document();
+        let mut admins: Vec<_> = target
+            .context
+            .alive_peers()
+            .await
+            .into_iter()
+            .filter(|peer| {
+                peer.node_id != target.context.node_id
+                    && peer.gateway_port.is_some()
+                    && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                    && !refused.contains_key(&peer.node_id)
+            })
+            .collect();
+        // The principal first: it alone hands over the settings.
+        admins.sort_by_key(|peer| peer.node_id != document.primary.node_id);
+        let Some(admin) = admins.into_iter().next() else {
+            note_down(&network_id);
+            continue;
+        };
+        let request = FeedRequest { have_chain: target.trust.chain_version() };
+        let timeout = FEED_LIFETIME + Duration::from_secs(5 * 60);
+        let sent = match &target.remote {
+            None => crate::admin::post_internal_json(&state, &admin, FEED_PATH, &request, timeout).await,
+            Some(id) => {
+                crate::admin::post_internal_json_in(&state, &target.context, id, &admin, FEED_PATH, &request, timeout)
+                    .await
+            }
+        };
+        let response = match sent {
+            Ok(response) if response.status().is_success() => response,
+            Ok(response) => {
+                // An earlier build (no such route, or not on its tunnel's
+                // list) or a refusal: leave this admin to the exchanges.
+                debug!(
+                    "{} answered {} to the membership feed",
+                    admin.node_id,
+                    response.status()
+                );
+                refused.insert(admin.node_id.clone(), Instant::now());
+                note_down(&network_id);
+                continue;
+            }
+            Err(error) => {
+                debug!("membership feed to {} failed: {error:#}", admin.node_id);
+                note_down(&network_id);
+                continue;
+            }
+        };
+        let principal = admin.node_id == document.primary.node_id;
+        if read_feed(&state, &target, response, principal).await {
+            wait = Duration::from_secs(1);
+        }
+        note_down(&network_id);
+    }
+}
+
+/// Reads one stream to its end. `true` when it delivered anything.
+async fn read_feed(
+    state: &GatewayState,
+    target: &Target,
+    response: reqwest::Response,
+    from_principal: bool,
+) -> bool {
+    use futures::StreamExt;
+    let mut body = response.bytes_stream();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut delivered = false;
+    loop {
+        let chunk = match tokio::time::timeout(FEED_SILENCE, body.next()).await {
+            Ok(Some(Ok(chunk))) => chunk,
+            Ok(Some(Err(error))) => {
+                debug!("membership feed broke off: {error}");
+                return delivered;
+            }
+            Ok(None) => return delivered,
+            Err(_) => {
+                debug!("membership feed silent for {FEED_SILENCE:?}");
+                return delivered;
+            }
+        };
+        buffer.extend_from_slice(&chunk);
+        while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
+            let text: Vec<u8> = buffer.drain(..=end).collect();
+            match serde_json::from_slice::<FeedFrame>(&text[..text.len() - 1]) {
+                Ok(frame) => {
+                    delivered = true;
+                    note_frame(&target.network_id);
+                    apply_frame(state, target, frame, from_principal).await;
+                }
+                Err(error) => debug!("unreadable membership feed line: {error}"),
+            }
+        }
+    }
+}
+
+async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, from_principal: bool) {
+    match frame {
+        FeedFrame::Hello { .. } | FeedFrame::Ping => {}
+        FeedFrame::Trust { document } => match &target.remote {
+            None => {
+                if let Err((_, error)) = crate::admin::adopt_trust_chain(state, document, from_principal).await {
+                    debug!("membership feed: chain refused: {error}");
+                }
+            }
+            Some(_) => {
+                if let Err(error) = target.trust.reconcile_from(document, from_principal) {
+                    debug!("membership feed: chain refused: {error}");
+                }
+            }
+        },
+        FeedFrame::Revocations { entries } => match &target.remote {
+            None => super::membership::take_revocations(state, entries).await,
+            Some(id) => {
+                super::membership::settle_remote_revocations(state, id, &target.context, &target.trust, entries)
+                    .await
+            }
+        },
+        FeedFrame::Vouches { entries } => {
+            target
+                .trust
+                .merge_vouches(super::membership::own_vouches(entries, &target.context.node_id));
+        }
+        FeedFrame::Relays { relays } => target.context.set_anonymous_relays(relays),
+        FeedFrame::Settings { envelope } => {
+            // The settings come from the principal alone, as the push does.
+            if !from_principal {
+                return;
+            }
+            match &target.remote {
+                None => super::network::apply_settings_from_feed(state, envelope).await,
+                Some(id) => super::network::apply_remote_settings(state, id, &target.context, envelope).await,
+            }
+        }
+        FeedFrame::Access { full } => crate::network_view::note_access(state, &target.network_id, full),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_are_one_tagged_json_object_per_line() {
+        let text = line(&FeedFrame::Access { full: true }).unwrap();
+        assert_eq!(&text[..], b"{\"kind\":\"access\",\"full\":true}\n");
+        let frame: FeedFrame = serde_json::from_slice(b"{\"kind\":\"ping\"}").unwrap();
+        assert!(matches!(frame, FeedFrame::Ping));
+    }
+
+    #[test]
+    fn the_exchanges_run_every_time_while_the_feed_is_down_and_rarely_while_it_is_live() {
+        let net = "feed-test-safety-net";
+        assert!(safety_net_due("test", net));
+        assert!(safety_net_due("test", net));
+        note_frame(net);
+        assert!(feed_is_live(net));
+        // The run just before counts: nothing more for `SAFETY_NET`.
+        assert!(!safety_net_due("test", net));
+        assert!(safety_net_due("other", net));
+        assert!(!safety_net_due("other", net));
+        note_down(net);
+        assert!(safety_net_due("test", net));
+    }
+
+    mod route {
+        use super::super::*;
+        use crate::gateway::testkit;
+        use futures::StreamExt;
+
+        fn key(seed: u8) -> ed25519_dalek::SigningKey {
+            ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+        }
+
+        fn id_of(k: &ed25519_dalek::SigningKey) -> String {
+            metering_core::node_id_of_pubkey_hex(&hex::encode(k.verifying_key().as_bytes())).unwrap()
+        }
+
+        fn signed(k: &ed25519_dalek::SigningKey) -> InternalNodeAuth {
+            InternalNodeAuth {
+                principal: Some(crate::admin_trust::AuthorityPrincipal {
+                    node_id: id_of(k),
+                    peer_id: String::new(),
+                    pubkey: hex::encode(k.verifying_key().as_bytes()),
+                }),
+            }
+        }
+
+        /// An admin (the test kit's principal) with `worker` approved.
+        async fn admin_with_worker(worker: &ed25519_dalek::SigningKey) -> GatewayState {
+            let mut peer = testkit::peer(&id_of(worker), "worker", 9);
+            peer.profile = crate::profile::NodeProfile::Worker;
+            let state = testkit::state_with("admin", vec![peer]).await;
+            state
+                .network_chat
+                .request_admission(&id_of(worker), Default::default(), crate::config::EnrollmentRole::Worker)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(worker), Some(crate::network_lobby::AdmissionStatus::Approved)));
+            state
+                .database
+                .save_network_settings(&crate::config::NetworkSettings::default())
+                .unwrap();
+            state
+        }
+
+        /// The frames of a feed, as they arrive.
+        struct Lines {
+            body: axum::body::BodyDataStream,
+            buffer: Vec<u8>,
+        }
+
+        impl Lines {
+            fn of(response: Response) -> Self {
+                Self { body: response.into_body().into_data_stream(), buffer: Vec::new() }
+            }
+
+            /// The next frame, `None` when the stream ended.
+            async fn next(&mut self) -> Option<serde_json::Value> {
+                loop {
+                    if let Some(end) = self.buffer.iter().position(|b| *b == b'\n') {
+                        let line: Vec<u8> = self.buffer.drain(..=end).collect();
+                        return Some(serde_json::from_slice(&line).unwrap());
+                    }
+                    let chunk = tokio::time::timeout(Duration::from_secs(5), self.body.next())
+                        .await
+                        .expect("a frame in time")?;
+                    self.buffer.extend_from_slice(&chunk.unwrap());
+                }
+            }
+
+            /// The frames up to the first of `kind`, that one included.
+            async fn until(&mut self, kind: &str) -> Vec<serde_json::Value> {
+                let mut seen = Vec::new();
+                while let Some(frame) = self.next().await {
+                    let done = frame["kind"] == kind;
+                    seen.push(frame);
+                    if done {
+                        return seen;
+                    }
+                }
+                panic!("the feed ended before a {kind} frame: {seen:?}");
+            }
+        }
+
+        /// A member applies what the feed hands over: settings only from the
+        /// principal, the vouch naming it, and the deployment view.
+        #[tokio::test]
+        async fn a_member_applies_the_frames_of_its_own_network() {
+            let state = testkit::state_with("member", vec![]).await;
+            let network_id = crate::network_journal::network_of(&state);
+            let target = target_of(&state, &network_id, &None).unwrap();
+            let open = crate::config::NetworkSettings { privacy: false, ..Default::default() };
+            let envelope = || super::super::network::NetworkSettingsEnvelope {
+                network: open.clone(),
+                connection_key: String::new(),
+                key_effective_at: None,
+            };
+            apply_frame(&state, &target, FeedFrame::Settings { envelope: envelope() }, false).await;
+            assert!(state.auth.read().await.network.privacy, "a secondary's settings are ignored");
+            apply_frame(&state, &target, FeedFrame::Settings { envelope: envelope() }, true).await;
+            assert!(!state.auth.read().await.network.privacy);
+
+            let other = crate::membership::sign_vouch_as(
+                &state.authority_signing_key,
+                &state.authority_principal,
+                &state.admin_trust.document(),
+                "someone-else",
+                crate::config::EnrollmentRole::Worker,
+                false,
+                1,
+                chrono::Utc::now().timestamp(),
+            )
+            .unwrap();
+            apply_frame(&state, &target, FeedFrame::Vouches { entries: vec![other] }, true).await;
+            assert!(state.admin_trust.vouches().is_empty(), "only this machine's vouch is kept");
+
+            apply_frame(&state, &target, FeedFrame::Access { full: false }, true).await;
+            apply_frame(&state, &target, FeedFrame::Access { full: true }, true).await;
+            let entries =
+                crate::network_journal::read(&state.database, &network_id, &Default::default()).unwrap();
+            assert!(entries.iter().any(|e| e["kind"] == "access.deployments"));
+        }
+
+        #[tokio::test]
+        async fn only_an_admitted_member_subscribes() {
+            let worker = key(61);
+            let state = admin_with_worker(&worker).await;
+            let unsigned = internal_feed(InternalNodeAuth { principal: None }, State(state.clone()), None).await;
+            assert_eq!(unsigned.status(), StatusCode::FORBIDDEN);
+            let stranger = internal_feed(signed(&key(62)), State(state.clone()), None).await;
+            assert_eq!(testkit::body_of(stranger).await["reason"], "not_admitted");
+            let own = InternalNodeAuth { principal: Some(state.authority_principal.clone()) };
+            let admin = internal_feed(own, State(state.clone()), None).await;
+            assert_eq!(testkit::body_of(admin).await["reason"], "admins_keep_their_own");
+        }
+
+        /// The snapshot, a privacy change pushed the moment it is saved, and
+        /// the end of the stream on a ban.
+        #[tokio::test]
+        async fn a_member_gets_the_snapshot_then_each_change_then_its_ban() {
+            let worker = key(63);
+            let state = admin_with_worker(&worker).await;
+            let now = chrono::Utc::now().timestamp();
+            let vouch = crate::membership::sign_vouch_as(
+                &state.authority_signing_key,
+                &state.authority_principal,
+                &state.admin_trust.document(),
+                &id_of(&worker),
+                crate::config::EnrollmentRole::Worker,
+                false,
+                now - 5,
+                now,
+            )
+            .unwrap();
+            state.admin_trust.merge_vouches(vec![vouch]);
+            let response = internal_feed(signed(&worker), State(state.clone()), None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut lines = Lines::of(response);
+            let snapshot = lines.until("access").await;
+            let kinds: Vec<_> = snapshot.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
+            assert_eq!(kinds, ["hello", "trust", "revocations", "vouches", "relays", "settings", "access"]);
+            assert_eq!(snapshot[0]["principal"], true);
+            assert_eq!(snapshot[3]["entries"][0]["sub"], id_of(&worker));
+            assert_eq!(snapshot[6]["full"], false);
+
+            // The principal opens every deployment to workers.
+            let settings = crate::config::NetworkSettings {
+                privacy: false,
+                deployments_visible_to: vec![crate::config::EnrollmentRole::Worker],
+                ..Default::default()
+            };
+            state.database.save_network_settings(&settings).unwrap();
+            state.auth.write().await.network = settings;
+            feed_changed();
+            let change = lines.until("access").await;
+            let kinds: Vec<_> = change.iter().map(|f| f["kind"].as_str().unwrap()).collect();
+            assert_eq!(kinds, ["settings", "access"], "only what changed");
+            assert_eq!(change[0]["envelope"]["network"]["privacy"], false);
+            assert_eq!(change[1]["full"], true);
+
+            // A ban: the revocation goes out and the stream ends.
+            let revocation = crate::membership::revoke_for(
+                &state.authority_signing_key,
+                &state.authority_principal,
+                &state.admin_trust.document(),
+                &id_of(&worker),
+                now + 1,
+                None,
+            )
+            .unwrap();
+            state.admin_trust.merge_revocations(vec![revocation]);
+            feed_changed();
+            let last = lines.until("revocations").await;
+            assert_eq!(last.last().unwrap()["entries"][0]["sub"], id_of(&worker));
+            assert!(lines.next().await.is_none(), "the stream ends after the ban");
+        }
+    }
+
+    #[test]
+    fn a_key_rotation_is_handed_over_only_while_it_is_ahead() {
+        assert_eq!(ahead(Some(100), 40), Some(100));
+        assert_eq!(ahead(Some(100), 100), None);
+        assert_eq!(ahead(None, 0), None);
+    }
+}

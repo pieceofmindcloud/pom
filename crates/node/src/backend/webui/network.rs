@@ -424,6 +424,9 @@ async fn apply_network_settings_with_key(
             json!({ "changes": changes }),
         );
     }
+    if !changes.is_empty() {
+        super::feed_changed();
+    }
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.relay_policy);
     // "Workers may use the models" lives in every worker's vouch: an admin
@@ -648,6 +651,7 @@ async fn rotate_connection_key(
         config
             .save()
             .map_err(|error| format!("save the new connection key: {error:#}"))?;
+        super::note_key_rotation(effective_at);
         (config.network.clone(), config.connection_key.clone())
     };
     let settings = state
@@ -824,6 +828,90 @@ pub(crate) async fn internal_network_settings(
     {
         Ok(_) => Json(json!({ "saved": true })).into_response(),
         Err(error) => network_error(StatusCode::BAD_REQUEST, "network_settings_invalid", &error),
+    }
+}
+
+/// The settings the principal's membership feed handed over, applied as its
+/// push is (`internal_network_settings`) when they differ from what this
+/// node holds: the feed sends them whole on every new stream.
+pub(crate) async fn apply_settings_from_feed(state: &GatewayState, envelope: NetworkSettingsEnvelope) {
+    let same = {
+        let config = state.auth.read().await;
+        let key = envelope.connection_key.trim();
+        serde_json::to_value(&config.network).ok() == serde_json::to_value(&envelope.network).ok()
+            && (key.is_empty() || key == config.connection_key)
+    };
+    if same {
+        return;
+    }
+    if let Err(error) = apply_network_settings_with_key(
+        state,
+        envelope.network,
+        false,
+        Some(&envelope.connection_key),
+        envelope.key_effective_at,
+    )
+    .await
+    {
+        warn!("the network settings from the membership feed were not applied: {error}");
+    }
+}
+
+/// A remote membership's settings from its principal's feed: kept in that
+/// membership (`pom.json` `memberships.remote[].network`, its connection key
+/// too) and in its context's configuration, and written in its timeline. The
+/// own network's settings are not touched.
+pub(crate) async fn apply_remote_settings(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    context: &crate::network::Network,
+    envelope: NetworkSettingsEnvelope,
+) {
+    let key = envelope.connection_key.trim().to_string();
+    let before = {
+        let mut config = state.auth.write().await;
+        let Some(index) = config.memberships.remote.iter().position(|m| &m.network_id == id) else {
+            return;
+        };
+        let current = &config.memberships.remote[index];
+        let same = serde_json::to_value(&current.network).ok() == serde_json::to_value(&envelope.network).ok()
+            && (key.is_empty() || key == current.connection_key);
+        if same {
+            return;
+        }
+        let before = current.network.clone();
+        let mut updated = config.clone();
+        updated.memberships.remote[index].network = envelope.network.clone();
+        if !key.is_empty() {
+            updated.memberships.remote[index].connection_key = key.clone();
+        }
+        if let Err(error) = updated.save() {
+            warn!("the settings of network {} were not saved: {error:#}", id.short());
+            return;
+        }
+        *config = updated;
+        before
+    };
+    if let Some((auth, _)) = context.admission_parts() {
+        let mut config = auth.write().await;
+        if !key.is_empty() && key != config.connection_key {
+            if let Some(effective_at) = envelope.key_effective_at {
+                crate::auth::begin_key_transition(&config.connection_key, &key, effective_at);
+            }
+            config.connection_key = key;
+        }
+        config.network = envelope.network.clone();
+    }
+    let changes = settings_changes(&before, &envelope.network);
+    if !changes.is_empty() {
+        crate::network_journal::note_in(
+            state,
+            id.as_str(),
+            crate::network_journal::Level::Info,
+            "settings.changed",
+            &format!("The network's admins changed its settings: {}", changes.join("; ")),
+            json!({ "changes": changes }),
+        );
     }
 }
 

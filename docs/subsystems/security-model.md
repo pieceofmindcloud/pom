@@ -202,6 +202,10 @@ principal is away.
 - The banning admin pushes the entry to every live peer at once, and every node
   trades its list with an admin each 30 s tick
   (`/api/internal/membership/revocations`), so a missed push still arrives.
+  A member with a live membership feed (`http-api.md`, "Membership feed")
+  gets the list pushed the moment it changes and trades it only every
+  10 min; nothing on the feed is trusted for coming from it, each entry is
+  checked as when it arrives by the exchange.
 - A vouch for a revoked member is refused when its `admitted_at` is at or
   before `revoked_at`, and admins stop signing one unless the member was
   approved again after the ban. Live requests are checked against the list

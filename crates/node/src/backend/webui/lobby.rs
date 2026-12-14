@@ -1138,3 +1138,32 @@ mod tests {
         assert!(empty.models.is_empty());
     }
 }
+
+/// Leaving and asking to join again: the principal must not keep calling the
+/// machine a member once it said it left.
+#[cfg(test)]
+mod leave_tests {
+    use crate::gateway::testkit;
+
+    #[tokio::test]
+    async fn a_member_that_left_is_an_outsider_at_once_until_approved_again() {
+        let state = testkit::state_with("principal", vec![testkit::peer("visitor-1", "visitor", 9)]).await;
+        let chat = &state.network_chat;
+        chat.request_admission("visitor-1", Default::default(), crate::config::EnrollmentRole::Visitor)
+            .unwrap();
+        assert!(chat.decide_admission("visitor-1", Some(crate::network_lobby::AdmissionStatus::Approved)));
+        assert!(!chat.left_and_not_readmitted("visitor-1"));
+
+        // The lobby's Leave: forgotten, and out of the peers table.
+        chat.member_departed("visitor-1");
+        state.network.drop_departed("visitor-1").await;
+        assert!(chat.left_and_not_readmitted("visitor-1"));
+        assert!(state.network.alive_peers().await.iter().all(|p| p.node_id != "visitor-1"));
+
+        // Asking again and being approved makes it a member again.
+        chat.request_admission("visitor-1", Default::default(), crate::config::EnrollmentRole::Visitor)
+            .unwrap();
+        assert!(chat.decide_admission("visitor-1", Some(crate::network_lobby::AdmissionStatus::Approved)));
+        assert!(!chat.left_and_not_readmitted("visitor-1"));
+    }
+}

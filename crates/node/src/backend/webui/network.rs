@@ -617,6 +617,10 @@ pub(crate) async fn member_left(
         );
     }
     state.network_chat.member_departed(&body.node_id);
+    // Out of the peers at once, as the lobby's Leave does: asking to join
+    // again right after was refused as `already_member` until its last
+    // announce aged out.
+    state.network.drop_departed(&body.node_id).await;
     match rotate_connection_key(&state, &body.node_id).await {
         Ok(Some(synced)) => {
             info!(node = %body.node_id, synced, "member left: connection key renewed");

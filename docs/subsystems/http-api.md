@@ -341,7 +341,29 @@ last):
   membership's are kept in `memberships.remote[].network` and its context,
   `apply_remote_settings`, writing `settings.changed` in its timeline), and
   `access` through `network_view::note_access`. A stream silent for 90 s is
-  dropped and reopened. The exchanges stay as the safety net: while a
+  dropped and reopened.
+  **The directory** (spec `2026-12-13-directory-without-gossip-design.md`,
+  phase 2): the feed also carries `directory {entries, gone}`, the members
+  this member may know of as `Network::peer_list_for` decides on the admin
+  (need to know: a worker gets the admins and its successor, a visitor the
+  admins) - the whole list in the first frame, then, checked every 5 s
+  against a per-subscriber digest that leaves out `last_seen` and
+  `memory_mb`, only the entries that changed and the ids that left. The
+  member applies it as a `PeerList` (`Network::apply_peer_list`: admitted
+  first, never overriding a peer's own announce), drops the `gone` ids and,
+  on every frame, marks the listed members and the admin seen
+  (`Network::refresh_seen`). An open feed marks its member seen on the admin
+  the same way, so liveness is the feed. While the feed is open the member
+  hands the admin its own signed announce at
+  `POST /api/internal/membership/entry` - at once, on every change and every
+  10 min - which the admin takes as if it came over UDP
+  (`Network::accept_entry`: `verify_udp_announce`, then the announce path)
+  and refuses unless it names the signed caller (`not_its_own_entry`) or the
+  caller is admitted (`not_admitted`); an earlier admin answers an error and
+  the member stops sending. While a frame arrived within 90 s the member's
+  unchanged announce goes out every `FED_ANNOUNCE_FLOOR_SECS` (45 s) instead
+  of 15 s (`Network::announce_floor`). Secondary admins do not subscribe to
+  the principal yet: they still hear members by announce. The exchanges stay as the safety net: while a
   network's feed is live a non-admin runs the vouch, revocation and relay
   exchanges and the watch's deployment check once every 10 min
   (`safety_net_due`), and at their old pace while it is not - an admin on an

@@ -1857,7 +1857,8 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
                 let data = {
                     let asgn = asgn_disc.read().await;
                     let key = net_disc.announce_key(asgn.as_ref());
-                    crate::network::announce_due(last.entry(String::new()).or_default(), key, now)
+                    let floor = net_disc.announce_floor();
+                    crate::network::announce_due(last.entry(String::new()).or_default(), key, now, floor)
                         .then(|| net_disc.gossip_announce_bytes(asgn.as_ref()))
                         .flatten()
                 };
@@ -1883,7 +1884,7 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
                         };
                         let key = remote.announce_key(assignment.as_ref());
                         let slot = last.entry(id.as_str().to_string()).or_default();
-                        if !crate::network::announce_due(slot, key, now) {
+                        if !crate::network::announce_due(slot, key, now, remote.announce_floor()) {
                             continue;
                         }
                         if let Some(data) = remote.gossip_announce_bytes(assignment.as_ref()) {

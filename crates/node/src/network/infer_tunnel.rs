@@ -160,6 +160,7 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             // The membership feed: a member's long-lived stream from an
             // admin (`webui/membership_feed.rs`), signed like the exchanges.
             | "/api/internal/membership/feed"
+            | "/api/internal/membership/entry"
             // A file offer: small and signed like the others.
             | "/api/transfer/offer"
             // A deployment asking the target to fetch its slice, and then

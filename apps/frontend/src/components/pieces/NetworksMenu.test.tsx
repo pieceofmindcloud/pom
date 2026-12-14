@@ -11,6 +11,7 @@ const del = vi.fn(async () => ({}));
 vi.mock("../../lib/queries", async (original) => ({
   ...(await original<typeof import("../../lib/queries")>()),
   useMemberships: () => ({ data: view }),
+  useNetworkJournal: (id: string) => ({ data: { network_id: id, entries: [] }, isLoading: false, isError: false }),
 }));
 vi.mock("../../lib/api", () => ({ api: { del: (path: string) => del(path) } }));
 
@@ -61,6 +62,20 @@ describe("NetworksMenu", () => {
     expect(screen.getByTestId("network-own").textContent).toMatch(/Home/);
     expect(screen.getByTestId("network-lab").getAttribute("data-state")).toBe("connected");
     expect(screen.getByTestId("network-far").getAttribute("data-state")).toBe("unreachable");
+  });
+
+  it("opens the timeline of the own network and of each membership", async () => {
+    view = { own, remote: [remote("lab", "connected")], worker_network_id: null };
+    mount();
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    fireEvent.click(screen.getByTestId("network-timeline-lab"));
+    await waitFor(() => expect(screen.queryByTestId("networks-popover")).toBeNull());
+    expect(await screen.findByText(/Timeline of lab|Linha do tempo de lab/)).toBeTruthy();
+    cleanup();
+    mount();
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    fireEvent.click(screen.getByTestId("network-timeline-own"));
+    expect(await screen.findByText(/Timeline of Home|Linha do tempo de Home/)).toBeTruthy();
   });
 
   it("shows no machine count for a network this machine only visits", () => {

@@ -98,6 +98,15 @@ async fn role_to_admit(
     })
 }
 
+/// The role `member` holds in this admin's network, `None` when it is not
+/// (or no longer) admitted: what the membership feed checks on every look.
+pub(crate) async fn member_role(
+    state: &GatewayState,
+    member: &crate::admin_trust::AuthorityPrincipal,
+) -> Option<crate::config::EnrollmentRole> {
+    role_to_admit(state, member).await
+}
+
 /// `POST /api/internal/membership/relays` - on an admin: the relay passes it
 /// signs for the member that signed the request, for this network's visitor
 /// relays. An admin signs its own passes and asks for none; a machine nobody
@@ -514,6 +523,9 @@ pub(crate) async fn take_revocations(
 /// The principal also takes the member off its admission list and rotates
 /// the connection key, as when a member leaves.
 async fn on_revoked(state: &GatewayState, added: &[crate::membership::Revocation]) {
+    if !added.is_empty() {
+        super::feed_changed();
+    }
     journal_revocations(state, &crate::network_journal::network_of(state), &state.network.node_id, added);
     for revocation in added {
         warn!(
@@ -760,6 +772,7 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
 pub(crate) async fn publish_vouches(state: &GatewayState) {
     let signed = sign_vouches(state).await;
     state.admin_trust.merge_vouches(signed);
+    super::feed_changed();
     let entries = state.admin_trust.vouches();
     if entries.is_empty() {
         return;
@@ -832,6 +845,13 @@ pub(crate) fn spawn_vouch_keeper(state: GatewayState) {
             if admins.is_empty() {
                 continue;
             }
+            // A member whose feed is live gets its vouch pushed: the
+            // exchange is only the safety net then. Admins keep trading.
+            if !is_admin(&state)
+                && !super::safety_net_due("vouches", &crate::network_journal::network_of(&state))
+            {
+                continue;
+            }
             turn = turn.wrapping_add(1);
             let peer = &admins[turn % admins.len()];
             let sent = crate::admin::post_internal_json(
@@ -886,6 +906,11 @@ pub(crate) fn spawn_revocation_keeper(state: GatewayState) {
                 })
                 .collect();
             if admins.is_empty() {
+                continue;
+            }
+            if !is_admin(&state)
+                && !super::safety_net_due("revocations", &crate::network_journal::network_of(&state))
+            {
                 continue;
             }
             turn = turn.wrapping_add(1);
@@ -995,6 +1020,9 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
                     continue;
                 }
                 asked.remove(&id);
+                if !super::safety_net_due("remote-exchange", id.as_str()) {
+                    continue;
+                }
                 let peer = &admins[turn % admins.len()];
                 refresh_own_vouch(&state, &context, &id, &trust, peer).await;
                 let sent = crate::admin::post_internal_json_in(
@@ -1359,6 +1387,12 @@ pub(crate) fn spawn_membership_keeper(state: GatewayState) {
                 note_membership_error(None);
                 refresh_connection_phase(&state).await;
                 wait = RELAY_RETRY_MIN;
+                continue;
+            }
+            if !super::safety_net_due("relays", &crate::network_journal::network_of(&state)) {
+                // The feed hands the passes over as they change.
+                note_membership_error(None);
+                refresh_connection_phase(&state).await;
                 continue;
             }
             match request_membership(&state).await {

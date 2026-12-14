@@ -299,7 +299,11 @@ pub(crate) fn spawn_network_watch(state: GatewayState) {
             if !state.network.is_detached() {
                 let id = crate::network_journal::network_of(&state);
                 let view = look(&state.network, &state.admin_trust, is_admin(&state)).await;
-                if ask_access && !view.is_admin && view.admin_in_sight {
+                if ask_access
+                    && !view.is_admin
+                    && view.admin_in_sight
+                    && !super::membership_feed::feed_is_live(&id)
+                {
                     crate::network_view::refresh_access(&state, &id, None).await;
                 }
                 seen.push((id, view));
@@ -312,7 +316,7 @@ pub(crate) fn spawn_network_watch(state: GatewayState) {
                     }
                     let Some((_, trust)) = context.admission_parts() else { continue };
                     let view = look(&context, &trust, false).await;
-                    if ask_access && view.admin_in_sight {
+                    if ask_access && view.admin_in_sight && !super::membership_feed::feed_is_live(id.as_str()) {
                         crate::network_view::refresh_access(&state, id.as_str(), Some(&id)).await;
                     }
                     seen.push((id.as_str().to_string(), view));

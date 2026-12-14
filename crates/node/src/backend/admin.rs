@@ -271,6 +271,7 @@ fn internal_routes() -> Router<crate::gateway::GatewayState> {
             crate::webui::VOUCHES_PATH,
             post(crate::webui::internal_vouches),
         )
+        .route(crate::webui::FEED_PATH, post(crate::webui::internal_feed))
         .route(
             "/api/internal/enterprise/fingerprint",
             get(crate::plugins::plugin_peer_fingerprint),
@@ -967,6 +968,7 @@ pub(crate) async fn adopt_trust_chain(
             )
         })?;
     publish_chain_version(state);
+    crate::webui::feed_changed();
     state
         .network
         .set_policy_principal_pubkey(state.admin_trust.current_primary().pubkey);
@@ -1022,6 +1024,7 @@ async fn internal_trust_chain(
 /// must not hold the others. A peer that misses it asks later
 /// (`spawn_trust_chain_keeper`).
 fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>) {
+    crate::webui::feed_changed();
     let state = state.clone();
     tokio::spawn(async move {
         let document = state.admin_trust.document();

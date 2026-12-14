@@ -214,6 +214,12 @@ Notable pairs:
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,
   per-operation metering and routing between machines; model package folders
   (`pom-model.json`) in the catalog.
+- `2026-12-13-directory-without-gossip-design.md` - proposed: no periodic
+  republishing; inside a network the admins push the member directory over
+  the membership feed (liveness is the feed), and public networks are kept
+  by volunteer directory hosts found through a Mainline DHT rendezvous and
+  synced by digest, with a per-machine `directory_host` opt-out; retiring
+  the shared gossip topic waits for protocol 3.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

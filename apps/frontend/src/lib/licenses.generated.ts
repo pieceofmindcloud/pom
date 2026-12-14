@@ -3489,13 +3489,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "rust"
   },
   {
-    "name": "fixedbitset",
-    "version": "0.5.7",
-    "license": "MIT OR Apache-2.0",
-    "repository": "https://github.com/petgraph/fixedbitset",
-    "ecosystem": "rust"
-  },
-  {
     "name": "flate2",
     "version": "1.1.9",
     "license": "MIT OR Apache-2.0",
@@ -3598,13 +3591,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "0.3.32",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/rust-lang/futures-rs",
-    "ecosystem": "rust"
-  },
-  {
-    "name": "futures-concurrency",
-    "version": "7.7.1",
-    "license": "MIT OR Apache-2.0",
-    "repository": "https://github.com/yoshuawuyts/futures-concurrency",
     "ecosystem": "rust"
   },
   {
@@ -4147,13 +4133,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "rust"
   },
   {
-    "name": "iroh-gossip",
-    "version": "0.101.0",
-    "license": "MIT/Apache-2.0",
-    "repository": "https://github.com/n0-computer/iroh-gossip",
-    "ecosystem": "rust"
-  },
-  {
     "name": "iroh-mdns-address-lookup",
     "version": "0.6.0",
     "license": "MIT OR Apache-2.0",
@@ -4179,20 +4158,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "1.4.1",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/n0-computer/iroh",
-    "ecosystem": "rust"
-  },
-  {
-    "name": "irpc",
-    "version": "0.17.0",
-    "license": "Apache-2.0/MIT",
-    "repository": "https://github.com/n0-computer/irpc",
-    "ecosystem": "rust"
-  },
-  {
-    "name": "irpc-derive",
-    "version": "0.17.0",
-    "license": "Apache-2.0/MIT",
-    "repository": "https://github.com/n0-computer/irpc",
     "ecosystem": "rust"
   },
   {

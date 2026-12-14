@@ -272,6 +272,7 @@ fn internal_routes() -> Router<crate::gateway::GatewayState> {
             post(crate::webui::internal_vouches),
         )
         .route(crate::webui::FEED_PATH, post(crate::webui::internal_feed))
+        .route(crate::webui::ENTRY_PATH, post(crate::webui::internal_entry))
         .route(
             "/api/internal/enterprise/fingerprint",
             get(crate::plugins::plugin_peer_fingerprint),

@@ -30,6 +30,19 @@ use std::time::Instant;
 use tracing::debug;
 
 pub(crate) const FEED_PATH: &str = "/api/internal/membership/feed";
+
+/// Where a member hands its admin its own signed announce (directory spec
+/// 2026-12-13, phase 2): when its feed opens, when the announce changes,
+/// and every `ENTRY_RESEND` otherwise.
+pub(crate) const ENTRY_PATH: &str = "/api/internal/membership/entry";
+
+/// How often the admin looks for directory changes for one subscriber, and
+/// marks that subscriber seen. Local work only: nothing is sent unless a
+/// listed member changed.
+const DIRECTORY_TICK: Duration = Duration::from_secs(5);
+
+/// How often a member re-sends an unchanged entry.
+const ENTRY_RESEND: Duration = Duration::from_secs(10 * 60);
 /// How often the admin looks at a subscriber's view with nothing changed:
 /// a vouch renewal, relay passes getting old, a peer that left. Local work;
 /// the line it writes when nothing changed is the `ping`.
@@ -161,6 +174,15 @@ pub(crate) enum FeedFrame {
     Settings { envelope: super::network::NetworkSettingsEnvelope },
     /// Whether the member sees every deployment (`network_view::sees_all`).
     Access { full: bool },
+    /// The members this member may know of (`Network::peer_list_for`, need
+    /// to know): the whole list in the first frame, then only the entries
+    /// that changed and the ones that left (`gone`).
+    Directory {
+        #[serde(default)]
+        entries: Vec<crate::network::PeerInfo>,
+        #[serde(default)]
+        gone: Vec<String>,
+    },
     Ping,
 }
 
@@ -173,6 +195,39 @@ struct Sent {
     relays: Option<(Vec<String>, i64)>,
     settings: String,
     access: Option<bool>,
+    /// Each listed member's digest (`entry_digest`); `None` before the first
+    /// directory frame.
+    directory: Option<HashMap<String, u64>>,
+}
+
+/// What a directory entry says, without what changes on every announce.
+fn entry_digest(peer: &crate::network::PeerInfo) -> u64 {
+    use sha2::{Digest, Sha256};
+    let mut peer = peer.clone();
+    peer.last_seen = chrono::DateTime::<chrono::Utc>::UNIX_EPOCH;
+    peer.memory_mb = 0.0;
+    let bytes = serde_json::to_vec(&peer).unwrap_or_default();
+    let digest = Sha256::digest(&bytes);
+    u64::from_be_bytes(digest[..8].try_into().expect("8 bytes"))
+}
+
+/// The directory frame `member` is owed, if anything it may see changed.
+async fn directory_frame(state: &GatewayState, member: &str, sent: &mut Sent) -> Option<FeedFrame> {
+    let listed = state.network.peer_list_for(member).await;
+    let now: HashMap<String, u64> = listed
+        .iter()
+        .map(|peer| (peer.node_id.clone(), entry_digest(peer)))
+        .collect();
+    let first = sent.directory.is_none();
+    let before = sent.directory.take().unwrap_or_default();
+    let entries: Vec<_> = listed
+        .into_iter()
+        .filter(|peer| before.get(&peer.node_id) != now.get(&peer.node_id))
+        .collect();
+    let mut gone: Vec<String> = before.keys().filter(|id| !now.contains_key(*id)).cloned().collect();
+    gone.sort();
+    sent.directory = Some(now);
+    (first || !entries.is_empty() || !gone.is_empty()).then_some(FeedFrame::Directory { entries, gone })
 }
 
 /// The frames that bring `member` up to date with this admin, and whether
@@ -241,6 +296,9 @@ async fn frames_for(
         sent.access = Some(full);
         frames.push(FeedFrame::Access { full });
     }
+    if let Some(frame) = directory_frame(state, &member.node_id, sent).await {
+        frames.push(frame);
+    }
     (frames, false)
 }
 
@@ -307,6 +365,44 @@ pub(crate) async fn internal_feed(
         .into_response()
 }
 
+/// `POST /api/internal/membership/entry` - on an admin: the calling member's
+/// own signed announce, taken as if it arrived over UDP
+/// (`Network::accept_entry`), and pushed to the feeds that may see it.
+pub(crate) async fn internal_entry(
+    auth: InternalNodeAuth,
+    State(state): State<GatewayState>,
+    Json(announce): Json<crate::network::P2PMessage>,
+) -> Response {
+    let Some(caller) = auth.principal().cloned() else {
+        return feed_refused("signature_required");
+    };
+    if !super::membership::is_admin(&state) {
+        return feed_refused("not_an_admin");
+    }
+    if super::membership::member_role(&state, &caller).await.is_none()
+        && !crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), &caller)
+    {
+        return feed_refused("not_admitted");
+    }
+    let names_caller = matches!(
+        &announce,
+        crate::network::P2PMessage::Announce { node_id, pubkey, .. }
+            if *node_id == caller.node_id && *pubkey == caller.pubkey
+    );
+    if !names_caller {
+        return feed_refused("not_its_own_entry");
+    }
+    if let Err(reason) = state.network.accept_entry(announce, &state.local_assignment).await {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": reason, "reason": "entry_invalid" })),
+        )
+            .into_response();
+    }
+    feed_changed();
+    StatusCode::NO_CONTENT.into_response()
+}
+
 fn feed_refused(reason: &'static str) -> Response {
     (
         StatusCode::FORBIDDEN,
@@ -333,7 +429,11 @@ async fn serve_feed(
         }
     }
     let ends = tokio::time::Instant::now() + FEED_LIFETIME;
+    let mut directory_tick = tokio::time::interval(DIRECTORY_TICK);
+    directory_tick.tick().await;
     loop {
+        // An open feed is a live member (directory spec 2026-12-13, 3.6).
+        state.network.refresh_seen(std::slice::from_ref(&member.node_id)).await;
         let (frames, done) = frames_for(&state, &member, &mut sent).await;
         let quiet = frames.is_empty();
         for frame in frames.iter().chain(quiet.then_some(&FeedFrame::Ping)) {
@@ -346,23 +446,48 @@ async fn serve_feed(
             debug!("membership feed of {} ended: no longer admitted", member.node_id);
             return;
         }
-        tokio::select! {
-            _ = tokio::time::sleep_until(ends) => return,
-            _ = tokio::time::sleep(FEED_TICK) => {}
-            changed_now = changed.changed() => {
-                if changed_now.is_err() {
-                    return;
+        let quiet_until = tokio::time::Instant::now() + FEED_TICK;
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep_until(ends) => return,
+                _ = tokio::time::sleep_until(quiet_until) => break,
+                _ = directory_tick.tick() => {
+                    state.network.refresh_seen(std::slice::from_ref(&member.node_id)).await;
+                    if let Some(frame) = directory_frame(&state, &member.node_id, &mut sent).await {
+                        let Some(chunk) = line(&frame) else { continue };
+                        if tx.send(chunk).await.is_err() {
+                            return;
+                        }
+                    }
                 }
-                // Changes come in bursts (a ban, its rotation, its settings
-                // push): one look after the burst.
-                tokio::time::sleep(Duration::from_millis(200)).await;
-                changed.borrow_and_update();
+                changed_now = changed.changed() => {
+                    if changed_now.is_err() {
+                        return;
+                    }
+                    // Changes come in bursts (a ban, its rotation, its
+                    // settings push): one look after the burst.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    changed.borrow_and_update();
+                    break;
+                }
             }
         }
     }
 }
 
 // ── Member side ──────────────────────────────────────────────────────────────
+
+/// The members each network's live feed lists, and the admin that answers
+/// it: refreshed as seen on every frame, so a member the admin vouches for
+/// does not time out between its own announces.
+fn held() -> &'static Mutex<HashMap<String, Vec<String>>> {
+    static HELD: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    HELD.get_or_init(Default::default)
+}
+
+fn held_of(network_id: &str) -> Vec<String> {
+    held().lock().expect("held lock").get(network_id).cloned().unwrap_or_default()
+}
 
 /// Keeps one feed open per network this node is a member of without being
 /// one of its admins: the own network while not an admin, and every remote
@@ -503,10 +628,85 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
             }
         };
         let principal = admin.node_id == document.primary.node_id;
-        if read_feed(&state, &target, response, principal).await {
+        held().lock().expect("held lock").insert(network_id.clone(), vec![admin.node_id.clone()]);
+        let entries = tokio::spawn(send_entries(state.clone(), network_id.clone(), remote.clone(), admin.clone()));
+        let delivered = read_feed(&state, &target, response, principal).await;
+        entries.abort();
+        held().lock().expect("held lock").remove(&network_id);
+        if delivered {
             wait = Duration::from_secs(1);
         }
         note_down(&network_id);
+    }
+}
+
+/// This node's slice in the network the feed is for: the own runtime's, or
+/// the membership runtime's.
+async fn assignment_of(
+    state: &GatewayState,
+    remote: &Option<crate::memberships::NetworkId>,
+) -> Option<crate::model::LayerAssignment> {
+    match remote {
+        None => state.local_assignment.read().await.clone(),
+        Some(id) => match crate::registry::get().and_then(|registry| registry.runtime(id)) {
+            Some(runtime) => runtime.assignment().read().await.clone(),
+            None => None,
+        },
+    }
+}
+
+/// Hands `admin` this node's own entry while the feed is open: at once, on
+/// every change of the announce, and every `ENTRY_RESEND`.
+async fn send_entries(
+    state: GatewayState,
+    network_id: String,
+    remote: Option<crate::memberships::NetworkId>,
+    admin: crate::network::PeerInfo,
+) {
+    let mut last: Option<(u64, Instant)> = None;
+    let mut ticker = tokio::time::interval(DIRECTORY_TICK);
+    loop {
+        ticker.tick().await;
+        let Some(target) = target_of(&state, &network_id, &remote) else {
+            return;
+        };
+        let assignment = assignment_of(&state, &remote).await;
+        let key = target.context.announce_key(assignment.as_ref());
+        let due = match last {
+            None => true,
+            Some((previous, at)) => previous != key || at.elapsed() >= ENTRY_RESEND,
+        };
+        if !due {
+            continue;
+        }
+        let announce = target.context.self_announce(assignment.as_ref());
+        let sent = match &target.remote {
+            None => {
+                crate::admin::post_internal_json(&state, &admin, ENTRY_PATH, &announce, Duration::from_secs(10))
+                    .await
+            }
+            Some(id) => {
+                crate::admin::post_internal_json_in(
+                    &state,
+                    &target.context,
+                    id,
+                    &admin,
+                    ENTRY_PATH,
+                    &announce,
+                    Duration::from_secs(10),
+                )
+                .await
+            }
+        };
+        match sent {
+            Ok(response) if response.status().is_success() => last = Some((key, Instant::now())),
+            Ok(response) => {
+                // An earlier admin: its announces still reach it.
+                debug!("{} answered {} to this node's entry", admin.node_id, response.status());
+                return;
+            }
+            Err(error) => debug!("entry to {} not delivered: {error:#}", admin.node_id),
+        }
     }
 }
 
@@ -541,7 +741,9 @@ async fn read_feed(
                 Ok(frame) => {
                     delivered = true;
                     note_frame(&target.network_id);
+                    target.context.note_feed_frame();
                     apply_frame(state, target, frame, from_principal).await;
+                    target.context.refresh_seen(&held_of(&target.network_id)).await;
                 }
                 Err(error) => debug!("unreadable membership feed line: {error}"),
             }
@@ -588,6 +790,21 @@ async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, fr
             }
         }
         FeedFrame::Access { full } => crate::network_view::note_access(state, &target.network_id, full),
+        FeedFrame::Directory { entries, gone } => {
+            let listed: Vec<String> = entries.iter().map(|peer| peer.node_id.clone()).collect();
+            target.context.apply_peer_list(entries).await;
+            for node_id in &gone {
+                target.context.drop_departed(node_id).await;
+            }
+            let mut held = held().lock().expect("held lock");
+            let ids = held.entry(target.network_id.clone()).or_default();
+            ids.retain(|id| !gone.contains(id));
+            for id in listed {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
     }
 }
 
@@ -773,9 +990,12 @@ mod tests {
             let response = internal_feed(signed(&worker), State(state.clone()), None).await;
             assert_eq!(response.status(), StatusCode::OK);
             let mut lines = Lines::of(response);
-            let snapshot = lines.until("access").await;
+            let snapshot = lines.until("directory").await;
             let kinds: Vec<_> = snapshot.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
-            assert_eq!(kinds, ["hello", "trust", "revocations", "vouches", "relays", "settings", "access"]);
+            assert_eq!(
+                kinds,
+                ["hello", "trust", "revocations", "vouches", "relays", "settings", "access", "directory"]
+            );
             assert_eq!(snapshot[0]["principal"], true);
             assert_eq!(snapshot[3]["entries"][0]["sub"], id_of(&worker));
             assert_eq!(snapshot[6]["full"], false);
@@ -810,6 +1030,177 @@ mod tests {
             let last = lines.until("revocations").await;
             assert_eq!(last.last().unwrap()["entries"][0]["sub"], id_of(&worker));
             assert!(lines.next().await.is_none(), "the stream ends after the ban");
+        }
+    }
+
+    mod directory {
+        use super::super::*;
+        use crate::gateway::testkit;
+        use futures::StreamExt;
+
+        fn key(seed: u8) -> ed25519_dalek::SigningKey {
+            ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
+        }
+
+        fn id_of(k: &ed25519_dalek::SigningKey) -> String {
+            metering_core::node_id_of_pubkey_hex(&hex::encode(k.verifying_key().as_bytes())).unwrap()
+        }
+
+        fn signed(k: &ed25519_dalek::SigningKey) -> InternalNodeAuth {
+            InternalNodeAuth {
+                principal: Some(crate::admin_trust::AuthorityPrincipal {
+                    node_id: id_of(k),
+                    peer_id: String::new(),
+                    pubkey: hex::encode(k.verifying_key().as_bytes()),
+                }),
+            }
+        }
+
+        fn serving(node_id: &str, start: u32, end: u32) -> crate::network::PeerInfo {
+            let mut peer = testkit::peer(node_id, node_id, 9);
+            peer.profile = crate::profile::NodeProfile::Worker;
+            peer.deploy_id = "d1".into();
+            peer.start_layer = start;
+            peer.end_layer = end;
+            peer.total_layers = 20;
+            peer
+        }
+
+        async fn next_directory(body: &mut axum::body::BodyDataStream, buffer: &mut Vec<u8>) -> serde_json::Value {
+            loop {
+                while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
+                    let line: Vec<u8> = buffer.drain(..=end).collect();
+                    let frame: serde_json::Value = serde_json::from_slice(&line).unwrap();
+                    if frame["kind"] == "directory" {
+                        return frame;
+                    }
+                }
+                let chunk = tokio::time::timeout(Duration::from_secs(10), body.next())
+                    .await
+                    .expect("a directory frame in time")
+                    .expect("the stream is open");
+                buffer.extend_from_slice(&chunk.unwrap());
+            }
+        }
+
+        /// A worker gets the members it needs (its successor), then only what
+        /// changed, then who left.
+        #[tokio::test]
+        async fn a_member_gets_its_directory_then_changes_then_who_left() {
+            let worker = key(71);
+            let mut me = serving(&id_of(&worker), 0, 9);
+            me.pubkey = hex::encode(worker.verifying_key().as_bytes());
+            let next = serving("next-worker", 10, 19);
+            let stranger = {
+                let mut peer = serving("unrelated", 0, 9);
+                peer.deploy_id = "d2".into();
+                peer
+            };
+            let state = testkit::state_with("admin", vec![me, next, stranger]).await;
+            state
+                .network_chat
+                .request_admission(&id_of(&worker), Default::default(), crate::config::EnrollmentRole::Worker)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(&worker), Some(crate::network_lobby::AdmissionStatus::Approved)));
+            // The test kit's network has no chain: its profile says admin.
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            let response = internal_feed(signed(&worker), State(state.clone()), None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut body = response.into_body().into_data_stream();
+            let mut buffer = Vec::new();
+
+            let first = next_directory(&mut body, &mut buffer).await;
+            let ids: Vec<_> = first["entries"].as_array().unwrap().iter().map(|e| e["node_id"].clone()).collect();
+            assert_eq!(ids, vec![serde_json::json!("next-worker")], "need to know: the successor only");
+
+            // The successor's range changes: that entry alone.
+            let mut moved = serving("next-worker", 10, 18);
+            moved.last_seen = chrono::Utc::now();
+            state.network.insert_peer(moved).await;
+            let change = next_directory(&mut body, &mut buffer).await;
+            assert_eq!(change["entries"][0]["end_layer"], 18);
+            assert_eq!(change["gone"].as_array().unwrap().len(), 0);
+
+            // It leaves.
+            state.network.drop_departed("next-worker").await;
+            let left = next_directory(&mut body, &mut buffer).await;
+            assert_eq!(left["entries"].as_array().unwrap().len(), 0);
+            assert_eq!(left["gone"], serde_json::json!(["next-worker"]));
+        }
+
+        /// The member puts what the admin lists in its peers table and keeps
+        /// it seen while the feed lasts; `gone` takes it out.
+        #[tokio::test]
+        async fn a_member_applies_the_directory_and_who_left() {
+            let state = testkit::state_with("member", vec![]).await;
+            let network_id = crate::network_journal::network_of(&state);
+            let target = target_of(&state, &network_id, &None).unwrap();
+            let mut listed = serving("successor", 10, 19);
+            listed.last_seen = chrono::Utc::now() - chrono::Duration::seconds(50);
+            apply_frame(
+                &state,
+                &target,
+                FeedFrame::Directory { entries: vec![listed], gone: vec![] },
+                true,
+            )
+            .await;
+            assert!(state.network.alive_peers().await.iter().any(|p| p.node_id == "successor"));
+            assert_eq!(held_of(&network_id), vec!["successor".to_string()]);
+            target.context.refresh_seen(&held_of(&network_id)).await;
+            let seen = state
+                .network
+                .alive_peers()
+                .await
+                .into_iter()
+                .find(|p| p.node_id == "successor")
+                .unwrap()
+                .last_seen;
+            assert!(chrono::Utc::now() - seen < chrono::Duration::seconds(5), "refreshed by the feed");
+
+            apply_frame(
+                &state,
+                &target,
+                FeedFrame::Directory { entries: vec![], gone: vec!["successor".into()] },
+                true,
+            )
+            .await;
+            assert!(state.network.alive_peers().await.iter().all(|p| p.node_id != "successor"));
+            assert!(held_of(&network_id).is_empty());
+            held().lock().unwrap().remove(&network_id);
+        }
+
+        /// A member's own signed announce lands in the admin's peers table;
+        /// someone else's is refused.
+        #[tokio::test]
+        async fn an_entry_is_taken_only_from_the_member_it_names() {
+            let worker = key(72);
+            let state = testkit::state_with("admin", vec![]).await;
+            state
+                .network_chat
+                .request_admission(&id_of(&worker), Default::default(), crate::config::EnrollmentRole::Worker)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(&worker), Some(crate::network_lobby::AdmissionStatus::Approved)));
+            let member = crate::network::Network::testkit(
+                id_of(&worker),
+                hex::encode(worker.verifying_key().as_bytes()),
+                vec![],
+                None,
+                Some(9),
+            )
+            .await
+            .unwrap();
+            member.set_announce_key(std::sync::Arc::new(worker.clone()));
+            let announce = member.self_announce(None);
+
+            let other = internal_entry(signed(&key(73)), State(state.clone()), Json(announce.clone())).await;
+            assert_eq!(other.status(), StatusCode::FORBIDDEN);
+
+            let taken = internal_entry(signed(&worker), State(state.clone()), Json(announce)).await;
+            assert_eq!(taken.status(), StatusCode::NO_CONTENT);
         }
     }
 

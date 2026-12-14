@@ -712,18 +712,26 @@ const ANNOUNCE_FRESHNESS_SECS: i64 = 300;
 /// addresses: a few announces.
 const FIRSTHAND_WINDOW: StdDuration = StdDuration::from_secs(ANNOUNCE_FLOOR_SECS * 4);
 
+/// The floor while an admin's membership feed carries this member's entry
+/// (directory spec 2026-12-13, phase 2): the announce is then only for
+/// the other admins and for the LAN. Under `PEER_TIMEOUT_SECS`, so an admin
+/// that only hears the announce never times the member out between two.
+pub const FED_ANNOUNCE_FLOOR_SECS: u64 = 45;
+
+/// How long after the last frame of a membership feed it still counts as live.
+const FEED_LIVE_WINDOW: StdDuration = StdDuration::from_secs(90);
+
 /// Whether an announce is due: its content changed since the last one sent,
-/// or `ANNOUNCE_FLOOR_SECS` went by. `last` is the content key and time of
-/// the last announce sent, updated when this answers yes.
+/// or `floor` went by. `last` is the content key and time of the last
+/// announce sent, updated when this answers yes.
 pub(crate) fn announce_due(
     last: &mut Option<(u64, std::time::Instant)>,
     key: u64,
     now: std::time::Instant,
+    floor: StdDuration,
 ) -> bool {
     let due = match *last {
-        Some((previous, at)) => {
-            previous != key || now.duration_since(at) >= StdDuration::from_secs(ANNOUNCE_FLOOR_SECS)
-        }
+        Some((previous, at)) => previous != key || now.duration_since(at) >= floor,
         None => true,
     };
     if due {
@@ -1752,6 +1760,9 @@ pub struct Network {
     /// The node key, which signs every announce this node sends. Absent
     /// only in tests that build a `Network` without an identity.
     announce_key: std::sync::RwLock<Option<Arc<ed25519_dalek::SigningKey>>>,
+    /// When a membership feed last delivered a frame for this context
+    /// (`note_feed_frame`), which slows the announce (`announce_floor`).
+    feed_frame_at: std::sync::Mutex<Option<std::time::Instant>>,
     /// On an admin: whether a banned node was approved again after the ban
     /// (`set_readmission`). Such a node holds no token yet, and it can only
     /// fetch one from an admin that keeps it in the peers table.
@@ -2259,6 +2270,7 @@ impl Network {
             anonymous_relays: std::sync::RwLock::new(Vec::new()),
             anon_tunnel: std::sync::RwLock::new(None),
             announce_key: std::sync::RwLock::new(None),
+            feed_frame_at: std::sync::Mutex::new(None),
             readmission: std::sync::RwLock::new(None),
             firsthand: std::sync::Mutex::new(HashMap::new()),
             broadcast_warning_logged: AtomicBool::new(false),
@@ -2494,6 +2506,26 @@ impl Network {
         if let Ok(mut current) = self.readmission.write() {
             *current = Some(check);
         }
+    }
+
+    /// Notes that an admin's membership feed delivered a frame just now.
+    pub(crate) fn note_feed_frame(&self) {
+        if let Ok(mut at) = self.feed_frame_at.lock() {
+            *at = Some(std::time::Instant::now());
+        }
+    }
+
+    /// How often an unchanged announce goes out: `ANNOUNCE_FLOOR_SECS`, or
+    /// `FED_ANNOUNCE_FLOOR_SECS` while a membership feed is live - the admin
+    /// then holds this node's entry and tells whoever needs to know.
+    pub(crate) fn announce_floor(&self) -> StdDuration {
+        let fed = self
+            .feed_frame_at
+            .lock()
+            .ok()
+            .and_then(|at| *at)
+            .is_some_and(|at| at.elapsed() < FEED_LIVE_WINDOW);
+        StdDuration::from_secs(if fed { FED_ANNOUNCE_FLOOR_SECS } else { ANNOUNCE_FLOOR_SECS })
     }
 
     pub fn set_announce_key(&self, key: Arc<ed25519_dalek::SigningKey>) {
@@ -3656,7 +3688,7 @@ impl Network {
     /// The live peers a `PeerRequest` from `from` is answered with. Visitors
     /// are only listed to a requester known as an admin or a worker: a
     /// visitor, or a node not in the table, never learns of one from here.
-    async fn peer_list_for(&self, from: &str) -> Vec<PeerInfo> {
+    pub(crate) async fn peer_list_for(&self, from: &str) -> Vec<PeerInfo> {
         let peers = self.peers.read().await;
         // Need to know (spec 12.1): everything a member that is not an admin
         // learns of the network comes from an admin, and only what it needs.
@@ -3712,6 +3744,161 @@ impl Network {
             self.routes.invalidate(node_id);
             info!("peer {} removed: revoked", short(node_id));
         }
+    }
+
+    /// Applies a list of peers another node sent (a `PeerList`, or the
+    /// directory an admin pushes over the membership feed): each one admitted
+    /// first, and never rolling back what a peer's own announce said.
+    pub(crate) async fn apply_peer_list(&self, peers: Vec<PeerInfo>) {
+        for mut peer in peers {
+            if peer.node_id == self.node_id || peer.dialable_addr().is_none() {
+                continue;
+            }
+
+            self.remember_public_discovery_peer(&peer).await;
+            if !self.admit_peer(&peer).await {
+                debug!(
+                    "PeerList dropped {}: peer without proof of membership",
+                    short(&peer.node_id)
+                );
+                continue;
+            }
+            if self.admission.is_some() {
+                peer.connection_verified = true;
+            }
+
+            let mut known = self.peers.write().await;
+
+            // Where a peer answers anonymous tunnels is only believed
+            // from its own signed announce: an unsigned snapshot could
+            // send this node's calls to someone else.
+            peer.anon_tunnel = known
+                .get(&peer.node_id)
+                .and_then(|previous| previous.anon_tunnel.clone());
+            let Some(previous) = known.get(&peer.node_id) else {
+                info!(
+                    "📋 Learned peer from gossip: {} layers={}-{}",
+                    short(&peer.node_id),
+                    peer.start_layer,
+                    peer.end_layer
+                );
+                known.insert(peer.node_id.clone(), peer);
+                continue;
+            };
+
+            // PeerList carries a snapshot taken by another node. Do
+            // not let an older snapshot roll back a fresher Announce,
+            // but do apply a newer one so transitively learned peers
+            // do not keep stale layer coverage forever.
+            if peer.last_seen <= previous.last_seen {
+                continue;
+            }
+
+            // A snapshot is nobody's signature: the addresses of a
+            // peer whose own announce reaches this node stay the ones
+            // it announced, or anyone could point it elsewhere with
+            // a forged list.
+            // Nor what it serves: a peer heard first hand is described
+            // by its own announce, which arrives every few seconds. A
+            // snapshot's copy can be stale and still look newer, because
+            // `Heartbeat` refreshes `last_seen` without touching the
+            // layers - a machine in two networks announces `0-0` in
+            // the one it serves nothing for, and a node that kept that
+            // copy rolled the serving peer back to empty here every
+            // PeerList, taking it out of the plan.
+            if self.heard_firsthand(&peer.node_id) {
+                peer.model = previous.model.clone();
+                peer.deploy_id = previous.deploy_id.clone();
+                peer.deployment_name = previous.deployment_name.clone();
+                peer.start_layer = previous.start_layer;
+                peer.end_layer = previous.end_layer;
+                peer.total_layers = previous.total_layers;
+                peer.memory_mb = previous.memory_mb;
+                peer.capabilities = previous.capabilities.clone();
+                peer.inference_frame_capabilities =
+                    previous.inference_frame_capabilities.clone();
+                peer.idle = previous.idle;
+                peer.lent = previous.lent;
+                peer.runtime_capacity = previous.runtime_capacity.clone();
+                peer.tp = previous.tp.clone();
+                peer.cluster_id = previous.cluster_id.clone();
+                peer.addr = previous.addr.clone();
+                peer.addr_candidates = previous.addr_candidates.clone();
+                peer.pubkey = previous.pubkey.clone();
+                peer.endpoint_id = previous.endpoint_id.clone();
+                peer.endpoint_addrs = previous.endpoint_addrs.clone();
+                peer.gateway_port = previous.gateway_port;
+                peer.inference_port = previous.inference_port;
+            }
+            let address_changed = peer_address_changed(previous, &peer);
+            let connection_verified = previous.connection_verified;
+            let api_keys_active = previous.api_keys_active;
+            // The other node's snapshot is the list the peer announces
+            // **today**; what is inherited from here is only what this node knows and
+            // the other does not - the observed address, which sees through NAT.
+            //
+            // Inheriting the whole list made a dead candidate immortal:
+            // an address the peer stopped announcing came back in every
+            // `PeerList`, and the set only grew. With temporary IPv6,
+            // which rotates on its own, that is a new corpse per rotation.
+            // Whoever already proved the address does not answer does not bring it
+            // back.
+            if peer.addr_candidates.is_empty() {
+                for addr in &previous.addr_candidates {
+                    if self.routes.endpoint_is_discredited(&peer.node_id, addr) {
+                        continue;
+                    }
+                    peer.merge_observed(addr);
+                }
+            }
+            peer.connection_verified = connection_verified;
+            peer.api_keys_active = api_keys_active;
+            if address_changed {
+                self.routes.invalidate(&peer.node_id);
+            }
+            info!(
+                "📋 Refreshed peer from gossip: {} layers={}-{}",
+                short(&peer.node_id),
+                peer.start_layer,
+                peer.end_layer
+            );
+            known.insert(peer.node_id.clone(), peer);
+        }
+    }
+
+    /// Marks `node_ids` as seen now: the members an admin's live feed vouches
+    /// for (directory spec 2026-12-13, phase 2), whose own announces may be
+    /// further apart than the timeout.
+    pub(crate) async fn refresh_seen(&self, node_ids: &[String]) {
+        if node_ids.is_empty() {
+            return;
+        }
+        let now = Utc::now();
+        let mut peers = self.peers.write().await;
+        for id in node_ids {
+            if let Some(peer) = peers.get_mut(id) {
+                peer.last_seen = now;
+            }
+        }
+    }
+
+    /// Takes one member's signed announce, sent over HTTP by the member
+    /// itself (`POST /api/internal/membership/entry`), through the same rules
+    /// as an announce that arrived over UDP.
+    pub(crate) async fn accept_entry(
+        &self,
+        announce: P2PMessage,
+        assignment: &Arc<RwLock<Option<LayerAssignment>>>,
+    ) -> Result<(), &'static str> {
+        verify_udp_announce(&announce, Utc::now())?;
+        let P2PMessage::Announce { addr, .. } = &announce else {
+            return Err("not an announce");
+        };
+        let src = addr
+            .parse::<SocketAddr>()
+            .unwrap_or_else(|_| SocketAddr::from(([0, 0, 0, 0], 0)));
+        self.handle_message(announce, src, assignment).await;
+        Ok(())
     }
 
     /// Takes a member that said it is leaving out of the peers table at once,
@@ -4113,7 +4300,7 @@ impl Network {
                 // `ANNOUNCE_FLOOR_SECS`.
                 let asgn = assignment_gossip.read().await.clone();
                 let key = net_gossip.announce_key(asgn.as_ref());
-                if announce_due(&mut last_announce, key, std::time::Instant::now()) {
+                if announce_due(&mut last_announce, key, std::time::Instant::now(), net_gossip.announce_floor()) {
                     let _ = net_gossip.announce(asgn.as_ref()).await;
                 }
                 // Continuous discovery: without this, whoever is only reachable outside the
@@ -4298,7 +4485,7 @@ impl Network {
         }
     }
 
-    async fn handle_message(
+    pub(crate) async fn handle_message(
         &self,
         msg: P2PMessage,
         src: SocketAddr,
@@ -4537,122 +4724,7 @@ impl Network {
                 }
             }
 
-            P2PMessage::PeerList { peers } => {
-                for mut peer in peers {
-                    if peer.node_id == self.node_id || peer.dialable_addr().is_none() {
-                        continue;
-                    }
-
-                    self.remember_public_discovery_peer(&peer).await;
-                    if !self.admit_peer(&peer).await {
-                        debug!(
-                            "PeerList dropped {}: peer without proof of membership",
-                            short(&peer.node_id)
-                        );
-                        continue;
-                    }
-                    if self.admission.is_some() {
-                        peer.connection_verified = true;
-                    }
-
-                    let mut known = self.peers.write().await;
-
-                    // Where a peer answers anonymous tunnels is only believed
-                    // from its own signed announce: an unsigned snapshot could
-                    // send this node's calls to someone else.
-                    peer.anon_tunnel = known
-                        .get(&peer.node_id)
-                        .and_then(|previous| previous.anon_tunnel.clone());
-                    let Some(previous) = known.get(&peer.node_id) else {
-                        info!(
-                            "📋 Learned peer from gossip: {} layers={}-{}",
-                            short(&peer.node_id),
-                            peer.start_layer,
-                            peer.end_layer
-                        );
-                        known.insert(peer.node_id.clone(), peer);
-                        continue;
-                    };
-
-                    // PeerList carries a snapshot taken by another node. Do
-                    // not let an older snapshot roll back a fresher Announce,
-                    // but do apply a newer one so transitively learned peers
-                    // do not keep stale layer coverage forever.
-                    if peer.last_seen <= previous.last_seen {
-                        continue;
-                    }
-
-                    // A snapshot is nobody's signature: the addresses of a
-                    // peer whose own announce reaches this node stay the ones
-                    // it announced, or anyone could point it elsewhere with
-                    // a forged list.
-                    // Nor what it serves: a peer heard first hand is described
-                    // by its own announce, which arrives every few seconds. A
-                    // snapshot's copy can be stale and still look newer, because
-                    // `Heartbeat` refreshes `last_seen` without touching the
-                    // layers - a machine in two networks announces `0-0` in
-                    // the one it serves nothing for, and a node that kept that
-                    // copy rolled the serving peer back to empty here every
-                    // PeerList, taking it out of the plan.
-                    if self.heard_firsthand(&peer.node_id) {
-                        peer.model = previous.model.clone();
-                        peer.deploy_id = previous.deploy_id.clone();
-                        peer.deployment_name = previous.deployment_name.clone();
-                        peer.start_layer = previous.start_layer;
-                        peer.end_layer = previous.end_layer;
-                        peer.total_layers = previous.total_layers;
-                        peer.memory_mb = previous.memory_mb;
-                        peer.capabilities = previous.capabilities.clone();
-                        peer.inference_frame_capabilities =
-                            previous.inference_frame_capabilities.clone();
-                        peer.idle = previous.idle;
-                        peer.lent = previous.lent;
-                        peer.runtime_capacity = previous.runtime_capacity.clone();
-                        peer.tp = previous.tp.clone();
-                        peer.cluster_id = previous.cluster_id.clone();
-                        peer.addr = previous.addr.clone();
-                        peer.addr_candidates = previous.addr_candidates.clone();
-                        peer.pubkey = previous.pubkey.clone();
-                        peer.endpoint_id = previous.endpoint_id.clone();
-                        peer.endpoint_addrs = previous.endpoint_addrs.clone();
-                        peer.gateway_port = previous.gateway_port;
-                        peer.inference_port = previous.inference_port;
-                    }
-                    let address_changed = peer_address_changed(previous, &peer);
-                    let connection_verified = previous.connection_verified;
-                    let api_keys_active = previous.api_keys_active;
-                    // The other node's snapshot is the list the peer announces
-                    // **today**; what is inherited from here is only what this node knows and
-                    // the other does not - the observed address, which sees through NAT.
-                    //
-                    // Inheriting the whole list made a dead candidate immortal:
-                    // an address the peer stopped announcing came back in every
-                    // `PeerList`, and the set only grew. With temporary IPv6,
-                    // which rotates on its own, that is a new corpse per rotation.
-                    // Whoever already proved the address does not answer does not bring it
-                    // back.
-                    if peer.addr_candidates.is_empty() {
-                        for addr in &previous.addr_candidates {
-                            if self.routes.endpoint_is_discredited(&peer.node_id, addr) {
-                                continue;
-                            }
-                            peer.merge_observed(addr);
-                        }
-                    }
-                    peer.connection_verified = connection_verified;
-                    peer.api_keys_active = api_keys_active;
-                    if address_changed {
-                        self.routes.invalidate(&peer.node_id);
-                    }
-                    info!(
-                        "📋 Refreshed peer from gossip: {} layers={}-{}",
-                        short(&peer.node_id),
-                        peer.start_layer,
-                        peer.end_layer
-                    );
-                    known.insert(peer.node_id.clone(), peer);
-                }
-            }
+            P2PMessage::PeerList { peers } => self.apply_peer_list(peers).await,
 
             P2PMessage::Heartbeat { node_id, timestamp } => {
                 let mut peers = self.peers.write().await;
@@ -5486,17 +5558,20 @@ mod tests {
     #[test]
     fn an_announce_is_due_on_change_or_after_the_floor() {
         let start = std::time::Instant::now();
+        let floor = StdDuration::from_secs(ANNOUNCE_FLOOR_SECS);
         let mut last = None;
-        assert!(announce_due(&mut last, 1, start));
-        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(5)));
-        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(14)));
-        assert!(announce_due(&mut last, 1, start + StdDuration::from_secs(15)));
+        assert!(announce_due(&mut last, 1, start, floor));
+        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(5), floor));
+        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(14), floor));
+        assert!(announce_due(&mut last, 1, start + StdDuration::from_secs(15), floor));
         // A change does not wait for the floor.
-        assert!(announce_due(&mut last, 2, start + StdDuration::from_secs(16)));
-        assert!(!announce_due(&mut last, 2, start + StdDuration::from_secs(20)));
+        assert!(announce_due(&mut last, 2, start + StdDuration::from_secs(16), floor));
+        assert!(!announce_due(&mut last, 2, start + StdDuration::from_secs(20), floor));
         // The floor stays under the 30 s of earlier builds.
         assert!((ANNOUNCE_FLOOR_SECS as i64) * 2 <= 30);
         assert!(PEER_TIMEOUT_SECS >= (ANNOUNCE_FLOOR_SECS as i64) * 4);
+        // A fed member's announce still arrives within the peer timeout.
+        assert!((FED_ANNOUNCE_FLOOR_SECS as i64) < PEER_TIMEOUT_SECS);
     }
 
     /// The key ignores what changes on every round and follows what matters.

@@ -2,19 +2,21 @@
  * The top bar's networks icon, beside the Notification Center (plan task
  * 6.2): a wifi-style icon whose popover lists the own network and each
  * network this machine joined (`GET /api/ui/memberships`), with its role,
- * link state and peers, and Leave for a joined one. Drawn only when the
+ * link state and peers, Timeline for each (`NetworkJournalDialog`) and Leave
+ * for a joined one. Drawn only when the
  * machine is in at least one network besides its own; the own network alone
  * is already the top bar's network badge.
  */
 import clsx from "clsx";
 import { AnimatePresence, motion } from "framer-motion";
-import { LogOut, Server, Wifi, WifiOff } from "lucide-react";
+import { History, LogOut, Server, Wifi, WifiOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../../lib/queries";
 import { Confirm } from "../Confirm";
+import { NetworkJournalDialog } from "../NetworkJournal";
 
 const STATE_TONE: Record<string, string> = {
   connected: "bg-lime",
@@ -30,6 +32,7 @@ export function NetworksMenu() {
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState<RemoteMembershipView | null>(null);
   const [busy, setBusy] = useState(false);
+  const [timeline, setTimeline] = useState<{ id: string; name: string } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -67,6 +70,24 @@ export function NetworksMenu() {
       setLeaving(null);
     }
   };
+
+  // The timeline opens in a window of its own: the popover closes on any
+  // click outside it, the window's included.
+  const timelineButton = (networkId: string, name: string, testId: string) => (
+    <button
+      type="button"
+      data-testid={testId}
+      title={t("networkJournal.open")}
+      aria-label={t("networkJournal.open")}
+      onClick={() => {
+        setOpen(false);
+        setTimeline({ id: networkId, name });
+      }}
+      className="rounded-md p-1 text-muted hover:bg-fg/10 hover:text-fg"
+    >
+      <History className="h-3.5 w-3.5" />
+    </button>
+  );
 
   const row = (name: string, role: string, state: string, peers: number | null, testId: string, action?: React.ReactNode, serving = false) => (
     <li key={testId} data-testid={testId} data-state={state} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-fg/5">
@@ -114,7 +135,15 @@ export function NetworksMenu() {
           >
             <p className="px-2 pb-1 text-[0.72rem] font-semibold uppercase tracking-wide text-muted">{t("memberships.title")}</p>
             <ul className="grid gap-0.5">
-              {row(data.own.name || t("memberships.ownNetwork"), data.own.role, data.own.state, data.own.peers, "network-own", undefined, !data.worker_network_id)}
+              {row(
+                data.own.name || t("memberships.ownNetwork"),
+                data.own.role,
+                data.own.state,
+                data.own.peers,
+                "network-own",
+                timelineButton(data.own.network_id, data.own.name || t("memberships.ownNetwork"), "network-timeline-own"),
+                !data.worker_network_id,
+              )}
               {data.remote.map((m) =>
                 row(
                   m.label,
@@ -122,16 +151,19 @@ export function NetworksMenu() {
                   m.state,
                   m.peers,
                   `network-${m.network_id}`,
-                  <button
-                    type="button"
-                    data-testid={`network-leave-${m.network_id}`}
-                    title={t("memberships.leave")}
-                    aria-label={t("memberships.leave")}
-                    onClick={() => setLeaving(m)}
-                    className="rounded-md p-1 text-muted hover:bg-fg/10 hover:text-rose"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                  </button>,
+                  <>
+                    {timelineButton(m.network_id, m.label || m.name, `network-timeline-${m.network_id}`)}
+                    <button
+                      type="button"
+                      data-testid={`network-leave-${m.network_id}`}
+                      title={t("memberships.leave")}
+                      aria-label={t("memberships.leave")}
+                      onClick={() => setLeaving(m)}
+                      className="rounded-md p-1 text-muted hover:bg-fg/10 hover:text-rose"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                    </button>
+                  </>,
                   m.serving,
                 ),
               )}
@@ -149,6 +181,7 @@ export function NetworksMenu() {
         onConfirm={leave}
         onCancel={() => setLeaving(null)}
       />
+      {timeline && <NetworkJournalDialog networkId={timeline.id} name={timeline.name} onClose={() => setTimeline(null)} />}
     </div>
   );
 }

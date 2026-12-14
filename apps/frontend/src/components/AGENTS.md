@@ -318,12 +318,14 @@ Per-file list:
   icon, the node's English summary, the error of its detail, the time and
   how many times it repeated; "Warnings and errors only" filters.
   `NetworkJournalDialog` puts it in a `Modal`; opened from My Machine's
-  memberships and the Networks screen's side panel. Tests in
+  memberships, the Networks screen's side panel, the top bar's networks
+  menu and the bell's network notices. Tests in
   `NetworkJournal.test.tsx`.
 - `pieces/NetworksMenu.tsx` - the top bar's networks icon (plan task 6.2),
   drawn only with at least one membership: the own network and each joined
-  network with role, link state and peers (`useMemberships`), and Leave with
-  a confirmation. Chat and Credit per membership are not in it yet. Tests in
+  network with role, link state and peers (`useMemberships`), a Timeline
+  button on each row (own network too) opening `NetworkJournalDialog`
+  outside the popover, and Leave with a confirmation. Chat and Credit per membership are not in it yet. Tests in
   `pieces/NetworksMenu.test.tsx`. When this machine works for another network
   (a remote `worker` membership, delegated or not) the icon carries a server
   mark and its title names that network (need-to-know workers spec, 12.6).

@@ -266,17 +266,55 @@ the same rule that makes a node relay for its own network by default.
 - Answers are not authenticated, and they do not need to be: every record a
   host returns is validated. A host that answers garbage is skipped and
   remembered for a while.
-- Limit: `get_peers` returns IPv4 addresses only (`SocketAddrV4`). A host
-  reachable only over IPv6 is found through the seeds or through other hosts
-  (section 5.4), not through the rendezvous.
+- The address is not the host's to choose: the DHT nodes store the IP the
+  `announce_peer` came from (the host's public IPv4, after any NAT); only the
+  port is explicit. The host announces its gateway port, which its NAT report
+  already shows reachable.
+
+#### IPv4 only
+
+The rendezvous finds IPv4 hosts only, for two reasons:
+
+- **The protocol.** A BEP 5 `get_peers` answer carries each peer as 6 bytes,
+  4 of IPv4 address and 2 of port. IPv6 came later as BEP 32, a separate and
+  much smaller DHT with 18-byte entries.
+- **The crate.** `mainline` 8.0.1 implements the IPv4 DHT only: its socket
+  refuses IPv6 (`rpc/socket.rs`, "KrpcSocket does not support Ipv6") and it
+  rejects an 18-byte entry (`Ipv6Unsupported`, `common/messages.rs`).
+
+pkarr's DHT path has the same limit today: a machine with no IPv4 resolves
+keys through pkarr's HTTP relays.
+
+What this means:
+
+- **Dual-stack machines** lose nothing: the rendezvous gives them an IPv4 host,
+  and everything after it, IPv6 addresses included, comes from the hosts
+  (section 5.4).
+- **IPv6-only hosts** are found through the host exchange: its entries carry
+  the host's pkarr key, and the key resolves to every address (section 5.4).
+- **IPv6-only clients** cannot use the rendezvous at all and rely on the
+  seeds, so every seed must be reachable over IPv6 (section 5.4).
+
+Rejected: a DHT crate with BEP 32 (none mature in Rust, and the IPv6 DHT has
+few nodes); a shared signed entry under one well-known key (BEP 44, as pkarr
+uses), which would make every host hold the same private key.
 
 ### 5.4 Seeds and host exchange
 
 - A built-in seed list, as `DEFAULT_DIRECTORY_RELAYS` is today, plus
   `POM_PUBLIC_DIRECTORY` and the directory settings: the floor when the DHT is
-  blocked or empty.
+  blocked or empty, and the only way in for a machine with no IPv4. **Every
+  built-in seed must be reachable over IPv6 as well as IPv4**; a seed is
+  named by its pkarr key (resolved to all its addresses), not by an IPv4
+  literal.
 - Each host also answers `GET /api/public/directory/hosts`: the hosts it
-  synced with recently. A machine that reaches one host learns others.
+  synced with recently, each as `{pkarr_key, addrs, gateway_port, seen_at}`.
+  The client prefers the key: resolved through pkarr it gives every address
+  the host publishes, IPv6 included, and the host must then prove that key
+  on the connection (its node certificate, as between nodes), so a host
+  list cannot point a client at an impostor. `addrs` is a hint for a client
+  that cannot resolve the key at that moment. A machine that reaches one host
+  learns the others, IPv6-only hosts included.
 
 ### 5.5 Keeping hosts in sync without heartbeats
 
@@ -377,6 +415,9 @@ Each phase ships alone and works in a network of mixed builds.
 - **DHT rendezvous poisoning.** Anyone can announce under the hash. Bounded by
   validation of every record, by skipping hosts that answer garbage, and by
   the seeds.
+- **IPv6-only machines.** They depend on the seeds being up and reachable over
+  IPv6 (section 5.3, "IPv4 only"); a seed outage leaves them with their cached
+  list until it returns.
 - **Clock skew** on record expiry: already handled by
   `PUBLIC_DIRECTORY_CLOCK_SKEW_SECS`.
 
@@ -387,7 +428,7 @@ Each phase ships alone and works in a network of mixed builds.
 - Time for a member to see another member's new deployment (today up to 5 s;
   target under 1 s through the feed).
 - Time for a brand-new machine to show the public list, DHT only, seeds only,
-  and cached.
+  and cached; and from an IPv6-only machine, seeds only.
 
 ## Out of scope
 

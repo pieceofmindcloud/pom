@@ -206,7 +206,8 @@ pub use lifecycle::*;
 pub use lobby::*;
 pub(crate) use membership::*;
 pub(crate) use membership_feed::{
-    feed_changed, internal_feed, note_key_rotation, safety_net_due, spawn_membership_feeds, FEED_PATH,
+    feed_changed, internal_entry, internal_feed, note_key_rotation, safety_net_due, spawn_membership_feeds,
+    ENTRY_PATH, FEED_PATH,
 };
 use memberships_ui::*;
 pub(crate) use network_watch::spawn_network_watch;

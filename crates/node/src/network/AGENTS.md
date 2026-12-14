@@ -250,9 +250,14 @@ dedicated or member, with iroh's hole punching), are in
   runs a probe on `/handshake` before registering the peer. Every announce is
   signed by the node key (`sign_announce`, key from `set_announce_key`), and the
   UDP receive loop drops one that is unsigned, signed by another key or stale
-  (`verify_udp_announce`); a `PeerList` never moves the addresses nor the assignment (model, layers,
-  capabilities) of a peer whose
-  own announce arrived in the last 30 s (`firsthand`, `insert_announced_peer`).
+  (`verify_udp_announce`); a `PeerList` (`apply_peer_list`, also what an
+  admin's membership feed directory goes through) never moves the addresses
+  nor the assignment (model, layers, capabilities) of a peer whose
+  own announce arrived in the last 60 s (`firsthand`, `insert_announced_peer`).
+  `accept_entry` takes a member's own announce sent over HTTP to its admin
+  through the same UDP checks; `refresh_seen` keeps the members a live feed
+  lists seen; `note_feed_frame` / `announce_floor` slow the announce to 45 s
+  while that feed is live.
   `is_member_key` answers whether a node key is an admin of the chain, a peer the
   roster vouches, or this node's own key (the peers table never
   holds this node, and a worker that is the gateway of its own request dials its

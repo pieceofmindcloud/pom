@@ -416,9 +416,12 @@ a forged address there reaches only a node the TLS pinning then refuses.
    start (sends `PeerRequest` to each configured bootstrap).
 3. **Gossip (5 s rounds, 15 s floor):** every `GOSSIP_INTERVAL_SECS` the
    node looks at its announce and sends it (bootstrap + live peers + local
-   broadcast) only when it changed or `ANNOUNCE_FLOOR_SECS` (15 s) went by
-   (`announce_due` over `Network::announce_key`, which leaves out
-   `timestamp` and `memory_mb`); every round it runs `discovery_sweep` and
+   broadcast) only when it changed or `Network::announce_floor` went by -
+   `ANNOUNCE_FLOOR_SECS` (15 s), or `FED_ANNOUNCE_FLOOR_SECS` (45 s) while an
+   admin's membership feed carries this member's directory entry
+   (`http-api.md`, "Membership feed") - (`announce_due` over
+   `Network::announce_key`, which leaves out `timestamp` and `memory_mb`);
+   every round it runs `discovery_sweep` and
    expires the dead. When there is an `advertise_addr`,
    the announcement only contains that endpoint, not the enumeration of local
    interfaces.
@@ -855,8 +858,8 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   replaces libp2p's AutoNAT.
 - **Gossip** (`iroh-gossip`, topic `SHA256("pom/announce/1.0.0")`, messages up
   to 64 KiB). `main.rs` publishes the `Announce` of each network this node is in
-  when it changes and at least every 15 s (`announce_due`, as the UDP
-  round), with or without an assignment, and the frame is the same as UDP's
+  when it changes and at least once per `Network::announce_floor` (15 s, 45 s
+  with a live membership feed; `announce_due`, as the UDP round), with or without an assignment, and the frame is the same as UDP's
   (`Network::gossip_announce_bytes` -> `self_announce`). iroh-gossip
   authenticates only the neighbor that **delivered** a message, not its author,
   so every announce goes out sealed: the node key's signature over

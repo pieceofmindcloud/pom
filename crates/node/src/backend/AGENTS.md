@@ -568,8 +568,11 @@ boundary.
 - `webui/membership_feed.rs` - the membership feed: a member's long-lived
   `POST /api/internal/membership/feed` to an admin, which pushes the chain,
   revocations, the member's own vouch, relay passes, the principal's
-  settings and the deployment view as NDJSON lines when they change
-  (`feed_changed`, called from the hooks that change them). The member
+  settings, the deployment view and the member directory (`directory`
+  frames, need to know, diffed per subscriber) as NDJSON lines when they
+  change (`feed_changed`, called from the hooks that change them); the
+  member hands its own announce back at `POST /api/internal/membership/entry`
+  (`internal_entry`, `send_entries`). The member
   side (`spawn_membership_feeds`, one per network) applies the frames, and
   `safety_net_due` holds the exchanges to one run per 10 min while the feed
   is live. Contract: `http-api.md`, "Membership feed".

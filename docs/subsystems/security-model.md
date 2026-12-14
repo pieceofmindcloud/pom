@@ -52,7 +52,7 @@ are either workers or visitors.
   with visitors only to a requester it knows as an admin or a worker
   (`Network::peer_list_for`). The role is the peer's roster vouch, else its
   announced profile. A visitor's own announce goes straight to
-  its admins, never on the gossip topic or the LAN broadcast
+  its admins, never on the LAN broadcast
   (`p2p-network.md`, "Admission before the `peers` table").
 - Since phase B of the admin-hub routing a **worker** delegates its generation
   requests to an admin entry node too, always (no escape hatch). The entry

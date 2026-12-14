@@ -2223,6 +2223,10 @@ async fn answer_lobby_request(
         }
         chat.member_departed(&node_id);
         chat.request_rotation(&node_id);
+        // Out of the peers at once: the table would have kept it until its
+        // last announce aged out, and the lobby refused it meanwhile as
+        // `already_member` when it asked to join again.
+        network.drop_departed(&node_id).await;
         return LobbyResponse {
             accepted: true,
             node_id,
@@ -2340,7 +2344,12 @@ async fn answer_lobby_request(
     }
     let peers = network.alive_peers().await;
     // A member has the authenticated room; the lobby path is for outsiders.
-    if node_id == network.node_id || peers.iter().any(|member| member.node_id == node_id) {
+    // A node that just left, and was not approved again since, is an
+    // outsider even while an announce of it is still in the table.
+    let still_a_member = |member: &crate::network::PeerInfo| {
+        member.node_id == node_id && !chat.left_and_not_readmitted(&node_id)
+    };
+    if node_id == network.node_id || peers.iter().any(still_a_member) {
         return LobbyResponse::rejected("already_member");
     }
     let mut card = match &request {

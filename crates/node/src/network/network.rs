@@ -3668,6 +3668,15 @@ impl Network {
         }
     }
 
+    /// Takes a member that said it is leaving out of the peers table at once,
+    /// instead of when its last announce ages out.
+    pub(crate) async fn drop_departed(&self, node_id: &str) {
+        if self.peers.write().await.remove(node_id).is_some() {
+            self.routes.invalidate(node_id);
+            info!("peer {} removed: it left the network", short(node_id));
+        }
+    }
+
     /// Whether the node with `node_id`/`pubkey` is a member of this network now:
     /// an admin of the chain, or a peer the roster vouches - the approval an
     /// admin signed (phase C of the admin-hub routing). The membership token

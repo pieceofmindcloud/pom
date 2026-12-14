@@ -4432,6 +4432,7 @@ mod replicated_admin_logs_tests {
         let trust_document = serde_json::to_string(&state.admin_trust.document())
             .expect("test document must serialize");
         let network = crate::public_directory::PublicDirectoryNetwork {
+            withdrawn: false,
             protocol: crate::network::NETWORK_PROTOCOL,
             cluster_id: "test-cluster".into(),
             name: "Rede federada".into(),
@@ -4519,6 +4520,81 @@ mod replicated_admin_logs_tests {
         assert_eq!(networks[0].discovered_via, "directory");
         assert_eq!(state.database.public_directory_records().unwrap().len(), 1);
         server.abort();
+    }
+
+    /// A signed withdrawal supersedes the listed record: hosts keep it, the
+    /// listing no longer shows the network, and the records route filters by
+    /// publisher and fingerprint.
+    #[tokio::test]
+    async fn a_withdrawal_takes_the_network_out_of_the_listing() {
+        let state = testkit::state_with("host", vec![]).await;
+        state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+        let document = state.admin_trust.document();
+        let network = crate::public_directory::PublicDirectoryNetwork {
+            withdrawn: false,
+            protocol: crate::network::NETWORK_PROTOCOL,
+            cluster_id: document.anchor.cluster_id.clone(),
+            name: "Listed".into(),
+            fingerprint: crate::admin_trust::anchor_fingerprint(&document),
+            trust_document: serde_json::to_string(&document).unwrap(),
+            organization: String::new(),
+            description: String::new(),
+            rules: String::new(),
+            channels: String::new(),
+            country_code: String::new(),
+            country_name: String::new(),
+            city: String::new(),
+            geo_label: String::new(),
+            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            accepted_enrollments: Default::default(),
+            public_stats: false,
+            lobby_chat: false,
+            location: None,
+            relay_hints: Vec::new(),
+            directory_replicas: Vec::new(),
+        };
+        let now = crate::public_directory::current_time_secs().unwrap();
+        let sign = |sequence, network| {
+            crate::public_directory::SignedPublicDirectoryRecord::sign(
+                &state.authority_signing_key,
+                sequence,
+                now,
+                network,
+            )
+            .unwrap()
+        };
+        let listed = sign(1, network.clone());
+        let accepted = accept_public_directory_record(State(state.clone()), Json(listed)).await;
+        assert_eq!(accepted.status(), StatusCode::CREATED);
+        let shown = |state: GatewayState| async move {
+            let response =
+                public_networks(State(state), Query(PublicNetworksQuery::default())).await.into_response();
+            let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+            serde_json::from_slice::<Vec<PublicNetworkView>>(&body).unwrap().len()
+        };
+        assert_eq!(shown(state.clone()).await, 1);
+
+        let withdrawal = sign(2, crate::public_directory::PublicDirectoryNetwork { withdrawn: true, ..network.clone() });
+        let accepted = accept_public_directory_record(State(state.clone()), Json(withdrawal)).await;
+        assert!(accepted.status().is_success());
+        assert_eq!(shown(state.clone()).await, 0, "withdrawn: no longer listed");
+
+        let filtered = |query: &str| {
+            let state = state.clone();
+            let uri: axum::http::Uri = format!("/records?{query}").parse().unwrap();
+            let query = Query::<DirectoryRecordsQuery>::try_from_uri(&uri).unwrap();
+            async move {
+                let response = public_directory_records(State(state), Some(query)).await.into_response();
+                let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+                let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                value["records"].as_array().unwrap().clone()
+            }
+        };
+        let held = filtered(&format!("fingerprints={}", network.fingerprint)).await;
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0]["sequence"], 2);
+        assert_eq!(held[0]["network"]["withdrawn"], true);
+        assert!(filtered("publishers=someone-else").await.is_empty());
     }
 }
 
@@ -4698,6 +4774,7 @@ pub(crate) mod testkit {
         let bench_dir = std::env::temp_dir().join(format!("pom-testkit-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&bench_dir).expect("testkit folder");
         let auth = Arc::new(RwLock::new(Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

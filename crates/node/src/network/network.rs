@@ -7124,6 +7124,7 @@ mod tests {
     ) -> crate::auth::AuthState {
         use crate::config::Config;
         Arc::new(RwLock::new(Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

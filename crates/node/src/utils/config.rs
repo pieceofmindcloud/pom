@@ -473,6 +473,34 @@ pub struct ApiKey {
     pub engine_scopes: Vec<String>,
 }
 
+/// Whether a machine hosts the public directory (`Config.directory_host`).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DirectoryHostMode {
+    /// Hosts on the principal of a public network the internet reaches.
+    #[default]
+    Auto,
+    /// Hosts whatever the network.
+    On,
+    /// Answers only its own network's record and takes none.
+    Off,
+}
+
+impl DirectoryHostMode {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "on" => Some(Self::On),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -563,6 +591,11 @@ pub struct Config {
     /// mode was fixed at startup.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_iroh: bool,
+    /// Whether this machine hosts the public directory for other networks
+    /// (spec `2026-12-13-directory-without-gossip-design.md`, section 6):
+    /// a property of the machine, it spends its bandwidth.
+    #[serde(default, skip_serializing_if = "DirectoryHostMode::is_auto")]
+    pub directory_host: DirectoryHostMode,
     /// Address other nodes should keep for this one, e.g.
     /// `"[2804:d55:5579:1000:89f3:3f94:7c07:e183]:42777"` or just the bare IPv6.
     ///
@@ -1751,6 +1784,7 @@ mod tests {
     #[test]
     fn test_roundtrip_principal_config() {
         let cfg = Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -1868,6 +1902,7 @@ mod tests {
     #[test]
     fn test_roundtrip_node_config() {
         let cfg = Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2135,6 +2170,7 @@ mod tests {
             uuid::Uuid::new_v4()
         ));
         let mut cfg = Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2349,6 +2385,7 @@ mod tests {
     #[test]
     fn test_active_api_key() {
         let cfg = Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

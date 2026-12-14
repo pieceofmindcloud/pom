@@ -99,6 +99,8 @@ mod network_view;
 mod deploy;
 #[path = "models/deployment.rs"]
 mod deployment;
+#[path = "backend/directory_hosts.rs"]
+mod directory_hosts;
 #[path = "backend/devupdate.rs"]
 mod devupdate;
 #[path = "inference/direct.rs"]
@@ -498,6 +500,12 @@ struct Args {
     #[arg(long)]
     no_iroh: bool,
 
+    /// Whether this machine hosts the public directory for this run:
+    /// `auto`, `on` or `off` (spec 2026-12-13, section 6). The screen shows
+    /// it locked; without it the saved `directory_host` applies.
+    #[arg(long, value_parser = ["auto", "on", "off"])]
+    directory_host: Option<String>,
+
     /// Linux: also install the local web CA in the system trust store, which
     /// every user of the machine reads (asks for root through `pkexec`).
     /// Without it the CA goes only to this user's browser databases.
@@ -544,6 +552,7 @@ const ARG_ENV: &[(&str, &str)] = &[
     ("no_discovery", "NO_DISCOVERY"),
     ("no_pkarr", "NO_PKARR"),
     ("no_iroh", "NO_IROH"),
+    ("directory_host", "DIRECTORY_HOST"),
     ("trust_ca_system_wide", "TRUST_CA_SYSTEM_WIDE"),
 ];
 
@@ -577,6 +586,9 @@ fn parse_args() -> Args {
     args.gateway_port_from_env = from_env("gateway_port");
     args.port_from_cli = from_cli("port");
     args.gateway_port_from_cli = from_cli("gateway_port");
+    if let Some(mode) = args.directory_host.as_deref().and_then(config::DirectoryHostMode::parse) {
+        crate::directory_hosts::set_cli_override(mode);
+    }
     args
 }
 
@@ -1296,6 +1308,7 @@ fn blank_config(gateway_port: u16, p2p_port: u16) -> config::Config {
         // fresh network still reaches NAT-hidden visitors through relays
         // (spec 2026-11-15).
         no_iroh: false,
+        directory_host: Default::default(),
         retired_tls_required: (),
         saved_at: None,
         profile: crate::profile::NodeProfile::Admin,
@@ -1988,6 +2001,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::webui::spawn_gpu_metrics_sampler(gw_state.clone());
     crate::gateway::spawn_directory_board_publisher(gw_state.clone());
     crate::gateway::spawn_directory_publisher(gw_state.clone());
+    crate::directory_hosts::spawn_directory_hosts(gw_state.clone());
     crate::webui::spawn_admission_poller(gw_state.clone());
     crate::webui::spawn_member_list_keeper(gw_state.clone());
     crate::webui::spawn_membership_keeper(gw_state.clone());

@@ -1028,6 +1028,40 @@ of trust: the Ed25519 signature, chain of trust, cluster and fingerprint are
 validated by the reader and by the ingress. Records expire in seven days and the
 cache keeps at most 1024 items.
 
+**Directory hosts** (`backend/directory_hosts.rs`, spec
+`2026-12-13-directory-without-gossip-design.md`, phase 3) make the replica a
+role any machine takes on. `Config.directory_host` (`auto`, `on`, `off`;
+`--directory-host` / `POM_DIRECTORY_HOST` fixes it for a run) decides: `off`
+answers only its own network's record and takes none (403 `not_hosting`),
+`auto` and `on` answer and take records as every node did before, and a
+machine *hosts* - syncs with other hosts and lists itself - with `on`, or
+with `auto` while it is the principal of a public network the NAT report says
+the internet reaches. A reachable host with iroh on announces its gateway
+port on the Mainline DHT under `SHA1("<slug>-directory/1")` every 30 min
+(`mainline` crate, IPv4 only, see the spec); a machine looking for hosts asks
+the same hash (`get_peers`). Hosts also list each other at
+`GET /api/public/directory/hosts` (`{pkarr_key, addrs, gateway_port,
+seen_at}`, keyed hosts heard within the hour), and the seeds are the
+built-in directory relay keys, resolved through pkarr. A keyed host is
+dialed with the client pinned to its key; an address the rendezvous gave is
+dialed unpinned, since every record is validated anyway. Every 10 min a host
+compares digests with up to 3 hosts (`GET /api/public/directory/digest`,
+`{publisher, fingerprint, sequence}` per record - keyed by publisher, the
+record's identity in the merge) and fetches only the newer ones
+(`GET /api/public/directory/records?publishers=...`; `?fingerprints=` also
+filters). A machine that does not host does one such round with 2 hosts
+when it lists the public networks, at most once a minute
+(`directory_hosts::lookup`). The principal pushes its record to up to 3 hosts
+and to the configured replicas when it changes - a settings save wakes the
+republisher (`directory_record_changed`) - and when it re-signs at a third of
+its life. Turning discovery off publishes a signed withdrawal once
+(`PublicDirectoryNetwork.withdrawn`, a higher sequence that supersedes the
+listing; left out of the signed bytes when false), and the listings skip
+withdrawn records. The relay board publication (`spawn_directory_publisher`)
+goes out when the listing changes and otherwise every `PUBLICATION_REFRESH`
+(4 min), inside the 5 min a relay on an earlier build keeps it, instead of
+every 90 s.
+
 A private node can query the catalog over outgoing HTTP(S), without a public
 IPv6, an inbound port or a relay. To keep isolation, it does not query UDP/
 gossip/pkarr candidates of its own private network and publishes no public

@@ -497,6 +497,10 @@ Per-file list:
   Leaflet is its own chunk and the tiles (the only third-party request of the
   admin UI's location flow) are fetched only while the dialog is open. A tile
   error is reported so the dialog can say the map is unavailable.
+- `RelayOptions.tsx` - also `DirectoryHostChoice` ("Help other machines find
+  public networks", `useDirectoryHost`, `/api/ui/network/directory-host`):
+  Automatic / On / Off, saved live, locked while the command line fixed it,
+  drawn under the relay cards and, behind a NAT, alone in the panel.
 - `RelayOptions.tsx` - Whom this machine relays for: three cards
   (`RelayChoices`: any network, with the "Recommended" badge, this network,
   file transfers of this network) read from `GET /api/ui/network/relay`

@@ -763,6 +763,12 @@ boundary.
   because the scheduler and the socket's grouping are not part of the SSE contract.
 - `tool_call.rs` (725) - tool-call text rendering + `TagScanner` output scan.
 - `devupdate.rs` (647) - env-gated remote `git pull` + rebuild + self-restart.
+- `directory_hosts.rs` - public directory hosts (directory spec 2026-12-13,
+  phase 3): the `directory_host` choice and its `--directory-host` override,
+  the Mainline DHT rendezvous, the known hosts, the digest sync, the push of
+  a principal's record, and `/api/public/directory/{digest,hosts}` plus
+  `/api/ui/network/directory-host`. Contract: `p2p-network.md`, "Federated
+  directory of public networks".
 - `admin.rs` - the operator's control plane: nodes, blocking, keys and
   authority. `promote_node_to_admin` refuses an inference target before
   signing, records the grant, delivers the chain to the target and takes the

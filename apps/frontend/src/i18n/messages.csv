@@ -2424,6 +2424,15 @@ network.countryRequired,Required for a public network,Obrigatório para uma rede
 "network.deploymentsVisibleTo","Who sees the deployed models","Quem vê os modelos implantados"
 network.description,Description,Descrição
 network.detached,Disconnected from network,Fora da rede
+network.directoryHost,Help other machines find public networks,Ajudar outras máquinas a encontrar redes públicas
+network.directoryHostHint,Keeps the signed list of public networks and answers machines looking for one. Automatic hosts while this machine is the principal of a public network the internet reaches.,Guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Automático hospeda enquanto esta máquina é a principal de uma rede pública que a internet alcança.
+network.directoryHostMode.auto,Automatic,Automático
+network.directoryHostMode.off,Off,Desligado
+network.directoryHostMode.on,On,Ligado
+network.directoryHostSaved,The directory choice applies within a minute.,A escolha do diretório vale em até um minuto.
+network.directoryHostState.hosting,Hosting the public directory,Hospedando o diretório público
+network.directoryHostState.not_hosting,Not hosting the public directory,Não hospeda o diretório público
+network.directoryHostState.unreachable,Not hosting: the internet does not reach this machine,Não hospeda: a internet não alcança esta máquina
 network.download,Download,Baixar
 network.enrollment.visitor,Visitor,Visitante
 network.enrollment.worker,Worker,Worker

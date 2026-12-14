@@ -473,6 +473,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // Hosting the public directory spends this machine's bandwidth: its
+    // operator's choice (spec 2026-12-13, section 6).
+    RouteRule {
+        prefix: "/api/ui/network/directory-host",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // The machine's transport mode is its operator's choice too: no other
     // node turns iroh on or off here (spec 2026-11-15).
     RouteRule {
@@ -1190,6 +1197,7 @@ mod policy_tests {
             RouteScope::LocalOnly
         );
         assert_eq!(scope_of("/api/ui/network/relay"), RouteScope::LocalOnly);
+        assert_eq!(scope_of("/api/ui/network/directory-host"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/network/transport"), RouteScope::LocalOnly);
         assert_eq!(
             scope_of("/api/ui/network/admin-authority"),

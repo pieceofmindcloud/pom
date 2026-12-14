@@ -60,6 +60,17 @@ last):
   expiring; none of these routes carries bootstrap data, addresses or private
   network credentials: the record names the network by the publisher's key and
   the relays by `relay_hints` (relay URLs with host names, never IPs).
+  GET takes `?publishers=` and `?fingerprints=` (comma separated) to answer
+  only those records. `GET /api/public/directory/digest` (`{version,
+  entries: [{publisher, fingerprint, sequence}]}`) and
+  `GET /api/public/directory/hosts` (`{hosts: [{pkarr_key, addrs,
+  gateway_port, seen_at}]}`) are the directory hosts' sync routes
+  (`directory_hosts.rs`). With `directory_host: off` the GET answers only this
+  node's own record, and POST, the digest and the hosts answer 403
+  `not_hosting` (`p2p-network.md`, "Federated directory of public networks").
+  `GET/POST /api/ui/network/directory-host` (`LocalOnly`) read and save that
+  choice: `{mode, effective, fixed, state: hosting|not_hosting|unreachable,
+  announces, hosts_known}`, `POST {mode}`.
 - **Public networks** (`gateway/http.rs`, no authentication): `GET
   /api/public/network` (the local network, when public) and `GET
   /api/public/networks` (local, directory and pkarr candidates) return

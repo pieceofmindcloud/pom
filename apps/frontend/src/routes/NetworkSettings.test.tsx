@@ -72,7 +72,9 @@ vi.mock("../lib/guide", () => ({
 }));
 vi.mock("../lib/api", () => ({
   api: {
-    get: vi.fn(async (path: string) => path.includes("trust-share")
+    get: vi.fn(async (path: string) => path.includes("directory-host")
+      ? Promise.reject(new Error("no route"))
+      : path.includes("trust-share")
       ? queryMocks.trustShare
       : path.endsWith("/network/relay")
         ? { everyone: false, cluster: true, transfers: true, fixed: { everyone: false, no_cluster: false, no_transfers: false }, reachable: queryMocks.relayReachable, serving: queryMocks.relayReachable }

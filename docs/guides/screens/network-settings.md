@@ -27,6 +27,8 @@ On a public network, the location on a map, which the directory uses for the dis
 :::cards
 ### Relay
 When the internet reaches this machine, it relays for the members of its own network by default; relaying for everyone is an option here.
+### Public directory
+Below the relay, "Help other machines find public networks" decides whether this machine keeps the signed list of public networks and answers the machines looking for one. Automatic does it while this machine is the principal of a public network the internet reaches; Off keeps only its own network listed.
 ### NAT traversal
 The panel tells, for two machines that cannot see each other, at which of the three steps it fails: the NAT report, the relays or the hole punch.
 ### Admitted machines

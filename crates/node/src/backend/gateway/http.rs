@@ -23,6 +23,14 @@ pub(crate) fn build_app(state: GatewayState) -> Router {
         .route("/api/public/networks", get(public_networks))
         .route("/api/public/networks/locate", get(locate_public_network))
         .route(
+            "/api/public/directory/digest",
+            get(crate::directory_hosts::directory_digest),
+        )
+        .route(
+            "/api/public/directory/hosts",
+            get(crate::directory_hosts::directory_hosts),
+        )
+        .route(
             "/api/public/directory/records",
             get(public_directory_records)
                 .post(accept_public_directory_record)
@@ -613,6 +621,7 @@ fn directory_network_from_view(
         location: view.location.clone(),
         relay_hints: view.relay_hints.clone(),
         directory_replicas: view.directory_replicas.clone(),
+        withdrawn: false,
     }
 }
 
@@ -686,6 +695,9 @@ fn validate_public_directory_semantics(
 async fn read_directory_records(
     state: &GatewayState,
 ) -> Vec<crate::public_directory::SignedPublicDirectoryRecord> {
+    // The directory hosts first (spec 2026-12-13, phase 3): what they hold
+    // newer lands in the cache the replicas' merge reads.
+    crate::directory_hosts::lookup(state).await;
     let (records, learned) = merge_directory_replicas(
         &state.database,
         &state.peer_http.plain(),
@@ -706,7 +718,7 @@ pub(crate) async fn directory_public_networks(
 ) -> Vec<PublicNetworkView> {
     let (records, _) = merge_directory_replicas(database, client, replicas).await;
     let mut networks: Vec<PublicNetworkView> = Vec::new();
-    for record in records {
+    for record in records.into_iter().filter(|record| !record.network.withdrawn) {
         add_or_upgrade(&mut networks, view_from_directory_record(record));
     }
     networks
@@ -818,12 +830,24 @@ async fn merge_directory_replicas(
     }))
     .await;
 
+    merge_into_directory_cache(database, responses.into_iter().flatten().flatten().collect())
+}
+
+/// Validates `incoming` and merges it into the cached records, saving them
+/// when anything changed. Returns the cache and the records it learned.
+pub(crate) fn merge_into_directory_cache(
+    database: &crate::db::PomDb,
+    incoming: Vec<crate::public_directory::SignedPublicDirectoryRecord>,
+) -> (
+    Vec<crate::public_directory::SignedPublicDirectoryRecord>,
+    Vec<crate::public_directory::SignedPublicDirectoryRecord>,
+) {
     let now = crate::public_directory::current_time_secs()
         .unwrap_or_else(|_| chrono::Utc::now().timestamp());
     let mut records = database.public_directory_records().unwrap_or_default();
     let mut changed = false;
     let mut learned = Vec::new();
-    for incoming in responses.into_iter().flatten().flatten() {
+    for incoming in incoming {
         if let Err(error) = validate_public_directory_semantics(&incoming) {
             warn!("federated directory record refused: {error:#}");
             continue;
@@ -894,19 +918,41 @@ async fn replicate_directory_records(
 
 async fn publish_local_directory_record(state: &GatewayState) -> Result<()> {
     let settings = directory_settings(state);
-    if settings.replicas.is_empty() {
-        return Ok(());
-    }
     if !state.network.is_principal() {
         return Ok(());
     }
-    let Some(local) = local_public_network(state).await else {
-        return Ok(());
-    };
     let now = crate::public_directory::current_time_secs()?;
     let mut records = state.database.public_directory_records()?;
-    let desired = directory_network_from_view(&local);
     let publisher = hex::encode(state.authority_signing_key.verifying_key().as_bytes());
+    let desired = match local_public_network(state).await {
+        Some(local) => directory_network_from_view(&local),
+        None => {
+            // Discovery off: a network still listed is withdrawn once, with
+            // a signed record that supersedes the listed one (spec
+            // 2026-12-13, 5.1). Nothing when it never was listed.
+            let Some(listed) = records
+                .iter()
+                .filter(|record| record.publisher_pubkey == publisher)
+                .max_by_key(|record| record.sequence)
+            else {
+                return Ok(());
+            };
+            if listed.network.withdrawn {
+                return Ok(());
+            }
+            crate::public_directory::PublicDirectoryNetwork {
+                withdrawn: true,
+                ..listed.network.clone()
+            }
+        }
+    };
+    if desired.withdrawn
+        && records
+            .iter()
+            .any(|record| record.publisher_pubkey == publisher && record.network == desired)
+    {
+        return Ok(());
+    }
     if records.iter().any(|record| {
         record.publisher_pubkey == publisher
             && record.network == desired
@@ -933,6 +979,13 @@ async fn publish_local_directory_record(state: &GatewayState) -> Result<()> {
     let _ = crate::public_directory::merge_record(&mut records, record.clone(), now)?;
     state.database.save_public_directory_records(&records)?;
 
+    // On change only (spec 2026-12-13, 5.5): up to three directory hosts,
+    // then the configured replicas as before.
+    if !cfg!(test) {
+        let state = state.clone();
+        let pushed = record.clone();
+        tokio::spawn(async move { crate::directory_hosts::push(&state, &pushed).await });
+    }
     let client = state.peer_http.plain();
     let sends = futures::future::join_all(settings.replicas.into_iter().map(|base| {
         let client = client.clone();
@@ -955,6 +1008,19 @@ async fn publish_local_directory_record(state: &GatewayState) -> Result<()> {
     Ok(())
 }
 
+/// Wakes the directory republisher: the network's listing may have changed.
+pub(crate) fn directory_record_changed() {
+    directory_record_signal().notify_one();
+}
+
+fn directory_record_signal() -> &'static tokio::sync::Notify {
+    static SIGNAL: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+    SIGNAL.get_or_init(tokio::sync::Notify::new)
+}
+
+/// Signs and pushes this principal's record when it changes (settings saved,
+/// `directory_record_changed`) and re-signs it at a third of its life; the
+/// 30 min tick only looks, it sends nothing that did not change.
 pub(crate) fn spawn_public_directory_republisher(state: GatewayState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(30 * 60));
@@ -963,24 +1029,78 @@ pub(crate) fn spawn_public_directory_republisher(state: GatewayState) {
             if let Err(error) = publish_local_directory_record(&state).await {
                 warn!("publication to the federated directory failed: {error:#}");
             }
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                _ = directory_record_signal().notified() => {
+                    // Settings saves come in bursts.
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
+            }
         }
     });
 }
 
-async fn public_directory_records(State(state): State<GatewayState>) -> impl IntoResponse {
+/// The records this machine holds, valid now: the expired and the invalid
+/// pruned (and the cache saved without them).
+pub(crate) async fn held_directory_records(
+    state: &GatewayState,
+) -> Vec<crate::public_directory::SignedPublicDirectoryRecord> {
     let now = crate::public_directory::current_time_secs()
         .unwrap_or_else(|_| chrono::Utc::now().timestamp());
     let mut records = state
         .database
         .public_directory_records()
         .unwrap_or_default();
+    let before = records.len();
     crate::public_directory::prune_records(&mut records, now);
     records.retain(|record| {
         record.validate(now).is_ok() && validate_public_directory_semantics(record).is_ok()
     });
-    if let Err(error) = state.database.save_public_directory_records(&records) {
-        warn!("could not prune the federated directory cache: {error:#}");
+    if records.len() != before {
+        if let Err(error) = state.database.save_public_directory_records(&records) {
+            warn!("could not prune the federated directory cache: {error:#}");
+        }
+    }
+    records
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct DirectoryRecordsQuery {
+    /// Comma-separated publisher keys: only their records.
+    #[serde(default)]
+    publishers: Option<String>,
+    /// Comma-separated network fingerprints: only their records.
+    #[serde(default)]
+    fingerprints: Option<String>,
+}
+
+fn comma_set(value: &Option<String>) -> Option<std::collections::HashSet<String>> {
+    value.as_ref().map(|value| {
+        value
+            .split(',')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+pub(crate) async fn public_directory_records(
+    State(state): State<GatewayState>,
+    query: Option<axum::extract::Query<DirectoryRecordsQuery>>,
+) -> impl IntoResponse {
+    let query = query.map(|axum::extract::Query(query)| query).unwrap_or_default();
+    let mut records = held_directory_records(&state).await;
+    // A machine that does not host answers for its own network only.
+    if !crate::directory_hosts::serves(&state).await {
+        let own = hex::encode(state.authority_signing_key.verifying_key().as_bytes());
+        records.retain(|record| record.publisher_pubkey == own);
+    }
+    if let Some(publishers) = comma_set(&query.publishers) {
+        records.retain(|record| publishers.contains(&record.publisher_pubkey));
+    }
+    if let Some(fingerprints) = comma_set(&query.fingerprints) {
+        records.retain(|record| fingerprints.contains(&record.network.fingerprint));
     }
     Json(PublicDirectoryRecordsResponse {
         version: crate::public_directory::PUBLIC_DIRECTORY_VERSION,
@@ -994,6 +1114,16 @@ pub(super) async fn accept_public_directory_record(
 ) -> Response {
     let now = crate::public_directory::current_time_secs()
         .unwrap_or_else(|_| chrono::Utc::now().timestamp());
+    if !crate::directory_hosts::serves(&state).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "this machine does not host the public directory",
+                "reason": "not_hosting",
+            })),
+        )
+            .into_response();
+    }
     if let Err(error) = validate_public_directory_semantics(&record) {
         return (
             StatusCode::BAD_REQUEST,
@@ -1090,7 +1220,7 @@ pub(crate) async fn local_network_view(state: &GatewayState) -> Option<PublicNet
 /// Host of an IP endpoint address (brackets for IPv6), to build the gateway URL at
 /// dial time.
 /// The host of a direct endpoint address (`ip:port`), ready for a URL.
-fn endpoint_addr_host(addr: &str) -> Option<String> {
+pub(crate) fn endpoint_addr_host(addr: &str) -> Option<String> {
     let socket = addr.parse::<std::net::SocketAddr>().ok()?;
     Some(match socket.ip() {
         std::net::IpAddr::V4(ip) => ip.to_string(),
@@ -1429,7 +1559,7 @@ async fn collect_public_networks(
         warn!("could not update the local record of the federated directory: {error:#}");
     }
     let directory_records = read_directory_records(state).await;
-    for record in directory_records {
+    for record in directory_records.into_iter().filter(|record| !record.network.withdrawn) {
         let network = view_from_directory_record(record);
         if has_geo_filter && !matches_geo_label(&network.geo_label, query) {
             continue;
@@ -1565,20 +1695,37 @@ async fn collect_public_networks(
 /// Tells this node's relays about its network, while it is the principal of a
 /// listed one. The relay is dialed directly, so the network is listed even
 /// when none of its nodes can be reached from outside - the relay never has
-/// to come back for it. Sent every `PUBLICATION_INTERVAL`; a relay drops a
-/// network it has not heard for `PUBLICATION_TTL`, which is also how turning
-/// discovery off takes a network out of the list.
+/// to come back for it. Sent when the listing changes (looked at every
+/// `PUBLICATION_INTERVAL`) and otherwise every `PUBLICATION_REFRESH`, inside
+/// the `PUBLICATION_TTL` after which a relay drops a network it has not
+/// heard - which is also how turning discovery off takes a network out of
+/// the list.
 pub(crate) fn spawn_directory_publisher(state: GatewayState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(crate::network_lobby::PUBLICATION_INTERVAL);
+        let mut last: Option<(u64, std::time::Instant)> = None;
         loop {
             ticker.tick().await;
             if state.network.is_detached() {
                 continue;
             }
             let Some(network) = local_public_network(&state).await else {
+                last = None;
                 continue;
             };
+            let key = {
+                use sha2::{Digest, Sha256};
+                let digest = Sha256::digest(serde_json::to_vec(&network).unwrap_or_default());
+                u64::from_be_bytes(digest[..8].try_into().expect("8 bytes"))
+            };
+            if !crate::network::announce_due(
+                &mut last,
+                key,
+                std::time::Instant::now(),
+                crate::network_lobby::PUBLICATION_REFRESH,
+            ) {
+                continue;
+            }
             // Only the principal publishes: a relay accepts nobody else.
             let own = state
                 .pkarr_publisher

@@ -359,7 +359,8 @@ cross.
 
 `PeerInfo` mirrors the `Announce` fields plus `last_seen`,
 `connection_verified` and `api_keys_active`. `PeerInfo::is_alive()` compares
-`last_seen` with `PEER_TIMEOUT_SECS` (30 s).
+`last_seen` with `PEER_TIMEOUT_SECS` (60 s, four announce floors; earlier
+builds used 30 s, which the 15 s floor still satisfies).
 
 The `Announce` is not the source of truth for the network metadata. After
 validating that the sender is the anchored principal, the node triggers a
@@ -413,16 +414,19 @@ a forged address there reaches only a node the TLS pinning then refuses.
    endpoint and refuses the global broadcast.
 2. **Bootstrap:** `Network::start` calls `bootstrap_discovery` right at the
    start (sends `PeerRequest` to each configured bootstrap).
-3. **Gossip (5 s):** every `GOSSIP_INTERVAL_SECS` the node reannounces
-   unconditionally (bootstrap + live peers + local broadcast), runs
-   `discovery_sweep` and expires the dead. When there is an `advertise_addr`,
+3. **Gossip (5 s rounds, 15 s floor):** every `GOSSIP_INTERVAL_SECS` the
+   node looks at its announce and sends it (bootstrap + live peers + local
+   broadcast) only when it changed or `ANNOUNCE_FLOOR_SECS` (15 s) went by
+   (`announce_due` over `Network::announce_key`, which leaves out
+   `timestamp` and `memory_mb`); every round it runs `discovery_sweep` and
+   expires the dead. When there is an `advertise_addr`,
    the announcement only contains that endpoint, not the enumeration of local
    interfaces.
 4. **Discovery sweep:** `discovery_sweep` asks peers again every 6 ticks (30 s),
    rotating `SWEEP_FANOUT` = 3 per sweep starting at `k * 3` over the list
    sorted by `node_id`. That is what learns transitive peers outside the LAN;
    without it discovery would be a snapshot of startup.
-5. **Timeout (30 s):** `cleanup_dead_peers` removes peers with `last_seen`
+5. **Timeout (60 s):** `cleanup_dead_peers` removes peers with `last_seen`
    older than `PEER_TIMEOUT_SECS`.
 
 The `LocalDiscoveryRuntime` service does not replace normal gossip. During the
@@ -850,8 +854,9 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   reachable (`RelayGate::set_reachable(true)`); otherwise `private`. This
   replaces libp2p's AutoNAT.
 - **Gossip** (`iroh-gossip`, topic `SHA256("pom/announce/1.0.0")`, messages up
-  to 64 KiB). `main.rs` publishes the `Announce` every 5 s, with or without an
-  assignment, and the frame is the same as UDP's
+  to 64 KiB). `main.rs` publishes the `Announce` of each network this node is in
+  when it changes and at least every 15 s (`announce_due`, as the UDP
+  round), with or without an assignment, and the frame is the same as UDP's
   (`Network::gossip_announce_bytes` -> `self_announce`). iroh-gossip
   authenticates only the neighbor that **delivered** a message, not its author,
   so every announce goes out sealed: the node key's signature over

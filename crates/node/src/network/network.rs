@@ -18,7 +18,14 @@ use tracing::{debug, info, warn};
 
 pub const DISCOVERY_PORT: u16 = 42777;
 pub const GOSSIP_INTERVAL_SECS: u64 = 5;
-pub const PEER_TIMEOUT_SECS: i64 = 30;
+/// A peer is gone after this long without an announce. Four announce floors
+/// (`ANNOUNCE_FLOOR_SECS`): one lost announce does not drop it. Earlier builds
+/// used 30 s, which the 15 s floor still satisfies.
+pub const PEER_TIMEOUT_SECS: i64 = 60;
+/// The longest a node goes without announcing while nothing in its announce
+/// changed (directory spec 2026-12-13, phase 1). A change goes out at the next
+/// round (`GOSSIP_INTERVAL_SECS`).
+pub const ANNOUNCE_FLOOR_SECS: u64 = 15;
 
 /// How many gossip ticks between discovery sweeps.
 ///
@@ -702,8 +709,28 @@ const ANNOUNCE_SIGNATURE_LABEL: &[u8] = b"pom-announce/v1\n";
 /// clocks that disagree by a few minutes.
 const ANNOUNCE_FRESHNESS_SECS: i64 = 300;
 /// How long a peer's own announce keeps a `PeerList` from moving its
-/// addresses: a few gossip rounds.
-const FIRSTHAND_WINDOW: StdDuration = StdDuration::from_secs(GOSSIP_INTERVAL_SECS * 6);
+/// addresses: a few announces.
+const FIRSTHAND_WINDOW: StdDuration = StdDuration::from_secs(ANNOUNCE_FLOOR_SECS * 4);
+
+/// Whether an announce is due: its content changed since the last one sent,
+/// or `ANNOUNCE_FLOOR_SECS` went by. `last` is the content key and time of
+/// the last announce sent, updated when this answers yes.
+pub(crate) fn announce_due(
+    last: &mut Option<(u64, std::time::Instant)>,
+    key: u64,
+    now: std::time::Instant,
+) -> bool {
+    let due = match *last {
+        Some((previous, at)) => {
+            previous != key || now.duration_since(at) >= StdDuration::from_secs(ANNOUNCE_FLOOR_SECS)
+        }
+        None => true,
+    };
+    if due {
+        *last = Some((key, now));
+    }
+    due
+}
 
 /// What an announce signature covers: the announce as serialized without
 /// its signature.
@@ -3067,6 +3094,25 @@ impl Network {
         serde_json::to_vec(&self.self_announce(assignment)).ok()
     }
 
+    /// What this node's announce says, without what changes on every round
+    /// (`timestamp`, `memory_mb`): two equal keys are the same announce, so
+    /// the second need not go out before `ANNOUNCE_FLOOR_SECS`.
+    pub fn announce_key(&self, assignment: Option<&LayerAssignment>) -> u64 {
+        let mut announce = self.unsigned_announce(assignment);
+        if let P2PMessage::Announce {
+            timestamp,
+            memory_mb,
+            ..
+        } = &mut announce
+        {
+            *timestamp = DateTime::<Utc>::UNIX_EPOCH;
+            *memory_mb = 0.0;
+        }
+        let bytes = serde_json::to_vec(&announce).unwrap_or_default();
+        let digest = Sha256::digest(&bytes);
+        u64::from_be_bytes(digest[..8].try_into().expect("8 bytes"))
+    }
+
     /// True while the operator has taken this node off the network.
     pub fn is_detached(&self) -> bool {
         self.detached.load(Ordering::Relaxed)
@@ -4053,17 +4099,23 @@ impl Network {
         tokio::spawn(async move {
             let mut ticker = interval(Duration::from_secs(GOSSIP_INTERVAL_SECS));
             let mut tick: u64 = 0;
+            let mut last_announce = None;
             loop {
                 ticker.tick().await;
                 if net_gossip.is_stopped() {
                     return;
                 }
                 tick = tick.wrapping_add(1);
-                // Announce unconditionally: a node without a model still has to
-                // be discoverable, otherwise a freshly configured cluster is
-                // made of nodes that only listen and never speak.
+                // Announce with or without a model: a node without one still
+                // has to be discoverable, otherwise a freshly configured
+                // cluster is made of nodes that only listen and never speak.
+                // A change goes out at once, an unchanged announce once per
+                // `ANNOUNCE_FLOOR_SECS`.
                 let asgn = assignment_gossip.read().await.clone();
-                let _ = net_gossip.announce(asgn.as_ref()).await;
+                let key = net_gossip.announce_key(asgn.as_ref());
+                if announce_due(&mut last_announce, key, std::time::Instant::now()) {
+                    let _ = net_gossip.announce(asgn.as_ref()).await;
+                }
                 // Continuous discovery: without this, whoever is only reachable outside the
                 // LAN is never learned after startup.
                 let _ = net_gossip.discovery_sweep(tick).await;
@@ -5429,6 +5481,36 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An unchanged announce goes out once per floor; a change at once.
+    #[test]
+    fn an_announce_is_due_on_change_or_after_the_floor() {
+        let start = std::time::Instant::now();
+        let mut last = None;
+        assert!(announce_due(&mut last, 1, start));
+        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(5)));
+        assert!(!announce_due(&mut last, 1, start + StdDuration::from_secs(14)));
+        assert!(announce_due(&mut last, 1, start + StdDuration::from_secs(15)));
+        // A change does not wait for the floor.
+        assert!(announce_due(&mut last, 2, start + StdDuration::from_secs(16)));
+        assert!(!announce_due(&mut last, 2, start + StdDuration::from_secs(20)));
+        // The floor stays under the 30 s of earlier builds.
+        assert!((ANNOUNCE_FLOOR_SECS as i64) * 2 <= 30);
+        assert!(PEER_TIMEOUT_SECS >= (ANNOUNCE_FLOOR_SECS as i64) * 4);
+    }
+
+    /// The key ignores what changes on every round and follows what matters.
+    #[tokio::test]
+    async fn the_announce_key_follows_the_content_not_the_clock() {
+        let net = Network::testkit("me".into(), "me-pk".into(), vec![], None, None)
+            .await
+            .unwrap();
+        let first = net.announce_key(None);
+        tokio::time::sleep(StdDuration::from_millis(5)).await;
+        assert_eq!(net.announce_key(None), first);
+        net.set_idle(true);
+        assert_ne!(net.announce_key(None), first);
+    }
 
     /// A peer on another network protocol is never admitted, and the admins
     /// see it as incompatible instead of missing.

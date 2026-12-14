@@ -1840,9 +1840,15 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
         let net_disc = net.clone();
         let asgn_disc = assignment_shared.clone();
         tokio::spawn(async move {
-            let mut ticker = interval(Duration::from_secs(5));
+            let mut ticker = interval(Duration::from_secs(crate::network::GOSSIP_INTERVAL_SECS));
+            // The last announce sent per network: a change goes out at once,
+            // an unchanged one once per `ANNOUNCE_FLOOR_SECS` (directory spec
+            // 2026-12-13, phase 1).
+            let mut last: std::collections::HashMap<String, Option<(u64, std::time::Instant)>> =
+                std::collections::HashMap::new();
             loop {
                 ticker.tick().await;
+                let now = std::time::Instant::now();
                 // Same constructor as the UDP path (`Network::self_announce`):
                 // same capabilities, role and hostname, and it **always**
                 // publishes, with or without an assignment. A node still without
@@ -1850,7 +1856,10 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
                 // already seen on the LAN.
                 let data = {
                     let asgn = asgn_disc.read().await;
-                    net_disc.gossip_announce_bytes(asgn.as_ref())
+                    let key = net_disc.announce_key(asgn.as_ref());
+                    crate::network::announce_due(last.entry(String::new()).or_default(), key, now)
+                        .then(|| net_disc.gossip_announce_bytes(asgn.as_ref()))
+                        .flatten()
                 };
                 if let Some(data) = data {
                     let _ = tx.send(data).await;
@@ -1872,6 +1881,11 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
                             Some(runtime) => runtime.assignment().read().await.clone(),
                             None => None,
                         };
+                        let key = remote.announce_key(assignment.as_ref());
+                        let slot = last.entry(id.as_str().to_string()).or_default();
+                        if !crate::network::announce_due(slot, key, now) {
+                            continue;
+                        }
                         if let Some(data) = remote.gossip_announce_bytes(assignment.as_ref()) {
                             let _ = tx.send(data).await;
                         }

@@ -142,7 +142,9 @@ dedicated or member, with iroh's hole punching), are in
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
   dedicated `relay_peers` URLs, member relays added live), mDNS, iroh-gossip (one
   topic for every network, announces sealed with the node key's signature, since
-  iroh-gossip only authenticates the delivering neighbor), the embedded relay server
+  iroh-gossip only authenticates the delivering neighbor; each network's
+  announce goes out when it changes and at least every 15 s,
+  `network::announce_due`), the embedded relay server
   on TCP on the same port (`GateAccess` asks `RelayGate`), the `Router` serving the
   tunnel, lobby, chat, logs, audit and direct announce ALPNs, and `link_tracker`, which follows every
   connection's selected path into `Network::note_link`. It puts peers into the

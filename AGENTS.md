@@ -318,10 +318,14 @@ breaks the whole product.
   cannot hold a role a vouch names. → `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`
   (decision 5). **Multi-network membership is another, dated 2026-11-29**:
   the network header, the membership announces and the unique cluster ids
-  ship with no bridge to earlier builds, and `network::NETWORK_PROTOCOL` (2)
+  ship with no bridge to earlier builds, and `network::NETWORK_PROTOCOL`
   makes nodes of different protocols refuse each other instead of failing
-  halfway (`p2p-network.md`, "Network protocol"). Raise it with the next
-  break. `frame/v1-batch` is the official inference contract; the v1/v2 frames
+  halfway (`p2p-network.md`, "Network protocol"). **Retiring the shared
+  gossip topic is the third, dated 2026-12-14** (protocol 3): announces go
+  direct, the admins push the member directory over the membership feed and
+  public networks come from directory hosts
+  (`docs/reports/2026-12-14-directory-release-notes.md`). Raise it with the
+  next break. `frame/v1-batch` is the official inference contract; the v1/v2 frames
   from before the launch never shipped and still get no compatibility code.
   → `inference.md`
 - **The deployment's `max_new_tokens` bounds one generation, not the request.**

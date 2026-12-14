@@ -974,8 +974,10 @@ pub enum P2PMessage {
 /// two sides of a change can no longer work together (the admin-hub line was
 /// one, multi-network membership another): additive changes keep it. A node
 /// admits no peer, and accepts no admission request, from another protocol.
-/// Builds from before the field announce none, which reads as 1.
-pub const NETWORK_PROTOCOL: u32 = 2;
+/// Builds from before the field announce none, which reads as 1. Protocol 3
+/// (2026-12-14) retired the shared gossip topic: announces go direct, and a
+/// protocol 2 node, which only listens on the topic, would never hear one.
+pub const NETWORK_PROTOCOL: u32 = 3;
 
 /// A peer that announced another network protocol: never admitted, listed
 /// for the admins (`Network::incompatible_peers`).
@@ -1583,13 +1585,6 @@ pub struct Network {
     pub gateway_port: Option<u16>,
     /// Dedicated UDP port of the local gateway HTTP/3 endpoint.
     pub gateway_quic_port: Option<u16>,
-    /// Public announces that have not yet proven membership in the local network.
-    ///
-    /// This table is deliberately separate from `peers`: public candidates
-    /// may be consulted by the directory and by pkarr, but never enter the
-    /// Dashboard, pipeline planning or any member control
-    /// surface before normal admission.
-    public_discovery: Arc<RwLock<HashMap<String, PeerInfo>>>,
     /// Advertised in every `Announce` so peers can name this machine without a
     /// second HTTP round-trip.
     /// What a visitor may learn of this network (`set_visitor_view`):
@@ -2220,7 +2215,6 @@ impl Network {
             inference_quic_port: init.inference_quic_port,
             gateway_port: init.gateway_port,
             gateway_quic_port: init.gateway_quic_port,
-            public_discovery: Arc::new(RwLock::new(HashMap::new())),
             profile: Arc::new(std::sync::RwLock::new(crate::profile::NodeProfile::Worker)),
             visitor_view: Arc::new(std::sync::atomic::AtomicU8::new(0)),
             validator: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -3755,7 +3749,6 @@ impl Network {
                 continue;
             }
 
-            self.remember_public_discovery_peer(&peer).await;
             if !self.admit_peer(&peer).await {
                 debug!(
                     "PeerList dropped {}: peer without proof of membership",
@@ -4606,7 +4599,6 @@ impl Network {
                     instance,
                 };
 
-                self.remember_public_discovery_peer(&peer).await;
                 if !self.admit_peer(&peer).await {
                     debug!(
                         "Announce from {} dropped: peer without proof of membership",
@@ -4764,10 +4756,6 @@ impl Network {
             peers.retain(|_, p| p.is_alive());
             dead
         };
-        self.public_discovery
-            .write()
-            .await
-            .retain(|_, peer| peer.is_alive());
         if dead.is_empty() {
             return;
         }
@@ -5400,45 +5388,6 @@ impl Network {
         });
     }
 
-    /// The public network has an open discovery door, but that is not a
-    /// grant to take part in the endpoint. We store only candidates that
-    /// can prove the link between identity, authority key and
-    /// EndpointId. The trust chain is still required by
-    /// `admit_peer` before any member effect.
-    fn is_public_discovery_candidate(peer: &PeerInfo) -> bool {
-        peer.gateway_port.is_some()
-            && peer
-                .cluster_id
-                .as_deref()
-                .is_some_and(|cluster| !cluster.trim().is_empty())
-            && Self::node_id_matches_pubkey(&peer.node_id, &peer.pubkey)
-            && Self::peer_id_matches_pubkey(peer)
-    }
-
-    /// Keep a public announcement available to the public-network directory
-    /// without adding it to the admitted peer table.
-    pub(crate) async fn remember_public_discovery_peer(&self, peer: &PeerInfo) {
-        if peer.node_id == self.node_id || !Self::is_public_discovery_candidate(peer) {
-            return;
-        }
-        self.public_discovery
-            .write()
-            .await
-            .insert(peer.node_id.clone(), peer.clone());
-    }
-
-    /// Candidates that are still fresh enough to be probed by the public
-    /// directory. They are intentionally not returned by `alive_peers`.
-    pub(crate) async fn public_discovered_peers(&self) -> Vec<PeerInfo> {
-        self.public_discovery
-            .read()
-            .await
-            .values()
-            .filter(|peer| peer.is_alive())
-            .cloned()
-            .collect()
-    }
-
     /// Stores a peer from its own signed announce, and notes that it was
     /// heard first hand (`firsthand`).
     pub(crate) async fn insert_announced_peer(&self, peer: PeerInfo) {
@@ -5501,9 +5450,8 @@ impl Network {
         self.peers.write().await.insert(node_id, peer);
     }
 
-    /// Insert or update a peer discovered via p2p (gossip / mDNS).
+    /// Insert or update a peer discovered via p2p (an announce or mDNS).
     pub async fn insert_peer(&self, peer: PeerInfo) {
-        self.remember_public_discovery_peer(&peer).await;
         if !self.admit_peer(&peer).await {
             debug!(
                 "peer {} refused by the admission gate",
@@ -8595,42 +8543,6 @@ mod tests {
         );
         net.insert_peer(peer).await;
         assert_eq!(net.peer_count().await, 0);
-    }
-
-    #[tokio::test]
-    async fn public_directory_keeps_unadmitted_public_candidates_out_of_pipeline() {
-        let identity = crate::identity::Identity::generate();
-        let network = Network::testkit(
-            identity.node_id.0.clone(),
-            identity.public_key_hex(),
-            vec![],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .with_admission(
-            admission_config("", crate::config::NetworkVisibility::Public),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
-        );
-
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        let mut peer = admission_peer_for(8080, &signing_key);
-        let peer_id = crate::p2p::secret_key(&signing_key).public().to_string();
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
-            peer.node_id.clone(),
-            peer_id.clone(),
-            &signing_key,
-        );
-        peer.pubkey = principal.pubkey;
-        peer.endpoint_id = Some(peer_id);
-        peer.cluster_id = Some("public-network".into());
-
-        assert!(!network.admit_peer(&peer).await);
-        network.remember_public_discovery_peer(&peer).await;
-
-        assert_eq!(network.peer_count().await, 0);
-        assert_eq!(network.public_discovered_peers().await.len(), 1);
     }
 
     /// Transitive discovery was one-shot: `PeerRequest` only went out at

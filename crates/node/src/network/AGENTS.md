@@ -140,30 +140,27 @@ dedicated or member, with iroh's hole punching), are in
   policy".
 - `discovery.rs` - the iroh endpoint and everything on it: the endpoint under the
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
-  dedicated `relay_peers` URLs, member relays added live), mDNS, iroh-gossip (one
-  topic for every network, announces sealed with the node key's signature, since
-  iroh-gossip only authenticates the delivering neighbor; each network's
-  announce goes out when it changes and at least every 15 s,
-  `network::announce_due`), the embedded relay server
+  dedicated `relay_peers` URLs, member relays added live), mDNS, the direct
+  announce (`AnnounceCodec`, `pom/announce-direct/1`: an admin's to every peer
+  it knows and every endpoint it dialed, `direct_announce_targets`; any other
+  member's to its admins only, `admin_announce_targets`; sealed with the node
+  key's signature; each network's announce goes out when it changes and at
+  least every 15 s, `network::announce_due`). There is no gossip topic since
+  network protocol 3 (directory spec 2026-12-13, phase 4). The embedded relay server
   on TCP on the same port (`GateAccess` asks `RelayGate`), the `Router` serving the
   tunnel, lobby, chat, logs, audit and direct announce ALPNs, and `link_tracker`, which follows every
   connection's selected path into `Network::note_link`. It puts peers into the
-  `Network` only after the admission ratchet, which on gossip never probes inline
+  `Network` only after the admission ratchet, which never probes inline
   (`admission_without_probe`, and without a verdict `admit_in_background`). The
   announce signature binds the announce to its endpoint, but does not replace the
   membership proof. Every 5 s `apply_policy` refreshes the relay gate's members and
-  URL, the member relays in use, the gossip membership, the published endpoint
+  URL, the member relays in use, the admitted peers' dial addresses, the published endpoint
   addresses and the reachability from the NAT report. On a direct-only node
-  (`--no-iroh` or the saved `no_iroh`, `Network::is_direct_only`) the endpoint holds no gossip
-  subscription, no relay on its map, no relay server and no ephemeral anon
-  endpoint, and its announce round takes the sealed direct path to every peer
-  it dialed. A gossip join is asked
-  once per peer (`PolicyState::joined`), and a node with no neighbor asks its
-  known peers again every 30 s; a peer pkarr finds again while it is neither
-  connected nor an active neighbor is asked to join again, at most once per
-  30 s (`PolicyState::forget_failed_join`), so a first join that failed while
-  that peer was starting does not leave the node out until a restart.
-- `network.rs` network protocol: `NETWORK_PROTOCOL` (2), `protocol_of`,
+  (`--no-iroh` or the saved `no_iroh`, `Network::is_direct_only`) the endpoint holds
+  no relay on its map, no relay server and no ephemeral anon endpoint. pkarr
+  resolutions and mDNS discoveries enter `PolicyState::dialed`, the announce
+  targets of a node that knows no member yet.
+- `network.rs` network protocol: `NETWORK_PROTOCOL` (3), `protocol_of`,
   `IncompatiblePeer`, `Network::incompatible_peers` and the check in
   `admission_without_probe`; `discovery.rs::protocol_refusal` for the lobby.
   See `docs/subsystems/p2p-network.md`, "Network protocol".
@@ -267,10 +264,9 @@ dedicated or member, with iroh's hole punching), are in
   the roster vouch, else the announced profile): visitors never know each
   other. A visitor's `announce` skips the LAN broadcast, and `discovery.rs`
   sends its sealed announce to each admin and worker over `AnnounceCodec`
-  (`pom/announce-direct/1`) instead of the gossip topic. A remote membership's announce
-  goes over the topic and also directly to that membership's peers and chain
-  admins (`membership_of_announce`, `membership_announce_targets`), since its
-  network's nodes are rarely this node's gossip neighbors. On a public network the
+  (`pom/announce-direct/1`). A remote membership's announce
+  goes directly to that membership's peers and chain
+  admins (`membership_of_announce`, `membership_announce_targets`). On a public network the
   rigor follows the `network.access_policy`: with `authorized` (the default) the
   `cluster_id` only selects the chain and the tuple `{node_id, peer_id, pubkey}`
   must be an active concession in `admin_trust.rs`; with `anyone_with_anchor` a
@@ -588,19 +584,18 @@ dedicated or member, with iroh's hole punching), are in
 - `Discovery::new` - binds the endpoint under the node key on UDP `p2p_port + 10000`
   (both stacks, IPv4 alone as fallback; `presets::Minimal`, the relay map with n0's
   relays unless `--no-default-relays` plus the dedicated `relay_peers` URLs), adds the
-  operator's pinned IP as an external address, starts mDNS, iroh-gossip (64 KiB
-  messages) and the embedded relay server, and spawns the `Router`. iroh's own pkarr
+  operator's pinned IP as an external address, starts mDNS and the embedded relay
+  server, and spawns the `Router`. iroh's own pkarr
   publisher is not used: our `_pom` record lives under the same key.
-- `handle_announce` - a gossip announce: drops it when the node is detached, when it
+- `handle_announce` - a direct announce: drops it when the node is detached, when it
   has no `endpoint_id` or when the seal does not verify against that id
   (`open_announce`); builds the `PeerInfo` using `addr_candidates.first()` (the literal
   `0.0.0.0` only survives if nothing was announced), runs the admission ratchet, learns
   the dial hints and warms the tunnel connection of a tunnel-capable peer in the
   background.
 - `seal_announce`/`open_announce` - the node key's signature over
-  `ANNOUNCE_SIGNATURE_DOMAIN + announce`, prepended to the gossip message. iroh-gossip
-  only authenticates the neighbor that delivered a message, so this is what binds an
-  announce to its author. That bond does not replace the Ed25519 chain of
+  `ANNOUNCE_SIGNATURE_DOMAIN + announce`, prepended to the frame. Whoever delivers a
+  frame is not its author, so this is what binds an announce to its author. That bond does not replace the Ed25519 chain of
   administrative authority.
 - `answer_tunnel_request` - one tunnel request: resolves the target port, refuses a
   file piece with 421 when the connection's selected path may not carry it
@@ -624,8 +619,8 @@ dedicated or member, with iroh's hole punching), are in
 - `apply_policy` - every 5 s (`POLICY_INTERVAL`): the relay gate's member list and the
   URL it offers (`http://<public host>:<p2p_port+10000>`), the member relays added to or
   removed from the relay map (up to `MEMBER_RELAYS`, 2, beside n0's and the dedicated
-  ones), the relays in use for the traversal panel, the gossip membership (every
-  admitted peer joins the topic), the published endpoint addresses
+  ones), the relays in use for the traversal panel, the admitted peers' dial
+  addresses, the published endpoint addresses
   (`publishable_addrs`: relay URLs and public direct ones) and, from the NAT report's
   `global_v4`, the observed address and the reachability (`public` when it is one of
   the machine's own addresses).
@@ -770,7 +765,7 @@ dedicated or member, with iroh's hole punching), are in
 - `resolve`/`resolve_public_peer` - a `pk:` or hex key into
   `ResolvedPeer { endpoint_id, record }`; failure becomes `None`, never an error.
   This does not enumerate the DHT: `/api/public/networks` only resolves
-  candidates that already arrived through UDP/gossip or sit in the local cache.
+  the publishers of the directory records, the live peers and the local cache.
   The Mainline DHT used by pkarr keeps an actor on its own thread and uses UDP
   IPv4; on Windows its 50 ms read timeout becomes WSAETIMEDOUT (10060), an
   expected idle result the binary's log filter downgrades without hiding real
@@ -813,7 +808,7 @@ visitor's table holds only admins; and a node kept from visitors
 deployment and its own machine's nodes (`needs_to_know`); a node that is not
 an admin (`self_is_admin`) lists nobody, answers only its admins'
 `PeerRequest`, announces only to admins (`discovery::admin_announce_targets`)
-and never broadcasts on the LAN or publishes on the gossip topic.
+and never broadcasts on the LAN.
 
 ## Maintaining this file
 

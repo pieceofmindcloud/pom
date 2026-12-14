@@ -79,6 +79,8 @@ separately). Layout:
   seven defects it found.
 - `2026-11-29-multi-network-release-notes.md` - draft notes for the release
   that ships multi-network membership, with the protocol 2 break.
+- `2026-12-14-directory-release-notes.md` - draft notes for the release that
+  ships the directory without gossip, with the protocol 3 break.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.
@@ -218,8 +220,8 @@ Notable pairs:
   republishing; inside a network the admins push the member directory over
   the membership feed (liveness is the feed), and public networks are kept
   by volunteer directory hosts found through a Mainline DHT rendezvous and
-  synced by digest, with a per-machine `directory_host` opt-out; retiring
-  the shared gossip topic waits for protocol 3.
+  synced by digest, with a per-machine `directory_host` opt-out; the shared
+  gossip topic was retired with protocol 3. All four phases shipped.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

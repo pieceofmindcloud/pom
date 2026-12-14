@@ -1,8 +1,11 @@
 //! The internet path of discovery: the node's iroh endpoint and everything
 //! that rides on it.
 //!
-//! - **Gossip** (`iroh-gossip`) carries the `Announce` across sites, on one
-//!   topic shared by every network; admission decides who enters the table.
+//! - **The direct announce** (`AnnounceCodec`) carries every `Announce`: an
+//!   admin's to every member it knows, any other member's to its admins
+//!   only. There is no shared gossip topic since network protocol 3
+//!   (directory spec 2026-12-13, phase 4); admission decides who enters the
+//!   table, and the admins push the rest over the membership feed.
 //! - **mDNS** finds endpoints on the LAN.
 //! - **Relays**: n0's public relays (unless `--no-default-relays`), the
 //!   dedicated ones the operator configured (`relay_peers`), and the member
@@ -13,9 +16,6 @@
 //!   admitted members on a node the internet reaches.
 //! - **Request/response protocols** (tunnel, cluster logs, chat, lobby,
 //!   audit, direct announce), one ALPN each; see `p2p.rs`.
-//! - **A visitor never publishes on the topic**: its sealed `Announce` goes
-//!   to each admin and worker it knows over `AnnounceCodec`, so no other
-//!   visitor, and no other network, ever sees it.
 
 use crate::anon_tunnel::{self, AnonTunnels};
 use crate::cluster_logs::{self, ClusterLogs, ClusterLogsCodec, LogOutbound};
@@ -30,9 +30,6 @@ use anyhow::{Context, Result};
 use futures::StreamExt;
 use iroh::endpoint::Connection;
 use iroh::Watcher;
-use iroh_gossip::api::{Event as GossipEvent, GossipReceiver, GossipSender};
-use iroh_gossip::{Gossip, TopicId};
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
@@ -42,18 +39,16 @@ use std::{
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-const GOSSIP_TOPIC: &str = "pom/announce/1.0.0";
-
-/// Bound of one gossip message. An announce is about 1.3 KB; iroh-gossip's
-/// default (4 KiB) left little room for a node with many capabilities.
-const GOSSIP_MAX_MESSAGE_BYTES: usize = 64 * 1024;
+/// Bound of one direct announce. An announce is about 1.3 KB; the room left
+/// is for a node with many capabilities.
+const ANNOUNCE_MAX_BYTES: usize = 64 * 1024;
 
 /// Domain of the announce signature, so the bytes signed here can never be
 /// replayed as a signature of anything else the node key signs.
 const ANNOUNCE_SIGNATURE_DOMAIN: &[u8] = b"pom/announce-signature/1:";
 
-/// How often the relay policy, the gossip membership and the published
-/// addresses are re-evaluated.
+/// How often the relay policy and the published addresses are
+/// re-evaluated.
 const POLICY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// How many member relays this node adds to its relay map at once.
@@ -61,7 +56,7 @@ const MEMBER_RELAYS: usize = 2;
 
 /// One sealed `Announce` delivered to one endpoint, the way a visitor
 /// announces itself (`Discovery::run`). The answer is an empty
-/// acknowledgement: the receiver handles it like a gossip announce.
+/// acknowledgement.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct AnnounceCodec;
 
@@ -79,7 +74,7 @@ impl Codec for AnnounceCodec {
         let mut len = [0_u8; 4];
         io.read_exact(&mut len).await?;
         let len = u32::from_be_bytes(len) as usize;
-        if len > GOSSIP_MAX_MESSAGE_BYTES {
+        if len > ANNOUNCE_MAX_BYTES {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 "announce exceeds the size bound",
@@ -132,11 +127,6 @@ pub(crate) async fn direct_announce_targets(
     targets.remove(&own);
     targets.into_iter().collect()
 }
-
-/// How long the discovery loop waits for the gossip actor to take a command
-/// (`join_peers`). The loop also drains the actor's events, so an unbounded
-/// wait there can deadlock the two.
-const GOSSIP_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Where a member that is not an admin sends its announce: the admins it
 /// knows, and the endpoints it dialed through pkarr before it knew any, which
@@ -203,23 +193,15 @@ pub(crate) async fn membership_announce_targets(
     targets.into_iter().collect()
 }
 
-fn topic_id() -> TopicId {
-    TopicId::from_bytes(Sha256::digest(GOSSIP_TOPIC.as_bytes()).into())
-}
-
 fn announce_signed_bytes(payload: &[u8]) -> Vec<u8> {
     let mut message = ANNOUNCE_SIGNATURE_DOMAIN.to_vec();
     message.extend_from_slice(payload);
     message
 }
 
-/// A gossip message: the node key's signature over the announce, then the
-/// announce itself.
-///
-/// iroh-gossip authenticates only the neighbor that **delivered** a message,
-/// not its author: any node on the topic could forward an announce naming
-/// someone else. The signature is what binds the announce to the endpoint it
-/// declares (`endpoint_id`), the way gossipsub's signed messages did.
+/// A sealed announce: the node key's signature over the announce, then the
+/// announce itself. The signature is what binds the announce to the endpoint
+/// it declares (`endpoint_id`), whoever delivered it.
 pub(crate) fn seal_announce(secret: &SecretKey, payload: &[u8]) -> Vec<u8> {
     let signature = secret.sign(&announce_signed_bytes(payload));
     let mut sealed = signature.to_bytes().to_vec();
@@ -227,7 +209,7 @@ pub(crate) fn seal_announce(secret: &SecretKey, payload: &[u8]) -> Vec<u8> {
     sealed
 }
 
-/// The announce inside a gossip message, when `author` signed it.
+/// The announce inside a sealed one, when `author` signed it.
 pub(crate) fn open_announce<'a>(sealed: &'a [u8], author: &EndpointId) -> Option<&'a [u8]> {
     const SIGNATURE_LEN: usize = 64;
     if sealed.len() < SIGNATURE_LEN {
@@ -443,10 +425,7 @@ pub struct Discovery {
     /// Kept alive for the life of the loop: dropping the router closes the
     /// endpoint, and dropping the server stops relaying.
     router: iroh::protocol::Router,
-    _gossip: Gossip,
     _relay_server: Option<iroh_relay::server::Server>,
-    gossip_tx: Option<GossipSender>,
-    gossip_rx: Option<GossipReceiver>,
     mdns: Option<iroh_mdns_address_lookup::MdnsAddressLookup>,
     dedicated_relays: Vec<RelayUrl>,
     /// n0's public relays this run may use (`--no-default-relays` empties it),
@@ -590,25 +569,7 @@ impl Discovery {
             http: reqwest::Client::new(),
         };
 
-        let gossip = Gossip::builder()
-            .max_message_size(GOSSIP_MAX_MESSAGE_BYTES)
-            .spawn(endpoint.clone());
-        let router = Self::router(&endpoint, &gossip, &ctx, tracker);
-        // A direct-only node is never a gossip neighbor: it holds no topic
-        // subscription, publishes nothing on the topic, and asks nobody to
-        // join it (`--no-iroh`, spec 2026-11-15). Its announces go to the
-        // peers it dialed, the way a visitor's already do.
-        let (gossip_tx, gossip_rx) = if direct_only {
-            (None, None)
-        } else {
-            let topic = gossip
-                .subscribe(topic_id(), Vec::new())
-                .await
-                .context("gossip subscription")?;
-            let (tx, rx) = topic.split();
-            (Some(tx), Some(rx))
-        };
-
+        let router = Self::router(&endpoint, &ctx, tracker);
         let relay_server = if direct_only {
             None
         } else {
@@ -663,10 +624,7 @@ impl Discovery {
             udp_port,
             relay_port: port,
             router,
-            _gossip: gossip,
             _relay_server: relay_server,
-            gossip_tx,
-            gossip_rx,
             mdns,
             dedicated_relays,
             public_relays,
@@ -723,7 +681,6 @@ impl Discovery {
 
     fn router(
         endpoint: &iroh::Endpoint,
-        gossip: &Gossip,
         ctx: &Ctx,
         tracker: Arc<dyn Fn(&Connection) + Send + Sync>,
     ) -> iroh::protocol::Router {
@@ -830,7 +787,6 @@ impl Discovery {
             .on_connection(tracker)
         };
         iroh::protocol::Router::builder(endpoint.clone())
-            .accept(iroh_gossip::ALPN, gossip.clone())
             .accept(InferTunnelCodec::PROTOCOL.as_bytes(), tunnel)
             .accept(
                 infer_tunnel::INFER_TUNNEL_STREAM_PROTOCOL.as_bytes(),
@@ -853,10 +809,7 @@ impl Discovery {
             udp_port,
             relay_port,
             router,
-            _gossip,
             _relay_server,
-            gossip_tx,
-            gossip_rx,
             mdns,
             dedicated_relays,
             public_relays,
@@ -869,15 +822,6 @@ impl Discovery {
             anon,
         } = self;
         let endpoint = router.endpoint().clone();
-        // The topic exists only when this node subscribes: a direct-only node
-        // keeps `None` and its select arm stays silent forever
-        // (`--no-iroh`, spec 2026-11-15). The shape mirrors `mdns_events`.
-        let mut gossip_events: std::pin::Pin<
-            Box<dyn futures::Stream<Item = Result<GossipEvent, iroh_gossip::api::ApiError>> + Send>,
-        > = match gossip_rx {
-            Some(gossip_rx) => Box::pin(gossip_rx),
-            None => Box::pin(futures::stream::pending()),
-        };
         let mut mdns_events: std::pin::Pin<
             Box<dyn futures::Stream<Item = iroh_mdns_address_lookup::DiscoveryEvent> + Send>,
         > = match &mdns {
@@ -898,41 +842,13 @@ impl Discovery {
         network_chat::install_remote_outbound(remote_chat_tx);
         loop {
             tokio::select! {
-                event = gossip_events.next() => {
-                    match event {
-                        Some(Ok(GossipEvent::Received(message))) => {
-                            handle_announce(&ctx, &message.content).await;
-                        }
-                        Some(Ok(GossipEvent::NeighborUp(peer))) => {
-                            debug!("gossip: neighbor up {}", peer.fmt_short());
-                            policy.neighbors.insert(peer);
-                        }
-                        // A neighbor going down is HyParView at work, not a
-                        // peer to join again: see `PolicyState::joined`.
-                        Some(Ok(GossipEvent::NeighborDown(peer))) => {
-                            debug!("gossip: neighbor down {}", peer.fmt_short());
-                            policy.neighbors.remove(&peer);
-                        }
-                        Some(Ok(GossipEvent::Lagged)) => debug!("gossip: receiver lagged"),
-                        Some(Err(error)) => warn!("gossip: {error}"),
-                        // Only a subscribed node has the stream at all; when a
-                        // subscription that existed closes, the run loop ends
-                        // as it did before. A direct-only node never enters
-                        // this arm: its stream is `pending()` forever.
-                        None => break,
-                    }
-                }
                 msg = announce_rx.recv() => {
                     let Some(data) = msg else { break };
                     let sealed = seal_announce(&secret, &data);
                     // A remote membership's announce (it claims that network's
                     // cluster) also goes straight to that network's peers and
-                    // admins over this endpoint. Over gossip alone it only
-                    // reached this node's neighbors on the shared topic, which
-                    // the other network's nodes often are not: they never
-                    // admitted the membership, refused its signed calls as an
-                    // unknown principal ("invalid control signature") and the
-                    // network showed it as connecting with 0 machines.
+                    // admins over this endpoint, which is how that network's
+                    // admins admit the membership.
                     if let Some(remote) = membership_of_announce(&network, &data).await {
                         let targets = membership_announce_targets(&remote, endpoint.id(), &policy.dialed).await;
                         debug!(
@@ -956,9 +872,8 @@ impl Discovery {
                         }
                     }
                     if !network.self_is_admin() {
-                        // Need to know (spec 12.1): the topic is shared by
-                        // every network, and only admins publish there. Any
-                        // other member's announce goes to its admins alone.
+                        // Need to know (spec 12.1): a member that is not an
+                        // admin announces itself to its admins alone.
                         for (peer_id, addrs) in
                             admin_announce_targets(&network, endpoint.id(), &policy.dialed).await
                         {
@@ -975,10 +890,11 @@ impl Discovery {
                                 }
                             });
                         }
-                    } else if network.is_direct_only() {
-                        // A direct-only admin has no topic: the same sealed
-                        // direct announce, to every peer it dialed
-                        // (`--no-iroh`).
+                    } else {
+                        // An admin announces itself to every member it knows
+                        // and to every endpoint it dialed: there is no shared
+                        // topic since network protocol 3, so this is how the
+                        // other admins and the members hear it.
                         for (peer_id, addrs) in
                             direct_announce_targets(&network, endpoint.id(), &policy.dialed).await
                         {
@@ -995,20 +911,6 @@ impl Discovery {
                                 }
                             });
                         }
-                    } else if let Some(gossip_tx) = &gossip_tx {
-                        // Never awaited here: the gossip actor's command
-                        // channel is bounded, and the actor can be waiting
-                        // for this very loop to drain `gossip_events`; a
-                        // broadcast awaited in place hung the loop for good
-                        // (and mDNS reported its subscriber blocked).
-                        let gossip_tx = gossip_tx.clone();
-                        tokio::spawn(async move {
-                            match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip_tx.broadcast(sealed.into())).await {
-                                Ok(Err(error)) => debug!("gossip broadcast: {error}"),
-                                Err(_) => debug!("gossip broadcast: the gossip actor did not take it in time"),
-                                Ok(Ok(())) => {}
-                            }
-                        });
                     }
                 }
                 addr = dial_rx.recv() => {
@@ -1020,22 +922,20 @@ impl Discovery {
                     info!("pkarr: dialling {}", addr.id.fmt_short());
                     ctx.p2p.learn(addr.id, &p2p::addr_texts(&addr));
                     policy.dialed.insert(addr.id, p2p::addr_texts(&addr));
-                    if policy.forget_failed_join(addr.id, std::time::Instant::now()) {
-                        debug!("gossip: {} is no neighbor, asking it to join again", addr.id.fmt_short());
-                    }
-                    join_gossip(gossip_tx.as_ref(), &mut policy, addr.id).await;
                 }
                 event = mdns_events.next() => {
                     if let Some(iroh_mdns_address_lookup::DiscoveryEvent::Discovered { endpoint_info, .. }) = event {
                         let id = endpoint_info.endpoint_id;
                         // mDNS repeats a discovery on every response it hears,
-                        // so only a peer not already joined is news.
+                        // so only an endpoint not already dialed is news. The
+                        // announces go to it from then on, the way they go to
+                        // an endpoint pkarr found.
                         if !network.is_detached()
                             && id != endpoint.id()
-                            && !policy.joined.contains(&id)
+                            && !policy.dialed.contains_key(&id)
                         {
                             info!("mDNS: {}", id.fmt_short());
-                            join_gossip(gossip_tx.as_ref(), &mut policy, id).await;
+                            policy.dialed.insert(id, Vec::new());
                         }
                     }
                 }
@@ -1069,7 +969,6 @@ impl Discovery {
                     apply_policy(
                         &ctx,
                         &endpoint,
-                        &gossip_tx,
                         &dedicated_relays,
                         &public_relays,
                         udp_port,
@@ -1239,60 +1138,16 @@ impl Discovery {
 /// What the periodic policy round remembers between rounds.
 #[derive(Default)]
 struct PolicyState {
-    /// Endpoints asked to join the gossip topic, once each. From there the
-    /// overlay is HyParView's: it keeps 5 active neighbors and promotes
-    /// passive ones by itself. Asking again after every `NeighborDown` fought
-    /// it: a join into a full view evicts another neighbor, whose node asks
-    /// for it back within a round, and so on for good, a fresh QUIC connection
-    /// each time (5 a second between two nodes of a 10-node network).
-    joined: HashSet<EndpointId>,
-    /// The topic's active neighbors right now.
-    neighbors: HashSet<EndpointId>,
-    /// Endpoints dialed through pkarr, with their addresses: where a visitor
-    /// sends its announce before it knows any member (`direct_announce_targets`).
+    /// Endpoints dialed through pkarr or found by mDNS, with their addresses:
+    /// where this node sends its announce before it knows any member
+    /// (`direct_announce_targets`, `admin_announce_targets`).
     dialed: std::collections::HashMap<EndpointId, Vec<String>>,
-    /// When this node, with no neighbor at all, last asked every admitted
-    /// peer again.
-    isolated_rejoin: Option<std::time::Instant>,
-    /// When a peer pkarr found again was last asked to join once more.
-    pkarr_rejoin: std::collections::HashMap<EndpointId, std::time::Instant>,
     /// Member relays this node added to its relay map.
     member_relays: HashSet<RelayUrl>,
     /// n0's public relays were taken out of the map by the relay policy.
     public_off: bool,
     /// The dedicated relays were taken out of the map by the relay policy.
     dedicated_off: bool,
-}
-
-/// Wait between two rounds of asking every admitted peer to join, while this
-/// node has no gossip neighbor at all.
-const ISOLATED_REJOIN_INTERVAL: Duration = Duration::from_secs(30);
-
-impl PolicyState {
-    /// pkarr found `peer` again while the transport holds no connection to
-    /// it. A join is asked once per peer and counts as done as soon as it is
-    /// queued, but the connection behind it can still fail (the peer was
-    /// starting, or its pkarr record still carried the previous run's
-    /// addresses). Nothing else repairs that: the isolated rejoin only asks
-    /// peers this node already heard from, and a node that never heard an
-    /// announce knows none. So a peer that is not an active neighbor is
-    /// forgotten as joined, once per `ISOLATED_REJOIN_INTERVAL`, and the next
-    /// `join_gossip` asks it again. An active neighbor is left to HyParView.
-    fn forget_failed_join(&mut self, peer: EndpointId, now: std::time::Instant) -> bool {
-        if !self.joined.contains(&peer) || self.neighbors.contains(&peer) {
-            return false;
-        }
-        let due = self
-            .pkarr_rejoin
-            .get(&peer)
-            .is_none_or(|last| now.duration_since(*last) >= ISOLATED_REJOIN_INTERVAL);
-        if !due {
-            return false;
-        }
-        self.pkarr_rejoin.insert(peer, now);
-        self.joined.remove(&peer);
-        true
-    }
 }
 
 /// Keeps n0's public relays and the dedicated ones in the endpoint's relay
@@ -1333,36 +1188,14 @@ async fn apply_relay_policy(
     }
 }
 
-async fn join_gossip(gossip: Option<&GossipSender>, policy: &mut PolicyState, peer: EndpointId) {
-    let Some(gossip) = gossip else {
-        return;
-    };
-    if policy.joined.insert(peer) {
-        // Bounded, for the same reason as the broadcast: the loop that calls
-        // this also drains the gossip events the actor may be waiting on.
-        match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip.join_peers(vec![peer])).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                debug!("gossip: join {}: {error}", peer.fmt_short());
-                policy.joined.remove(&peer);
-            }
-            Err(_) => {
-                debug!("gossip: join {}: the gossip actor did not take it in time", peer.fmt_short());
-                policy.joined.remove(&peer);
-            }
-        }
-    }
-}
-
 /// One policy round: whom the relay server admits and under which URL this
-/// node offers it, which member relays this node uses, which peers the gossip
-/// topic should reach, what the `Announce` publishes as this endpoint's
+/// node offers it, which member relays this node uses, which dial addresses
+/// it learns, what the `Announce` publishes as this endpoint's
 /// addresses, and what the NAT report says about reachability.
 #[allow(clippy::too_many_arguments)]
 async fn apply_policy(
     ctx: &Ctx,
     endpoint: &iroh::Endpoint,
-    gossip: &Option<GossipSender>,
     dedicated: &[RelayUrl],
     public: &[(RelayUrl, Arc<iroh::RelayConfig>)],
     udp_port: u16,
@@ -1454,44 +1287,15 @@ async fn apply_policy(
             .collect(),
     );
 
-    // Gossip membership: every admitted peer this node has not asked yet.
-    // Asked again only when this node has no neighbor left, which HyParView
-    // cannot repair alone, and then not more than once per interval.
-    // A direct-only node has no topic to keep members on (`--no-iroh`) - it
-    // still learns their dial addresses, which is how its own calls reach
-    // them directly.
+    // Every admitted peer's dial addresses, which is how this node's own
+    // calls and announces reach it.
     if !network.is_detached() {
-        let direct_only = network.is_direct_only();
-        let mut admitted = Vec::new();
         for peer in &peers {
             let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) else {
                 continue;
             };
-            if id == endpoint.id() {
-                continue;
-            }
-            ctx.p2p.learn(id, &peer.endpoint_dialable_addrs());
-            if !direct_only {
-                join_gossip(gossip.as_ref(), policy, id).await;
-            }
-            admitted.push(id);
-        }
-        let now = std::time::Instant::now();
-        let rejoin_due = policy
-            .isolated_rejoin
-            .is_none_or(|last| now.duration_since(last) >= ISOLATED_REJOIN_INTERVAL);
-        if !direct_only && policy.neighbors.is_empty() && !admitted.is_empty() && rejoin_due {
-            policy.isolated_rejoin = Some(now);
-            debug!(
-                "gossip: no neighbor, asking {} peer(s) again",
-                admitted.len()
-            );
-            if let Some(gossip) = gossip {
-                match tokio::time::timeout(GOSSIP_SEND_TIMEOUT, gossip.join_peers(admitted)).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => debug!("gossip: rejoin: {error}"),
-                    Err(_) => debug!("gossip: rejoin: the gossip actor did not take it in time"),
-                }
+            if id != endpoint.id() {
+                ctx.p2p.learn(id, &peer.endpoint_dialable_addrs());
             }
         }
     }
@@ -1502,7 +1306,7 @@ async fn apply_policy(
     }
 }
 
-/// An `Announce` that came over gossip.
+/// An `Announce` that came over the direct announce.
 async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
     // The author is the endpoint the announce declares; its signature has to
     // verify before anything in it is believed.
@@ -1560,9 +1364,8 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
         return;
     }
 
-    network.remember_public_discovery_peer(&peer).await;
     // Never `admit_peer` here: the probe may need the tunnel, and a probe per
-    // announce would stall the gossip loop. Without a verdict in the cache,
+    // announce would stall the announce handler. Without a verdict in the cache,
     // the probe runs on another task and the peer's next announce finds the
     // answer. See `admit_in_background`.
     match network.admission_without_probe(&peer).await {
@@ -1674,7 +1477,7 @@ fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
         protocol,
         relay,
         anon_tunnel,
-        // The gossip path has no source address to rewrite, and the announced
+        // The announce path has no source address to rewrite, and the announced
         // one is usually the literal `0.0.0.0`. With candidates there is
         // something to use: the first of them is a real address, and
         // `0.0.0.0` only survives when the peer announced none.
@@ -2586,7 +2389,7 @@ mod tests {
 
     use super::*;
 
-    /// A signed announce carrying `lent` keeps it on the gossip path, and
+    /// A signed announce carrying `lent` keeps it on the announce path, and
     /// leaves it out of the wire while false (older nodes verify the same bytes).
     #[tokio::test]
     async fn a_lent_announce_reaches_the_peer_info() {
@@ -2607,40 +2410,6 @@ mod tests {
 
     fn key(seed: u8) -> SecretKey {
         SecretKey::from_bytes(&[seed; 32])
-    }
-
-    /// A join that never became a connection is asked again when pkarr finds
-    /// the peer, at most once per interval, and never for an active neighbor.
-    #[test]
-    fn a_failed_join_is_asked_again_when_pkarr_finds_the_peer() {
-        let peer = key(71).public();
-        let start = std::time::Instant::now();
-        let mut policy = PolicyState::default();
-
-        assert!(
-            !policy.forget_failed_join(peer, start),
-            "never asked: nothing to forget"
-        );
-
-        policy.joined.insert(peer);
-        assert!(policy.forget_failed_join(peer, start));
-        assert!(!policy.joined.contains(&peer));
-
-        policy.joined.insert(peer);
-        assert!(
-            !policy.forget_failed_join(peer, start + Duration::from_secs(5)),
-            "asked again inside the interval"
-        );
-        assert!(policy.joined.contains(&peer));
-        assert!(policy.forget_failed_join(peer, start + ISOLATED_REJOIN_INTERVAL));
-
-        policy.joined.insert(peer);
-        policy.neighbors.insert(peer);
-        assert!(
-            !policy.forget_failed_join(peer, start + ISOLATED_REJOIN_INTERVAL * 3),
-            "an active neighbor is HyParView's"
-        );
-        assert!(policy.joined.contains(&peer));
     }
 
     /// Two members call each other through a visitor's anonymous relay on
@@ -2811,7 +2580,7 @@ mod tests {
     }
 
     /// The direct announce carries the sealed bytes unchanged, and refuses a
-    /// frame over the gossip bound.
+    /// frame over the bound.
     #[tokio::test]
     async fn a_direct_announce_round_trips_and_is_bounded() {
         let sealed = seal_announce(&key(3), b"{\"announce\":1}");
@@ -2826,7 +2595,7 @@ mod tests {
             .unwrap();
         assert_eq!(read, sealed);
 
-        let mut oversized = ((GOSSIP_MAX_MESSAGE_BYTES + 1) as u32)
+        let mut oversized = ((ANNOUNCE_MAX_BYTES + 1) as u32)
             .to_be_bytes()
             .to_vec();
         oversized.extend_from_slice(&[0; 8]);
@@ -2836,8 +2605,8 @@ mod tests {
             .is_err());
     }
 
-    /// iroh-gossip authenticates only the neighbor that delivered a message.
-    /// The signature is what binds an announce to the endpoint it names.
+    /// The signature is what binds an announce to the endpoint it names,
+    /// whoever delivered it.
     #[test]
     fn an_announce_opens_only_for_its_author() {
         let author = key(1);
@@ -2853,17 +2622,6 @@ mod tests {
         *tampered.last_mut().unwrap() ^= 1;
         assert_eq!(open_announce(&tampered, &author.public()), None);
         assert_eq!(open_announce(&sealed[..10], &author.public()), None);
-    }
-
-    /// Every network shares one topic; admission, not the topic, decides who
-    /// enters the table. Two builds must agree on it.
-    #[test]
-    fn the_topic_is_stable() {
-        assert_eq!(topic_id(), topic_id());
-        assert_eq!(
-            topic_id(),
-            TopicId::from_bytes(Sha256::digest(b"pom/announce/1.0.0").into())
-        );
     }
 
     /// A private direct address is not published: it only wastes a dial from

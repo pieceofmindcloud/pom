@@ -73,7 +73,7 @@ last):
   announces, hosts_known}`, `POST {mode}`.
 - **Public networks** (`gateway/http.rs`, no authentication): `GET
   /api/public/network` (the local network, when public) and `GET
-  /api/public/networks` (local, directory and pkarr candidates) return
+  /api/public/networks` (local, directory and the live peers' pkarr records) return
   `PublicNetworkView` with `publisher_key` and `relay_hints`, never an IP. The
   view includes `accepted_enrollments`, the list of enrollment roles (`worker`,
   `visitor`) the network advertises as open; an empty list means it is not

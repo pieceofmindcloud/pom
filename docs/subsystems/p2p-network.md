@@ -6,7 +6,7 @@ directory (`crates/node/src/network/`): the native UDP transport
 (`network.rs`, `addrs.rs`, `identity.rs`, `route.rs`), which is the heart of the
 LAN, and the iroh/pkarr path (`p2p.rs`, `discovery.rs`, `pkarr_node.rs`),
 designed for the internet (an iroh QUIC endpoint dialed by key, relays with
-hole punching, iroh-gossip, mDNS, pkarr DHT). The house rule is that the address decision belongs to
+hole punching, mDNS, pkarr DHT). The house rule is that the address decision belongs to
 whoever is going to dial, not to whoever announced. The operator's
 `advertise_addr` is a priority hint (it goes in front of the candidates and
 accepts a DNS name), never an exclusive endpoint; `addr_candidates` and
@@ -38,7 +38,7 @@ address, and an IP written into a document goes stale. Therefore:
 |---|---|---|
 | UDP broadcast + mDNS | finding peers on the LAN, and the wizard handshake | anything outside the LAN |
 | pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the trust document's principal, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
-| iroh endpoint (QUIC, relays, hole punching, iroh-gossip, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
+| iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
 
 **Connection ladder to a peer** (measured per edge in `route_plan`):
@@ -62,11 +62,12 @@ address, and an IP written into a document goes stale. Therefore:
   all on the local network and is the only transport that always talks (it
   announces even without a model).
 - **iroh path (internet):** an iroh endpoint on UDP `p2p_port + 10000` under
-  the node key, with iroh-gossip to exchange `Announce`, mDNS and pkarr to find
+  the node key, with the direct announce (`pom/announce-direct/1`) to send
+  `Announce`, mDNS and pkarr to find
   addresses, relays to cross NAT and iroh's own hole punching. An embedded
   relay server listens on TCP on the same port number. See section 3.
 - Both paths end in the same place: `Network`'s `peers` table
-  (`HashMap<node_id, PeerInfo>`). The gossip path enters through
+  (`HashMap<node_id, PeerInfo>`). The direct announce enters through
   `Network::insert_admitted_peer`.
 
 ### Direct-only nodes (`--no-iroh`, spec 2026-11-15)
@@ -82,10 +83,8 @@ applies the "off" direction live - every consumer of the mode reads it fresh:
 the announce round takes the direct path, the policy round strips the relays off
 the endpoint, the gate refuses every relay connection, the republisher stops
 publishing the record and the tombstone goes out once; saving a re-enable waits
-for the restart its gossip subscription needs, and the view says so
-(`restart_needed`) instead of leaving the node announcing into silence. What such
-a node gives up: gossip (no subscribe, no publish - its announce round is the
-sealed direct announce to every peer it dialed, the visitor's path), any relay
+for the restart its relay clients need, and the view says so
+(`restart_needed`). What such a node gives up: any relay
 client (n0's, dedicated, member: nothing enters the endpoint's map and
 `apply_policy` never adds one), the embedded relay server (`--serve-relay` and
 the saved `relay.everyone` refuse to coexist with the mode, at startup and on
@@ -114,18 +113,17 @@ key, and the dial round enters those addresses in the endpoint's address book
 sealed announce to the dialed and learned peers on `pom/announce-direct/1`,
 which is also the connection that first opens each one. What a direct-only
 worker does not need is a full table: it never plans - the admin holds its
-announce (the direct announce is answered like a gossip one), plans, deploys,
+announce, plans, deploys,
 fans out `reload_model`, dials its serving hops and names the transfer
 sources by URL when it commands a slice pull. The LAN path is untouched: UDP
-announces are what always talk. What is genuinely lost is mesh gossip at that
-one node, and with it the self-healing of a worker that knows only other
-workers - the hub is its path to everyone else.
+announces are what always talk. The hub is its path to everyone else.
 
 ### Network protocol
 
 `network::NETWORK_PROTOCOL` is one integer for "can these two builds work
 together". It goes up only for a change the two sides cannot bridge (the
-admin-hub line, multi-network membership: protocol 2); additive changes keep
+admin-hub line, multi-network membership: protocol 2; the retired gossip
+topic: protocol 3, 2026-12-14, `docs/reports/2026-12-14-directory-release-notes.md`); additive changes keep
 it, and per-feature support stays in the capability lists. Builds from before
 the field announce none, which reads as 1 (`protocol_of`).
 
@@ -164,29 +162,26 @@ from an admin, and only what it needs.
   the admin does not know gets an empty list, and a member that is not an
   admin lists nobody to anybody.
 - **`PeerRequest`**: a member that is not an admin answers its admins only.
-- **Announces:** only admins publish on the gossip topic, which every network
-  shares, and only admins broadcast on the LAN. Every other member, worker or
-  visitor, sends its sealed announce each round straight to the admins in its
-  `alive_peers` and to the endpoints it dialed through pkarr
-  (`discovery::admin_announce_targets`), over the `pom/announce-direct/1` ALPN
-  (`AnnounceCodec`); the receiver handles it exactly like a gossip announce.
-  Over UDP it announces only to the admins it keeps. It stays subscribed to the
-  topic, which is how it hears the admins. A direct-only admin (`--no-iroh`)
-  sends the same direct announce to every peer it dialed
-  (`discovery::direct_announce_targets`).
+- **Announces:** there is no shared gossip topic since network protocol 3.
+  An admin sends its sealed announce each round to every peer in its
+  `alive_peers` and every endpoint it dialed through pkarr or found by mDNS
+  (`discovery::direct_announce_targets`), and only admins broadcast on the
+  LAN. Every other member, worker or visitor, sends its announce straight to
+  the admins in its `alive_peers` and to the endpoints it dialed
+  (`discovery::admin_announce_targets`). Both go over the
+  `pom/announce-direct/1` ALPN (`AnnounceCodec`). Over UDP a member that is
+  not an admin announces only to the admins it keeps. A member hears the
+  other members it needs to know through its admins' membership feed
+  (`directory` frames).
 - **Worker-to-worker latency:** a worker measures only the peers it knows, so
   the deploy survey estimates the other pairs from the admin's own readings and
   measures the chosen links after planning (`deployment.md`, section 3).
 
 A remote membership's `Announce` (a context of `network/registry.rs`, built in
 `main.rs` beside the own one and claiming that network's cluster) is broadcast
-on the topic and, in the same round, sent straight over `AnnounceCodec` to the
-peers that membership's context knows and to its chain's principal and latest
-secondary (`discovery::membership_announce_targets`). Over gossip alone it only
-reached this node's neighbors on the shared topic, which the other network's
-nodes are often not: they never admitted the membership, so they refused its
-signed calls as an unknown principal (`invalid control signature` on a chat
-forwarded to that network) and the membership showed 0 machines.
+straight over `AnnounceCodec` to the peers that membership's context knows
+and to its chain's principal and latest secondary
+(`discovery::membership_announce_targets`).
 The admission probe (`/handshake`, over HTTPS or the tunnel) names the network
 asking with the network header, so a peer that is a member of it as a remote
 membership answers from that membership's router, with that network's key;
@@ -217,11 +212,10 @@ container's interfaces and the other network could not reach its
   answer does not prove who answered. Without an authentic answer, a peer
   approved less than 10 min ago (`ADMISSION_UNREACHABLE_GRACE`) stays admitted
   and the probe repeats every 5 s; without recent proof, it stays out.
-- **The gossip `Announce` never probes inside the gossip loop.** Under libp2p
-  the tunnel request was served by that same loop, so a probe awaited there
-  waited for itself until the 2 s timeout and always failed; with iroh the
-  protocols are served on their own tasks, but a probe per announce would
-  still stall the gossip receiver. `discovery.rs` consults
+- **The direct `Announce` never probes inside its handler.** Under libp2p
+  the tunnel request was served by the same loop, so a probe awaited there
+  waited for itself until the 2 s timeout and always failed; a probe per
+  announce would still stall the announce handler. `discovery.rs` consults
   `Network::admission_without_probe` (public network, empty key or cache);
   without a verdict, `Network::admit_in_background` runs the probe in another
   task, one per peer, and the current announcement is dropped - the next one,
@@ -236,7 +230,7 @@ container's interfaces and the other network could not reach its
 - On a public network, the local anchor must be valid, and the strictness
   depends on `network.access_policy`. In both cases the announced `pubkey` must
   derive the `node_id` and be the announced `endpoint_id` (it is a single key,
-  see section 4), and the gossip `Announce` comes signed by that key
+  see section 4), and the direct `Announce` comes signed by that key
   (`discovery::seal_announce`). The admin's
   local `connection_key` takes no part in that admission and is not sent to
   peers.
@@ -301,7 +295,7 @@ A JSON tagged enum (`serde(tag = "type")`) over UDP:
   behavior while it is true, with no bridge: on the UDP path an older node
   re-serializes the announce without the unknown field, the signature fails
   and it drops the announce, so the lent peer looks offline to it. On the
-  gossip path (`discovery.rs`, `open_announce` verifies the raw payload bytes)
+  direct announce path (`discovery.rs`, `open_announce` verifies the raw payload bytes)
   the signature verifies, the older node ignores `lent` and sees the peer as
   merely idle: an older gateway may send it `reload_model`, which the peer
   refuses while lent, so that request fails or replans until the lease ends. New fields have
@@ -856,27 +850,29 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   it is one of the machine's own interface addresses the node is `public` and
   reachable (`RelayGate::set_reachable(true)`); otherwise `private`. This
   replaces libp2p's AutoNAT.
-- **Gossip** (`iroh-gossip`, topic `SHA256("pom/announce/1.0.0")`, messages up
-  to 64 KiB). `main.rs` publishes the `Announce` of each network this node is in
-  when it changes and at least once per `Network::announce_floor` (15 s, 45 s
-  with a live membership feed; `announce_due`, as the UDP round), with or without an assignment, and the frame is the same as UDP's
-  (`Network::gossip_announce_bytes` -> `self_announce`). iroh-gossip
-  authenticates only the neighbor that **delivered** a message, not its author,
-  so every announce goes out sealed: the node key's signature over
+- **Direct announce** (`pom/announce-direct/1`, `AnnounceCodec`, frames up
+  to 64 KiB). `main.rs` publishes the `Announce` of each network this node is
+  in when it changes and at least once per `Network::announce_floor` (15 s,
+  45 s with a live membership feed; `announce_due`, as the UDP round), with or
+  without an assignment, and the frame is the same as UDP's
+  (`Network::gossip_announce_bytes` -> `self_announce`). The shared gossip topic
+  (`iroh-gossip`) that carried it until network protocol 3 is gone: it reached
+  every node of every network, and its traffic grew with all of them. Every
+  announce goes out sealed: the node key's signature over
   `"pom/announce-signature/1:" + announce`, then the announce
-  (`seal_announce`). The receiver (`handle_announce`) verifies the signature
-  against the `endpoint_id` the announce declares and drops it otherwise; that
-  binding proves who wrote the announcement, but it is not the root of
-  administrative authority: grants and commands still require the Ed25519 key
-  and the local chain. The announce becomes a `PeerInfo` preferring
-  `addr_candidates.first()` over `addr` (the `0.0.0.0` literal only survives if
-  nothing was announced), goes through admission, and its addresses go into the
-  address book; a tunnel-capable peer gets its tunnel connection warmed up in
-  the background. Peers join the topic from three sources: admitted peers of
-  the table (every policy round), mDNS discoveries and pkarr resolutions (the
-  `dial_tx` channel).
+  (`seal_announce`), since whoever delivers a frame is not proof of who wrote
+  it. The receiver (`handle_announce`) verifies the signature against the
+  `endpoint_id` the announce declares and drops it otherwise; that binding
+  proves who wrote the announcement, but it is not the root of administrative
+  authority: grants and commands still require the Ed25519 key and the local
+  chain. The announce becomes a `PeerInfo` preferring `addr_candidates.first()`
+  over `addr` (the `0.0.0.0` literal only survives if nothing was announced),
+  goes through admission, and its addresses go into the address book; a
+  tunnel-capable peer gets its tunnel connection warmed up in the background.
+  The targets are the admitted peers of the table, mDNS discoveries and pkarr
+  resolutions (the `dial_tx` channel), filtered by role as section 2 says.
 - **mDNS** (`iroh-mdns-address-lookup`): LAN discovery feeding the endpoint's
-  address lookup and the gossip membership. It is always on: `advertise_addr`
+  address lookup and the announce targets. It is always on: `advertise_addr`
   is a priority hint, not isolation, and the LAN is the shortest path between
   two nodes on the same network.
 - **Request/response protocols.** One ALPN per protocol, served by an
@@ -963,22 +959,11 @@ one record in the DHT, so the two would overwrite each other.
 - **Cold dial by key** (`main::spawn_pkarr_bootstrap`, every 30 s): resolves
   `--pkarr-peers` and the principals (current and last secondary) of the local
   trust chain that are not yet in `alive_peers`, and hands the address to
-  `Discovery` (`dial_tx`), which adds it to the address book and asks the peer
-  to join the gossip topic. It replaces the IP the trust document used to
-  carry: a node that only has the document finds the principal by its key.
-  `Discovery` does not redial a target that is already connected or backing
-  off. Its loop never waits on the gossip actor without a bound: the actor's
-  command channel is bounded and the actor can be waiting for this same loop
-  to read its events, so a broadcast runs in its own task and a join gives
-  up after `GOSSIP_SEND_TIMEOUT` (2 s, retried later). Awaited in place, an
-  admin's broadcast hung the loop for good, and mDNS logged "subscriber is
-  blocked" every second. A gossip join counts as done once it is queued, but its connection can
-  still fail, for example when both machines start together and the record
-  still carries the previous run's addresses. So when the dial finds a peer
-  that was already asked but is not an active gossip neighbor, it asks again,
-  at most once per 30 s (`PolicyState::forget_failed_join`). Without this, a
-  node that never heard an announce stayed out until it restarted: the
-  isolated rejoin only asks the peers already in its table. A key that stays out of the table backs off on its own
+  `Discovery` (`dial_tx`), which adds it to the address book and to the
+  announce targets (`PolicyState::dialed`). It replaces the IP the trust
+  document used to carry: a node that only has the document finds the
+  principal by its key. `Discovery` does not redial a target that is already
+  connected or backing off. A key that stays out of the table backs off on its own
   (`main::pkarr_bootstrap_wait`): 30 s after the first miss, doubling up to
   10 min, and back to every tick once it is alive.
 - **No internet** (`--no-pkarr` / `POM_NO_PKARR=1`): no pkarr client is
@@ -1001,8 +986,8 @@ thread. On Windows, when there is no answer, the 50 ms read timeout is reported
 by the dependency as WSAETIMEDOUT (10060); that is idle polling, not a QUIC or
 model load retry, and the actor does not share the UI loop. The binary filters
 that expected warning, keeping real errors. The `/api/public/networks` endpoint
-cannot enumerate arbitrary DHT records: it only resolves candidates already
-learned through UDP/gossip discovery or the local cache. So a global IPv6
+cannot enumerate arbitrary DHT records: it only resolves the publishers of
+the directory records, the live peers and the local cache. So a global IPv6
 address announced without an external route is not enough for a new node to
 discover the network.
 
@@ -1063,8 +1048,8 @@ goes out when the listing changes and otherwise every `PUBLICATION_REFRESH`
 every 90 s.
 
 A private node can query the catalog over outgoing HTTP(S), without a public
-IPv6, an inbound port or a relay. To keep isolation, it does not query UDP/
-gossip/pkarr candidates of its own private network and publishes no public
+IPv6, an inbound port or a relay. To keep isolation, it does not query the
+pkarr candidates of its own private network and publishes no public
 record. The v1 runtime keeps a single P2P network per process: joining a public
 one replaces the private network before restarting. So a public peer gets no
 private bootstrap or addresses and there is no parallel public interface to
@@ -1075,7 +1060,7 @@ The Public networks screen shows reachability without showing an address:
 through pkarr **on the node** (the browser does not speak the p2p transport) and answers
 only `{reachability: direct|relayed|unresolved, relays}`. The route is public,
 so it only accepts keys this node already lists (publishers in the directory
-cache, the local principal and live peers or public candidates) and caches
+cache, the local principal and live peers) and caches
 each answer for 30 s; without that limit it would become a DHT resolver for
 anyone.
 
@@ -2009,9 +1994,8 @@ could never succeed - were what exhausted the relay.
 **Discovery off.** A network with `visibility: local` announces nothing: the
 node starts detached (`Network::detach`), publishes no pkarr record
 (`PkarrPublishHandle::publish_if_changed`) and no directory record. It also
-ignores the announces the shared gossip topic still delivers through its
-relays (`discovery.rs`, `handle_announce` and the mDNS arm); before that, a
-detached node dialed every announcing peer through relays. It is what
+ignores any announce delivered to it (`discovery.rs`, `handle_announce` and
+the mDNS arm). It is what
 a first launch creates. Saving another visibility in Network settings rejoins;
 saving `local` again detaches. Such a node still lists other networks, because
 `GET /api/public/networks` also asks its relays (`directory_relay_keys`:

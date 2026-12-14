@@ -1320,12 +1320,7 @@ async fn locatable_keys(state: &GatewayState) -> std::collections::HashSet<Strin
             &state.admin_trust.current_primary().pubkey,
         ));
     }
-    let peers = state
-        .network
-        .alive_peers()
-        .await
-        .into_iter()
-        .chain(state.network.public_discovered_peers().await);
+    let peers = state.network.alive_peers().await.into_iter();
     keys.extend(
         peers
             .filter_map(|peer| crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&peer.pubkey)),
@@ -1572,7 +1567,7 @@ async fn collect_public_networks(
         .public_network_geo_cache()
         .unwrap_or_default();
     let gathers = gathers_public_networks(state).await;
-    let mut candidates = if gathers {
+    let candidates = if gathers {
         state.network.alive_peers().await
     } else {
         Vec::new()
@@ -1581,13 +1576,6 @@ async fn collect_public_networks(
     // can only describe the network this node is already in.
     let members: std::collections::HashSet<String> =
         candidates.iter().map(|peer| peer.node_id.clone()).collect();
-    if gathers {
-        for peer in state.network.public_discovered_peers().await {
-            if !candidates.iter().any(|known| known.node_id == peer.node_id) {
-                candidates.push(peer);
-            }
-        }
-    }
     let pkarr = state.pkarr_publisher.as_ref();
     let public_client = if state.peer_http.tls_enabled() {
         state.peer_http.probe().ok()

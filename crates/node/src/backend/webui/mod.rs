@@ -180,6 +180,7 @@ mod lifecycle;
 mod lobby;
 mod membership;
 mod memberships_ui;
+mod membership_feed;
 mod network_watch;
 pub(crate) mod network;
 mod networks;
@@ -204,6 +205,9 @@ pub use kv_cache::*;
 pub use lifecycle::*;
 pub use lobby::*;
 pub(crate) use membership::*;
+pub(crate) use membership_feed::{
+    feed_changed, internal_feed, note_key_rotation, safety_net_due, spawn_membership_feeds, FEED_PATH,
+};
 use memberships_ui::*;
 pub(crate) use network_watch::spawn_network_watch;
 pub use network::*;

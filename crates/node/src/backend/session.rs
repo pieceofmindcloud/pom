@@ -229,6 +229,7 @@ mod tests {
 
     fn make_state(key: &str, blocked: Vec<String>) -> AuthState {
         Arc::new(RwLock::new(Config {
+            directory_host: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

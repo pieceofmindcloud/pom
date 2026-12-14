@@ -9,9 +9,11 @@
  * anyone, so there is nothing to choose. A visitor gets a fourth choice:
  * relaying anonymously for its network (`anonymous`), where the relay admits
  * anyone holding an admin's pass and never learns who. An admin sees how
- * many visitors relay that way.
+ * many visitors relay that way. Below them, whether this machine hosts the
+ * public directory for other networks (`DirectoryHostChoice`,
+ * `/api/ui/network/directory-host`), drawn whether or not it is reachable.
  */
-import { ArrowLeftRight, Check, EyeOff, Globe2, Network } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { KeyValue, Panel, PanelHeader } from "./ui";
@@ -125,6 +127,97 @@ export function RelayChoices({ value, status, onChange, disabled = false, anonym
   );
 }
 
+export type DirectoryHostMode = "auto" | "on" | "off";
+
+export interface DirectoryHostStatus {
+  /** The saved choice. */
+  mode: DirectoryHostMode;
+  /** The choice in force: the command line's when `fixed`. */
+  effective: DirectoryHostMode;
+  fixed: boolean;
+  state: "hosting" | "not_hosting" | "unreachable";
+  /** Listed on the DHT rendezvous, where other machines find hosts. */
+  announces: boolean;
+  hosts_known: number;
+}
+
+const DIRECTORY_MODES: DirectoryHostMode[] = ["auto", "on", "off"];
+
+/**
+ * "Help other machines find public networks": whether this machine hosts the
+ * public directory (spec 2026-12-13, section 6). Saved live; locked with the
+ * reason while the command line fixed it. Draws nothing when the node does
+ * not answer.
+ */
+export function useDirectoryHost() {
+  const [status, setStatus] = useState<DirectoryHostStatus | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .get<DirectoryHostStatus>("/api/ui/network/directory-host")
+      .then((loaded) => {
+        if (!cancelled) setStatus(loaded);
+      })
+      // Without an answer there is nothing true to show.
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return [status, setStatus] as const;
+}
+
+export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHostStatus; onSaved: (saved: DirectoryHostStatus) => void }) {
+  const { t } = useI18n();
+  const toast = useToast();
+  const [saving, setSaving] = useState(false);
+
+  async function save(mode: DirectoryHostMode) {
+    setSaving(true);
+    try {
+      onSaved(await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", { mode }));
+      toast.success(t("network.relaySaved"), t("network.directoryHostSaved"));
+    } catch (e) {
+      toast.fromError(t("network.relaySaveFailed"), e);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const shown = status.fixed ? status.effective : status.mode;
+  const locked = saving || status.fixed;
+  return (
+    <div className="space-y-2 rounded-lg border border-line px-3 py-3" data-testid="directory-host">
+      <div className="flex items-start gap-3">
+        <span className={`mt-0.5 shrink-0 ${status.state === "hosting" ? "text-iris" : "text-faint"}`}><BookOpen className="h-5 w-5" /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-fg">{t("network.directoryHost")}</span>
+          <span className="mt-0.5 block text-xs leading-relaxed text-muted">{status.fixed ? t("network.relayFixed") : t("network.directoryHostHint")}</span>
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-1.5 sm:ml-8" role="radiogroup" aria-label={t("network.directoryHost")}>
+        {DIRECTORY_MODES.map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            role="radio"
+            aria-checked={shown === mode}
+            data-testid={`directory-host-${mode}`}
+            disabled={locked}
+            onClick={() => mode !== status.mode && void save(mode)}
+            className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked ? "opacity-60" : "hover:border-line-strong"}`}
+          >
+            {t(`network.directoryHostMode.${mode}`)}
+          </button>
+        ))}
+      </div>
+      <KeyValue label={t("network.relayStatus")}>
+        <span data-testid="directory-host-state">{t(`network.directoryHostState.${status.state}`)}</span>
+      </KeyValue>
+    </div>
+  );
+}
+
 /**
  * The live editor: each change goes to the node at once. `section` replaces
  * the panel frame with the caller's own section, drawn only once the node
@@ -135,7 +228,9 @@ export function RelayOptions({ section }: { section?: (content: ReactNode) => Re
   const toast = useToast();
   const { profile } = useProfile();
   const [status, setStatus] = useRelayStatus();
+  const [directory, setDirectory] = useDirectoryHost();
   const [saving, setSaving] = useState(false);
+  const directoryChoice = directory ? <DirectoryHostChoice status={directory} onSaved={setDirectory} /> : null;
 
   // An admin behind a NAT relays for nobody, but still learns how many
   // visitors relay anonymously for its network.
@@ -146,8 +241,17 @@ export function RelayOptions({ section }: { section?: (content: ReactNode) => Re
     </KeyValue>
   ) : null;
   if (!canRelay(status)) {
-    if (!visitorRelays || visitorRelayCount === 0) return null;
-    return section ? section(visitorRelays) : <Panel><PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} /><div className="px-5 py-4">{visitorRelays}</div></Panel>;
+    // Not reachable: no relay to choose, but hosting the directory for the
+    // machines that do reach this one is still the operator's choice.
+    const shownRelays = visitorRelayCount > 0 ? visitorRelays : null;
+    if (!shownRelays && !directoryChoice) return null;
+    const content = (
+      <div className="space-y-2">
+        {shownRelays}
+        {directoryChoice}
+      </div>
+    );
+    return section ? section(content) : <Panel><PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} /><div className="px-5 py-4">{content}</div></Panel>;
   }
 
   async function save(option: RelayOption, value: boolean) {
@@ -174,6 +278,7 @@ export function RelayOptions({ section }: { section?: (content: ReactNode) => Re
     <>
       <RelayChoices value={status} status={status} disabled={saving} anonymousOffered={profile === "visitor"} onChange={(option, checked) => void save(option, checked)} t={t} />
       {visitorRelays}
+      {directoryChoice}
     </>
   );
   if (section) {

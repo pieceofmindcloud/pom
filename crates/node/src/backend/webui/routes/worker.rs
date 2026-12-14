@@ -57,6 +57,11 @@ pub(super) fn routes() -> Router<GatewayState> {
                 .layer(axum::extract::DefaultBodyLimit::max(MAX_BRANDING_IMAGE_BYTES)),
         )
         .route("/api/ui/network/relay", get(get_relay).post(save_relay))
+        .route(
+            "/api/ui/network/directory-host",
+            get(crate::directory_hosts::get_directory_host)
+                .post(crate::directory_hosts::save_directory_host),
+        )
         .route("/api/ui/plan", post(plan_split_endpoint))
         .route("/api/ui/model-identity", post(model_identity))
         .route("/api/ui/model-metadata", post(model_metadata))

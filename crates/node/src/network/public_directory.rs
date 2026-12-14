@@ -121,6 +121,12 @@ pub(crate) struct PublicDirectoryNetwork {
     pub relay_hints: Vec<String>,
     #[serde(default)]
     pub directory_replicas: Vec<String>,
+    /// The principal took the network out of the listing (discovery off):
+    /// the record supersedes the earlier ones so hosts drop the network
+    /// before it expires. Left out of the signed bytes when false, so a
+    /// record signed before the field existed still verifies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
 }
 
 /// Cap on relays in a public record.
@@ -357,6 +363,10 @@ pub(crate) fn next_sequence() -> Result<u64> {
 
 #[cfg(test)]
 impl PublicDirectoryNetwork {
+    pub(crate) fn test_fixture_for_hosts() -> Self {
+        Self::test_fixture()
+    }
+
     fn test_fixture() -> Self {
         Self {
             protocol: crate::network::NETWORK_PROTOCOL,
@@ -379,6 +389,7 @@ impl PublicDirectoryNetwork {
             location: None,
             relay_hints: Vec::new(),
             directory_replicas: vec!["https://directory.example".to_string()],
+            withdrawn: false,
         }
     }
 }

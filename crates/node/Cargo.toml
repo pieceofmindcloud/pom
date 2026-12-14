@@ -101,6 +101,10 @@ iroh-gossip = "0.101"
 iroh-mdns-address-lookup = "0.6"
 iroh-relay = { version = "1.4.1", features = ["server"] }
 pkarr = "8.1"
+# The public directory rendezvous (`backend/directory_hosts.rs`): the version
+# pkarr itself uses, and the SHA-1 of its info hash.
+mainline = "8"
+sha1_smol = "1"
 async-trait = "0.1"
 subtle = "2"
 mime_guess = "2"
@@ -160,6 +164,3 @@ cc = "1"
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 tower = { version = "0.5", features = ["util"] }
 tempfile = "3"
-# Local DHT testnet for the pkarr round trip (`pkarr_node.rs` tests); the
-# version pkarr itself uses.
-mainline = "8"

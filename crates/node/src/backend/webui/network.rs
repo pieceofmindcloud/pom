@@ -426,6 +426,7 @@ async fn apply_network_settings_with_key(
     }
     if !changes.is_empty() {
         super::feed_changed();
+        crate::gateway::directory_record_changed();
     }
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.relay_policy);

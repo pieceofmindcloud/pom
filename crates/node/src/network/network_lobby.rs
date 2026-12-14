@@ -268,8 +268,11 @@ pub enum LobbyRequest {
 
 /// How long a relay lists a published network without hearing again.
 pub const PUBLICATION_TTL: Duration = Duration::from_secs(5 * 60);
-/// How often a principal publishes its network to its relays.
+/// How often a principal looks whether its network's listing changed.
 pub const PUBLICATION_INTERVAL: Duration = Duration::from_secs(90);
+/// How often a principal publishes an unchanged listing to its relays:
+/// inside `PUBLICATION_TTL`, which relays on earlier builds keep.
+pub const PUBLICATION_REFRESH: Duration = Duration::from_secs(4 * 60);
 
 /// Relay keys (`pk:...`) every installation asks for the public networks, in
 /// addition to `POM_DIRECTORY_RELAYS` and to the relays already configured.

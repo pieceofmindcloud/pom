@@ -1,0 +1,826 @@
+//! Public directory hosts (spec `2026-12-13-directory-without-gossip-design.md`,
+//! part B, phase 3).
+//!
+//! A directory host keeps the signed public network records it learns and
+//! answers `GET /api/public/directory/records` for anyone - the replica role,
+//! taken on by a machine instead of being a URL someone configured. Hosts
+//! find each other through a rendezvous on the Mainline DHT (`announce_peer`
+//! / `get_peers` under `SHA1("<slug>-directory/1")`, IPv4 only, see the
+//! spec's "IPv4 only"), through the hosts they list
+//! (`GET /api/public/directory/hosts`, each named by its pkarr key) and
+//! through the seeds, and keep in step by digest every 10 min
+//! (`GET /api/public/directory/digest`, then only the newer records). No
+//! record is trusted for coming from a host: every one is validated as the
+//! replicas' are.
+//!
+//! Whether this machine hosts is its operator's choice
+//! (`Config.directory_host`, `--directory-host`): `off` answers only its own
+//! network's record and takes none, `on` hosts whatever the network, and
+//! `auto` (the default) hosts on the principal of a public network the
+//! internet reaches. Only a reachable host announces on the rendezvous.
+
+use crate::config::DirectoryHostMode;
+use crate::gateway::GatewayState;
+use crate::public_directory::SignedPublicDirectoryRecord;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+use tracing::{debug, info, warn};
+
+/// How often a host compares digests with other hosts.
+pub(crate) const SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// How often a reachable host announces itself on the rendezvous: DHT nodes
+/// keep an announce for about this long.
+const ANNOUNCE_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// The least time between two lookups a listing triggers on a machine that
+/// does not host.
+const LOOKUP_INTERVAL: Duration = Duration::from_secs(60);
+/// How many hosts a principal pushes its record to.
+pub(crate) const PUSH_HOSTS: usize = 3;
+/// How many hosts one lookup asks.
+const LOOKUP_HOSTS: usize = 2;
+/// How many hosts this machine remembers, and how many one answer may name.
+const HOSTS_MAX: usize = 64;
+const HOSTS_PER_ANSWER: usize = 32;
+const ADDRS_PER_HOST: usize = 8;
+/// A host not heard from for this long is no longer listed.
+const HOST_FRESH_SECS: i64 = 60 * 60;
+/// A host that failed or answered garbage is left alone this long.
+const HOST_SKIP_SECS: i64 = 30 * 60;
+/// How many records one digest comparison fetches at most.
+const FETCH_MAX: usize = 256;
+const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+// ── The operator's choice ────────────────────────────────────────────────────
+
+fn cli_override() -> &'static OnceLock<DirectoryHostMode> {
+    static CLI: OnceLock<DirectoryHostMode> = OnceLock::new();
+    &CLI
+}
+
+/// `--directory-host` for this run: the screen shows the choice locked.
+pub(crate) fn set_cli_override(mode: DirectoryHostMode) {
+    let _ = cli_override().set(mode);
+}
+
+/// The mode in force, the one saved, and whether the command line fixed it.
+pub(crate) async fn mode_of(state: &GatewayState) -> (DirectoryHostMode, DirectoryHostMode, bool) {
+    let saved = state.auth.read().await.directory_host;
+    match cli_override().get() {
+        Some(fixed) => (*fixed, saved, true),
+        None => (saved, saved, false),
+    }
+}
+
+fn reachable(state: &GatewayState) -> bool {
+    state.network.relay_gate().status().reachable
+}
+
+/// Whether this machine answers directory queries for other networks and
+/// takes their records: every mode but `off`, as every node did before.
+pub(crate) async fn serves(state: &GatewayState) -> bool {
+    mode_of(state).await.0 != DirectoryHostMode::Off
+}
+
+/// Whether this machine is a host: it syncs with other hosts and lists
+/// itself. `on`, or `auto` on the principal of a public network the internet
+/// reaches.
+pub(crate) async fn hosting(state: &GatewayState) -> bool {
+    match mode_of(state).await.0 {
+        DirectoryHostMode::Off => false,
+        DirectoryHostMode::On => true,
+        DirectoryHostMode::Auto => {
+            reachable(state)
+                && state.network.is_principal()
+                && state.auth.read().await.network.visibility
+                    == crate::config::NetworkVisibility::Public
+        }
+    }
+}
+
+/// Whether this host announces itself on the rendezvous: only one the
+/// internet reaches, and never one with iroh off (it publishes no key).
+async fn announces(state: &GatewayState) -> bool {
+    hosting(state).await && reachable(state) && !state.network.is_direct_only()
+}
+
+// ── Known hosts ──────────────────────────────────────────────────────────────
+
+/// One directory host, as `GET /api/public/directory/hosts` lists it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct HostEntry {
+    /// The host's pkarr key (`pk:...`): resolved, it gives every address the
+    /// host publishes, and the host must prove it on the connection. Empty
+    /// for a host only the rendezvous named.
+    #[serde(default)]
+    pub pkarr_key: String,
+    /// IP addresses, a hint for a client that cannot resolve the key.
+    #[serde(default)]
+    pub addrs: Vec<String>,
+    pub gateway_port: u16,
+    /// Unix seconds this machine last synced with it.
+    #[serde(default)]
+    pub seen_at: i64,
+}
+
+impl HostEntry {
+    fn id(&self) -> String {
+        if !self.pkarr_key.is_empty() {
+            return self.pkarr_key.clone();
+        }
+        format!("{}:{}", self.addrs.first().map(String::as_str).unwrap_or(""), self.gateway_port)
+    }
+
+    /// The entry with what does not parse taken out, or `None` when nothing
+    /// usable is left.
+    fn sanitized(mut self) -> Option<Self> {
+        if !self.pkarr_key.is_empty() && pubkey_hex_of(&self.pkarr_key).is_none() {
+            return None;
+        }
+        self.addrs.retain(|addr| addr.parse::<std::net::IpAddr>().is_ok());
+        self.addrs.truncate(ADDRS_PER_HOST);
+        if self.gateway_port == 0 || (self.pkarr_key.is_empty() && self.addrs.is_empty()) {
+            return None;
+        }
+        Some(self)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Known {
+    entry: HostEntry,
+    skip_until: i64,
+}
+
+fn known() -> &'static Mutex<HashMap<String, Known>> {
+    static KNOWN: OnceLock<Mutex<HashMap<String, Known>>> = OnceLock::new();
+    KNOWN.get_or_init(Default::default)
+}
+
+fn now_secs() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Remembers `entry`, keeping the newer of two copies; a keyed entry
+/// replaces the address-only one the rendezvous gave for the same host.
+fn learn(entry: HostEntry) {
+    let Some(entry) = entry.sanitized() else {
+        return;
+    };
+    let mut known = known().lock().expect("hosts lock");
+    if !entry.pkarr_key.is_empty() {
+        let bare: Vec<String> = known
+            .iter()
+            .filter(|(_, k)| {
+                k.entry.pkarr_key.is_empty()
+                    && k.entry.gateway_port == entry.gateway_port
+                    && k.entry.addrs.iter().any(|a| entry.addrs.contains(a))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in bare {
+            known.remove(&id);
+        }
+    }
+    let id = entry.id();
+    match known.get_mut(&id) {
+        Some(existing) => {
+            if entry.seen_at >= existing.entry.seen_at {
+                existing.entry = entry;
+            }
+        }
+        None => {
+            if known.len() >= HOSTS_MAX {
+                let oldest = known
+                    .iter()
+                    .min_by_key(|(_, k)| k.entry.seen_at)
+                    .map(|(id, _)| id.clone());
+                if let Some(oldest) = oldest {
+                    known.remove(&oldest);
+                }
+            }
+            known.insert(id, Known { entry, skip_until: 0 });
+        }
+    }
+}
+
+fn mark(id: &str, ok: bool) {
+    if let Some(entry) = known().lock().expect("hosts lock").get_mut(id) {
+        if ok {
+            entry.entry.seen_at = now_secs();
+            entry.skip_until = 0;
+        } else {
+            entry.skip_until = now_secs() + HOST_SKIP_SECS;
+        }
+    }
+}
+
+/// Hosts worth asking now, the ones heard from most recently first and the
+/// keyed ones before the address-only ones.
+fn candidates(limit: usize) -> Vec<HostEntry> {
+    let now = now_secs();
+    let mut hosts: Vec<HostEntry> = known()
+        .lock()
+        .expect("hosts lock")
+        .values()
+        .filter(|k| k.skip_until <= now)
+        .map(|k| k.entry.clone())
+        .collect();
+    hosts.sort_by_key(|h| (h.pkarr_key.is_empty(), std::cmp::Reverse(h.seen_at)));
+    hosts.truncate(limit);
+    hosts
+}
+
+/// How many hosts this machine knows.
+pub(crate) fn known_count() -> usize {
+    known().lock().expect("hosts lock").len()
+}
+
+/// The hex public key a `pk:` key names.
+fn pubkey_hex_of(key: &str) -> Option<String> {
+    let key: pkarr::PublicKey = key.try_into().ok()?;
+    Some(hex::encode(key.as_bytes()))
+}
+
+// ── The rendezvous ───────────────────────────────────────────────────────────
+
+/// The rendezvous info hash: `SHA1("<slug>-directory/1")`.
+pub(crate) fn rendezvous_hash() -> [u8; 20] {
+    let label = format!("{}-directory/1", crate::brand::slug());
+    sha1_smol::Sha1::from(label.as_bytes()).digest().bytes()
+}
+
+/// The DHT client of the rendezvous, started on first use. Never in tests:
+/// a test must not talk to the real DHT.
+fn dht() -> Option<mainline::async_dht::AsyncDht> {
+    static DHT: OnceLock<Option<mainline::async_dht::AsyncDht>> = OnceLock::new();
+    if cfg!(test) {
+        return None;
+    }
+    DHT.get_or_init(|| match mainline::Dht::client() {
+        Ok(dht) => Some(dht.as_async()),
+        Err(error) => {
+            warn!("directory: the rendezvous DHT did not start: {error}");
+            None
+        }
+    })
+    .clone()
+}
+
+async fn announce_on_rendezvous(port: u16) {
+    let Some(dht) = dht() else {
+        return;
+    };
+    match tokio::time::timeout(
+        Duration::from_secs(60),
+        dht.announce_peer(mainline::Id::from(rendezvous_hash()), Some(port)),
+    )
+    .await
+    {
+        Ok(Ok(_)) => info!("directory: announced on the rendezvous (port {port})"),
+        Ok(Err(error)) => debug!("directory: rendezvous announce failed: {error}"),
+        Err(_) => debug!("directory: rendezvous announce timed out"),
+    }
+}
+
+/// Hosts the rendezvous names now, remembered as address-only entries.
+async fn discover_on_rendezvous(own_port: u16, own_addrs: &[String]) {
+    use futures::StreamExt;
+    let Some(dht) = dht() else {
+        return;
+    };
+    let mut stream = dht.get_peers(mainline::Id::from(rendezvous_hash()));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    let mut found = 0usize;
+    while found < HOSTS_PER_ANSWER {
+        let Ok(Some(batch)) = tokio::time::timeout_at(deadline, stream.next()).await else {
+            break;
+        };
+        for addr in batch {
+            let ip = addr.ip().to_string();
+            if addr.port() == own_port && own_addrs.contains(&ip) {
+                continue;
+            }
+            learn(HostEntry {
+                pkarr_key: String::new(),
+                addrs: vec![ip],
+                gateway_port: addr.port(),
+                seen_at: 0,
+            });
+            found += 1;
+        }
+    }
+    debug!("directory: the rendezvous named {found} host(s)");
+}
+
+/// The built-in and configured seeds, by pkarr key: the floor when the DHT
+/// is blocked or empty, and the only way in without IPv4.
+fn learn_seeds() {
+    for key in crate::network_lobby::default_directory_relays() {
+        let already = known().lock().expect("hosts lock").contains_key(&key);
+        if already {
+            continue;
+        }
+        // The port comes from the key's record at dial time; any non-zero
+        // placeholder keeps the entry.
+        learn(HostEntry { pkarr_key: key, addrs: Vec::new(), gateway_port: 1, seen_at: 0 });
+    }
+}
+
+// ── Talking to a host ────────────────────────────────────────────────────────
+
+/// Where to reach `host` and the client to use: a keyed host through its
+/// resolved record and a client pinned to its key, an address-only one
+/// through its addresses and a client that checks no key (what it answers is
+/// validated anyway).
+async fn dial(state: &GatewayState, host: &HostEntry) -> Option<(reqwest::Client, Vec<String>)> {
+    let tls = state.peer_http.tls_enabled();
+    let mut hosts: Vec<String> = Vec::new();
+    let mut port = host.gateway_port;
+    let client = if host.pkarr_key.is_empty() {
+        state.peer_http.probe().ok()?
+    } else {
+        let pubkey = pubkey_hex_of(&host.pkarr_key)?;
+        if let Some(publisher) = state.pkarr_publisher.as_ref() {
+            if let Some(resolved) = publisher.node().resolve(&host.pkarr_key).await {
+                if let Some(gateway) = resolved.record.gateway_port {
+                    port = gateway;
+                }
+                hosts.extend(
+                    resolved
+                        .record
+                        .addrs
+                        .iter()
+                        .filter_map(|a| crate::gateway::endpoint_addr_host(a)),
+                );
+            }
+        }
+        let node_id = metering_core::node_id_of_pubkey_hex(&pubkey)?;
+        state.peer_http.for_peer(&node_id).ok()?
+    };
+    for addr in &host.addrs {
+        if !hosts.contains(addr) {
+            hosts.push(addr.clone());
+        }
+    }
+    if port <= 1 || hosts.is_empty() {
+        return None;
+    }
+    let bases = hosts
+        .iter()
+        .map(|h| crate::peer_client::peer_base_url(h, port, tls))
+        .collect();
+    Some((client, bases))
+}
+
+/// `GET <path>` on the first base that answers, as `T`.
+async fn get_json<T: serde::de::DeserializeOwned>(
+    client: &reqwest::Client,
+    bases: &[String],
+    path: &str,
+) -> Option<(String, T)> {
+    for base in bases {
+        let Ok(response) = client.get(format!("{base}{path}")).timeout(CALL_TIMEOUT).send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        if let Ok(value) = response.json::<T>().await {
+            return Some((base.clone(), value));
+        }
+    }
+    None
+}
+
+/// One record in a digest: who published it, for which network, and its
+/// sequence.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct DigestEntry {
+    pub publisher: String,
+    pub fingerprint: String,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct DigestResponse {
+    pub version: u32,
+    pub entries: Vec<DigestEntry>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct HostsResponse {
+    pub hosts: Vec<HostEntry>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RecordsResponse {
+    version: u32,
+    records: Vec<SignedPublicDirectoryRecord>,
+}
+
+/// The publishers whose record `theirs` holds newer than `ours`.
+pub(crate) fn newer_on_their_side(ours: &[SignedPublicDirectoryRecord], theirs: &[DigestEntry]) -> Vec<String> {
+    let held: HashMap<&str, u64> = ours
+        .iter()
+        .map(|record| (record.publisher_pubkey.as_str(), record.sequence))
+        .collect();
+    let mut wanted: Vec<String> = theirs
+        .iter()
+        .filter(|entry| held.get(entry.publisher.as_str()).is_none_or(|seq| entry.sequence > *seq))
+        .map(|entry| entry.publisher.clone())
+        .collect();
+    wanted.sort();
+    wanted.dedup();
+    wanted.truncate(FETCH_MAX);
+    wanted
+}
+
+/// Compares digests with `host`, takes what it holds newer, and learns the
+/// hosts it lists. `true` when it answered.
+async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
+    let Some((client, bases)) = dial(state, host).await else {
+        return false;
+    };
+    let Some((base, digest)) =
+        get_json::<DigestResponse>(&client, &bases, "/api/public/directory/digest").await
+    else {
+        return false;
+    };
+    if digest.version != crate::public_directory::PUBLIC_DIRECTORY_VERSION {
+        return false;
+    }
+    let ours = crate::gateway::held_directory_records(state).await;
+    let wanted = newer_on_their_side(&ours, &digest.entries);
+    if !wanted.is_empty() {
+        let path = format!("/api/public/directory/records?publishers={}", wanted.join(","));
+        if let Some((_, answer)) = get_json::<RecordsResponse>(&client, &[base.clone()], &path).await {
+            if answer.version == crate::public_directory::PUBLIC_DIRECTORY_VERSION {
+                let (_, learned) = crate::gateway::merge_into_directory_cache(&state.database, answer.records);
+                if !learned.is_empty() {
+                    debug!("directory: {} record(s) from a host", learned.len());
+                }
+            }
+        }
+    }
+    if let Some((_, listed)) = get_json::<HostsResponse>(&client, &[base], "/api/public/directory/hosts").await {
+        for entry in listed.hosts.into_iter().take(HOSTS_PER_ANSWER) {
+            learn(HostEntry { seen_at: 0, ..entry });
+        }
+    }
+    true
+}
+
+/// Syncs with up to `count` hosts. Asks the rendezvous first when fewer than
+/// that are known.
+pub(crate) async fn sync_round(state: &GatewayState, count: usize) {
+    learn_seeds();
+    if candidates(count).len() < count {
+        let own = own_entry(state).await;
+        discover_on_rendezvous(state.gateway_port, own.as_ref().map(|e| e.addrs.as_slice()).unwrap_or(&[])).await;
+    }
+    for host in candidates(count) {
+        let ok = sync_with(state, &host).await;
+        mark(&host.id(), ok);
+    }
+}
+
+/// What a listing asks of the hosts on a machine that is not one: one round
+/// with a couple of hosts, at most once a minute.
+pub(crate) async fn lookup(state: &GatewayState) {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST.lock().expect("lookup lock");
+        if last.is_some_and(|at| at.elapsed() < LOOKUP_INTERVAL) {
+            return;
+        }
+        *last = Some(Instant::now());
+    }
+    if cfg!(test) {
+        return;
+    }
+    let _ = tokio::time::timeout(Duration::from_secs(15), sync_round(state, LOOKUP_HOSTS)).await;
+}
+
+/// Pushes `record` to up to `PUSH_HOSTS` hosts: on change, never on a timer.
+pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRecord) {
+    learn_seeds();
+    let mut sent = 0usize;
+    for host in candidates(HOSTS_MAX) {
+        if sent >= PUSH_HOSTS {
+            break;
+        }
+        let Some((client, bases)) = dial(state, &host).await else {
+            continue;
+        };
+        let mut delivered = false;
+        for base in &bases {
+            let url = format!("{base}/api/public/directory/records");
+            if let Ok(response) = client.post(url).json(record).timeout(CALL_TIMEOUT).send().await {
+                if response.status().is_success() {
+                    delivered = true;
+                    break;
+                }
+            }
+        }
+        mark(&host.id(), delivered);
+        if delivered {
+            sent += 1;
+        }
+    }
+    debug!("directory: the record went to {sent} host(s)");
+}
+
+/// This machine as a host entry: its pkarr key and public addresses. `None`
+/// with iroh off, which publishes no key.
+async fn own_entry(state: &GatewayState) -> Option<HostEntry> {
+    let publisher = state.pkarr_publisher.as_ref()?;
+    if state.network.is_direct_only() {
+        return None;
+    }
+    let mut addrs: Vec<String> = state
+        .network
+        .self_addr_candidates()
+        .iter()
+        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .map(|a| a.ip())
+        .filter(looks_public)
+        .map(|ip| ip.to_string())
+        .collect();
+    addrs.dedup();
+    addrs.truncate(ADDRS_PER_HOST);
+    Some(HostEntry {
+        pkarr_key: publisher.node().public_key_uri(),
+        addrs,
+        gateway_port: state.gateway_port,
+        seen_at: now_secs(),
+    })
+}
+
+/// An address another machine on the internet could dial.
+fn looks_public(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+                || v4.is_broadcast() || v4.is_documentation()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64))
+        }
+        std::net::IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            !(v6.is_loopback() || v6.is_unspecified() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80)
+        }
+    }
+}
+
+// ── The loop ─────────────────────────────────────────────────────────────────
+
+/// Runs the host side: announce on the rendezvous every 30 min while
+/// reachable and hosting, and sync with other hosts every 10 min while
+/// hosting. Nothing while the machine does not host.
+pub(crate) fn spawn_directory_hosts(state: GatewayState) {
+    tokio::spawn(async move {
+        let mut last_announce: Option<Instant> = None;
+        let mut last_sync: Option<Instant> = None;
+        let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        ticker.tick().await;
+        loop {
+            ticker.tick().await;
+            if state.network.is_detached() {
+                continue;
+            }
+            if announces(&state).await {
+                if last_announce.is_none_or(|at| at.elapsed() >= ANNOUNCE_INTERVAL) {
+                    last_announce = Some(Instant::now());
+                    announce_on_rendezvous(state.gateway_port).await;
+                }
+            } else {
+                // Its DHT entry ages out in about 30 min.
+                last_announce = None;
+            }
+            if hosting(&state).await {
+                if last_sync.is_none_or(|at| at.elapsed() >= SYNC_INTERVAL) {
+                    last_sync = Some(Instant::now());
+                    sync_round(&state, PUSH_HOSTS).await;
+                }
+            } else {
+                last_sync = None;
+            }
+        }
+    });
+}
+
+// ── Routes ───────────────────────────────────────────────────────────────────
+
+fn not_hosting() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(json!({ "error": "this machine does not host the public directory", "reason": "not_hosting" })),
+    )
+        .into_response()
+}
+
+/// `GET /api/public/directory/digest` - `{version, entries: [{publisher,
+/// fingerprint, sequence}]}` for every record held, so another host fetches
+/// only what it lacks.
+pub(crate) async fn directory_digest(State(state): State<GatewayState>) -> Response {
+    if !serves(&state).await {
+        return not_hosting();
+    }
+    let entries = crate::gateway::held_directory_records(&state)
+        .await
+        .into_iter()
+        .map(|record| DigestEntry {
+            publisher: record.publisher_pubkey,
+            fingerprint: record.network.fingerprint,
+            sequence: record.sequence,
+        })
+        .collect();
+    Json(DigestResponse {
+        version: crate::public_directory::PUBLIC_DIRECTORY_VERSION,
+        entries,
+    })
+    .into_response()
+}
+
+/// `GET /api/public/directory/hosts` - the hosts this machine synced with in
+/// the last hour, keyed ones only, itself first while it hosts.
+pub(crate) async fn directory_hosts(State(state): State<GatewayState>) -> Response {
+    if !serves(&state).await {
+        return not_hosting();
+    }
+    let mut hosts = Vec::new();
+    if hosting(&state).await {
+        if let Some(own) = own_entry(&state).await {
+            hosts.push(own);
+        }
+    }
+    let now = now_secs();
+    let mut listed: Vec<HostEntry> = known()
+        .lock()
+        .expect("hosts lock")
+        .values()
+        .map(|k| k.entry.clone())
+        .filter(|e| !e.pkarr_key.is_empty() && now - e.seen_at <= HOST_FRESH_SECS)
+        .collect();
+    listed.sort_by_key(|e| std::cmp::Reverse(e.seen_at));
+    hosts.extend(listed);
+    hosts.truncate(HOSTS_PER_ANSWER);
+    Json(HostsResponse { hosts }).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SaveDirectoryHost {
+    pub mode: DirectoryHostMode,
+}
+
+async fn status_view(state: &GatewayState) -> serde_json::Value {
+    let (effective, saved, fixed) = mode_of(state).await;
+    let hosting = hosting(state).await;
+    let words = if hosting {
+        "hosting"
+    } else if effective != DirectoryHostMode::Off && !reachable(state) {
+        "unreachable"
+    } else {
+        "not_hosting"
+    };
+    json!({
+        "mode": saved,
+        "effective": effective,
+        "fixed": fixed,
+        "state": words,
+        "announces": hosting && announces(state).await,
+        "hosts_known": known_count(),
+    })
+}
+
+/// `GET /api/ui/network/directory-host` - this machine's choice and what it
+/// does with it.
+pub(crate) async fn get_directory_host(
+    _auth: crate::auth::ConnectionAuth,
+    State(state): State<GatewayState>,
+) -> Response {
+    Json(status_view(&state).await).into_response()
+}
+
+/// `POST /api/ui/network/directory-host` `{mode}` - saved and applied at the
+/// next round. A mode the command line fixed is saved but stays fixed.
+pub(crate) async fn save_directory_host(
+    _auth: crate::auth::ConnectionAuth,
+    State(state): State<GatewayState>,
+    Json(req): Json<SaveDirectoryHost>,
+) -> Response {
+    {
+        let mut cfg = state.auth.write().await;
+        let previous = cfg.directory_host;
+        cfg.directory_host = req.mode;
+        if let Err(error) = cfg.save() {
+            cfg.directory_host = previous;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("could not write the config: {error}") })),
+            )
+                .into_response();
+        }
+    }
+    info!("directory host mode saved from the interface: {:?}", req.mode);
+    Json(status_view(&state).await).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record_entry(publisher: &str, sequence: u64) -> DigestEntry {
+        DigestEntry { publisher: publisher.into(), fingerprint: String::new(), sequence }
+    }
+
+    #[test]
+    fn the_rendezvous_hash_is_the_sha1_of_the_label() {
+        let label = format!("{}-directory/1", crate::brand::slug());
+        assert_eq!(
+            hex::encode(rendezvous_hash()),
+            sha1_smol::Sha1::from(label.as_bytes()).digest().to_string()
+        );
+    }
+
+    #[test]
+    fn a_digest_asks_only_for_what_the_other_side_holds_newer() {
+        let signer = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let publisher = hex::encode(signer.verifying_key().as_bytes());
+        let network = crate::public_directory::PublicDirectoryNetwork::test_fixture_for_hosts();
+        let held = SignedPublicDirectoryRecord::sign(&signer, 5, now_secs(), network).unwrap();
+        let theirs = vec![
+            record_entry(&publisher, 5),
+            record_entry("other", 1),
+        ];
+        assert_eq!(newer_on_their_side(&[held.clone()], &theirs), vec!["other".to_string()]);
+        let theirs = vec![record_entry(&publisher, 6)];
+        assert_eq!(newer_on_their_side(&[held], &theirs), vec![publisher]);
+    }
+
+    #[test]
+    fn host_entries_are_cleaned_and_a_keyed_one_replaces_its_bare_address() {
+        let key = "pk:kyqrhnypyqfu7ic43ej1i7a5kjmyh8nxxrpumzmxjqk6dty4xq6o".to_string();
+        assert!(HostEntry { pkarr_key: "pk:nope".into(), addrs: vec![], gateway_port: 8080, seen_at: 0 }
+            .sanitized()
+            .is_none());
+        let cleaned = HostEntry {
+            pkarr_key: String::new(),
+            addrs: vec!["203.0.113.9".into(), "not-an-ip".into()],
+            gateway_port: 8080,
+            seen_at: 0,
+        }
+        .sanitized()
+        .unwrap();
+        assert_eq!(cleaned.addrs, vec!["203.0.113.9".to_string()]);
+
+        learn(cleaned.clone());
+        assert!(known().lock().unwrap().contains_key(&cleaned.id()));
+        learn(HostEntry { pkarr_key: key.clone(), addrs: vec!["203.0.113.9".into()], gateway_port: 8080, seen_at: 1 });
+        let known = known().lock().unwrap();
+        assert!(!known.contains_key(&cleaned.id()), "the bare entry gave way to the keyed one");
+        assert!(known.contains_key(&key));
+    }
+
+    mod route {
+        use super::super::*;
+        use crate::gateway::testkit;
+
+        #[tokio::test]
+        async fn off_answers_no_digest_and_takes_no_record() {
+            let state = testkit::state_with("host", vec![]).await;
+            let open = directory_digest(State(state.clone())).await;
+            assert_eq!(open.status(), StatusCode::OK);
+            state.auth.write().await.directory_host = DirectoryHostMode::Off;
+            let closed = directory_digest(State(state.clone())).await;
+            assert_eq!(testkit::body_of(closed).await["reason"], "not_hosting");
+            let hosts = directory_hosts(State(state.clone())).await;
+            assert_eq!(hosts.status(), StatusCode::FORBIDDEN);
+        }
+
+        #[tokio::test]
+        async fn the_screen_reads_and_saves_the_choice() {
+            let state = testkit::state_with("host", vec![]).await;
+            let auth = crate::auth::ConnectionAuth;
+            let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
+            assert_eq!(view["mode"], "auto");
+            assert_eq!(view["state"], "unreachable", "auto, and the internet does not reach the test kit");
+            let saved = save_directory_host(
+                crate::auth::ConnectionAuth,
+                State(state.clone()),
+                Json(SaveDirectoryHost { mode: DirectoryHostMode::On }),
+            )
+            .await;
+            let saved = testkit::body_of(saved).await;
+            assert_eq!(saved["mode"], "on");
+            assert_eq!(saved["state"], "hosting");
+            assert_eq!(saved["announces"], false, "not reachable: hosts for the LAN only");
+        }
+    }
+}

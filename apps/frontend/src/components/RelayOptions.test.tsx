@@ -5,7 +5,7 @@ import { LocaleProvider } from "../i18n/provider";
 import { api } from "../lib/api";
 import { ProfileProvider } from "../lib/profile";
 import type { Profile } from "../lib/profile";
-import { RelayOptions, relayStateKey, type RelayStatus } from "./RelayOptions";
+import { RelayOptions, relayStateKey, type DirectoryHostStatus, type RelayStatus } from "./RelayOptions";
 
 const base: RelayStatus = {
   everyone: false,
@@ -24,6 +24,26 @@ vi.mock("../lib/api", () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock("../lib/toast", () => ({
   useToast: () => ({ success: vi.fn(), fromError: vi.fn() }),
 }));
+
+const directory: DirectoryHostStatus = {
+  mode: "auto",
+  effective: "auto",
+  fixed: false,
+  state: "not_hosting",
+  announces: false,
+  hosts_known: 0,
+};
+
+/** The relay report, and the directory one (an earlier node: no answer). */
+function answer(relay: unknown, host?: DirectoryHostStatus) {
+  vi.mocked(api.get).mockImplementation((url: string) =>
+    url.includes("directory-host")
+      ? host
+        ? Promise.resolve(host)
+        : Promise.reject(new Error("no route"))
+      : Promise.resolve(relay),
+  );
+}
 
 function mount(profile: Profile = "worker") {
   return render(
@@ -50,7 +70,7 @@ describe("RelayOptions", () => {
   });
 
   it("holds every relay option when iroh is off on this machine", async () => {
-    vi.mocked(api.get).mockResolvedValue({ ...base, direct_only: true, serving: false });
+    answer({ ...base, direct_only: true, serving: false });
     mount();
 
     for (const option of ["everyone", "cluster", "transfers"] as const) {
@@ -63,7 +83,7 @@ describe("RelayOptions", () => {
   });
 
   it("saves one option at a time and shows what the node answered", async () => {
-    vi.mocked(api.get).mockResolvedValue(base);
+    answer(base);
     vi.mocked(api.post).mockResolvedValue({ ...base, transfers: false });
     mount();
 
@@ -83,7 +103,7 @@ describe("RelayOptions", () => {
   });
 
   it("locks an option the command line fixed", async () => {
-    vi.mocked(api.get).mockResolvedValue({
+    answer({
       ...base,
       everyone: true,
       fixed: { ...base.fixed, everyone: true },
@@ -105,7 +125,7 @@ describe("RelayOptions", () => {
   });
 
   it("stays out behind a NAT, where the machine cannot relay for anyone", async () => {
-    vi.mocked(api.get).mockResolvedValue({ ...base, reachable: false, serving: false });
+    answer({ ...base, reachable: false, serving: false });
     const { container } = mount();
     await waitFor(() => expect(api.get).toHaveBeenCalled());
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -114,7 +134,7 @@ describe("RelayOptions", () => {
   });
 
   it("offers the anonymous relay to a visitor only", async () => {
-    vi.mocked(api.get).mockResolvedValue(base);
+    answer(base);
     vi.mocked(api.post).mockResolvedValue({ ...base, anonymous: true });
     mount("visitor");
 
@@ -136,9 +156,28 @@ describe("RelayOptions", () => {
   });
 
   it("tells an admin behind a NAT how many visitors relay anonymously", async () => {
-    vi.mocked(api.get).mockResolvedValue({ ...base, reachable: false, anonymous_relays: 2 });
+    answer({ ...base, reachable: false, anonymous_relays: 2 });
     mount("admin");
     expect((await screen.findByTestId("relay-visitors")).textContent).toContain("2 visitors");
+    expect(screen.queryByTestId("relay-choices")).toBeNull();
+  });
+
+  it("offers hosting the public directory and saves the choice", async () => {
+    answer(base, directory);
+    vi.mocked(api.post).mockResolvedValue({ ...directory, mode: "on", effective: "on", state: "hosting" });
+    mount();
+    expect((await screen.findByTestId("directory-host-state")).textContent).toBe("Not hosting the public directory");
+    fireEvent.click(screen.getByTestId("directory-host-on"));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { mode: "on" }));
+    await waitFor(() => expect(screen.getByTestId("directory-host-state").textContent).toBe("Hosting the public directory"));
+  });
+
+  it("shows the directory choice behind a NAT, locked when the command line fixed it", async () => {
+    answer({ ...base, reachable: false, serving: false }, { ...directory, mode: "auto", effective: "off", fixed: true });
+    mount();
+    const off = (await screen.findByTestId("directory-host-off")) as HTMLButtonElement;
+    expect(off.getAttribute("aria-checked")).toBe("true");
+    expect(off.disabled).toBe(true);
     expect(screen.queryByTestId("relay-choices")).toBeNull();
   });
 });

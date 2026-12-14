@@ -860,6 +860,20 @@ impl NetworkChat {
         self.decide_admission(node_id, None);
     }
 
+    /// Whether `node_id` said it was leaving within `DEPARTED_HOLD` and holds
+    /// no approved admission since: no longer a member, whatever the peers
+    /// table still shows of it.
+    pub fn left_and_not_readmitted(&self, node_id: &str) -> bool {
+        let left = {
+            let mut departed = self.departed.lock().expect("departed lock");
+            departed.retain(|_, at| at.elapsed() < crate::network_lobby::DEPARTED_HOLD);
+            departed.contains_key(node_id)
+        };
+        left && !self
+            .admission_of(node_id)
+            .is_some_and(|record| record.status == crate::network_lobby::AdmissionStatus::Approved)
+    }
+
     /// Asks the gateway to rotate the connection key because `node_id` left.
     pub fn request_rotation(&self, node_id: &str) {
         self.rotations

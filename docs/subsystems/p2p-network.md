@@ -1883,8 +1883,8 @@ principal: `POST /api/cluster/member-left`, signed with its own key and sent
 over HTTP or the p2p tunnel (a membership's leave uses the lobby connection
 by the principal's key, `notify_departure_over_lobby`, best
 effort). The principal acts only when the signer is the node named in the
-body and a peer it currently admits. It forgets that node's admission record
-and, unless the network is in the open mode, generates a new connection key
+body and a peer it currently admits. It forgets that node's admission record,
+takes it out of its peers table at once (`Network::drop_departed`) and, unless the network is in the open mode, generates a new connection key
 and pushes it in the admin-signed settings envelope to every admitted peer
 except the one that left (`rotate_connection_key`). The departed node drops
 the key it held along with the rest of that network's config, and coming
@@ -1920,7 +1920,10 @@ may be handed the connection key. `spawn_member_list_keeper` adds every peer
 the principal currently admits that has no record, which is what covers
 members that joined before admission requests existed; a node that just left
 is held off the list for 10 minutes (`DEPARTED_HOLD`) so its last seconds in
-the peer table do not put it back. The list lives on the principal only, so
+the peer table do not put it back. For the same 10 minutes the lobby does not
+refuse it as `already_member` while it holds no new approval
+(`NetworkChat::left_and_not_readmitted`), so a machine that left can ask to
+join again at once, even if an announce of it is still in the table. The list lives on the principal only, so
 there is nothing to distribute or to keep consistent.
 
 A member whose key stopped being accepted - it was offline during a rotation

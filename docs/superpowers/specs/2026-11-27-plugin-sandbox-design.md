@@ -150,9 +150,13 @@ Delivered 2026-12-17 (phase 4), with two changes from the first draft:
 - **The network is as open as on Linux and macOS** (operator decision,
   2026-12-17: parity). Every AppContainer gets `internetClient`,
   `internetClientServer` and `privateNetworkClientServer`, and the node asks
-  the operator, through UAC, to exempt it from the loopback block at the
-  plugin's first start (`NetworkIsolationSetAppContainerConfig`, kept by
-  Windows for good); `host_api` stays on loopback TCP. Declined, the plugin
+  the operator, through UAC, at the plugin's first start, for the loopback
+  exemption (`NetworkIsolationSetAppContainerConfig`, kept by Windows for
+  good) and for POM's inbound loopback permit: the exemption is outbound only,
+  and the CI measured the node timing out on a plugin's loopback server until
+  a persistent WFP hard permit for that AppContainer, loopback only, in POM's
+  own sublayer, let it through (a firewall rule for the package did not).
+  `host_api` stays on loopback TCP. Declined, the plugin
   does not start (`sandbox_unavailable:`), as decision 4 asks.
 
 The rest is as drafted:

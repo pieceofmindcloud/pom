@@ -3,17 +3,14 @@
 
 use super::imp::Sid;
 use super::inbound_loopback_filter_key;
-use std::ffi::c_void;
 use std::io;
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{FWP_E_ALREADY_EXISTS, FWP_E_FILTER_NOT_FOUND, HANDLE};
 use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
-    FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterCreateEnumHandle0,
-    FwpmFilterDeleteByKey0, FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFreeMemory0,
-    FwpmSubLayerAdd0, FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0,
-    FWPM_ACTION0, FWPM_CONDITION_ALE_PACKAGE_ID, FWPM_CONDITION_FLAGS, FWPM_DISPLAY_DATA0,
-    FWPM_FILTER0, FWPM_FILTER_CONDITION0, FWPM_FILTER_ENUM_TEMPLATE0,
-    FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, FWPM_FILTER_FLAG_PERSISTENT,
+    FwpmEngineClose0, FwpmEngineOpen0, FwpmFilterAdd0, FwpmFilterDeleteByKey0, FwpmSubLayerAdd0,
+    FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0, FWPM_ACTION0,
+    FWPM_CONDITION_ALE_PACKAGE_ID, FWPM_CONDITION_FLAGS, FWPM_DISPLAY_DATA0, FWPM_FILTER0,
+    FWPM_FILTER_CONDITION0, FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT, FWPM_FILTER_FLAG_PERSISTENT,
     FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4, FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6, FWPM_SUBLAYER0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWP_ACTION_PERMIT, FWP_CONDITION_FLAG_IS_LOOPBACK,
     FWP_CONDITION_VALUE0, FWP_CONDITION_VALUE0_0, FWP_MATCH_EQUAL, FWP_MATCH_FLAGS_ALL_SET,
@@ -173,57 +170,4 @@ pub fn remove_inbound_loopback(sid: &Sid) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// Diagnostics (the Windows CI): every filter of the IPv4 inbound accept
-/// layer whose name mentions loopback or AppContainers, one line each.
-pub fn describe_loopback_filters() -> io::Result<Vec<String>> {
-    let engine = Engine::open()?;
-    let template = FWPM_FILTER_ENUM_TEMPLATE0 {
-        layerKey: FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
-        actionMask: 0xffff_ffff,
-        ..Default::default()
-    };
-    let mut handle = HANDLE::default();
-    check("FwpmFilterCreateEnumHandle0", unsafe {
-        FwpmFilterCreateEnumHandle0(engine.0, Some(&template), &mut handle)
-    })?;
-    let mut lines = Vec::new();
-    loop {
-        let mut entries: *mut *mut FWPM_FILTER0 = std::ptr::null_mut();
-        let mut count = 0u32;
-        let status = unsafe { FwpmFilterEnum0(engine.0, handle, 256, &mut entries, &mut count) };
-        if status != 0 || count == 0 {
-            if !entries.is_null() {
-                unsafe { FwpmFreeMemory0(&mut entries as *mut _ as *mut *mut c_void) };
-            }
-            break;
-        }
-        for index in 0..count as usize {
-            let filter = unsafe { &**entries.add(index) };
-            let name = unsafe { filter.displayData.name.to_string() }.unwrap_or_default();
-            let lower = name.to_lowercase();
-            if !(lower.contains("loopback")
-                || lower.contains("appcontainer")
-                || lower.contains("isolation"))
-            {
-                continue;
-            }
-            let fields: Vec<String> = (0..filter.numFilterConditions as usize)
-                .map(|c| format!("{:?}", unsafe { (*filter.filterCondition.add(c)).fieldKey }))
-                .collect();
-            let weight = if filter.effectiveWeight.r#type.0 == 4 {
-                unsafe { *filter.effectiveWeight.Anonymous.uint64 }
-            } else {
-                0
-            };
-            lines.push(format!(
-                "{name} | action {:#x} flags {:#x} sublayer {:?} weight {weight:#x} conditions {fields:?}",
-                filter.action.r#type.0, filter.flags.0, filter.subLayerKey
-            ));
-        }
-        unsafe { FwpmFreeMemory0(&mut entries as *mut _ as *mut *mut c_void) };
-    }
-    unsafe { FwpmFilterDestroyEnumHandle0(engine.0, handle) };
-    Ok(lines)
 }

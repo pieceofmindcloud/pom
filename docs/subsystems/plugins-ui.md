@@ -513,8 +513,10 @@ their ACLs and taken back on uninstall; no access to processes outside it;
 `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TMPDIR`, `TEMP` and `TMP`
 inside the home; the database moved without a link (`POM_PLUGIN_DB` names the
 new path); `tmp` grants nothing. The first start of each sandboxed plugin asks
-the operator through UAC to exempt its AppContainer from the loopback block,
-which keeps the network as open as on the other systems; declined, the plugin
+the operator through UAC to exempt its AppContainer from the loopback block
+and to add POM's inbound loopback permit (the exemption alone lets the plugin
+reach the node, not the node reach the plugin's servers), which keeps the
+network as open as on the other systems; declined, the plugin
 does not start (`sandbox_unavailable:`) and is asked again after 10 minutes. An install or update (GitHub,
 licensed or development rebuild) starts the new host with the new release's
 own declaration (`start_host_in`), before its install state is stored; a

@@ -10,7 +10,9 @@ a walk cut halfway is done again and a finished one is not repeated); the
 node does the same grants first, outside the time it waits for the host and start itself inside (`spawn`: the AppContainer SID, the
 internet client, server and private network capabilities, only the standard
 handles inherited). The node uses it to check and add the loopback exemption
-(`loopback_exempt`, `add_loopback_exemption`, which needs an administrator)
+(`loopback_exempt`, `add_loopback_exemption`) and POM's inbound loopback
+permit (`allow_inbound_loopback`, `src/wfp.rs`), both needing an
+administrator,
 and, on uninstall, `remove`: revoke every grant the record lists, delete the
 record and the profile.
 
@@ -25,8 +27,17 @@ every system; the Win32 code (`src/imp.rs`) only on Windows, where
 - CUDA inside an AppContainer is not proven yet (no GPU on the CI runner).
 - `NetworkIsolationGetAppContainerConfig`'s list is never freed: Windows
   documents no deallocator; the node reads it once per sandboxed start.
-- The loopback exemption stays after an uninstall: removing it needs an
-  administrator again.
+- The loopback exemption is outbound only: Windows' own "AppContainerLoopback"
+  block filters (Windows Firewall sublayer) still drop a connection from
+  outside to a loopback server inside, measured on the CI runner. The inbound
+  permit is a persistent WFP hard permit (`CLEAR_ACTION_RIGHT`) at the ALE
+  receive/accept layers (IPv4 and IPv6), matching that AppContainer's SID and
+  loopback traffic only, in POM's own sublayer of the highest weight; its key
+  derives from the SID (`inbound_loopback_filter_key`), so adding it twice is
+  a no-op. A firewall rule for the package did not help; `CheckNetIsolation
+  LoopbackExempt -is` lifts the block only while it runs.
+- The loopback exemption and the inbound permit stay after an uninstall:
+  removing them needs an administrator again.
 
 ## Maintaining this file
 

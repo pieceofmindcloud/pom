@@ -59,8 +59,10 @@ arguments, in the plugin's home, inheriting only its standard handles, waits
 and exits with its status. The copy sees from its token that it is inside and
 goes on as the host; the level is `app_container`. Both stay in the node's
 kill-on-close Job Object. The network is open (client, server and private
-network capabilities); the node has the AppContainer exempted from the
-loopback block before it starts the host. `tests/sandbox.rs` (Linux, macOS
+network capabilities); before it starts the host the node has the
+AppContainer exempted from the loopback block (outbound) and given POM's
+inbound loopback permit (`pom_appcontainer::allow_inbound_loopback`), so the
+node also reaches the plugin's loopback servers. `tests/sandbox.rs` (Linux, macOS
 and Windows, where `.github/workflows/plugin-sandbox-windows.yml` runs it) runs
 this binary with the fixture's `probe` entry point, from a copy of the fixture
 in an install folder of its own; `POM_TEST_PLUGIN_HOST` points it at a copy an

@@ -89,8 +89,10 @@ to code (operator decision: no separate spike; the CI runner measures).
 - [x] `tests/sandbox.rs` on Windows, the loopback both ways included, in
   `.github/workflows/plugin-sandbox-windows.yml` with a Windows `clippy` of
   the node.
-- [ ] A green run of that workflow, and a live run of real plugins on a
-  Windows machine (a desktop with UAC, not the CI's administrator).
+- [x] A green run of that workflow: files, processes and loopback both ways;
+  the inbound side needed POM's WFP permit (the exemption is outbound only).
+- [ ] A live run of real plugins on a Windows machine (a desktop with UAC,
+  not the CI's administrator).
 - [ ] CUDA inside an AppContainer on a real NVIDIA GPU.
 
 ## Phase 5 - plugins

@@ -456,10 +456,12 @@ without a link (`POM_PLUGIN_DB` names the new path; `unsandboxed_database`
 finds it for a later unsandboxed start); before the host starts,
 `plugin_sandbox_windows::prepare` creates the AppContainer profile and grants
 its folders (outside the 30 s the node waits for `ready`: a first grant walks
-the whole folder), and `ensure_loopback_exemption` asks through UAC
-(`pom.exe --plugin-loopback-helper <name>`, one prompt at a time, a declined
-plugin not asked again for 10 minutes) and refuses the start
-(`sandbox_unavailable:`) without the exemption; `deactivate` then
+the whole folder), and `ensure_loopback` asks through UAC
+(`pom.exe --plugin-loopback-helper <name>`: the loopback exemption and POM's
+inbound loopback permit; one prompt at a time, a declined plugin not asked
+again for 10 minutes; `<code>.sandbox-grants.loopback` marks it done, since the
+permit cannot be read without an administrator) and refuses the start
+(`sandbox_unavailable:`) without them; `deactivate` then
 `forget_sandbox` revokes the grants and deletes the profile. An install
 starts the new host through `start_host_in` with the release's own `sandbox`,
 because `start_host` reads the stored state, which still names the previous

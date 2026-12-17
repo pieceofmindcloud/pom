@@ -658,10 +658,16 @@ fn describe_answer(answer: &Value, labels: Option<&[String]>) -> String {
     }
 }
 
+/// Every result built from JSON names its `resultType`: the 2026-07-28
+/// revision requires it (Hermes's MCP client refuses a result without it) and
+/// rmcp strips it for a peer on an older revision.
+const COMPLETE: &str = "complete";
+
 fn text_result(text: impl Into<String>, is_error: bool) -> CallToolResult {
     serde_json::from_value(json!({
         "content": [{ "type": "text", "text": text.into() }],
         "isError": is_error,
+        "resultType": COMPLETE,
     }))
     .expect("a text tool result")
 }
@@ -772,6 +778,7 @@ impl PomMcp {
             Ok(output) => serde_json::from_value(json!({
                 "content": output.content,
                 "isError": output.is_error,
+                "resultType": COMPLETE,
             }))
             .unwrap_or_else(|error| {
                 text_result(
@@ -1046,7 +1053,7 @@ impl ServerHandler for PomMcp {
                 ));
             }
         }
-        serde_json::from_value(json!({ "tools": tools }))
+        serde_json::from_value(json!({ "tools": tools, "resultType": COMPLETE }))
             .map_err(|error| ErrorData::internal_error(format!("tool list: {error}"), None))
     }
 
@@ -1675,6 +1682,10 @@ mod tests {
         )
         .await;
         assert!(!listed.contains("no node state"), "{listed}");
+        assert!(
+            listed.contains(r#""resultType":"complete""#),
+            "2026-07-28 requires resultType: {listed}"
+        );
         assert!(listed.contains(PLUGINS_TOOL), "{listed}");
         assert!(!listed.contains("chat."), "no plugin is open: {listed}");
         let opened = sessionless(
@@ -1698,6 +1709,7 @@ mod tests {
             open.contains("pom.call") && open.contains("chat."),
             "{open}"
         );
+        assert!(open.contains(r#""resultType":"complete""#), "{open}");
     }
 
     /// `POST /mcp initialize` straight through the routes, so a test can put

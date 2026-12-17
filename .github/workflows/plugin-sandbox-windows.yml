@@ -1,0 +1,151 @@
+name: Plugin sandbox · Windows
+
+# The Windows plugin sandbox (an AppContainer per plugin: `crates/appcontainer`,
+# `crates/plugin-host/src/sandbox.rs`, `crates/node/src/plugin_sandbox_windows.rs`)
+# can be neither built nor run from Linux, so this runs it on a hosted Windows
+# runner:
+#   sandbox  the crates' tests and `crates/plugin-host/tests/sandbox.rs`, the real
+#            host inside a real AppContainer. The runner's account is an
+#            administrator, which lets the network test list the AppContainer as
+#            exempt from the loopback block (on a desktop the node asks through UAC).
+#   node     `cargo clippy` of the node for Windows (CPU), with llama.cpp from the
+#            fork's release as `release-windows.yml` takes it, so the node's
+#            `cfg(windows)` code is compiled at least.
+# It runs when a change touches the sandbox, and by hand.
+on:
+  push:
+    paths:
+      - 'crates/appcontainer/**'
+      - 'crates/plugin-host/**'
+      - 'crates/enterprise-protocol/**'
+      - 'crates/enterprise-plugin-fixture/**'
+      - 'crates/node/src/plugin_sandbox_windows.rs'
+      - 'crates/node/src/plugins.rs'
+      - 'crates/node/src/windows_firewall.rs'
+      - 'Cargo.lock'
+      - '.github/workflows/plugin-sandbox-windows.yml'
+  pull_request:
+    paths:
+      - 'crates/appcontainer/**'
+      - 'crates/plugin-host/**'
+      - 'crates/enterprise-protocol/**'
+      - 'crates/enterprise-plugin-fixture/**'
+      - 'crates/node/src/plugin_sandbox_windows.rs'
+      - 'crates/node/src/plugins.rs'
+      - 'crates/node/src/windows_firewall.rs'
+      - 'Cargo.lock'
+      - '.github/workflows/plugin-sandbox-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-sandbox-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  LLAMA_REPOSITORY: pieceofmindcloud/llama.cpp
+
+jobs:
+  sandbox:
+    name: sandbox tests (Windows)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same toolchain as `release-windows.yml`.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: plugin-sandbox-${{ hashFiles('Cargo.lock') }}
+
+      - name: cargo test
+        shell: pwsh
+        run: |
+          cargo test --locked -p pom-appcontainer -p enterprise-protocol -p pom-plugin-host -- --nocapture
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  node:
+    name: node clippy (Windows, CPU)
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CMAKE_GENERATOR: Ninja
+    steps:
+      - uses: actions/checkout@v4
+
+      # The CPU package of the fork's release the pinned engine builds against,
+      # chosen as `release-windows.yml` chooses it.
+      - name: Download llama.cpp from the fork
+        id: llama
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          engine_rev="$(sed -n 's/^llama-cpp-sys-2 = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)"
+          want="$(gh api "repos/pieceofmindcloud/pom-plugin-llama.cpp/contents/llama-cpp.lock?ref=$engine_rev" -q .content \
+            | base64 -d | sed -n 's/^LLAMA_CPP_COMMIT=//p')"
+          test -n "$want" || { echo "could not read llama-cpp.lock of the engine at $engine_rev" >&2; exit 1; }
+          tag=""
+          for candidate in $(gh release list -R "$LLAMA_REPOSITORY" -L 20 --json tagName -q '.[].tagName' | grep -E '^pom-b[0-9]+-' || true); do
+            gh release view "$candidate" -R "$LLAMA_REPOSITORY" --json assets -q '.assets[].name' \
+              | grep -qx "llama-${candidate}-bin-win-cpu-x64.zip" || continue
+            sha="$(gh api "repos/$LLAMA_REPOSITORY/commits/$candidate" -q .sha)"
+            if [ "$sha" = "$want" ] || {
+                [ "$(gh api "repos/$LLAMA_REPOSITORY/compare/$want...$sha" -q .status)" = ahead ] &&
+                ! gh api "repos/$LLAMA_REPOSITORY/compare/$want...$sha" -q '.files[].filename' | grep -qv '^\.github/'
+              }; then
+              tag="$candidate"
+              break
+            fi
+          done
+          test -n "$tag" || { echo "no release of the fork has the CPU package for the engine's llama.cpp commit" >&2; exit 1; }
+          echo "fork release: $tag"
+          package="llama-${tag}-bin-win-cpu-x64.zip"
+          root="$(cygpath -u "$RUNNER_TEMP")/llama"
+          mkdir -p "$root/prebuilt" "$root/source"
+          gh release download "$tag" -R "$LLAMA_REPOSITORY" -p "$package" -D "$root"
+          7z x -y -bso0 -bsp0 "$(cygpath -w "$root/$package")" -o"$(cygpath -w "$root/prebuilt")"
+          curl -fsSL -o "$root/source.tar.gz" "https://github.com/$LLAMA_REPOSITORY/archive/refs/tags/$tag.tar.gz"
+          tar --force-local -xzf "$root/source.tar.gz" --strip-components=1 -C "$root/source"
+          {
+            echo "LLAMA_SOURCE=$(cygpath -w "$root/source")"
+            echo "POM_LLAMA_CPP_PREBUILT_LIB_DIR=$(cygpath -w "$root/prebuilt")"
+            echo "LLAMA_BUILD_SHARED_LIBS=1"
+            echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
+          } >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.99.1'
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: plugin-sandbox-node-llama-${{ steps.llama.outputs.tag }}-${{ hashFiles('Cargo.lock') }}
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Make sure ninja is there
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { choco install ninja -y --no-progress }
+          ninja --version
+
+      # pwsh, not bash: in Git Bash the MSYS link.exe comes before the MSVC one.
+      - name: cargo clippy
+        shell: pwsh
+        run: |
+          $env:CL = '/D_USE_MATH_DEFINES'
+          cargo clippy --locked -p node -p pom-plugin-host -p pom-appcontainer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

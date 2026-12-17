@@ -497,7 +497,7 @@ node keeps the declaration of the installed release (license, GitHub and
 development installs, the last read from the source's `release/manifest.json`
 or root `manifest.json` at rebuild time) and the Plugins screen shows it as a
 badge on the card: "Not sandboxed" for a legacy plugin, "Sandbox declared"
-while the declaration is not applied (Windows, `POM_DEV_MODE=1` with
+while the declaration is not applied (`POM_DEV_MODE=1` with
 `POM_PLUGIN_SANDBOX=off`, or a host started before the release that declared
 it: a running plugin keeps its process until it is closed and opened again),
 "Sandbox" once the running
@@ -505,9 +505,17 @@ host reported a level (`PluginStatus.sandbox_enforced`, `sandbox_level`); the
 tooltip lists what it asks for, the level and that the network is not
 isolated yet.
 
-On Linux and macOS the node resolves the declaration into a policy
+On Linux, macOS and Windows the node resolves the declaration into a policy
 (`plugins::sandbox_launch`) and `pom-plugin-host` applies it before loading the
-plugin (`crates/plugin-host/AGENTS.md`). An install or update (GitHub,
+plugin (`crates/plugin-host/AGENTS.md`). On Windows that is an AppContainer of
+the plugin's own (level `app_container`): the same folders, granted through
+their ACLs and taken back on uninstall; no access to processes outside it;
+`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TMPDIR`, `TEMP` and `TMP`
+inside the home; the database moved without a link (`POM_PLUGIN_DB` names the
+new path); `tmp` grants nothing. The first start of each sandboxed plugin asks
+the operator through UAC to exempt its AppContainer from the loopback block,
+which keeps the network as open as on the other systems; declined, the plugin
+does not start (`sandbox_unavailable:`) and is asked again after 10 minutes. An install or update (GitHub,
 licensed or development rebuild) starts the new host with the new release's
 own declaration (`start_host_in`), before its install state is stored; a
 restart reads it back from that stored state. Landlock and seccomp on Linux, a

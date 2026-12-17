@@ -449,7 +449,18 @@ another plugin's tool through `plugin_tools::call` with `caller_plugin` set
 `main` also serves it on `<project root>/.pom-host-api.sock` (0600,
 `spawn_unix_server`), named to plugins as `host_api.socket_path`. Each install state keeps the release's `sandbox` declaration
 (`PluginStatus.sandbox`, the running artifact's: a development build wins);
-`sandbox_enforced` is `true` once the running host reported a level. An install
+`sandbox_enforced` is `true` once the running host reported a level. On Windows
+`sandbox_launch` adds the plugin's AppContainer and grants record
+(`<data dir>/<code>.sandbox-grants.json`) to the policy and moves the database
+without a link (`POM_PLUGIN_DB` names the new path; `unsandboxed_database`
+finds it for a later unsandboxed start); before the host starts,
+`plugin_sandbox_windows::prepare` creates the AppContainer profile and grants
+its folders (outside the 30 s the node waits for `ready`: a first grant walks
+the whole folder), and `ensure_loopback_exemption` asks through UAC
+(`pom.exe --plugin-loopback-helper <name>`, one prompt at a time, a declined
+plugin not asked again for 10 minutes) and refuses the start
+(`sandbox_unavailable:`) without the exemption; `deactivate` then
+`forget_sandbox` revokes the grants and deletes the profile. An install
 starts the new host through `start_host_in` with the release's own `sandbox`,
 because `start_host` reads the stored state, which still names the previous
 artifact at that point (a fresh GitHub install used to run unsandboxed until the

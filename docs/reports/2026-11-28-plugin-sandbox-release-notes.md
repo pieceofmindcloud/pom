@@ -5,16 +5,16 @@ out before any plugin release that declares a sandbox.
 
 ## Plugins can run in a sandbox
 
-A plugin whose release declares a `sandbox` section now runs isolated on Linux
-and macOS: it reads and writes only its own folder, the shared workspace and
+A plugin whose release declares a `sandbox` section now runs isolated on Linux,
+macOS and Windows: it reads and writes only its own folder, the shared workspace and
 the model folders, cannot reach the node's configuration, keys or database,
 cannot read other plugins' folders, and cannot signal, trace or read the
 memory of processes outside its own tree. Its network is not isolated yet.
 
 The Plugins screen shows each plugin's state: **Not sandboxed** (a plugin that
 declares nothing, which runs as plugins always have), **Sandbox declared**
-(declared, not applied here: Windows, or a plugin still running the process it
-had before its update until it is opened again) and **Sandbox**. Installing or
+(declared, not applied here: a plugin still running the process it had before
+its update until it is opened again) and **Sandbox**. Installing or
 updating a plugin from GitHub lists what it asks for, and an update that asks
 for more is marked.
 
@@ -23,6 +23,12 @@ does not even see other processes. Ubuntu 23.10 and later need the AppArmor
 profile in `packaging/apparmor/pom-plugin-host` for that; Docker needs the
 opt-in in `packaging/docker/README.md`. Without either the plugin still runs
 in the baseline sandbox.
+
+On Windows each sandboxed plugin runs in an AppContainer of its own. The first
+time one starts, Windows asks for an administrator's permission (UAC) so that
+it can keep talking to POM on the same machine; without it the plugin does
+not start, and it is asked again a few minutes later. Uninstalling the plugin
+takes back the access it was given to its folders.
 
 ## Compatibility
 

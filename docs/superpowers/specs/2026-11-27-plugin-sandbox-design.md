@@ -138,23 +138,37 @@ process stays sandboxed anyway.
 
 ### Windows
 
-The node starts the host in an **AppContainer** of its own, one per
-`plugin_code` (profile name derived from it), inside the kill-on-close Job
-Object it already uses:
+Delivered 2026-12-17 (phase 4), with two changes from the first draft:
 
-- file ACLs granted to that AppContainer SID on the plugin home, its `.db`,
-  its install dir and the workspace (granted, not relabelled: other programs
-  keep their access);
-- capability `internetClient` only for `network: internet`,
-  `internetClientServer`/`privateNetworkClientServer` for `listen: network`;
+- **The host, not the node, enters the AppContainer.** A process cannot move
+  itself into one, so the `pom-plugin-host` the node starts prepares the
+  AppContainer and starts a copy of itself inside, with the same arguments
+  and only its standard handles inherited, waits and exits with its status,
+  the way the parent waits around the Linux PID namespace. The policy stays in
+  one place (`crates/plugin-host/src/sandbox.rs`, with `crates/appcontainer`),
+  and both processes stay in the node's kill-on-close Job Object.
+- **The network is as open as on Linux and macOS** (operator decision,
+  2026-12-17: parity). Every AppContainer gets `internetClient`,
+  `internetClientServer` and `privateNetworkClientServer`, and the node asks
+  the operator, through UAC, to exempt it from the loopback block at the
+  plugin's first start (`NetworkIsolationSetAppContainerConfig`, kept by
+  Windows for good); `host_api` stays on loopback TCP. Declined, the plugin
+  does not start (`sandbox_unavailable:`), as decision 4 asks.
+
+The rest is as drafted:
+
+- one AppContainer profile per plugin and per node
+  (`enterprise_protocol::app_container_name`: an instance's plugin has its own);
+- file ACLs granted to that AppContainer SID on the plugin home, the
+  workspace, the model folders, its install folder, its `read_paths` and the
+  host executable alone (granted, not relabelled: other programs keep their
+  access), each recorded in `<data dir>/<code>.sandbox-grants.json` before it
+  is applied and taken back, with the profile, on uninstall;
 - AppContainers cannot open processes outside them, which gives the process
-  isolation.
+  isolation (level `app_container`).
 
-Risks, measured in phase 0: AppContainer blocks loopback to processes outside
-it, which is the node's API - it needs the loopback exemption
-(`NetworkIsolationSetAppContainerConfig`, one elevated call at install) or the
-`host_api` moving into the IPC pipes; CUDA inside an AppContainer must be
-proven on a real GPU.
+Still to measure: CUDA inside an AppContainer on a real GPU (vLLM, Strata,
+ComfyUI), and the plugins' runtimes (Python, Node) under it.
 
 ## Plugin to plugin
 
@@ -182,5 +196,7 @@ through `peer.<op>`, unchanged).
 
 - Docker: seccomp profile for the host versus the Landlock-only path.
 - Windows: loopback exemption at install versus `host_api` over IPC.
+  Answered 2026-12-17: the loopback exemption, asked through UAC at the
+  plugin's first start.
 - CUDA under AppContainer and under the Linux mount namespace (vLLM, Strata,
   ComfyUI).

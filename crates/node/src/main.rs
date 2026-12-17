@@ -212,6 +212,8 @@ mod plugin_host_api;
 #[path = "inference/plugin_metering.rs"]
 mod plugin_metering;
 mod plugin_proxy;
+#[cfg(windows)]
+pub(crate) mod plugin_sandbox_windows;
 mod plugin_services;
 #[path = "inference/plugin_session.rs"]
 mod plugin_session;
@@ -378,6 +380,12 @@ struct Args {
     #[cfg(windows)]
     #[arg(long, hide = true)]
     windows_firewall_helper: Option<u16>,
+
+    /// Internal elevated child that lists a plugin's AppContainer as exempt
+    /// from the loopback block (`plugin_sandbox_windows`).
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    plugin_loopback_helper: Option<String>,
 
     #[command(subcommand)]
     command: Option<Command>,
@@ -646,6 +654,10 @@ fn run_main() -> Result<()> {
     #[cfg(windows)]
     if let Some(port) = args.windows_firewall_helper {
         return windows_firewall::run_elevated_helper(port);
+    }
+    #[cfg(windows)]
+    if let Some(name) = args.plugin_loopback_helper.as_deref() {
+        return plugin_sandbox_windows::run_loopback_helper(name);
     }
     if let Some(command) = args.command.as_ref() {
         return run_command(command);

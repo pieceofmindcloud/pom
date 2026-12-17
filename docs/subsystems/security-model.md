@@ -339,8 +339,8 @@ own.
   (`principal`, `admin`, `member`, `visitor`) and `head: false` for visitors.
   Each plugin must check `caller.role` itself.
 - **The plugin sandbox**: a plugin whose release declares a `sandbox` runs
-  confined by `pom-plugin-host` on Linux (Landlock and seccomp) and macOS
-  (Seatbelt): its own folder, the workspace and the model folders, never the
+  confined by `pom-plugin-host` on Linux (Landlock and seccomp), macOS
+  (Seatbelt) and Windows (an AppContainer of its own): its own folder, the workspace and the model folders, never the
   node's data folder (`pom.json`, the node key, `pom.db`) nor another plugin's,
   and no signal, trace or memory access to processes outside its tree. The
   network is not filtered yet. A plugin that declares nothing runs unconfined,

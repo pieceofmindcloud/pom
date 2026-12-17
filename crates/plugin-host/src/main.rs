@@ -399,7 +399,8 @@ fn run() -> io::Result<()> {
         return update::run(Path::new(&plan));
     }
     // The sandbox first: entering its PID namespace forks, and only the child
-    // goes on to load the plugin.
+    // goes on to load the plugin; on Windows the host runs again inside its
+    // AppContainer and only that copy goes on.
     if let Some(policy) = sandbox::policy_from_env()? {
         let level = sandbox::apply(&policy)?;
         let _ = SANDBOX_LEVEL.set(level);

@@ -113,6 +113,9 @@ routing-contract = { path = "../routing-contract" }
 winresource = "0.1"
 
 [target.'cfg(windows)'.dependencies]
+# The plugin sandbox: the loopback exemption of each plugin's AppContainer and
+# taking its grants back on uninstall (`plugin_sandbox_windows.rs`).
+pom-appcontainer = { path = "../appcontainer" }
 # COM/Win32 APIs used to offer the POM-owned firewall rules through UAC.
 windows = { version = "0.62.2", default-features = false, features = [
     "Win32_Foundation",

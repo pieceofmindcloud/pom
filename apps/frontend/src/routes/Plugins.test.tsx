@@ -1189,12 +1189,13 @@ describe("Plugins", () => {
 
   it("marks an installed plugin as not sandboxed, sandbox declared, or sandboxed", () => {
     mocks.node.data = { profile: "admin", pom_dev_mode: false, system: { os: "linux", arch: "x86_64" } };
-    mocks.catalog.data = { plugins: [publicPlugin("legacy"), publicPlugin("declared"), publicPlugin("enforced"), publicPlugin("absent")] };
+    mocks.catalog.data = { plugins: [publicPlugin("legacy"), publicPlugin("declared"), publicPlugin("enforced"), publicPlugin("windows"), publicPlugin("absent")] };
     const sandbox = { network: "internet", listen: "loopback", gpu: true, read_paths: ["/opt/cuda"] };
     mocks.plugins.data = [
       pluginStatus("legacy", { active: true, plugin_version: "1.0.0" }),
       pluginStatus("declared", { active: true, plugin_version: "1.0.0", sandbox }),
       pluginStatus("enforced", { active: true, plugin_version: "1.0.0", sandbox, sandbox_enforced: true, sandbox_level: "baseline" }),
+      pluginStatus("windows", { active: true, plugin_version: "1.0.0", sandbox, sandbox_enforced: true, sandbox_level: "app_container" }),
       pluginStatus("absent"),
     ];
     renderPage();
@@ -1213,6 +1214,10 @@ describe("Plugins", () => {
     expect(enforced.getAttribute("title")).toContain("Roda no próprio sandbox");
     expect(enforced.getAttribute("title")).toContain("ainda vê a lista dos outros processos");
     expect(enforced.getAttribute("title")).toContain("O acesso à rede ainda não é isolado.");
+    const windows = screen.getByTestId("plugin-sandbox-windows");
+    expect(windows.textContent).toBe("Sandbox");
+    expect(windows.getAttribute("title")).toContain("AppContainer do Windows");
+    expect(windows.getAttribute("title")).not.toContain("ainda vê a lista dos outros processos");
     expect(screen.queryByTestId("plugin-sandbox-absent")).toBeNull();
   });
 

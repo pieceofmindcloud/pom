@@ -78,7 +78,9 @@ Plugins card shows it. Declare `internet` when the plugin downloads anything
 or runs an engine whose processes talk over TCP (vLLM with several GPUs),
 `listen: "network"` only for a server other machines reach (Qdrant), `gpu` for
 any GPU work. Nodes released before this field refuse a manifest that has it.
-A sandboxed plugin on Linux and macOS writes only in its home
+A sandboxed plugin (Linux, macOS, and Windows in an AppContainer, where
+`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point inside its
+home too and `POM_PLUGIN_DB` names the moved file instead of a link) writes only in its home
 (`dirname(POM_PLUGIN_DB)/<code>/`), the workspace and the model folders; its
 `HOME` and `TMPDIR` point inside its home (never hard-code `/tmp` or `~`), its
 `POM_PLUGIN_DB` becomes a symlink into its home, and it cannot see the node's

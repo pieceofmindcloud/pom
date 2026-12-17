@@ -47,9 +47,24 @@ policy becomes a Seatbelt profile (`sandbox::macos::profile`: deny by default,
 the system and the policy's read-only folders readable, its read-write folders
 writable, signals and process information only inside its own sandbox, the
 network, Mach services and IOKit open for Metal) applied with `sandbox_init`
-before `dlopen`; the level is `baseline`. Windows reports no level yet. `tests/sandbox.rs` (Linux and macOS) runs this binary with the fixture's
-`probe` entry point; `POM_TEST_PLUGIN_HOST` points it at a copy an AppArmor
-profile allows user namespaces for, to exercise the extra layer.
+before `dlopen`; the level is `baseline`. On Windows (`sandbox::appcontainer`,
+with `crates/appcontainer`) a process cannot move itself into an AppContainer,
+so the host the node started creates the plugin's profile (the policy's
+`app_container.name`), gives its SID access to the policy's folders and to
+`pom-plugin-host.exe` alone (never its folder, which is POM's home with
+`pom.json` and the key), recording each grant in `app_container.grants`
+(normally the node did all of it before starting the host, and a grant the
+record marks finished costs one ACL read), then starts a copy of itself inside the AppContainer with the same
+arguments, in the plugin's home, inheriting only its standard handles, waits
+and exits with its status. The copy sees from its token that it is inside and
+goes on as the host; the level is `app_container`. Both stay in the node's
+kill-on-close Job Object. The network is open (client, server and private
+network capabilities); the node has the AppContainer exempted from the
+loopback block before it starts the host. `tests/sandbox.rs` (Linux, macOS
+and Windows, where `.github/workflows/plugin-sandbox-windows.yml` runs it) runs
+this binary with the fixture's `probe` entry point, from a copy of the fixture
+in an install folder of its own; `POM_TEST_PLUGIN_HOST` points it at a copy an
+AppArmor profile allows user namespaces for, to exercise the extra layer.
 
 `pom-plugin-host --apply-update <plan.json>` is a second, unrelated mode
 (`src/update.rs`): the node's POM update (`crates/node/src/pom_core_update.rs`)

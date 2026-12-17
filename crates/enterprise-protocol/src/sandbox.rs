@@ -9,6 +9,7 @@
 //! newer node still installs on an older one, which grants only what it
 //! knows: an unknown value is read as the narrowest one.
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// At most this many extra read-only paths.
 pub const MAX_SANDBOX_READ_PATHS: usize = 16;
@@ -73,7 +74,7 @@ pub struct PluginSandbox {
     /// layer (Linux with user namespaces) `/tmp` is the plugin's own anyway;
     /// elsewhere (a Docker container, a restricted Ubuntu, macOS) it is the
     /// folder every program of the machine shares, so it is a permission the
-    /// operator sees. Windows has no sandbox yet.
+    /// operator sees. Windows has no shared `/tmp`: it grants nothing there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tmp: bool,
 }
@@ -145,6 +146,49 @@ pub struct HostSandboxPolicy {
     /// to the baseline where the system refuses it.
     #[serde(default)]
     pub pid_namespace: bool,
+    /// Windows: the AppContainer the host runs the plugin in. Absent on Linux
+    /// and macOS; on Windows a policy without it is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_container: Option<AppContainerPolicy>,
+}
+
+/// The Windows side of a [`HostSandboxPolicy`]: the AppContainer profile one
+/// plugin of one node runs in, and where the host records the folders it gave
+/// that AppContainer access to, so an uninstall takes the access back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppContainerPolicy {
+    /// The profile's name, from [`app_container_name`].
+    pub name: String,
+    /// The folder the plugin starts in: its home.
+    pub home: String,
+    /// The grants record, outside every folder the plugin may write.
+    pub grants: String,
+}
+
+/// The longest AppContainer profile name Windows accepts.
+pub const MAX_APP_CONTAINER_NAME: usize = 64;
+
+/// The AppContainer profile name of a plugin whose home is `home`: one per
+/// plugin and per node, since two nodes of the same machine (instances) each
+/// have their own home for the same plugin. Windows takes at most 64
+/// characters, letters, digits, `.` and `-`; the name is `pom.` with the
+/// plugin code cut to fit and a hash of both, so a cut code stays distinct.
+pub fn app_container_name(plugin_code: &str, home: &str) -> String {
+    let digest = Sha256::digest(format!("{plugin_code}\0{home}").as_bytes());
+    let hash = hex::encode(&digest[..8]);
+    let room = MAX_APP_CONTAINER_NAME - "pom.".len() - 1 - hash.len();
+    let code: String = plugin_code
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(room)
+        .collect();
+    format!("pom.{code}.{hash}")
 }
 
 /// The isolation the host established, in its `ready` answer.
@@ -158,6 +202,9 @@ pub enum SandboxLevel {
     /// The baseline plus its own PID, mount and IPC namespaces: no other
     /// process is visible, and `/tmp` and `/dev/shm` are its own.
     PidNamespace,
+    /// Windows: an AppContainer of its own, with access to the policy's
+    /// folders only and none to processes outside it.
+    AppContainer,
 }
 
 /// Whether moving from the installed release's sandbox to a new one asks for
@@ -177,6 +224,45 @@ mod tests {
 
     fn parse(json: &str) -> PluginSandbox {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn an_app_container_name_fits_windows_and_tells_plugins_and_nodes_apart() {
+        let name = app_container_name("vllm", "C:\\pom\\vllm");
+        assert!(name.starts_with("pom.vllm."), "{name}");
+        assert_eq!(name, app_container_name("vllm", "C:\\pom\\vllm"));
+        assert_ne!(name, app_container_name("vllm", "C:\\other\\vllm"));
+        assert_ne!(name, app_container_name("qdrant", "C:\\pom\\vllm"));
+        let long = "a_b".repeat(60);
+        for name in [
+            name,
+            app_container_name(&long, "h"),
+            app_container_name(&long, "i"),
+        ] {
+            assert!(name.len() <= MAX_APP_CONTAINER_NAME, "{name}");
+            assert!(
+                name.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-')),
+                "{name}"
+            );
+        }
+        assert_ne!(
+            app_container_name(&long, "h"),
+            app_container_name(&long, "i")
+        );
+    }
+
+    #[test]
+    fn a_policy_without_an_app_container_reads_and_writes_as_before() {
+        let policy: HostSandboxPolicy =
+            serde_json::from_str(r#"{"read_write":["/h"],"pid_namespace":true}"#).unwrap();
+        assert!(policy.app_container.is_none());
+        let json = serde_json::to_value(&policy).unwrap();
+        assert!(json.get("app_container").is_none(), "{json}");
+        assert_eq!(
+            serde_json::from_value::<SandboxLevel>(serde_json::json!("app_container")).unwrap(),
+            SandboxLevel::AppContainer
+        );
     }
 
     #[test]

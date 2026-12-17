@@ -18,6 +18,11 @@ way: absent is a legacy plugin, run without a sandbox; present, it declares
 network, listening, GPU and extra read-only paths, ignores unknown fields and
 reads an unknown value as the narrowest one, so a newer release installs on an
 older node. `sandbox_widens` decides whether an update asks for more.
+`HostSandboxPolicy` is what the node hands `pom-plugin-host`; on Windows its
+optional `app_container` (`AppContainerPolicy`) names the profile
+(`app_container_name`: `pom.<code>.<hash of code and home>`, at most 64
+characters, one per plugin and per node), the home and the grants record, and
+the host reports the level `app_container`.
 `PluginManifest.tools` (`src/tools.rs`) is optional too: the MCP tools the
 release offers (`summary`, and `list` of name, description, object
 `input_schema`, `destructive`). `PluginTools::validate` refuses a bad name

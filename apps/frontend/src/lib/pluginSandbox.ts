@@ -40,13 +40,19 @@ export function sandboxSummary(
   sandbox: PluginSandbox | null | undefined,
   enforced: boolean,
   t: Translate,
-  level?: "baseline" | "pid_namespace" | null,
+  level?: "baseline" | "pid_namespace" | "app_container" | null,
 ): string {
   if (!sandbox) return t("plugins.unsandboxedHint");
   if (!enforced) return [t("plugins.sandboxDeclaredHint"), ...sandboxPermissions(sandbox, t)].join("\n");
   return [
     t("plugins.sandboxedHint"),
-    t(level === "pid_namespace" ? "plugins.sandboxLevelPid" : "plugins.sandboxLevelBaseline"),
+    t(
+      level === "pid_namespace"
+        ? "plugins.sandboxLevelPid"
+        : level === "app_container"
+          ? "plugins.sandboxLevelAppContainer"
+          : "plugins.sandboxLevelBaseline",
+    ),
     t("plugins.sandboxNetworkOpen"),
     ...sandboxPermissions(sandbox, t),
   ].join("\n");

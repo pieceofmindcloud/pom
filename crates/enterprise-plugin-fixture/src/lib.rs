@@ -50,7 +50,11 @@ pub unsafe extern "C" fn pom_base_plugin_v1() -> *const PluginApiV1 {
 /// `pom_probe_plugin_v1`: the same plugin with a `query` that tries what the
 /// request names and says what worked, so a test can check from inside a
 /// sandboxed host what the sandbox allows (`crates/plugin-host/tests/sandbox.rs`).
-/// Request: `{"read": [paths], "write": [paths], "pid": n}`.
+/// Request: `{"read": [paths], "write": [paths], "pid": n, "connect":
+/// "127.0.0.1:port", "listen": true}`. On Windows `signal` is opening the
+/// process to end it and `ptrace` opening it to read its memory. `listen`
+/// serves one line, `probe`, to every connection on a loopback port it names
+/// in `listening`, until the host exits.
 unsafe extern "C" fn probe_query(_: PluginHandle, request: ByteSlice) -> ByteBuffer {
     let bytes = if request.ptr.is_null() {
         &[][..]
@@ -113,6 +117,56 @@ unsafe extern "C" fn probe_query(_: PluginHandle, request: ByteSlice) -> ByteBuf
             );
         }
         answer.insert("pid".into(), libc::getpid().into());
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_ACCESS_RIGHTS, PROCESS_TERMINATE, PROCESS_VM_READ,
+        };
+        if let Some(pid) = request["pid"].as_u64() {
+            let open = |access: PROCESS_ACCESS_RIGHTS| match OpenProcess(access, false, pid as u32)
+            {
+                Ok(process) => {
+                    let _ = CloseHandle(process);
+                    Ok(())
+                }
+                Err(error) => Err(std::io::Error::other(error.to_string())),
+            };
+            answer.insert("signal".into(), outcome(open(PROCESS_TERMINATE)).into());
+            answer.insert("ptrace".into(), outcome(open(PROCESS_VM_READ)).into());
+        }
+        answer.insert("pid".into(), std::process::id().into());
+    }
+    if let Some(address) = request["connect"].as_str() {
+        let connected = address
+            .parse()
+            .map_err(std::io::Error::other)
+            .and_then(|address| {
+                std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(3))
+            })
+            .map(|_| ());
+        answer.insert("connect".into(), outcome(connected).into());
+    }
+    if request["listen"].as_bool() == Some(true) {
+        match std::net::TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => {
+                let port = listener
+                    .local_addr()
+                    .map(|address| address.port())
+                    .unwrap_or(0);
+                std::thread::spawn(move || {
+                    use std::io::Write;
+                    for mut stream in listener.incoming().flatten() {
+                        let _ = stream.write_all(b"probe\n");
+                    }
+                });
+                answer.insert("listening".into(), port.into());
+            }
+            Err(error) => {
+                answer.insert("listening".into(), outcome(Err(error)).into());
+            }
+        }
     }
     let visible = std::fs::read_dir("/proc")
         .map(|entries| {

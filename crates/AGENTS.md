@@ -92,7 +92,9 @@ second is a test `cdylib`, and the third is the only plugin loader. Licensing is
 per independent `plugin_code`, not for a single product - `pom-plugin-host`
 brings up one instance per active plugin, and the "enterprise" names remain only
 as git history (the logs plugin is now `"logs"`). The contract and the
-extraction gaps are in `docs/subsystems/enterprise-licensing.md`.
+extraction gaps are in `docs/subsystems/enterprise-licensing.md`. `appcontainer`
+(`pom-appcontainer`) is the Windows half of the plugin sandbox, a `cfg(windows)`
+dependency of `plugin-host` and `node` (`crates/appcontainer/AGENTS.md`).
 
 ## Maintaining this file
 

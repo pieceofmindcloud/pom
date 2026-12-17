@@ -805,6 +805,16 @@ on the CPU, with no feature flags. The `frontend` job runs `npm test` (vitest) i
 `apps/frontend`. No secret is needed: the engine and the fork are public and fetched
 over HTTPS.
 
+`.github/workflows/plugin-sandbox-windows.yml` runs on any push or pull request that
+touches the plugin sandbox (`crates/appcontainer`, `crates/plugin-host`,
+`crates/enterprise-protocol`, the fixture, the node's `plugins.rs`,
+`plugin_sandbox_windows.rs` and `windows_firewall.rs`) and by hand, on a hosted
+`windows-2022` runner: `sandbox` runs the tests of `pom-appcontainer`,
+`enterprise-protocol` and `pom-plugin-host` (the real host inside a real
+AppContainer; the runner's administrator account lets the network test add the
+loopback exemption), and `node` runs `cargo clippy` of the node for Windows on the
+CPU, with llama.cpp from the fork's release as the Windows release takes it.
+
 ## Release through GitHub Actions
 
 The platform package workflows are manual only (`workflow_dispatch`). macOS has

@@ -1264,7 +1264,7 @@ impl PluginRuntime {
                     &sandbox,
                     context["workspace_root"].as_str(),
                     &model_dirs,
-                    std::env::var_os("HOME")
+                    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
                         .map(std::path::PathBuf::from)
                         .as_deref(),
                 )?
@@ -1276,6 +1276,20 @@ impl PluginRuntime {
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
                 None
             }
+        };
+        #[cfg(windows)]
+        if let Some(launch) = sandbox.as_ref() {
+            let policy = launch.policy.clone();
+            let host = crate::plugin_host::host_executable()?;
+            tokio::task::spawn_blocking(move || {
+                crate::plugin_sandbox_windows::prepare(&policy, &host)
+            })
+            .await??;
+        }
+        let database_path = if sandbox.is_some() {
+            database_path
+        } else {
+            unsandboxed_database(&self.code, &database_path)
         };
         let host = crate::plugin_host::PluginHost::start(
             &self.code,
@@ -2228,8 +2242,42 @@ impl PluginRuntime {
 
     async fn deactivate(&self) -> Result<(), LicenseClientError> {
         let result = self.deactivate_inner().await;
+        if result.is_ok() {
+            self.forget_sandbox().await;
+        }
         self.notify_tools_changed();
         result
+    }
+
+    /// Windows: takes back what the plugin's AppContainer was given and
+    /// deletes its profile, once the plugin is uninstalled. The home and its
+    /// data stay, as on every system; a reinstall grants them again.
+    async fn forget_sandbox(&self) {
+        #[cfg(windows)]
+        {
+            let database = self.plugin_database_path();
+            let Some(data_dir) = database.parent().map(std::path::Path::to_path_buf) else {
+                return;
+            };
+            let record = sandbox_grants_record(&data_dir, &self.code);
+            if !record.exists() {
+                return;
+            }
+            let home = data_dir.join(&self.code).to_string_lossy().into_owned();
+            let name = enterprise_protocol::app_container_name(&self.code, &home);
+            let code = self.code.clone();
+            let removed =
+                tokio::task::spawn_blocking(move || pom_appcontainer::remove(&name, &record)).await;
+            match removed {
+                Ok(Ok(())) => tracing::info!(plugin_code = %code, "plugin sandbox removed"),
+                Ok(Err(error)) => {
+                    tracing::warn!(plugin_code = %code, %error, "plugin sandbox not fully removed")
+                }
+                Err(error) => {
+                    tracing::warn!(plugin_code = %code, %error, "plugin sandbox removal cancelled")
+                }
+            }
+        }
     }
 
     async fn deactivate_inner(&self) -> Result<(), LicenseClientError> {
@@ -6734,26 +6782,6 @@ fn sandbox_switched_off() -> bool {
 /// and a socket path holds about 107 bytes (vLLM's ZeroMQ names add ~40).
 const MAX_PLUGIN_TMPDIR: usize = 60;
 
-/// Resolves a plugin's declared sandbox into the policy `pom-plugin-host`
-/// applies on this machine, and prepares what it needs:
-///
-/// - its home `<data dir>/<code>/` (the plugin convention), with `home/` as
-///   its `HOME` and `tmp/` as its `TMPDIR` (or `/dev/shm/pom-<code>` when that
-///   path is too long for the sockets engines put there);
-/// - its database moved into that home, with a symlink left at the path the
-///   plugin knows (`POM_PLUGIN_DB`): SQLite follows the link and keeps its
-///   `-wal` beside the real file, inside the home, while the data folder,
-///   which holds `pom.json` and the node's keys, stays out of reach;
-/// - read and write: the home, the workspace, the model folders, and `/tmp`
-///   when the manifest asks for it (`tmp`; Seatbelt resolves it to
-///   `/private/tmp`, under the Linux extra layer it is the plugin's own);
-///   read only: the install folder and the manifest's `read_paths` (`~/` from
-///   `user_home`).
-///
-/// `None` on a system without a sandbox yet (Windows). On macOS the long
-/// `TMPDIR` falls back to `/private/tmp/pom-<code>` (there is no `/dev/shm`)
-/// and there is no PID namespace to ask for.
-#[allow(clippy::too_many_arguments)]
 /// The folders of the node context a sandboxed host is granted: the model
 /// folders and the inference sessions' folder.
 fn sandbox_context_dirs(context: &serde_json::Value) -> Vec<String> {
@@ -6774,6 +6802,35 @@ fn context_folders(context: &serde_json::Value) -> Vec<String> {
     folders
 }
 
+/// Resolves a plugin's declared sandbox into the policy `pom-plugin-host`
+/// applies on this machine, and prepares what it needs:
+///
+/// - its home `<data dir>/<code>/` (the plugin convention), with `home/` as
+///   its `HOME` and `tmp/` as its `TMPDIR` (or `/dev/shm/pom-<code>` when that
+///   path is too long for the sockets engines put there);
+/// - its database moved into that home, with a symlink left at the path the
+///   plugin knows (`POM_PLUGIN_DB`): SQLite follows the link and keeps its
+///   `-wal` beside the real file, inside the home, while the data folder,
+///   which holds `pom.json` and the node's keys, stays out of reach;
+/// - read and write: the home, the workspace, the model folders, and `/tmp`
+///   when the manifest asks for it (`tmp`; Seatbelt resolves it to
+///   `/private/tmp`, under the Linux extra layer it is the plugin's own);
+///   read only: the install folder and the manifest's `read_paths` (`~/` from
+///   `user_home`).
+///
+/// On macOS the long `TMPDIR` falls back to `/private/tmp/pom-<code>` (there
+/// is no `/dev/shm`) and there is no PID namespace to ask for.
+///
+/// On Windows the policy names the plugin's AppContainer
+/// (`enterprise_protocol::app_container_name`) and its grants record,
+/// `<data dir>/<code>.sandbox-grants.json`, outside the home; `TMPDIR` is
+/// always `tmp/` in the home (no socket length limit to dodge, no `/tmp` to
+/// grant); `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point
+/// inside the home too; and the database moves without a link (a symlink
+/// needs a privilege few Windows users have): the plugin gets the new path in
+/// `POM_PLUGIN_DB`, and an unsandboxed start later finds it there
+/// (`unsandboxed_database`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn sandbox_launch(
     code: &str,
     artifact: &std::path::Path,
@@ -6783,14 +6840,14 @@ pub(crate) fn sandbox_launch(
     model_dirs: &[String],
     user_home: Option<&std::path::Path>,
 ) -> std::io::Result<Option<crate::plugin_host::SandboxLaunch>> {
-    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+    if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
         return Ok(None);
     }
     let data_dir = database
         .parent()
         .ok_or_else(|| std::io::Error::other("plugin database has no folder"))?;
     let home = data_dir.join(code);
-    let tmp = if home.join("tmp").as_os_str().len() <= MAX_PLUGIN_TMPDIR {
+    let tmp = if cfg!(windows) || home.join("tmp").as_os_str().len() <= MAX_PLUGIN_TMPDIR {
         home.join("tmp")
     } else if cfg!(target_os = "macos") {
         std::path::PathBuf::from(format!("/private/tmp/pom-{code}"))
@@ -6800,7 +6857,8 @@ pub(crate) fn sandbox_launch(
     for dir in [&home, &home.join("home"), &tmp] {
         std::fs::create_dir_all(dir)?;
     }
-    move_database_into_home(database, &home.join(format!("{code}.db")))?;
+    let home_database = home.join(format!("{code}.db"));
+    move_database_into_home(database, &home_database)?;
 
     let mut read_write = vec![home.to_string_lossy().into_owned()];
     if !tmp.starts_with(&home) {
@@ -6809,7 +6867,7 @@ pub(crate) fn sandbox_launch(
     read_write.extend(instance_shared_plugin_dirs(data_dir, &home, code));
     read_write.extend(workspace.filter(|path| !path.is_empty()).map(str::to_owned));
     read_write.extend(model_dirs.iter().cloned());
-    if sandbox.tmp {
+    if sandbox.tmp && !cfg!(windows) {
         read_write.push("/tmp".to_owned());
     }
     let mut read_only: Vec<String> = artifact
@@ -6826,20 +6884,44 @@ pub(crate) fn sandbox_launch(
             (None, _) => read_only.push(path.clone()),
         }
     }
+    let user_dir = home.join("home");
+    let mut env = vec![
+        ("HOME".into(), user_dir.to_string_lossy().into_owned()),
+        ("TMPDIR".into(), tmp.to_string_lossy().into_owned()),
+    ];
+    if cfg!(windows) {
+        for (key, dir) in [
+            ("USERPROFILE", user_dir.clone()),
+            ("APPDATA", user_dir.join("AppData").join("Roaming")),
+            ("LOCALAPPDATA", user_dir.join("AppData").join("Local")),
+            ("TEMP", tmp.clone()),
+            ("TMP", tmp.clone()),
+        ] {
+            std::fs::create_dir_all(&dir)?;
+            env.push((key.into(), dir.to_string_lossy().into_owned()));
+        }
+        env.push((
+            "POM_PLUGIN_DB".into(),
+            home_database.to_string_lossy().into_owned(),
+        ));
+    }
+    let home_text = home.to_string_lossy().into_owned();
+    let app_container = cfg!(windows).then(|| enterprise_protocol::AppContainerPolicy {
+        name: enterprise_protocol::app_container_name(code, &home_text),
+        home: home_text.clone(),
+        grants: sandbox_grants_record(data_dir, code)
+            .to_string_lossy()
+            .into_owned(),
+    });
     Ok(Some(crate::plugin_host::SandboxLaunch {
         policy: enterprise_protocol::HostSandboxPolicy {
             read_write,
             read_only,
             gpu: sandbox.gpu,
             pid_namespace: cfg!(target_os = "linux"),
+            app_container,
         },
-        env: vec![
-            (
-                "HOME".into(),
-                home.join("home").to_string_lossy().into_owned(),
-            ),
-            ("TMPDIR".into(), tmp.to_string_lossy().into_owned()),
-        ],
+        env,
     }))
 }
 
@@ -6900,26 +6982,66 @@ fn move_database_into_home(
         return Ok(());
     }
     if metadata.is_ok() {
-        if target.exists() {
-            return Err(std::io::Error::other(format!(
-                "both {} and {} exist; refusing to choose",
-                database.display(),
-                target.display()
-            )));
-        }
-        for suffix in ["", "-wal", "-shm", "-journal"] {
-            let from = std::path::PathBuf::from(format!("{}{suffix}", database.display()));
-            if from.exists() {
-                std::fs::rename(&from, format!("{}{suffix}", target.display()))?;
-            }
-        }
+        move_database_files(database, target)?;
     }
     std::os::unix::fs::symlink(target, database)
 }
 
+/// Windows: the same move without the link; the host is handed `target`
+/// (`sandbox_launch`), and an unsandboxed start finds it there
+/// (`unsandboxed_database`).
 #[cfg(not(unix))]
-fn move_database_into_home(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+fn move_database_into_home(
+    database: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    if database.exists() {
+        move_database_files(database, target)?;
+    }
     Ok(())
+}
+
+fn move_database_files(
+    database: &std::path::Path,
+    target: &std::path::Path,
+) -> std::io::Result<()> {
+    if target.exists() {
+        return Err(std::io::Error::other(format!(
+            "both {} and {} exist; refusing to choose",
+            database.display(),
+            target.display()
+        )));
+    }
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+        let from = std::path::PathBuf::from(format!("{}{suffix}", database.display()));
+        if from.exists() {
+            std::fs::rename(&from, format!("{}{suffix}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The database an unsandboxed host gets: the conventional path, or on
+/// Windows the plugin's home when a sandboxed start moved it there (no link
+/// was left behind).
+fn unsandboxed_database(code: &str, database: &std::path::Path) -> std::path::PathBuf {
+    if cfg!(windows) && !database.exists() {
+        if let Some(moved) = database
+            .parent()
+            .map(|data_dir| data_dir.join(code).join(format!("{code}.db")))
+            .filter(|moved| moved.exists())
+        {
+            return moved;
+        }
+    }
+    database.to_path_buf()
+}
+
+/// Where the Windows host records the folders it gave a plugin's
+/// AppContainer, so an uninstall takes them back: in the data folder, which
+/// the plugin cannot write.
+fn sandbox_grants_record(data_dir: &std::path::Path, code: &str) -> std::path::PathBuf {
+    data_dir.join(format!("{code}.sandbox-grants.json"))
 }
 
 fn plugin_database_path_for(

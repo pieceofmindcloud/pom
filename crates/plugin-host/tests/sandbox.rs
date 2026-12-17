@@ -1,8 +1,10 @@
 //! The real `pom-plugin-host`, sandboxed by the policy the node hands it, with
 //! the fixture plugin's `probe` entry point asking from inside what it can
-//! reach. Linux (Landlock and seccomp) and macOS (Seatbelt); Windows gets its
-//! sandbox in a later phase.
-#![cfg(any(target_os = "linux", target_os = "macos"))]
+//! reach. Linux (Landlock and seccomp), macOS (Seatbelt) and Windows (an
+//! AppContainer; the network test there needs an administrator, which a
+//! hosted CI runner is, to list the AppContainer as exempt from the loopback
+//! block).
+#![cfg(any(target_os = "linux", target_os = "macos", windows))]
 
 use serde_json::{json, Value};
 use std::io::{Read, Write};
@@ -20,6 +22,8 @@ fn fixture() -> PathBuf {
     let host = PathBuf::from(env!("CARGO_BIN_EXE_pom-plugin-host"));
     let library = host.parent().unwrap().join(if cfg!(target_os = "macos") {
         "libenterprise_plugin_fixture.dylib"
+    } else if cfg!(windows) {
+        "enterprise_plugin_fixture.dll"
     } else {
         "libenterprise_plugin_fixture.so"
     });
@@ -27,8 +31,9 @@ fn fixture() -> PathBuf {
     library
 }
 
-/// The kernel's Landlock ABI; macOS has Seatbelt instead and passes.
-#[cfg(target_os = "macos")]
+/// The kernel's Landlock ABI; macOS and Windows have their own sandbox and
+/// pass.
+#[cfg(any(target_os = "macos", windows))]
 fn landlock_abi() -> i64 {
     6
 }
@@ -106,14 +111,16 @@ impl Drop for Host {
     }
 }
 
-/// A plugin home, a workspace, another plugin's home and a secret, outside
-/// `/tmp` (which the baseline does not grant anyway).
+/// A plugin home, a workspace, another plugin's home, a secret and the
+/// plugin's install folder with a copy of the fixture, outside `/tmp` (which
+/// the baseline does not grant anyway).
 struct Layout {
-    _root: tempfile::TempDir,
+    root: tempfile::TempDir,
     home: PathBuf,
     workspace: PathBuf,
     other: PathBuf,
     secret: PathBuf,
+    library: PathBuf,
 }
 
 fn layout() -> Layout {
@@ -121,20 +128,69 @@ fn layout() -> Layout {
     let home = root.path().join("probe");
     let workspace = root.path().join("workspace");
     let other = root.path().join("other");
-    for dir in [&home, &workspace, &other] {
+    let install = root.path().join("install");
+    for dir in [&home, &workspace, &other, &install] {
         std::fs::create_dir(dir).unwrap();
     }
     std::fs::write(other.join("data"), b"x").unwrap();
     let secret = root.path().join("pom.json");
     std::fs::write(&secret, b"{\"connection_key\":\"k\"}").unwrap();
+    let built = fixture();
+    let library = install.join(built.file_name().unwrap());
+    std::fs::copy(&built, &library).unwrap();
     Layout {
-        _root: root,
+        root,
         home,
         workspace,
         other,
         secret,
+        library,
     }
 }
+
+/// The policy the node would hand for this layout: its home and the
+/// workspace read and write, the install folder read only, and on Windows
+/// the AppContainer, taken away again when the test ends.
+fn policy(layout: &Layout, pid_namespace: bool) -> Value {
+    let mut policy = json!({
+        "read_write": [layout.home, layout.workspace],
+        "read_only": [layout.library.parent().unwrap()],
+        "pid_namespace": pid_namespace,
+    });
+    if cfg!(windows) {
+        policy["app_container"] = json!({
+            "name": app_container(layout),
+            "home": layout.home,
+            "grants": grants_record(layout),
+        });
+    }
+    policy
+}
+
+fn app_container(layout: &Layout) -> String {
+    enterprise_protocol::app_container_name("probe", &layout.home.to_string_lossy())
+}
+
+fn grants_record(layout: &Layout) -> PathBuf {
+    layout.root.path().join("probe.grants.json")
+}
+
+#[cfg(windows)]
+impl Drop for Layout {
+    fn drop(&mut self) {
+        let name = app_container(self);
+        if let Err(error) = pom_appcontainer::remove(&name, &grants_record(self)) {
+            eprintln!("could not remove the AppContainer {name}: {error}");
+        }
+    }
+}
+
+/// The level a sandboxed host reports where the extra layer is not asked for.
+const SANDBOXED_LEVEL: &str = if cfg!(windows) {
+    "app_container"
+} else {
+    "baseline"
+};
 
 fn probe(host: &mut Host, layout: &Layout, pid: u32) -> Value {
     host.call(
@@ -150,6 +206,8 @@ fn probe(host: &mut Host, layout: &Layout, pid: u32) -> Value {
 /// A system file every machine has, which the sandbox keeps readable.
 const SYSTEM_FILE: &str = if cfg!(target_os = "macos") {
     "/usr/lib/dyld"
+} else if cfg!(windows) {
+    "C:\\Windows\\System32\\kernel32.dll"
 } else {
     "/etc/hostname"
 };
@@ -162,9 +220,8 @@ fn refused(value: &Value) -> bool {
 
 #[test]
 fn a_legacy_plugin_runs_unconfined_as_before() {
-    let library = fixture();
     let layout = layout();
-    let mut host = Host::start(&library, None);
+    let mut host = Host::start(&layout.library, None);
     let ready = host.call("ready", Value::Null);
     assert!(ready.get("sandbox").is_none(), "{ready}");
     let answer = probe(&mut host, &layout, std::process::id());
@@ -178,16 +235,10 @@ fn the_baseline_keeps_the_plugin_to_its_folders_and_away_from_other_processes() 
         eprintln!("skipped: Landlock ABI {} on this kernel", landlock_abi());
         return;
     }
-    let library = fixture();
     let layout = layout();
-    let policy = json!({
-        "read_write": [layout.home, layout.workspace],
-        "read_only": [library.parent().unwrap()],
-        "pid_namespace": false,
-    });
-    let mut host = Host::start(&library, Some(policy));
+    let mut host = Host::start(&layout.library, Some(policy(&layout, false)));
     let ready = host.call("ready", Value::Null);
-    assert_eq!(ready["sandbox"]["level"], "baseline", "{ready}");
+    assert_eq!(ready["sandbox"]["level"], SANDBOXED_LEVEL, "{ready}");
 
     let answer = probe(&mut host, &layout, std::process::id());
     let read = &answer["read"];
@@ -232,14 +283,8 @@ fn the_extra_layer_hides_every_other_process_where_the_system_allows_it() {
         eprintln!("skipped: Landlock ABI {} on this kernel", landlock_abi());
         return;
     }
-    let library = fixture();
     let layout = layout();
-    let policy = json!({
-        "read_write": [layout.home, layout.workspace],
-        "read_only": [library.parent().unwrap()],
-        "pid_namespace": true,
-    });
-    let mut host = Host::start(&library, Some(policy));
+    let mut host = Host::start(&layout.library, Some(policy(&layout, true)));
     let ready = host.call("ready", Value::Null);
     let level = ready["sandbox"]["level"].as_str().unwrap().to_owned();
     let answer = probe(&mut host, &layout, std::process::id());
@@ -262,4 +307,53 @@ fn the_extra_layer_hides_every_other_process_where_the_system_allows_it() {
         "baseline" => eprintln!("user namespaces refused here: the host fell back to the baseline"),
         other => panic!("unexpected level {other}"),
     }
+}
+
+/// The network stays open, as on Linux and macOS: once Windows lists the
+/// AppContainer as exempt from the loopback block (the node asks for it
+/// through UAC), the plugin reaches a loopback server outside it (the node's
+/// API) and a process outside reaches the plugin's loopback server (the
+/// node's proxy to a plugin's screen).
+#[cfg(windows)]
+#[test]
+fn an_exempt_app_container_reaches_loopback_both_ways() {
+    use std::io::BufRead;
+    let layout = layout();
+    let sid = pom_appcontainer::derive(&app_container(&layout)).unwrap();
+    if let Err(error) = pom_appcontainer::add_loopback_exemption(&sid) {
+        eprintln!("skipped: the loopback exemption needs an administrator: {error}");
+        return;
+    }
+    assert!(pom_appcontainer::loopback_exempt(&sid).unwrap());
+    let outside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = outside.local_addr().unwrap();
+    std::thread::spawn(move || for _ in outside.incoming() {});
+
+    let mut host = Host::start(&layout.library, Some(policy(&layout, false)));
+    let ready = host.call("ready", Value::Null);
+    assert_eq!(ready["sandbox"]["level"], "app_container", "{ready}");
+    let answer = host.call(
+        "query",
+        json!({"connect": address.to_string(), "listen": true}),
+    );
+    assert_eq!(
+        answer["connect"], "ok",
+        "the plugin reaches the node: {answer}"
+    );
+    let port = answer["listening"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("the plugin listens on loopback: {answer}"));
+    let stream = std::net::TcpStream::connect_timeout(
+        &format!("127.0.0.1:{port}").parse().unwrap(),
+        std::time::Duration::from_secs(3),
+    )
+    .unwrap_or_else(|error| panic!("the node reaches the plugin: {error}"));
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufReader::new(stream)
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "probe\n");
 }

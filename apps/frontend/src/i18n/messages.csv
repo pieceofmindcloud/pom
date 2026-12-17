@@ -3091,6 +3091,7 @@ plugins.sandboxDeclaredHint,"This plugin declares a sandbox, which this version 
 plugins.sandboxGpu,Uses the GPU,Usa a GPU
 plugins.sandboxInternet,Network: internet,Rede: internet
 plugins.sandboxLeaves,"No sandbox: it runs like any program of this machine","Sem sandbox: roda como qualquer programa desta máquina"
+plugins.sandboxLevelAppContainer,"It runs in a Windows AppContainer of its own, and cannot touch the other processes of this machine.","Roda num AppContainer do Windows só dele, e não mexe nos outros processos desta máquina."
 plugins.sandboxLevelBaseline,"It can still see the list of other processes, but cannot touch them. This machine does not allow the extra layer that hides them.","Ele ainda vê a lista dos outros processos, mas não mexe neles. Esta máquina não permite a camada extra que os esconde."
 plugins.sandboxLevelPid,"Other processes are hidden from it, and its temporary files are its own.","Os outros processos ficam invisíveis para ele, e os arquivos temporários são só dele."
 plugins.sandboxListenNetwork,Accepts connections from other machines,Aceita conexões de outras máquinas

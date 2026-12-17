@@ -415,10 +415,16 @@ mod platform {
     }
 
     pub(super) fn launch_elevated_helper(port: u16) -> Result<()> {
+        launch_elevated(&format!("--windows-firewall-helper {port}"))
+    }
+
+    /// Runs this executable again with `parameters`, elevated through UAC,
+    /// and waits for it: `Ok` only when the user accepted and it exited 0.
+    pub(crate) fn launch_elevated(parameters: &str) -> Result<()> {
         let executable = std::env::current_exe()?;
         let executable = wide(executable.as_os_str());
         let verb = wide("runas");
-        let parameters = wide(format!("--windows-firewall-helper {port}"));
+        let parameters = wide(parameters);
         let mut info = SHELLEXECUTEINFOW {
             cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
             fMask: SEE_MASK_NOCLOSEPROCESS,
@@ -488,5 +494,7 @@ mod platform {
     }
 }
 
+#[cfg(windows)]
+pub(crate) use platform::launch_elevated;
 #[cfg(windows)]
 use platform::{apply_rules, launch_elevated_helper};

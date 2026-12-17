@@ -5363,13 +5363,24 @@ pub(crate) async fn refresh_host_context(
     let session_dir = plugin_session_dir(state.auth.read().await.slot_save_path_effective());
     // Each plugin whose installed release asks for the node's tools
     // (`sandbox.mcp`, approved with its sandbox) gets its own plugin-tools
-    // key; one that no longer asks loses it.
+    // key; one that no longer asks loses it. One plugin's failure never
+    // keeps the context from the others.
     let mut plugin_mcp_keys = HashMap::new();
     for (plugin_code, asks) in state.plugins.mcp_requests().await {
         if !asks {
-            crate::admin::revoke_plugin_mcp_key(state, &plugin_code).await?;
-        } else if let Some(key) = crate::admin::plugin_mcp_key(state, &plugin_code).await? {
-            plugin_mcp_keys.insert(plugin_code, key.secret);
+            if let Err(error) = crate::admin::revoke_plugin_mcp_key(state, &plugin_code).await {
+                tracing::warn!(%error, plugin = %plugin_code, "plugin MCP key not revoked");
+            }
+            continue;
+        }
+        match crate::admin::plugin_mcp_key(state, &plugin_code).await {
+            Ok(Some(key)) => {
+                plugin_mcp_keys.insert(plugin_code, key.secret);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, plugin = %plugin_code, "plugin MCP key not provisioned");
+            }
         }
     }
     let mut context = host_context_payload(

@@ -2158,6 +2158,31 @@ mod tests {
             Some((harness.key.id.clone(), harness.secret.clone()))
         );
         assert!(state.database.plugin_mcp_api_key("../harness").is_err());
+
+        // Any plugin code the node accepts, and a release that stops asking
+        // loses its key: the secret is forgotten and the key revoked.
+        let underscore = plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap()
+            .unwrap();
+        revoke_plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .database
+                .plugin_mcp_api_key("deepseek_harness")
+                .unwrap(),
+            None
+        );
+        assert!(!state
+            .database
+            .api_key_for_token(&underscore.secret)
+            .unwrap()
+            .is_some_and(|key| key.active));
+        revoke_plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap();
         state
             .database
             .set_api_key_plugin_tools(&harness.key.id, false)

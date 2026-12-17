@@ -2169,13 +2169,10 @@ const API_KEY_COLUMNS: &str =
 /// `local_secrets` row holding this node's own API key (`node_api_key`).
 const NODE_API_KEY_SECRET: &str = "node_api_key";
 
+/// Any plugin code the node accepts (`deepseek_harness` has an underscore):
+/// since `sandbox.mcp`, every installed plugin may ask for a key.
 fn plugin_mcp_secret_key(plugin_code: &str) -> Result<String> {
-    if plugin_code.is_empty()
-        || plugin_code.len() > 64
-        || !plugin_code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
+    if !crate::plugins::is_valid_plugin_code(plugin_code) {
         anyhow::bail!("invalid plugin code for MCP secret")
     }
     Ok(format!("plugin_mcp_api_key:{plugin_code}"))

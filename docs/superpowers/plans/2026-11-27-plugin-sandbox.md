@@ -91,6 +91,10 @@ to code (operator decision: no separate spike; the CI runner measures).
   the node.
 - [x] A green run of that workflow: files, processes and loopback both ways;
   the inbound side needed POM's WFP permit (the exemption is outbound only).
+- [x] The 25 `pom-plugin-*` repositories reviewed for Windows: no plugin
+  change needed. What they share (a home derived from `POM_PLUGIN_DB`,
+  runtimes downloaded into it, `TEMP` and the `uv` folders inside it) works
+  once the database keeps that home (`database_beside_home`).
 - [ ] A live run of real plugins on a Windows machine (a desktop with UAC,
   not the CI's administrator).
 - [ ] CUDA inside an AppContainer on a real NVIDIA GPU.

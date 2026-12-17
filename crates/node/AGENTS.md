@@ -452,8 +452,10 @@ another plugin's tool through `plugin_tools::call` with `caller_plugin` set
 `sandbox_enforced` is `true` once the running host reported a level. On Windows
 `sandbox_launch` adds the plugin's AppContainer and grants record
 (`<data dir>/<code>.sandbox-grants.json`) to the policy and moves the database
-without a link (`POM_PLUGIN_DB` names the new path; `unsandboxed_database`
-finds it for a later unsandboxed start); before the host starts,
+to `<data dir>/<code>.sandbox/` (`database_beside_home`: granted read and
+write, with a directory junction `<code>` to the home, since every plugin
+derives its home as `<folder of POM_PLUGIN_DB>/<code>`; `POM_PLUGIN_DB` names
+the new path; `unsandboxed_database` finds it for a later unsandboxed start); before the host starts,
 `plugin_sandbox_windows::prepare` creates the AppContainer profile and grants
 its folders (outside the 30 s the node waits for `ready`: a first grant walks
 the whole folder), and `ensure_loopback` asks through UAC

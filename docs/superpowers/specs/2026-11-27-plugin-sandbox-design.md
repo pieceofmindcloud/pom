@@ -168,6 +168,11 @@ The rest is as drafted:
   host executable alone (granted, not relabelled: other programs keep their
   access), each recorded in `<data dir>/<code>.sandbox-grants.json` before it
   is applied and taken back, with the profile, on uninstall;
+- the plugin database moved to `<data dir>/<code>.sandbox/` (a file
+  symlink needs a privilege few Windows users have), with a directory
+  junction `<code>` to the home beside it: every plugin derives its home as
+  `<folder of POM_PLUGIN_DB>/<code>`, which must stay the same folder, or
+  a plugin would not find what it already downloaded
 - AppContainers cannot open processes outside them, which gives the process
   isolation (level `app_container`).
 

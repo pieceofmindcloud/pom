@@ -511,8 +511,11 @@ plugin (`crates/plugin-host/AGENTS.md`). On Windows that is an AppContainer of
 the plugin's own (level `app_container`): the same folders, granted through
 their ACLs and taken back on uninstall; no access to processes outside it;
 `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TMPDIR`, `TEMP` and `TMP`
-inside the home; the database moved without a link (`POM_PLUGIN_DB` names the
-new path); `tmp` grants nothing. The first start of each sandboxed plugin asks
+inside the home; the database moved to `<data dir>/<code>.sandbox/` (a file
+symlink needs a privilege few Windows users have), granted too, with a
+directory junction `<code>` to the home beside it, so the home a plugin
+derives from `POM_PLUGIN_DB` (`<folder>/<code>`) is the one it always had;
+`tmp` grants nothing. The first start of each sandboxed plugin asks
 the operator through UAC to exempt its AppContainer from the loopback block
 and to add POM's inbound loopback permit (the exemption alone lets the plugin
 reach the node, not the node reach the plugin's servers), which keeps the

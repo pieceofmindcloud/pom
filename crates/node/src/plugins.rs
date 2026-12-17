@@ -6826,10 +6826,12 @@ fn context_folders(context: &serde_json::Value) -> Vec<String> {
 /// `<data dir>/<code>.sandbox-grants.json`, outside the home; `TMPDIR` is
 /// always `tmp/` in the home (no socket length limit to dodge, no `/tmp` to
 /// grant); `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point
-/// inside the home too; and the database moves without a link (a symlink
-/// needs a privilege few Windows users have): the plugin gets the new path in
-/// `POM_PLUGIN_DB`, and an unsandboxed start later finds it there
-/// (`unsandboxed_database`).
+/// inside the home too; and a file symlink needs a privilege few Windows
+/// users have, so the database moves to a folder of its own beside the home
+/// instead (`database_beside_home`), which the plugin gets in `POM_PLUGIN_DB`
+/// and which also holds a junction to the home: plugins find their home as
+/// `<folder of POM_PLUGIN_DB>/<code>`, so it is still the same folder. An
+/// unsandboxed start later finds the database there (`unsandboxed_database`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sandbox_launch(
     code: &str,
@@ -6857,10 +6859,18 @@ pub(crate) fn sandbox_launch(
     for dir in [&home, &home.join("home"), &tmp] {
         std::fs::create_dir_all(dir)?;
     }
-    let home_database = home.join(format!("{code}.db"));
-    move_database_into_home(database, &home_database)?;
+    let home_database = if cfg!(windows) {
+        database_beside_home(database, &home, code)?
+    } else {
+        let home_database = home.join(format!("{code}.db"));
+        move_database_into_home(database, &home_database)?;
+        home_database
+    };
 
     let mut read_write = vec![home.to_string_lossy().into_owned()];
+    if let Some(folder) = home_database.parent().filter(|folder| *folder != home) {
+        read_write.push(folder.to_string_lossy().into_owned());
+    }
     if !tmp.starts_with(&home) {
         read_write.push(tmp.to_string_lossy().into_owned());
     }
@@ -6987,18 +6997,89 @@ fn move_database_into_home(
     std::os::unix::fs::symlink(target, database)
 }
 
-/// Windows: the same move without the link; the host is handed `target`
-/// (`sandbox_launch`), and an unsandboxed start finds it there
-/// (`unsandboxed_database`).
 #[cfg(not(unix))]
 fn move_database_into_home(
-    database: &std::path::Path,
-    target: &std::path::Path,
+    _database: &std::path::Path,
+    _target: &std::path::Path,
 ) -> std::io::Result<()> {
+    Err(std::io::Error::other("no database link on this system"))
+}
+
+/// Where a sandboxed plugin's database lives on Windows:
+/// `<data dir>/<code>.sandbox/`, a folder its AppContainer may write, so
+/// SQLite keeps its `-wal` beside the database there while the data folder
+/// stays out of reach.
+fn sandbox_database_folder(data_dir: &std::path::Path, code: &str) -> std::path::PathBuf {
+    data_dir.join(format!("{code}.sandbox"))
+}
+
+/// Windows: moves the plugin database (and its side files) into
+/// [`sandbox_database_folder`], puts a link `<code>` to the home in that
+/// folder (a directory junction, which needs no privilege), and returns the
+/// database's new path. Plugins find their home as
+/// `<folder of POM_PLUGIN_DB>/<code>`, so through the link they keep finding
+/// the home they always had. Also moves a database an earlier development
+/// build left in the home itself.
+fn database_beside_home(
+    database: &std::path::Path,
+    home: &std::path::Path,
+    code: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    let data_dir = database
+        .parent()
+        .ok_or_else(|| std::io::Error::other("plugin database has no folder"))?;
+    let folder = sandbox_database_folder(data_dir, code);
+    std::fs::create_dir_all(&folder)?;
+    let target = folder.join(format!("{code}.db"));
+    let in_home = home.join(format!("{code}.db"));
     if database.exists() {
-        move_database_files(database, target)?;
+        move_database_files(database, &target)?;
+    } else if !target.exists() && in_home.exists() {
+        move_database_files(&in_home, &target)?;
     }
-    Ok(())
+    let link = folder.join(code);
+    if std::fs::symlink_metadata(&link).is_err() {
+        link_folder(&link, home)?;
+    }
+    Ok(target)
+}
+
+/// A link at `link` to the folder `target`: a directory junction on Windows
+/// (`mklink /J`, no privilege needed), a symlink elsewhere (the tests).
+#[cfg(windows)]
+fn link_folder(link: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let status = std::process::Command::new("cmd")
+        .arg("/C")
+        .arg("mklink")
+        .arg("/J")
+        .arg(link)
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "cannot link {} to {}",
+            link.display(),
+            target.display()
+        )))
+    }
+}
+
+#[cfg(unix)]
+fn link_folder(link: &std::path::Path, target: &std::path::Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn link_folder(_link: &std::path::Path, _target: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other("no folder links on this system"))
 }
 
 fn move_database_files(
@@ -7022,13 +7103,13 @@ fn move_database_files(
 }
 
 /// The database an unsandboxed host gets: the conventional path, or on
-/// Windows the plugin's home when a sandboxed start moved it there (no link
-/// was left behind).
+/// Windows the one a sandboxed start moved beside the home
+/// (`database_beside_home`; no link was left at the conventional path).
 fn unsandboxed_database(code: &str, database: &std::path::Path) -> std::path::PathBuf {
     if cfg!(windows) && !database.exists() {
         if let Some(moved) = database
             .parent()
-            .map(|data_dir| data_dir.join(code).join(format!("{code}.db")))
+            .map(|data_dir| sandbox_database_folder(data_dir, code).join(format!("{code}.db")))
             .filter(|moved| moved.exists())
         {
             return moved;
@@ -10629,6 +10710,57 @@ mod instance_sandbox_tests {
         // The host itself (no instances/<n> above it) is not an instance.
         assert!(instance_shared_plugin_dirs(&host, &host.join("strata"), "strata").is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod windows_database_tests {
+    use super::{database_beside_home, sandbox_database_folder};
+
+    /// What a plugin does with `POM_PLUGIN_DB` to find its home.
+    fn plugin_home(database: &std::path::Path, code: &str) -> std::path::PathBuf {
+        database.parent().unwrap().join(code)
+    }
+
+    #[test]
+    fn the_database_moves_beside_the_home_and_the_plugin_still_finds_its_home() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let home = data.join("vllm");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("runtime.txt"), b"downloaded").unwrap();
+        let database = data.join("vllm.db");
+        std::fs::write(&database, b"main").unwrap();
+        std::fs::write(data.join("vllm.db-wal"), b"wal").unwrap();
+
+        let moved = database_beside_home(&database, &home, "vllm").unwrap();
+        let folder = sandbox_database_folder(data, "vllm");
+        assert_eq!(moved, folder.join("vllm.db"));
+        assert!(!database.exists());
+        assert_eq!(std::fs::read(&moved).unwrap(), b"main");
+        assert_eq!(std::fs::read(folder.join("vllm.db-wal")).unwrap(), b"wal");
+        assert!(!folder.starts_with(&home), "the folder is not inside the home");
+        assert_eq!(
+            std::fs::read(plugin_home(&moved, "vllm").join("runtime.txt")).unwrap(),
+            b"downloaded",
+            "the plugin's home is the one it always had"
+        );
+
+        // A later start finds everything in place.
+        assert_eq!(database_beside_home(&database, &home, "vllm").unwrap(), moved);
+    }
+
+    #[test]
+    fn a_database_an_earlier_build_left_in_the_home_moves_beside_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path();
+        let home = data.join("tts");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("tts.db"), b"kept").unwrap();
+
+        let moved = database_beside_home(&data.join("tts.db"), &home, "tts").unwrap();
+        assert_eq!(std::fs::read(&moved).unwrap(), b"kept");
+        assert!(!home.join("tts.db").exists());
     }
 }
 

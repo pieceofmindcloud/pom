@@ -80,7 +80,8 @@ or runs an engine whose processes talk over TCP (vLLM with several GPUs),
 any GPU work. Nodes released before this field refuse a manifest that has it.
 A sandboxed plugin (Linux, macOS, and Windows in an AppContainer, where
 `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` point inside its
-home too and `POM_PLUGIN_DB` names the moved file instead of a link) writes only in its home
+home too and `POM_PLUGIN_DB` names the database moved to `<data dir>/<code>.sandbox/`,
+beside a junction `<code>` to the home, so `dirname(POM_PLUGIN_DB)/<code>/` is still the home) writes only in its home
 (`dirname(POM_PLUGIN_DB)/<code>/`), the workspace and the model folders; its
 `HOME` and `TMPDIR` point inside its home (never hard-code `/tmp` or `~`), its
 `POM_PLUGIN_DB` becomes a symlink into its home, and it cannot see the node's

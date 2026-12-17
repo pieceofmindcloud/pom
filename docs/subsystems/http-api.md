@@ -1406,10 +1406,11 @@ another one (a peer's mutual TLS identity, the tunnel, a delegated request, a
 control signature or the node-to-node marker) gets `403
 {"error":"local_only"}`, even with a plugin-tools key; no credential is 401.
 The node's model/chat key remains inference-only. POM separately provisions a
-node-local plugin-tools key for the first-party `goose`, `harness` and
-`openmausbot` agent integrations, stores each secret in `local_secrets`, and hands it only
-to the matching plugin host in the optional `host.configure.mcp` object; it is
-never returned by plugin RPC. Other plugins receive no such key. The admin can
+node-local plugin-tools key for each plugin whose installed release asks for
+it (`sandbox.mcp`, approved by the operator with the sandbox), stores each
+secret in `local_secrets`, and hands it only to the matching plugin host in the
+optional `host.configure.mcp` object; it is never returned by plugin RPC. Other
+plugins receive no such key, and a release that stops asking loses it. The admin can
 turn an integration off by disabling `plugin_tools` on its managed key; revoking
 the key rotates it before POM delivers the replacement.
 `/mcp` sits outside the UI gate, like `/v1`, and judges its callers itself. An

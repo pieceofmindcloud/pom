@@ -22,6 +22,7 @@ export function sandboxWidens(installed: PluginSandbox | null | undefined, next:
     || (LISTEN_ORDER[next.listen] ?? 0) > (LISTEN_ORDER[installed.listen] ?? 0)
     || (next.gpu && !installed.gpu)
     || (Boolean(next.tmp) && !installed.tmp)
+    || (Boolean(next.mcp) && !installed.mcp)
     || (next.read_paths ?? []).some((path) => !(installed.read_paths ?? []).includes(path));
 }
 
@@ -32,6 +33,7 @@ export function sandboxPermissions(sandbox: PluginSandbox, t: Translate): string
   if (sandbox.gpu) lines.push(t("plugins.sandboxGpu"));
   if (sandbox.read_paths?.length) lines.push(t("plugins.sandboxReadPaths", { paths: sandbox.read_paths.join(", ") }));
   if (sandbox.tmp) lines.push(t("plugins.sandboxTmp"));
+  if (sandbox.mcp) lines.push(t("plugins.sandboxMcp"));
   return lines;
 }
 

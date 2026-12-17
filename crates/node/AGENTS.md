@@ -680,12 +680,13 @@ the gateway is assembled) assembles that JSON with
 `http://127.0.0.1:<gateway_port>/v1` and the node's chat key
 (`admin::node_chat_key`, the same one the interface's Chat uses, because it is the
 only key class a node without authority registers on the principal). For the
-first-party `goose`, `harness` and `openmausbot` agent integrations it also provisions a
+plugins whose installed release asks for it (`sandbox.mcp`, `PluginManager::mcp_requests`; revoked by `admin::revoke_plugin_mcp_key` when it no longer does) it also provisions a
 dedicated `plugin_tools` key and a loopback `/mcp` URL; `plugin_host_context`
 selects only the key for the matching plugin, leaving the shared model key
 inference-only. It stores the secrets in `local_secrets`, never returns them by
 RPC, and re-evaluates the context every 10 min, or every 30 s while a key does
-not come out.
+not come out, and at once when a plugin is installed, updated or removed
+(`PluginManager::tools_changed`).
 `PluginManager::set_host_context` re-delivers it to running hosts when the context
 changes, and `PluginRuntime::start_host` hands it to every host that comes up. A
 plugin that does not know the operation answers an error, and that is ignored. None

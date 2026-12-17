@@ -419,6 +419,8 @@ export interface PluginSandbox {
   read_paths?: string[];
   /** Read and write in the machine's temporary folder (`/tmp`). */
   tmp?: boolean;
+  /** Call the node's `/mcp`: its tools and the other plugins'. */
+  mcp?: boolean;
 }
 
 /**

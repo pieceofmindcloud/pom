@@ -1693,6 +1693,21 @@ pub(crate) async fn plugin_mcp_key(
     Ok(Some(issued))
 }
 
+/// Revokes the plugin-tools key of a plugin that no longer asks for `/mcp`
+/// (`sandbox.mcp`) and forgets its secret; nothing when it has none.
+pub(crate) async fn revoke_plugin_mcp_key(
+    state: &crate::gateway::GatewayState,
+    plugin_code: &str,
+) -> anyhow::Result<()> {
+    let Some((id, _)) = state.database.plugin_mcp_api_key(plugin_code)? else {
+        return Ok(());
+    };
+    state.database.revoke_api_key(&id, &state.network.node_id)?;
+    state.database.forget_plugin_mcp_api_key(plugin_code)?;
+    let _ = refresh_api_key_snapshot(state).await;
+    Ok(())
+}
+
 /// The API key this node uses to call its own `/v1`: the interface's Chat one
 /// and the one handed to plugins as `host.configure.gateway.api_key`. The
 /// secret stays in the local vault and the registry stores only its hash.

@@ -52,9 +52,6 @@ use tokio::sync::{Mutex, RwLock};
 /// `crate::backend::gateway::generation` and `crate::pom_core_update` need a
 /// concrete `plugin_code`, not the dynamic code of another instance.
 pub(crate) const LOGS_PLUGIN_CODE: &str = "logs";
-/// First-party agent integrations that receive a separate, node-local key for
-/// `/mcp`; the model key in `gateway.api_key` remains inference-only.
-const MCP_AGENT_PLUGIN_CODES: &[&str] = &["ghostly", "goose", "harness", "openmausbot"];
 
 /// Pauses between the attempts to hand an audit event to its plugin (one more attempt follows the last).
 const AUDIT_RETRY_PAUSES: [std::time::Duration; 3] = [
@@ -1324,6 +1321,14 @@ impl PluginRuntime {
             .as_ref()
             .filter(|installed| installed.fingerprint == self.fingerprint)
             .and_then(|installed| installed.sandbox.clone())
+    }
+
+    /// Whether the installed artifact asks for the node's `/mcp`
+    /// (`sandbox.mcp`), which the operator approved with its sandbox.
+    async fn asks_for_mcp(&self) -> bool {
+        self.installed_sandbox()
+            .await
+            .is_some_and(|sandbox| sandbox.mcp)
     }
 
     fn notify_tools_changed(&self) {
@@ -4945,6 +4950,17 @@ impl PluginManager {
         }
     }
 
+    /// The known plugins, each with whether its installed artifact asks for
+    /// the node's `/mcp` (`sandbox.mcp`), by code.
+    pub(crate) async fn mcp_requests(&self) -> Vec<(String, bool)> {
+        let mut requests = Vec::new();
+        for runtime in self.runtime_values() {
+            requests.push((runtime.code.clone(), runtime.asks_for_mcp().await));
+        }
+        requests.sort();
+        requests
+    }
+
     /// Fired when what plugins offer as MCP tools may have changed: an
     /// activation, deactivation, update or license stop.
     pub(crate) fn tools_changed(&self) -> tokio::sync::broadcast::Receiver<()> {
@@ -5345,10 +5361,15 @@ pub(crate) async fn refresh_host_context(
     let workspace_root = workspace_root.to_string_lossy();
     let model_dirs = plugin_model_dirs(&state.model_dirs().await);
     let session_dir = plugin_session_dir(state.auth.read().await.slot_save_path_effective());
+    // Each plugin whose installed release asks for the node's tools
+    // (`sandbox.mcp`, approved with its sandbox) gets its own plugin-tools
+    // key; one that no longer asks loses it.
     let mut plugin_mcp_keys = HashMap::new();
-    for plugin_code in MCP_AGENT_PLUGIN_CODES {
-        if let Some(key) = crate::admin::plugin_mcp_key(state, plugin_code).await? {
-            plugin_mcp_keys.insert((*plugin_code).to_owned(), key.secret);
+    for (plugin_code, asks) in state.plugins.mcp_requests().await {
+        if !asks {
+            crate::admin::revoke_plugin_mcp_key(state, &plugin_code).await?;
+        } else if let Some(key) = crate::admin::plugin_mcp_key(state, &plugin_code).await? {
+            plugin_mcp_keys.insert(plugin_code, key.secret);
         }
     }
     let mut context = host_context_payload(
@@ -5978,6 +5999,9 @@ pub(crate) fn spawn_host_context(state: crate::gateway::GatewayState) {
     const REFRESH: std::time::Duration = std::time::Duration::from_secs(600);
     const RETRY: std::time::Duration = std::time::Duration::from_secs(30);
     tokio::spawn(async move {
+        // An install, update or removal may change who asks for `/mcp`: the
+        // context follows at once, not at the next refresh.
+        let mut changed = state.plugins.tools_changed();
         loop {
             let wait = match refresh_host_context(&state).await {
                 Ok(()) => {
@@ -5994,7 +6018,14 @@ pub(crate) fn spawn_host_context(state: crate::gateway::GatewayState) {
                     RETRY
                 }
             };
-            tokio::time::sleep(wait).await;
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                received = changed.recv() => {
+                    if matches!(received, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                        tokio::time::sleep(wait).await;
+                    }
+                }
+            }
         }
     });
 }
@@ -9576,7 +9607,16 @@ pub(crate) mod tests {
         let runtime = manager.runtime_for("public_plugin").expect("runtime");
 
         let bytes = b"public release artifact".to_vec();
-        let sandbox = enterprise_protocol::PluginSandbox::default();
+        // It asks for the node's tools: the node's `/mcp` key follows the
+        // installed release, never a list of plugin codes.
+        let sandbox = enterprise_protocol::PluginSandbox {
+            mcp: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            manager.mcp_requests().await,
+            vec![("public_plugin".to_owned(), false)]
+        );
         let manifest: crate::plugin_github::GithubPluginManifest =
             serde_json::from_value(serde_json::json!({
                 "schema": 1, "plugin_code": "public_plugin", "release_id": "v1.0.0",
@@ -9613,6 +9653,10 @@ pub(crate) mod tests {
         let status = runtime.status().await;
         assert!(status.active && status.public_install);
         assert_eq!(status.sandbox, Some(sandbox));
+        assert_eq!(
+            manager.mcp_requests().await,
+            vec![("public_plugin".to_owned(), true)]
+        );
         let log = std::fs::read_to_string(&host_log).expect("host log");
         assert_eq!(
             log.lines()

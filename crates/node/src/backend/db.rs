@@ -487,6 +487,17 @@ impl PomDb {
         })
     }
 
+    pub fn forget_plugin_mcp_api_key(&self, plugin_code: &str) -> Result<()> {
+        let secret_key = plugin_mcp_secret_key(plugin_code)?;
+        self.with_write("forget plugin MCP API key", |connection| {
+            connection.execute(
+                "DELETE FROM local_secrets WHERE secret_key = ?",
+                params![secret_key],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Turn the `/mcp` permission of an existing active key on or off. Returns
     /// the updated row, or `None` for an unknown or revoked key.
     pub fn set_api_key_plugin_tools(&self, id: &str, enabled: bool) -> Result<Option<ApiKey>> {

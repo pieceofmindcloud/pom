@@ -3085,6 +3085,7 @@ plugins.publishReview,Every submission goes through a review process before it i
 plugins.publishTitle,Publish your plugin on POM,Publique seu plugin no POM
 plugins.refresh,Refresh,Atualizar
 plugins.repository,Repository on GitHub,Repositório no GitHub
+plugins.sandboxMcp,"Uses POM's tools and the other plugins' (MCP), with its own key","Usa as ferramentas do POM e dos outros plugins (MCP), com uma chave própria"
 plugins.sandboxAsks,This plugin asks for:,Este plugin pede:
 plugins.sandboxDeclared,Sandbox declared,Sandbox declarado
 plugins.sandboxDeclaredHint,"This plugin declares a sandbox, which this version of POM does not apply yet: for now it runs like any program of this machine. It asks for:","Este plugin declara um sandbox, que esta versão do POM ainda não aplica: por enquanto ele roda como qualquer programa desta máquina. Ele pede:"

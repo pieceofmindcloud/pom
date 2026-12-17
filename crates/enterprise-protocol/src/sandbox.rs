@@ -1,6 +1,6 @@
 //! The `sandbox` section of a plugin's release manifest: what a sandboxed
 //! plugin asks for (network, listening, GPU, extra read-only paths, the
-//! machine's temporary folder). Design:
+//! machine's temporary folder, the node's MCP tools). Design:
 //! `docs/superpowers/specs/2026-11-27-plugin-sandbox-design.md`.
 //!
 //! A manifest without the section is a legacy plugin, run without a sandbox
@@ -77,6 +77,12 @@ pub struct PluginSandbox {
     /// operator sees. Windows has no shared `/tmp`: it grants nothing there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tmp: bool,
+    /// Call the node's `/mcp`: its tools and the other plugins'. The node
+    /// provisions the plugin its own plugin-tools key and hands it over in
+    /// `host.configure.mcp`; an agent plugin asks for it so its agents use
+    /// what POM offers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mcp: bool,
 }
 
 impl PluginSandbox {
@@ -99,6 +105,7 @@ impl PluginSandbox {
             || self.listen > granted.listen
             || (self.gpu && !granted.gpu)
             || (self.tmp && !granted.tmp)
+            || (self.mcp && !granted.mcp)
             || self
                 .read_paths
                 .iter()
@@ -271,7 +278,24 @@ mod tests {
         let narrow = PluginSandbox::default();
         assert_eq!(narrow.network, SandboxNetwork::Loopback);
         assert_eq!(narrow.listen, SandboxListen::Loopback);
-        assert!(!narrow.gpu && narrow.read_paths.is_empty() && !narrow.tmp);
+        assert!(!narrow.gpu && narrow.read_paths.is_empty() && !narrow.tmp && !narrow.mcp);
+    }
+
+    #[test]
+    fn the_nodes_tools_are_asked_for_and_asking_widens() {
+        assert!(parse(r#"{"mcp":true}"#).mcp);
+        let json = serde_json::to_value(PluginSandbox::default()).unwrap();
+        assert!(
+            json.get("mcp").is_none(),
+            "an older node never sees it unasked"
+        );
+        let installed = PluginSandbox::default();
+        let next = PluginSandbox {
+            mcp: true,
+            ..PluginSandbox::default()
+        };
+        assert!(sandbox_widens(Some(&installed), Some(&next)));
+        assert!(!sandbox_widens(Some(&next), Some(&installed)));
     }
 
     #[test]

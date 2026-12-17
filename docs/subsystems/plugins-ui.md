@@ -488,7 +488,8 @@ The same release manifest may carry a `sandbox` section
 `gpu`, `read_paths` (absolute or `~/`, no `..`, at most 16) and `tmp` (read
 and write in `/tmp`: the plugin's own under the Linux extra layer, the
 machine's shared one on the baseline, `/private/tmp` on macOS; for programs
-that write there whatever `TMPDIR` says). Absent, the
+that write there whatever `TMPDIR` says) and `mcp` (the node's `/mcp`: its
+own plugin-tools key in `host.configure.mcp`, see below). Absent, the
 plugin is a legacy plugin and runs as it always did, with no sandbox; that is
 the compatibility rule of the plugin sandbox
 (`docs/superpowers/specs/2026-11-27-plugin-sandbox-design.md`). Unknown fields
@@ -682,13 +683,15 @@ operation:
 always accepted, even with TLS). `api_key` is the node's chat key
 (`pom-<node_id>`), the same one the UI Chat uses, so it also works on a node
 without administrative authority. The optional `mcp` object is a distinct
-node-local key with `plugin_tools` permission. POM currently provisions one
-each for `ghostly` (its phone assistant), `goose`, `harness` and
-`openmausbot`, stores each secret in its local secret
+node-local key with `plugin_tools` permission. POM provisions one for each
+plugin whose installed release asks for it in its sandbox (`"mcp": true`,
+which the operator approves with the rest of the sandbox at install, and again
+when an update starts asking for it), revokes it when the installed release no
+longer asks, stores each secret in its local secret
 vault, and selects only the matching key for that plugin's `host.configure`;
 the inference-only `gateway.api_key` is never upgraded or reused for `/mcp`.
 The node hands the context to every host that starts and again when it changes
-(key revoked and recreated); plugins that
+(key revoked and recreated, a plugin installed, updated or removed); plugins that
 do not know the operation answer with an error, which is ignored.
 `workspace_root` is an absolute path visible and writable by the plugin
 process inside the container. On a new install the persisted default is

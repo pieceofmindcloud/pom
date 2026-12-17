@@ -310,10 +310,10 @@ fn the_extra_layer_hides_every_other_process_where_the_system_allows_it() {
 }
 
 /// The network stays open, as on Linux and macOS: once Windows lists the
-/// AppContainer as exempt from the loopback block (the node asks for it
-/// through UAC), the plugin reaches a loopback server outside it (the node's
-/// API) and a process outside reaches the plugin's loopback server (the
-/// node's proxy to a plugin's screen).
+/// AppContainer as exempt from the loopback block and POM's inbound permit is
+/// in place (the node asks for both through UAC), the plugin reaches a
+/// loopback server outside it (the node's API) and a process outside reaches
+/// the plugin's loopback server (the node's proxy to a plugin's screen).
 #[cfg(windows)]
 #[test]
 fn an_exempt_app_container_reaches_loopback_both_ways() {
@@ -325,6 +325,14 @@ fn an_exempt_app_container_reaches_loopback_both_ways() {
         return;
     }
     assert!(pom_appcontainer::loopback_exempt(&sid).unwrap());
+    pom_appcontainer::allow_inbound_loopback(&sid).unwrap();
+    struct Permit<'a>(&'a pom_appcontainer::Sid);
+    impl Drop for Permit<'_> {
+        fn drop(&mut self) {
+            let _ = pom_appcontainer::remove_inbound_loopback(self.0);
+        }
+    }
+    let _permit = Permit(&sid);
     let outside = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = outside.local_addr().unwrap();
     std::thread::spawn(move || for _ in outside.incoming() {});
@@ -359,8 +367,9 @@ fn an_exempt_app_container_reaches_loopback_both_ways() {
 }
 
 /// Diagnostic, never fails: what lets a process outside reach a loopback
-/// server inside an exempt AppContainer. Each attempt is printed as a GitHub
-/// annotation (`::warning`), readable without the job's log.
+/// server inside an exempt AppContainer, and the filters Windows has for it.
+/// Each line is printed as a GitHub annotation (`::warning`), readable
+/// without the job's log.
 #[cfg(windows)]
 #[test]
 fn diagnose_inbound_loopback_into_an_app_container() {
@@ -371,6 +380,15 @@ fn diagnose_inbound_loopback_into_an_app_container() {
             "::warning title=inbound loopback: {title}::{}",
             text.replace(['\r', '\n'], " ")
         )
+    };
+    let filters = |title: &str| match pom_appcontainer::describe_loopback_filters() {
+        Ok(lines) if lines.is_empty() => note(title, "no filter"),
+        Ok(lines) => {
+            for line in lines {
+                note(title, &line)
+            }
+        }
+        Err(error) => note(title, &error.to_string()),
     };
     let layout = layout();
     let name = app_container(&layout);
@@ -401,20 +419,16 @@ fn diagnose_inbound_loopback_into_an_app_container() {
         note(label, &format!("{result:?}"));
     };
     attempt("A exemption only");
+    filters("filters before");
 
-    let rule = format!("pom-test-{name}");
-    let added = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!(
-                "New-NetFirewallRule -DisplayName '{rule}' -Direction Inbound -Action Allow -Protocol TCP -Package '{sid_text}' | Out-Null; 'ok'"
-            ),
-        ])
-        .output()
-        .map(|out| format!("{} {}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
-    note("B firewall rule added", &format!("{added:?}"));
-    attempt("B inbound firewall rule for the package");
+    match pom_appcontainer::allow_inbound_loopback(&sid) {
+        Ok(()) => attempt("D POM's inbound permit"),
+        Err(error) => note("D POM's inbound permit not added", &error.to_string()),
+    }
+    if let Err(error) = pom_appcontainer::remove_inbound_loopback(&sid) {
+        note("D removal", &error.to_string());
+    }
+    attempt("D after removal");
 
     let debug = Command::new("CheckNetIsolation.exe")
         .args(["LoopbackExempt", "-is", &format!("-p={sid_text}")])
@@ -423,16 +437,10 @@ fn diagnose_inbound_loopback_into_an_app_container() {
         .spawn();
     std::thread::sleep(std::time::Duration::from_secs(3));
     attempt("C CheckNetIsolation -is running");
+    filters("filters while -is runs");
     if let Ok(mut debug) = debug {
         let _ = debug.kill();
     } else {
         note("C", &format!("{debug:?}"));
     }
-    let _ = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-Command",
-            &format!("Remove-NetFirewallRule -DisplayName '{rule}'"),
-        ])
-        .output();
 }

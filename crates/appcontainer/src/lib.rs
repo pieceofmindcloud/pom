@@ -14,9 +14,15 @@
 //! - [`spawn`] starts a program inside the AppContainer with this process's
 //!   standard handles, and nothing else, inherited.
 //! - [`loopback_exempt`] and [`add_loopback_exemption`]: an AppContainer
-//!   cannot reach a loopback server outside it (the node's API, a plugin's
-//!   own servers seen from the node) unless Windows lists it as exempt; adding
-//!   it needs an administrator, so the node asks once through UAC.
+//!   cannot reach a loopback server outside it (the node's API) unless
+//!   Windows lists it as exempt.
+//! - [`allow_inbound_loopback`]: the exemption is outbound only; a process
+//!   outside (the node's proxy to a plugin's screen, its engine calls) still
+//!   cannot reach a loopback server inside, because a filter of the Windows
+//!   Filtering Platform drops it (measured on the CI runner; `CheckNetIsolation
+//!   LoopbackExempt -is` lifts it only while it runs). POM adds a persistent
+//!   hard permit of its own for that AppContainer, loopback only, in a sublayer
+//!   of its own. Both need an administrator, so the node asks once through UAC.
 //!
 //! The network is not filtered otherwise, as on Linux and macOS: every
 //! AppContainer gets the client, server and private network capabilities.
@@ -162,6 +168,24 @@ pub fn push_quoted(line: &mut Vec<u16>, arg: &[u16]) {
 mod imp;
 #[cfg(windows)]
 pub use imp::*;
+#[cfg(windows)]
+mod wfp;
+#[cfg(windows)]
+pub use wfp::*;
+
+/// The key of the WFP filter that lets processes outside reach the loopback
+/// servers of the AppContainer `sid` (`S-1-15-2-...`), one per IP version:
+/// derived, so adding it twice is a no-op and removing it needs no record.
+pub fn inbound_loopback_filter_key(sid: &str, v6: bool) -> u128 {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(format!(
+        "pom-inbound-loopback\0{sid}\0{}",
+        if v6 { 6 } else { 4 }
+    ));
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    u128::from_be_bytes(bytes)
+}
 
 #[cfg(test)]
 mod tests {
@@ -188,6 +212,14 @@ mod tests {
         assert_eq!(quoted(&["a \"b\""]), "\"a \\\"b\\\"\"");
         assert_eq!(quoted(&["C:\\with space\\"]), "\"C:\\with space\\\\\"");
         assert_eq!(quoted(&["x\\\\\"y z"]), "\"x\\\\\\\\\\\"y z\"");
+    }
+
+    #[test]
+    fn each_app_container_and_ip_version_has_its_own_filter_key() {
+        let a = inbound_loopback_filter_key("S-1-15-2-1", false);
+        assert_eq!(a, inbound_loopback_filter_key("S-1-15-2-1", false));
+        assert_ne!(a, inbound_loopback_filter_key("S-1-15-2-1", true));
+        assert_ne!(a, inbound_loopback_filter_key("S-1-15-2-2", false));
     }
 
     #[test]

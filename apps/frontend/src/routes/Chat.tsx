@@ -40,7 +40,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { FileViewer } from "../components/FileViewer";
-import { FileOpenContext } from "../lib/fileViewer";
+import { FileOpenContext, type ViewerTarget } from "../lib/fileViewer";
 import { confirmReason, type ConfirmReason } from "../lib/toolTrust";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
@@ -1144,7 +1144,9 @@ function ChatScreen() {
   const { t, locale } = useI18n();
   const { profile } = useProfile();
   // The workspace file open beside the conversation (`components/FileViewer.tsx`).
-  const [viewedFile, setViewedFile] = useState<string | null>(null);
+  // `n` remounts the viewer on every open, so a new page replaces the last.
+  const [viewedFile, setViewed] = useState<{ target: ViewerTarget; n: number } | null>(null);
+  const setViewedFile = useCallback((target: ViewerTarget) => setViewed((last) => ({ target, n: (last?.n ?? 0) + 1 })), []);
   const showTelemetry = profile !== "visitor";
   const historyLivesInMainMenu = profile === "visitor";
   const {
@@ -2881,7 +2883,7 @@ function ChatScreen() {
           </>
         )}
       </div>
-      {viewedFile && <FileViewer key={viewedFile} path={viewedFile} onClose={() => setViewedFile(null)} />}
+      {viewedFile && <FileViewer key={viewedFile.n} target={viewedFile.target} onClose={() => setViewed(null)} />}
     </div>
     </FileOpenContext.Provider>
   );

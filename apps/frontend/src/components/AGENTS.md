@@ -205,10 +205,16 @@ Per-file list:
   with a top bar to reload (asks the node for a new link and redraws the frame),
   open in a new tab, widen and close. The link comes from `lib/fileViewer.ts`;
   HTML runs in an iframe `sandbox` without `allow-same-origin`, a PDF or media
-  without a sandbox (`needsNativeViewer`). Test: `FileViewer.test.tsx`.
+  without a sandbox (`needsNativeViewer`). A `ViewerTarget.inline` page (an
+  answer's ```html code) is drawn as `srcdoc` in the same sandbox, alone
+  (`inlineOnly`, the Preview button) or when the file is not in the
+  workspace, with no new-tab button. Test: `FileViewer.test.tsx`.
 - `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
   inline code or a relative link that `looksLikeFile` becomes a `FileLink`
-  button opening the file viewer; elsewhere it stays code or a link.
+  button opening the file viewer, carrying the answer's page for an HTML file
+  (`inlinePageFor`), and a ```html block gets a Preview button; elsewhere it
+  stays code or a link. A code block's text is read from the hast `node`
+  (`textOf`), since highlighted children are spans.
 - `ChatWidget.tsx` - one OpenUI widget of a Chat answer, loaded lazily by
   `Markdown.tsx` for a ```openui-lang fence inside the Chat
   (`ChatWidgetContext`): OpenUI's `Renderer` with the Chat's library, its

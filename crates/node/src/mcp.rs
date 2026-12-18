@@ -4,7 +4,7 @@
 //!
 //! The context rule: a new session sees only the built-in tools
 //! (`pom.plugins`, `pom.open_plugin`, `pom.close_plugin`, `pom.plugin_tools`,
-//! `pom.call`, `pom.read_file`, `pom.edit_file`, `pom.list_models`). Opening a plugin
+//! `pom.call`, `pom.read_file`, `pom.edit_file`, `pom.write_file`, `pom.list_models`). Opening a plugin
 //! (the tool, `?plugins=a,b` on the `initialize` request, or calling one of its
 //! tools) adds its tools to that session and sends
 //! `notifications/tools/list_changed`. Sessions expire after 30 minutes idle.
@@ -38,6 +38,7 @@ const PLUGIN_TOOLS_TOOL: &str = "pom.plugin_tools";
 const CALL_TOOL: &str = "pom.call";
 const READ_FILE_TOOL: &str = "pom.read_file";
 const EDIT_FILE_TOOL: &str = "pom.edit_file";
+const WRITE_FILE_TOOL: &str = "pom.write_file";
 const LIST_MODELS_TOOL: &str = "pom.list_models";
 const ASK_USER_TOOL: &str = "pom.ask_user";
 const LIST_SERVERS_TOOL: &str = "pom.list_mcp_servers";
@@ -364,6 +365,20 @@ fn built_in_tools() -> Vec<Value> {
                     "replace_all": { "type": "boolean", "description": "Replace every occurrence; false when left out" },
                 },
                 "required": ["path", "old_string", "new_string"],
+            }),
+            true,
+        ),
+        tool(
+            WRITE_FILE_TOOL,
+            "Creates a text file of this node's workspace with the given content, and the folders it needs. An existing file is refused unless overwrite is true; to change part of a file use pom.edit_file. Same path rules as pom.read_file.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "The file, relative to the workspace" },
+                    "content": { "type": "string", "description": "The whole text of the file" },
+                    "overwrite": { "type": "boolean", "description": "Replace the file when it exists; false when left out" },
+                },
+                "required": ["path", "content"],
             }),
             true,
         ),
@@ -869,6 +884,31 @@ impl PomMcp {
                 Err(reason) => text_result(reason, true),
             };
         }
+        if name == WRITE_FILE_TOOL {
+            let text = |key: &str| {
+                arguments
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            };
+            let (Some(path), Some(content)) = (text("path"), text("content")) else {
+                return text_result("path and content are required", true);
+            };
+            let overwrite = arguments
+                .get("overwrite")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let root = state.auth.read().await.workspace_root_path();
+            let written = tokio::task::spawn_blocking(move || {
+                crate::workspace_files::write(&root, &path, &content, overwrite)
+            })
+            .await
+            .unwrap_or_else(|_| Err("the write failed".into()));
+            return match written {
+                Ok(text) => text_result(text, false),
+                Err(reason) => text_result(reason, true),
+            };
+        }
         if name == CALL_TOOL {
             let Some(target) = arguments.get("tool").and_then(Value::as_str) else {
                 return text_result("tool is required", true);
@@ -1084,6 +1124,7 @@ impl ServerHandler for PomMcp {
                 | ASK_USER_TOOL
                 | READ_FILE_TOOL
                 | EDIT_FILE_TOOL
+                | WRITE_FILE_TOOL
                 | LIST_MODELS_TOOL
         ) {
             return Ok(self.built_in(&state, &name, &arguments).await.into());
@@ -1288,7 +1329,7 @@ mod tests {
             .join("\n")
     }
 
-    const BUILT_IN: [&str; 14] = [
+    const BUILT_IN: [&str; 15] = [
         LIST_MODELS_TOOL,
         PLUGINS_TOOL,
         OPEN_TOOL,
@@ -1298,6 +1339,7 @@ mod tests {
         ASK_USER_TOOL,
         READ_FILE_TOOL,
         EDIT_FILE_TOOL,
+        WRITE_FILE_TOOL,
         FETCH_TOOL,
         SEARCH_TOOL,
         LIST_SERVERS_TOOL,
@@ -1524,6 +1566,7 @@ mod tests {
                 ASK_USER_TOOL,
                 READ_FILE_TOOL,
                 EDIT_FILE_TOOL,
+                WRITE_FILE_TOOL,
                 FETCH_TOOL,
                 SEARCH_TOOL,
                 LIST_SERVERS_TOOL,
@@ -1600,7 +1643,7 @@ mod tests {
         let fixture = fixture(true).await;
         let (client, _) = connect(&fixture, "?plugins=chat,nope").await;
         let listed = names(&client).await;
-        assert_eq!(listed.len(), 17, "{listed:?}");
+        assert_eq!(listed.len(), 18, "{listed:?}");
         assert!(listed.contains(&"chat.send_message".to_owned()));
         plugin_tools_uninstall(&fixture.chat).await;
     }
@@ -1982,7 +2025,7 @@ mod tests {
         let _serial = REAL_HOST.lock().await;
         let fixture = fixture(true).await;
         let (client, recorder) = connect(&fixture, "?plugins=chat").await;
-        assert_eq!(names(&client).await.len(), 17);
+        assert_eq!(names(&client).await.len(), 18);
         plugin_tools_uninstall(&fixture.chat).await;
         recorder.wait_changed(1).await;
         assert_eq!(names(&client).await, BUILT_IN);

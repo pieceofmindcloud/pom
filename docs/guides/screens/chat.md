@@ -28,6 +28,8 @@ When more than one machine holds the first layer, this picker chooses through wh
 Shows up only for a model that can think before answering. The choice stays with the conversation until you change it.
 ### Widgets
 On by default. The model may answer with widgets besides text - cards, tables, charts, metrics, steps, tabs, forms and suggestion buttons - drawn right inside the answer. A widget's button sends its message as your next question; a form sends what you filled in. Turning it off saves the few thousand tokens of instructions each message carries; the choice stays with the conversation.
+### Pages and files
+A file name in an answer opens the file beside the conversation. A page the model only wrote as code has a **Preview** button over its block, which draws it there too, and a link to a page that was never saved shows that code instead of an error. To keep a page, ask the model to save it: it writes the file in this machine's workspace, after you confirm.
 ### Attachments
 The clip adds one or more files to the message; images go to models that have vision. A PDF is turned into text before it is sent, and scanned pages are read by OCR, which takes a few seconds per page and can misread a word, so that attachment shows an OCR mark. A PDF can have up to 100 MB, 1000 pages and 100 scanned pages.
 ### Files beside the chat

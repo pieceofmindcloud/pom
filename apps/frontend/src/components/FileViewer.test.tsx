@@ -11,7 +11,22 @@ vi.mock("../lib/api", async (original) => ({
 
 import { FileViewer } from "./FileViewer";
 import { Markdown } from "./Markdown";
-import { FileOpenContext, looksLikeFile } from "../lib/fileViewer";
+import { FileOpenContext, inlinePageFor, looksLikeFile, type ViewerTarget } from "../lib/fileViewer";
+
+const PAGE = "<!DOCTYPE html>\n<html><head><title>Pac-Man</title></head><body><canvas></canvas></body></html>";
+const ANSWER = [
+  "Here is the game:",
+  "",
+  "```html",
+  PAGE,
+  "```",
+  "",
+  "Save it as `pacman.html` and embed it:",
+  "",
+  "```html",
+  '<iframe src="pacman.html"></iframe>',
+  "```",
+].join("\n");
 
 afterEach(() => {
   cleanup();
@@ -41,22 +56,49 @@ describe("Markdown in the Chat", () => {
     expect(links).toHaveLength(2);
     fireEvent.click(links[0]);
     fireEvent.click(links[1]);
-    expect(open.mock.calls).toEqual([["snake.html"], ["out/report.pdf"]]);
+    expect(open.mock.calls).toEqual([[{ path: "snake.html", inline: undefined }], [{ path: "out/report.pdf", inline: undefined }]]);
     expect(screen.getByText("npm start").tagName).toBe("CODE");
   });
 
   it("outside the Chat a file name stays code", () => {
-    render(<Markdown>{"`snake.html`"}</Markdown>);
+    render(<Markdown>{"`snake.html`\n\n```html\n<p>x</p>\n```"}</Markdown>);
     expect(screen.queryByTestId("file-link")).toBeNull();
+    expect(screen.queryByTestId("html-preview")).toBeNull();
+  });
+
+  it("an HTML file the answer wrote as code carries that code, and its block has a Preview button", () => {
+    const open = vi.fn();
+    render(
+      <LocaleProvider initialLocale="en">
+        <FileOpenContext.Provider value={open}>
+          <Markdown>{ANSWER}</Markdown>
+        </FileOpenContext.Provider>
+      </LocaleProvider>,
+    );
+    fireEvent.click(screen.getByTestId("file-link"));
+    expect(open).toHaveBeenLastCalledWith({ path: "pacman.html", inline: { name: "pacman.html", html: PAGE } });
+    const previews = screen.getAllByTestId("html-preview");
+    expect(previews).toHaveLength(2);
+    fireEvent.click(previews[0]);
+    const target = open.mock.calls.at(-1)?.[0] as ViewerTarget;
+    expect(target).toEqual({ path: "Pac-Man", inline: { name: "Pac-Man", html: PAGE }, inlineOnly: true });
+  });
+});
+
+describe("inlinePageFor", () => {
+  it("takes the whole document over a snippet, and only for an HTML file", () => {
+    expect(inlinePageFor(ANSWER, "games/pacman.html")?.html).toBe(PAGE);
+    expect(inlinePageFor(ANSWER, "pacman.pdf")).toBeUndefined();
+    expect(inlinePageFor("no code here", "a.html")).toBeUndefined();
   });
 });
 
 describe("FileViewer", () => {
-  function mount(path: string) {
+  function mount(path: string, extra: Partial<ViewerTarget> = {}) {
     const close = vi.fn();
     render(
       <LocaleProvider initialLocale="en">
-        <FileViewer path={path} onClose={close} />
+        <FileViewer target={{ path, ...extra }} onClose={close} />
       </LocaleProvider>,
     );
     return close;
@@ -86,5 +128,22 @@ describe("FileViewer", () => {
     mocks.post.mockRejectedValueOnce(new Error("no file named x.pdf in the workspace"));
     mount("x.pdf");
     expect((await screen.findByRole("alert")).textContent).toContain("no file named x.pdf");
+  });
+
+  it("a page missing from the workspace is drawn from the answer's code, sandboxed", async () => {
+    mocks.post.mockRejectedValueOnce(new Error("no file named pacman.html in the workspace"));
+    mount("pacman.html", { inline: { name: "pacman.html", html: PAGE } });
+    expect(await screen.findByTestId("file-viewer-from-answer")).toBeTruthy();
+    const frame = screen.getByTestId("file-viewer-frame");
+    expect(frame.getAttribute("srcdoc")).toBe(PAGE);
+    expect(frame.getAttribute("sandbox")).not.toContain("allow-same-origin");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("file-viewer-tab")).toBeNull();
+  });
+
+  it("a preview asks the node nothing", () => {
+    mount("Pac-Man", { inline: { name: "Pac-Man", html: PAGE }, inlineOnly: true });
+    expect(screen.getByTestId("file-viewer-frame").getAttribute("srcdoc")).toBe(PAGE);
+    expect(mocks.post).not.toHaveBeenCalled();
   });
 });

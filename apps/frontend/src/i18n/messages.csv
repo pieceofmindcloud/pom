@@ -1596,8 +1596,11 @@ errorBoundary.reload,Reload the page,Recarregar a página
 errorBoundary.retry,Try rendering again,Tentar montar de novo
 errorBoundary.title,This screen stopped working,Esta tela parou de funcionar
 fileViewer.close,Close,Fechar
+fileViewer.fromAnswer,"From the answer's code, not saved in the workspace","Do código da resposta, não salvo no workspace"
 fileViewer.narrow,Narrow,Reduzir
 fileViewer.newTab,Open in a new tab,Abrir em nova aba
+fileViewer.page,Page,Página
+fileViewer.preview,Preview,Visualizar
 fileViewer.reload,Reload,Atualizar
 fileViewer.widen,Widen,Ampliar
 firstRun.adminDetail,Creates a new network and invites other machines.,Cria uma rede nova e convida outras máquinas.

@@ -5,20 +5,29 @@
  * tables scroll inside themselves rather than widening the thread, and every
  * code block has a copy button — the answers here are mostly commands the
  * operator is about to run. Inside the Chat (`FileOpenContext`), a file name
- * in inline code or a link to a relative path opens the file viewer, and a
+ * in inline code or a link to a relative path opens the file viewer (an HTML
+ * file the answer only wrote as code is shown from that code), a ```html
+ * block has a Preview button that draws it there, and a
  * ```openui-lang block is drawn as a widget (`ChatWidgetContext`,
  * `lib/chatWidgets.ts`), loaded on demand.
  */
-import { Check, Copy } from "lucide-react";
-import { lazy, memo, Suspense, useState } from "react";
+import { Check, Copy, Eye } from "lucide-react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../lib/clipboard";
 import { isWidgetFence, useChatWidgetHost } from "../lib/chatWidgets";
-import { looksLikeFile, useFileOpener } from "../lib/fileViewer";
+import { htmlTitle, inlinePageFor, isHtmlFence, looksLikeFile, useFileOpener, type ViewerTarget } from "../lib/fileViewer";
+import { useI18n } from "../i18n/provider";
 
 const ChatWidget = lazy(() => import("./ChatWidget"));
+
+/** The text under a hast node, whatever spans the highlighter put around it. */
+function textOf(node: { type: string; value?: string; children?: unknown[] }): string {
+  if (node.type === "text") return node.value ?? "";
+  return (node.children ?? []).map((child) => textOf(child as Parameters<typeof textOf>[0])).join("");
+}
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -39,6 +48,25 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+/** Draws an answer's ```html block in the Chat's viewer. */
+function PreviewButton({ html, open }: { html: string; open: (target: ViewerTarget) => void }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      data-testid="html-preview"
+      onClick={() => {
+        const name = htmlTitle(html, t("fileViewer.page"));
+        open({ path: name, inline: { name, html }, inlineOnly: true });
+      }}
+      className="flex h-7 items-center gap-1.5 rounded-md border border-iris/40 bg-surface px-2 text-[0.7rem] text-iris hover:bg-iris/10"
+    >
+      <Eye className="h-3 w-3" />
+      {t("fileViewer.preview")}
+    </button>
+  );
+}
+
 /**
  * `compact` is the small print of a side panel: text, headings and the gaps
  * between blocks shrink together, so a network's description written with a
@@ -48,13 +76,13 @@ const COMPACT =
   "min-w-0 text-[0.72rem] leading-[1.55] text-fg [&_h1]:mb-1 [&_h1]:mt-2.5 [&_h1]:text-[0.8rem] [&_h2]:mb-1 [&_h2]:mt-2.5 [&_h2]:text-[0.76rem] [&_h3]:mb-1 [&_h3]:mt-2 [&_h3]:text-[0.74rem] [&_p]:my-1.5 [&_ul]:my-1.5 [&_ol]:my-1.5 [&_ul]:pl-4 [&_ol]:pl-4";
 
 /** A file name that opens the Chat's file viewer. */
-function FileLink({ path, open, children, code }: { path: string; open: (path: string) => void; children: React.ReactNode; code?: boolean }) {
+function FileLink({ path, open, children, code, source }: { path: string; open: (target: ViewerTarget) => void; children: React.ReactNode; code?: boolean; source: string }) {
   return (
     <button
       type="button"
       data-testid="file-link"
       title={path}
-      onClick={() => open(path)}
+      onClick={() => open({ path, inline: inlinePageFor(source, path) })}
       className={
         code
           ? "rounded border border-iris/40 bg-iris/10 px-1 py-0.5 font-mono text-[0.82em] text-iris hover:bg-iris/20"
@@ -69,6 +97,8 @@ function FileLink({ path, open, children, code }: { path: string; open: (path: s
 export const Markdown = memo(function Markdown({ children, compact = false }: { children: string; compact?: boolean }) {
   const openFile = useFileOpener();
   const widgetHost = useChatWidgetHost();
+  // The answer's text, so a file link finds the page it wrote as code.
+  const source = useMemo(() => (openFile ? children : ""), [openFile, children]);
   return (
     <div className={compact ? COMPACT : "min-w-0 text-[0.9rem] leading-[1.7] text-fg"}>
       <ReactMarkdown
@@ -101,7 +131,7 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
           ),
           a: ({ children, href }) =>
             openFile && href && looksLikeFile(href) ? (
-              <FileLink path={decodeURI(href)} open={openFile}>{children}</FileLink>
+              <FileLink path={decodeURI(href)} open={openFile} source={source}>{children}</FileLink>
             ) : (
             <a
               href={href}
@@ -133,13 +163,15 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
               {children}
             </td>
           ),
-          code: ({ className, children, ...rest }) => {
-            const text = String(children).replace(/\n$/, "");
+          code: ({ className, children, node, ...rest }) => {
+            // The text of the tree, not of `children`: once highlighted, a
+            // block's children are spans and `String` gives "[object Object]".
+            const text = (node ? textOf(node) : String(children)).replace(/\n$/, "");
             // Fenced blocks arrive with a language class; anything else is
             // inline and stays in the run of text.
             const fenced = /language-/.test(className ?? "") || text.includes("\n");
             if (!fenced && openFile && looksLikeFile(text)) {
-              return <FileLink path={text} open={openFile} code>{children}</FileLink>;
+              return <FileLink path={text} open={openFile} code source={source}>{children}</FileLink>;
             }
             if (fenced && widgetHost && isWidgetFence(className)) {
               return (
@@ -160,6 +192,11 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
             }
             return (
               <span className="group relative my-3 block">
+                {openFile && isHtmlFence(className) ? (
+                  <span className="mb-1.5 flex justify-start">
+                    <PreviewButton html={text} open={openFile} />
+                  </span>
+                ) : null}
                 <CopyButton text={text} />
                 <span className="block max-w-full overflow-x-auto rounded-lg border border-line bg-ink p-3.5">
                   <code

@@ -1,5 +1,6 @@
 //! Reading and editing a file of the operator's workspace for an agent
-//! (`pom.read_file`, `pom.edit_file` on `/mcp`): only below `workspace_root`, never a secret.
+//! (`pom.read_file`, `pom.edit_file`, `pom.write_file` on `/mcp`): only below
+//! `workspace_root`, never a secret.
 //!
 //! The rules, in order: the path is relative to the workspace (or absolute
 //! inside it) and has no `..`; it is resolved with its symlinks and must still
@@ -250,6 +251,121 @@ pub(crate) fn edit(
     ))
 }
 
+/// The path a new file would take inside `root`, or why it may not be
+/// written: the same rules as `resolve`, checked on the nearest folder that
+/// exists, since the file and its missing folders do not exist yet.
+fn resolve_new(root: &Path, requested: &str) -> Result<PathBuf, String> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Err("path is required".into());
+    }
+    let root = root
+        .canonicalize()
+        .map_err(|_| "the workspace folder does not exist on this node".to_string())?;
+    let given = Path::new(requested);
+    let relative = if given.is_absolute() {
+        given
+            .strip_prefix(&root)
+            .map_err(|_| "the path is outside the workspace".to_string())?
+            .to_path_buf()
+    } else {
+        given.to_path_buf()
+    };
+    let mut parts = Vec::new();
+    for component in relative.components() {
+        match component {
+            Component::Normal(name) => {
+                if is_secret(&name.to_string_lossy()) {
+                    return Err("that file may hold secrets and is not writable".into());
+                }
+                parts.push(name.to_owned());
+            }
+            Component::CurDir => {}
+            Component::ParentDir => return Err("the path may not contain ..".into()),
+            Component::RootDir | Component::Prefix(_) => {
+                return Err("the path is outside the workspace".into())
+            }
+        }
+    }
+    let Some((name, folders)) = parts.split_last() else {
+        return Err("path names no file".into());
+    };
+    // The deepest folder that already exists, resolved with its symlinks,
+    // must still be inside the workspace and name no secret.
+    let mut existing = root.clone();
+    let mut missing = Vec::new();
+    for folder in folders {
+        if missing.is_empty() && existing.join(folder).exists() {
+            existing.push(folder);
+        } else {
+            missing.push(folder.clone());
+        }
+    }
+    let real = existing
+        .canonicalize()
+        .map_err(|_| format!("cannot resolve the folder of {requested}"))?;
+    let inside = real
+        .strip_prefix(&root)
+        .map_err(|_| "the path leads outside the workspace".to_string())?;
+    if inside
+        .components()
+        .any(|component| is_secret(&component.as_os_str().to_string_lossy()))
+    {
+        return Err("that file may hold secrets and is not writable".into());
+    }
+    if !real.is_dir() {
+        return Err(format!("a part of {requested} is a file, not a folder"));
+    }
+    let mut full = real;
+    full.extend(missing);
+    full.push(name);
+    Ok(full)
+}
+
+/// Writes `content` to a text file of the workspace, creating it and its
+/// missing folders. An existing file is replaced only with `overwrite`, and
+/// only when it may be edited (`resolve`: inside, no secret, its symlinks
+/// followed).
+pub(crate) fn write(
+    root: &Path,
+    requested: &str,
+    content: &str,
+    overwrite: bool,
+) -> Result<String, String> {
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "the content has {} bytes; files over {MAX_FILE_BYTES} are not written",
+            content.len()
+        ));
+    }
+    if content.contains('\0') {
+        return Err("the content holds a NUL byte; only text files are written".into());
+    }
+    let target = resolve_new(root, requested)?;
+    let existed = std::fs::symlink_metadata(&target).is_ok();
+    let path = if existed {
+        if !overwrite {
+            return Err(format!(
+                "{requested} already exists; set overwrite to replace it, or change it with pom.edit_file"
+            ));
+        }
+        resolve(root, requested)?
+    } else {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create the folder of {requested}: {error}"))?;
+        }
+        target
+    };
+    std::fs::write(&path, content).map_err(|error| format!("cannot write {requested}: {error}"))?;
+    let lines = content.lines().count();
+    Ok(format!(
+        "{requested}: {} ({} bytes, {lines} lines)",
+        if existed { "replaced" } else { "created" },
+        content.len()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +464,54 @@ mod tests {
             std::fs::read_to_string(dir.path().join("app/.env")).unwrap(),
             "TOKEN=x\n"
         );
+    }
+
+    #[test]
+    fn writes_a_new_file_and_replaces_one_only_when_asked() {
+        let dir = workspace();
+        assert_eq!(
+            write(dir.path(), "games/pacman.html", "<html>\n</html>\n", false).unwrap(),
+            "games/pacman.html: created (15 bytes, 2 lines)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("games/pacman.html")).unwrap(),
+            "<html>\n</html>\n"
+        );
+        assert!(write(dir.path(), "games/pacman.html", "x", false)
+            .unwrap_err()
+            .contains("already exists"));
+        assert!(write(dir.path(), "games/pacman.html", "x", true)
+            .unwrap()
+            .contains("replaced"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("games/pacman.html")).unwrap(),
+            "x"
+        );
+    }
+
+    #[test]
+    fn writes_nothing_outside_the_workspace_nor_a_secret() {
+        let dir = workspace();
+        let outside = tempfile::tempdir().unwrap();
+        assert!(write(dir.path(), "../a.txt", "x", false).is_err());
+        assert!(write(dir.path(), "/etc/pom-test.txt", "x", false).is_err());
+        assert!(write(dir.path(), "app/.env", "x", true).is_err());
+        assert!(write(dir.path(), "new/.ssh/config", "x", false).is_err());
+        assert!(write(dir.path(), "app/key.pem", "x", false).is_err());
+        assert!(write(dir.path(), "app/src/main.rs/x.txt", "x", false).is_err());
+        assert!(write(dir.path(), "a.txt", "a\0b", false).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("app/.env")).unwrap(),
+            "TOKEN=x\n"
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(outside.path(), dir.path().join("escape")).unwrap();
+            assert!(write(dir.path(), "escape/a.txt", "x", false).is_err());
+            assert!(write(dir.path(), "escape/deep/a.txt", "x", false).is_err());
+            assert!(!outside.path().join("a.txt").exists());
+            assert!(!outside.path().join("deep").exists());
+        }
     }
 
     #[test]

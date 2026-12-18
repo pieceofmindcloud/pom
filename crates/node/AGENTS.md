@@ -629,7 +629,10 @@ absolute inside the workspace, no `..`, canonicalized and still inside, no
 secret-looking component; `read`: no binary, 16 MiB cap, numbered lines,
 256 KiB per answer); `edit`, behind `pom.edit_file`: the same
 rules, then a string replaced once - it must be unique - or everywhere with
-`replace_all`), `pom.list_models`, the `/v1/models` rows from
+`replace_all`; `write`, behind `pom.write_file`: a new text file and its
+missing folders, `resolve_new` applying the same rules to the deepest folder
+that exists, an existing file only with `overwrite` and through `resolve`),
+`pom.list_models`, the `/v1/models` rows from
 `openai::model_rows` as text lines, `pom.fetch`/`pom.web_search`
 (`web_tools.rs`) and `pom.list_mcp_servers`/`pom.add_mcp_server`/
 `pom.remove_mcp_server` (the closed groups, with their tools, are listed in

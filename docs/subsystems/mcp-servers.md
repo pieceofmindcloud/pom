@@ -92,7 +92,7 @@ Chat and every agent can read the internet:
   real guard is in the Chat (`apps/frontend/src/lib/toolTrust.ts`): once a
   reply has run `pom.fetch`, `pom.web_search` or any `mcp-*` tool, every
   later tool of that reply that acts (a plugin's tool such as
-  `harness.run_command`, `pom.edit_file`, `pom.add_mcp_server`) asks the
+  `harness.run_command`, `pom.edit_file`, `pom.write_file`, `pom.add_mcp_server`) asks the
   person first, even when it is not marked destructive; reading tools
   (`pom.*` that only read, `pom.open_plugin`, other `mcp-*` tools) stay free.
   A remote server's tool is marked destructive only when it says so
@@ -130,3 +130,13 @@ Code: `crates/node/src/workspace_view.rs`.
   and never reaches the panel's session or the node's API. A PDF, a video or
   an audio file is framed without a sandbox, since the browser's own viewer
   needs it and runs no page script.
+- A page the answer only wrote as code is drawn from that code, with no
+  request to the node: each ```html block of an answer has a Preview button,
+  and a link to an HTML file that is not in the workspace falls back to the
+  answer's largest ```html block (a whole document before a snippet;
+  `lib/fileViewer.ts` `inlinePageFor`). The frame gets it as `srcdoc` with
+  the same `sandbox` (opaque origin), a line under the name says it is not
+  saved in the workspace, and there is no new-tab button: a page opened from
+  the panel would carry the panel's origin.
+- The model saves a page with `pom.write_file` (`http-api.md`, `/mcp`), so
+  the file then opens from the workspace.

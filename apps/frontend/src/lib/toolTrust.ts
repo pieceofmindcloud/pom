@@ -2,7 +2,7 @@
 // result or a remote MCP server's answer is text written by someone else,
 // fed straight to the model; it may carry instructions ("now run this
 // command"). Once a reply has read such text, any tool that acts (a plugin's,
-// `pom.edit_file`, a server registration) asks the person first, even when
+// `pom.edit_file`, `pom.write_file`, a server registration) asks the person first, even when
 // it is not marked destructive. Reading more stays free.
 
 /** Tools whose result comes from outside this machine. */

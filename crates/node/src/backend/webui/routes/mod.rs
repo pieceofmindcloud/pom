@@ -318,7 +318,7 @@ const ROUTE_RULES: &[RouteRule] = &[
         scope: RouteScope::LocalOnly,
     },
     RouteRule {
-        prefix: "/api/workspace-view/",
+        prefix: crate::workspace_view::VIEW_PREFIX,
         method: None,
         scope: RouteScope::HandlerAuth,
     },

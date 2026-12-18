@@ -122,7 +122,9 @@ Code: `crates/node/src/workspace_view.rs`.
   opens only the file's folder and what is below it.
 - `GET /api/workspace-view/:token/*path` (`HandlerAuth`: the link is the
   credential, so a page's relative scripts, styles and images load from a
-  sandboxed frame, which carries no cookie) serves the bytes, at most
+  sandboxed frame, which carries no cookie; the path is also outside the
+  panel's session gate, `gateway::is_pipeline_or_public_path`, or a browser on
+  another machine got 401 for every file) serves the bytes, at most
   256 MiB, `no-store`, `nosniff`, `no-referrer`. Source files show as plain
   text (a page's `.js` keeps its script type). HTML, SVG and XHTML carry
   `Content-Security-Policy: sandbox ...` without `allow-same-origin`, and the

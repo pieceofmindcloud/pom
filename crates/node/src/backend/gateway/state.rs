@@ -983,6 +983,11 @@ pub(super) fn is_pipeline_or_public_path(path: &str) -> bool {
         // session, which the extractor asks the gate about itself.
         || path == crate::mcp::MCP_PATH
         || path.starts_with(crate::user_session::AUTH_PREFIX)
+        // A workspace file's link (`crate::workspace_view`): the panel session
+        // mints it, and the link is the credential of the sandboxed frame,
+        // which carries no cookie. Behind the session gate a browser on
+        // another machine got 401 for every file it opened.
+        || path.starts_with(crate::workspace_view::VIEW_PREFIX)
 }
 
 /// Administrative paths are protected at the server boundary. Unknown paths

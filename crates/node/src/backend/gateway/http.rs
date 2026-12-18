@@ -1320,11 +1320,6 @@ async fn locatable_keys(state: &GatewayState) -> std::collections::HashSet<Strin
             &state.admin_trust.current_primary().pubkey,
         ));
     }
-    let peers = state.network.alive_peers().await.into_iter();
-    keys.extend(
-        peers
-            .filter_map(|peer| crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&peer.pubkey)),
-    );
     keys.extend(
         listed_publishers()
             .lock()
@@ -1505,32 +1500,6 @@ async fn gathers_public_networks(state: &GatewayState) -> bool {
             .is_some_and(|publisher| publisher.desired_record().is_relay)
 }
 
-/// Asks a candidate for its network over the keyed lobby connection. The
-/// fallback for a candidate whose gateway cannot be reached over HTTP, which
-/// is every node behind NAT.
-async fn describe_by_key(pubkey_hex: &str) -> Option<PublicNetworkView> {
-    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(pubkey_hex)?;
-    let client = crate::network_lobby::client().await.ok()?;
-    let ask = || client.request(&key, crate::network_lobby::LobbyRequest::Describe);
-    let mut response = tokio::time::timeout(Duration::from_secs(6), ask())
-        .await
-        .ok()?
-        .ok()?;
-    if response.accepted && response.pending {
-        // The other node fills its board on demand: one short second chance.
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-        response = tokio::time::timeout(Duration::from_secs(6), ask())
-            .await
-            .ok()?
-            .ok()?;
-    }
-    response
-        .networks
-        .into_iter()
-        .next()
-        .and_then(validated_listed_network)
-}
-
 async fn collect_public_networks(
     state: &GatewayState,
     query: &PublicNetworksQuery,
@@ -1562,121 +1531,10 @@ async fn collect_public_networks(
         add_or_upgrade(&mut networks, network);
     }
 
-    let mut geo_cache = state
-        .database
-        .public_network_geo_cache()
-        .unwrap_or_default();
-    let gathers = gathers_public_networks(state).await;
-    let candidates = if gathers {
-        state.network.alive_peers().await
-    } else {
-        Vec::new()
-    };
-    // Admitted peers are this node's own cluster: asking one of them by key
-    // can only describe the network this node is already in.
-    let members: std::collections::HashSet<String> =
-        candidates.iter().map(|peer| peer.node_id.clone()).collect();
-    let pkarr = state.pkarr_publisher.as_ref();
-    let public_client = if state.peer_http.tls_enabled() {
-        state.peer_http.probe().ok()
-    } else {
-        Some(state.peer_http.plain())
-    };
-
-    for peer in candidates {
-        if peer.node_id == state.network.node_id || peer.gateway_port.is_none() {
-            continue;
-        }
-
-        // The announce is only a candidate locator. Resolve the signed pkarr
-        // record before touching the public HTTP endpoint. This keeps public
-        // discovery open without turning an unadmitted peer into a cluster
-        // member, and makes the geo filter apply to the DHT record itself.
-        let Some(pkarr) = pkarr else {
-            continue;
-        };
-        let Some(pkarr_record) = pkarr.resolve_public_peer(&peer.pubkey).await else {
-            continue;
-        };
-        let pkarr_record = pkarr_record.record;
-        if has_geo_filter
-            && !pkarr_record
-                .geo_label
-                .as_deref()
-                .is_some_and(|label| matches_geo_label(label, query))
-        {
-            continue;
-        }
-        let Some(client) = public_client.clone() else {
-            continue;
-        };
-        // The address comes from the record resolved now, at dial time; it is
-        // neither stored nor returned in the listing.
-        let mut bases = Vec::new();
-        if let Some(port) = pkarr_record.gateway_port.or(peer.gateway_port) {
-            for host in pkarr_record
-                .addrs
-                .iter()
-                .filter_map(|a| endpoint_addr_host(a))
-            {
-                bases.push(crate::peer_client::peer_base_url(
-                    &host,
-                    port,
-                    state.peer_http.tls_enabled(),
-                ));
-            }
-        }
-        bases.extend(peer.gateway_candidates_with_tls(state.peer_http.tls_enabled()));
-        let mut listed = false;
-        for base in bases {
-            let response = client
-                .get(format!("{base}/api/public/network"))
-                .timeout(Duration::from_millis(500))
-                .send()
-                .await;
-            let Ok(response) = response else {
-                continue;
-            };
-            if !response.status().is_success() {
-                continue;
-            }
-            let Ok(network) = response.json::<PublicNetworkView>().await else {
-                continue;
-            };
-            if has_geo_filter && !matches_geo_label(&network.geo_label, query) {
-                continue;
-            }
-            geo_cache.retain(|entry| entry.node_id != peer.node_id);
-            geo_cache.push(crate::db::PublicNetworkGeoCacheEntry {
-                node_id: peer.node_id.clone(),
-                geo_label: network.geo_label.clone(),
-                fingerprint: network.fingerprint.clone(),
-                observed_at: chrono::Utc::now().to_rfc3339(),
-            });
-            add_or_upgrade(&mut networks, network);
-            listed = true;
-            break;
-        }
-        // No gateway answered. A network already listed needs no second
-        // answer from another of its members; otherwise ask by key.
-        let known_cluster = peer.cluster_id.as_deref().is_some_and(|cluster| {
-            networks
-                .iter()
-                .any(|known: &PublicNetworkView| known.cluster_id == cluster)
-        });
-        if !listed && !known_cluster && !members.contains(&peer.node_id) {
-            if let Some(network) = describe_by_key(&peer.pubkey).await {
-                if !has_geo_filter || matches_geo_label(&network.geo_label, query) {
-                    add_or_upgrade(&mut networks, network);
-                }
-            }
-        }
-    }
-
-    if let Err(error) = state.database.save_public_network_geo_cache(&geo_cache) {
-        warn!("could not update the geo index of public networks: {error:#}");
-    }
-
+    // This node's own members are not looked up here: since network
+    // protocol 3 the live peers are this network's, and resolving each one's
+    // key would tell the DHT whom this machine looks for while listing
+    // nothing new (network privacy spec, 4.5).
     networks
 }
 

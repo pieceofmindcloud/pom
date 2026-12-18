@@ -183,6 +183,10 @@ pub(crate) enum FeedFrame {
         #[serde(default)]
         gone: Vec<String>,
     },
+    /// The pkarr relays this admin runs as a directory host, for a member to
+    /// fall back on when the DHT does not answer it (network privacy spec,
+    /// 4.2). The member pins each to the admin it subscribed to.
+    PkarrRelays { urls: Vec<String> },
     Ping,
 }
 
@@ -195,6 +199,7 @@ struct Sent {
     relays: Option<(Vec<String>, i64)>,
     settings: String,
     access: Option<bool>,
+    pkarr_relays: Option<Vec<String>>,
     /// Each listed member's digest (`entry_digest`); `None` before the first
     /// directory frame.
     directory: Option<HashMap<String, u64>>,
@@ -295,6 +300,17 @@ async fn frames_for(
     if sent.access != Some(full) {
         sent.access = Some(full);
         frames.push(FeedFrame::Access { full });
+    }
+    let pkarr_relays = crate::directory_hosts::own_pkarr_relays(state).await;
+    // Nothing to say until the admin serves a relay; afterwards each change,
+    // an emptied list included.
+    let changed = match &sent.pkarr_relays {
+        None => !pkarr_relays.is_empty(),
+        Some(previous) => *previous != pkarr_relays,
+    };
+    if changed {
+        sent.pkarr_relays = Some(pkarr_relays.clone());
+        frames.push(FeedFrame::PkarrRelays { urls: pkarr_relays });
     }
     if let Some(frame) = directory_frame(state, &member.node_id, sent).await {
         frames.push(frame);
@@ -630,7 +646,7 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
         let principal = admin.node_id == document.primary.node_id;
         held().lock().expect("held lock").insert(network_id.clone(), vec![admin.node_id.clone()]);
         let entries = tokio::spawn(send_entries(state.clone(), network_id.clone(), remote.clone(), admin.clone()));
-        let delivered = read_feed(&state, &target, response, principal).await;
+        let delivered = read_feed(&state, &target, &admin.node_id, response, principal).await;
         entries.abort();
         held().lock().expect("held lock").remove(&network_id);
         if delivered {
@@ -714,6 +730,7 @@ async fn send_entries(
 async fn read_feed(
     state: &GatewayState,
     target: &Target,
+    admin_node_id: &str,
     response: reqwest::Response,
     from_principal: bool,
 ) -> bool {
@@ -738,6 +755,12 @@ async fn read_feed(
         while let Some(end) = buffer.iter().position(|byte| *byte == b'\n') {
             let text: Vec<u8> = buffer.drain(..=end).collect();
             match serde_json::from_slice::<FeedFrame>(&text[..text.len() - 1]) {
+                Ok(FeedFrame::PkarrRelays { urls }) => {
+                    delivered = true;
+                    note_frame(&target.network_id);
+                    target.context.note_feed_frame();
+                    crate::pkarr_relays::note_admin_relays(&target.network_id, admin_node_id, urls);
+                }
                 Ok(frame) => {
                     delivered = true;
                     note_frame(&target.network_id);
@@ -753,7 +776,7 @@ async fn read_feed(
 
 async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, from_principal: bool) {
     match frame {
-        FeedFrame::Hello { .. } | FeedFrame::Ping => {}
+        FeedFrame::Hello { .. } | FeedFrame::Ping | FeedFrame::PkarrRelays { .. } => {}
         FeedFrame::Trust { document } => match &target.remote {
             None => {
                 if let Err((_, error)) = crate::admin::adopt_trust_chain(state, document, from_principal).await {
@@ -811,6 +834,17 @@ async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, fr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An admin's pkarr relays travel as their own frame, which a member on
+    /// an earlier build skips as an unreadable line.
+    #[test]
+    fn pkarr_relays_are_a_frame_of_their_own() {
+        let text = line(&FeedFrame::PkarrRelays { urls: vec!["https://a.example/api/public/pkarr".into()] }).unwrap();
+        assert_eq!(
+            &text[..],
+            b"{\"kind\":\"pkarr_relays\",\"urls\":[\"https://a.example/api/public/pkarr\"]}\n"
+        );
+    }
 
     #[test]
     fn frames_are_one_tagged_json_object_per_line() {

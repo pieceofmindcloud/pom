@@ -2586,20 +2586,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "rust"
   },
   {
-    "name": "aws-lc-rs",
-    "version": "1.18.2",
-    "license": "ISC AND (Apache-2.0 OR ISC)",
-    "repository": "https://github.com/aws/aws-lc-rs",
-    "ecosystem": "rust"
-  },
-  {
-    "name": "aws-lc-sys",
-    "version": "0.46.0",
-    "license": "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)",
-    "repository": "https://github.com/aws/aws-lc-rs",
-    "ecosystem": "rust"
-  },
-  {
     "name": "axum",
     "version": "0.7.9",
     "license": "MIT",
@@ -3563,13 +3549,6 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "1.2.2",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/servo/rust-url",
-    "ecosystem": "rust"
-  },
-  {
-    "name": "fs_extra",
-    "version": "1.3.0",
-    "license": "MIT",
-    "repository": "https://github.com/webdesus/fs_extra",
     "ecosystem": "rust"
   },
   {

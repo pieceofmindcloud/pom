@@ -365,7 +365,15 @@ dedicated or member, with iroh's hole punching), are in
   skips a direct-only node the same way it skips a detached one. Its
   `record_addrs` drops detected private addresses but publishes the operator's
   pin as typed (`Network::pinned_endpoint_addr`), so a node pinned to a
-  Tailscale or LAN address stays dialable by key.
+  Tailscale or LAN address stays dialable by key; it publishes only while the
+  own network is not `local`, and the geo label only while it is `public`.
+  The client is the DHT alone (the crate's `dht` feature, `no_relays`):
+  pkarr's third-party HTTP relays are never contacted. Where the DHT does not
+  answer (`spawn_dht_probe` at startup and every 10 min, or
+  `DHT_FAILURES_BEFORE_RELAYS` failed publishes) publishes and lookups go to
+  the relays `set_relays` gave (`backend/pkarr_relays.rs`), over the clients
+  `set_relay_http` installed, until the DHT answers again (network privacy
+  spec, 4.1).
 - `public_directory.rs` - the federated protocol of the public catalog. Complete
   records are signed by the network's principal, have a 16 bit proof of work, a
   monotonic sequence, a TTL of seven days and a deterministic merge. The local
@@ -777,11 +785,15 @@ dedicated or member, with iroh's hole punching), are in
 - `endpoint_id_from_uri` - a `pk:` key -> endpoint id (the same Ed25519 key).
   The record is ours, not iroh's pkarr format: one key holds one record, so
   iroh's publisher stays off.
+- `PkarrRelay`, `set_relays`, `set_relay_http`, `via_relays`,
+  `note_dht_reachable` - the relay fallback; `relay_base` checks a relay base
+  URL; the relay protocol (`PUT`/`GET <base>/<z-base-32 key>`) is spoken here,
+  not by pkarr's relay client.
 
 ## Links
 
-- **Called by**: `main.rs` (builds `Network` + `Discovery`, publishes to gossip
-  every 5 s the same announcement as the UDP, via
+- **Called by**: `main.rs` (builds `Network` + `Discovery`, hands each network's
+  announce to `Discovery` when it changes and at least every 15 s, via
   `Network::gossip_announce_bytes` -> `self_announce`, with or without assignment;
   `spawn_pkarr_bootstrap` resolves `--pkarr-peers` and the trust chain principals
   by key and hands them to `Discovery`),

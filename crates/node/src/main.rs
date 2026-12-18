@@ -101,6 +101,8 @@ mod deploy;
 mod deployment;
 #[path = "backend/directory_hosts.rs"]
 mod directory_hosts;
+#[path = "backend/pkarr_relays.rs"]
+mod pkarr_relays;
 #[path = "backend/devupdate.rs"]
 mod devupdate;
 #[path = "inference/direct.rs"]
@@ -432,6 +434,14 @@ struct Args {
     #[arg(long, default_value = "")]
     pkarr_peers: String,
 
+    /// pkarr relays to fall back on when the Mainline DHT does not answer
+    /// this machine (comma-separated base URLs, `https://host/path`): any
+    /// relay the operator chooses. Empty by default: no relay is built in,
+    /// and a machine that reaches the DHT never contacts one (network
+    /// privacy spec, 4.2).
+    #[arg(long, default_value = "")]
+    pkarr_relays: String,
+
     /// External address to publish to the pkarr DHT and to advertise to
     /// peers as this node's own address (HOST:PORT) — same effect as
     /// `--advertise-addr`, which wins if both are set. PORT here is the UDP
@@ -543,6 +553,7 @@ const ARG_ENV: &[(&str, &str)] = &[
     ("gateway_port", "GATEWAY_PORT"),
     ("no_tls", "NO_TLS"),
     ("pkarr_peers", "PKARR_PEERS"),
+    ("pkarr_relays", "PKARR_RELAYS"),
     ("public_addr", "PUBLIC_ADDR"),
     ("relay_peers", "RELAY_PEERS"),
     ("serve_relay", "SERVE_RELAY"),
@@ -589,6 +600,7 @@ fn parse_args() -> Args {
     if let Some(mode) = args.directory_host.as_deref().and_then(config::DirectoryHostMode::parse) {
         crate::directory_hosts::set_cli_override(mode);
     }
+    crate::pkarr_relays::set_operator_list(comma_list(&args.pkarr_relays));
     args
 }
 
@@ -2002,6 +2014,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::gateway::spawn_directory_board_publisher(gw_state.clone());
     crate::gateway::spawn_directory_publisher(gw_state.clone());
     crate::directory_hosts::spawn_directory_hosts(gw_state.clone());
+    crate::pkarr_relays::spawn_pkarr_relay_keeper(gw_state.clone());
     crate::webui::spawn_admission_poller(gw_state.clone());
     crate::webui::spawn_member_list_keeper(gw_state.clone());
     crate::webui::spawn_membership_keeper(gw_state.clone());
@@ -2153,6 +2166,12 @@ async fn start_node(
     // knows the key (trust document, public directory, `--relay-peers`) finds
     // out where to dial.
     let pkarr_node = stack.pkarr_node.map(Arc::new);
+    // Whether the DHT answers this machine, at startup and every 10 min:
+    // where it does not, the record and lookups go to pkarr relays
+    // (network privacy spec, 4.1).
+    if let Some(node) = &pkarr_node {
+        node.spawn_dht_probe();
+    }
     // `--no-iroh` publishes no record: a direct-only node is dialled on the
     // addresses it announces, and its machine has no place in the public DHT
     // (spec 2026-11-15). The pkarr client stays - the node still resolves

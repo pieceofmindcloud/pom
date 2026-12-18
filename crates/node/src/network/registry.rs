@@ -819,14 +819,14 @@ mod tests {
         .unwrap();
         let me = crate::p2p::SecretKey::from_bytes(&[9; 32]).public();
         let targets =
-            crate::discovery::membership_announce_targets(&b, me, &Default::default()).await;
+            crate::discovery::announce_targets(&b, me, &Default::default()).await;
         assert_eq!(
             targets.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
             vec![principal]
         );
         // Never this node itself, even when it is that network's principal.
         let targets =
-            crate::discovery::membership_announce_targets(&b, principal, &Default::default()).await;
+            crate::discovery::announce_targets(&b, principal, &Default::default()).await;
         assert!(targets.is_empty());
     }
 

@@ -192,14 +192,18 @@ export function NetworkChatPanel({
  */
 export function RelayPolicyPanel({
   policy,
+  workerRelays = false,
   authority,
   busy = false,
   onChange,
+  onWorkerRelaysChange,
 }: {
   policy: RelayPolicy;
+  workerRelays?: boolean;
   authority: boolean;
   busy?: boolean;
   onChange?: (next: RelayPolicy) => void;
+  onWorkerRelaysChange?: (next: boolean) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -227,6 +231,22 @@ export function RelayPolicyPanel({
             );
           })}
         </div>
+        {policy !== "none" && (
+          <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+            <input
+              type="checkbox"
+              className="mt-1"
+              data-testid="relay-policy-worker-relays"
+              checked={workerRelays}
+              disabled={!authority || busy}
+              onChange={(e) => onWorkerRelaysChange?.(e.target.checked)}
+            />
+            <span>
+              <span className="block text-sm text-fg">{t("network.relayPolicyWorkerRelays")}</span>
+              <span className="block text-xs text-faint">{t("network.relayPolicyWorkerRelaysHint")}</span>
+            </span>
+          </label>
+        )}
         {policy === "none" && (
           <Footnote icon={<TriangleAlert className="h-3.5 w-3.5" />}>{t("network.relayPolicyNoneWarning")}</Footnote>
         )}
@@ -554,6 +574,7 @@ export function Preferences({ administrative = false }: { administrative?: boole
   const networkInfo = useNetworkInfo(administrative);
   const [relayPolicySaving, setRelayPolicySaving] = useState(false);
   const relayPolicy: RelayPolicy = networkInfo.data?.network?.relay_policy ?? "all";
+  const workerRelays = networkInfo.data?.network?.worker_relays ?? false;
 
   useEffect(() => {
     if (!administrative || autoDiscoveryLoaded) return;
@@ -635,11 +656,14 @@ export function Preferences({ administrative = false }: { administrative?: boole
     }
   }
 
-  async function saveRelayPolicy(next: RelayPolicy) {
+  async function saveRelayPolicy(next: RelayPolicy, nextWorkerRelays: boolean = workerRelays) {
     setRelayPolicySaving(true);
     try {
-      await api.post("/api/ui/network/relay-policy", { relay_policy: next });
-      toast.success(t(`network.relayPolicy.${next}`), t("network.relayPolicyPropagates"));
+      await api.post("/api/ui/network/relay-policy", { relay_policy: next, worker_relays: nextWorkerRelays });
+      toast.success(
+        nextWorkerRelays === workerRelays ? t(`network.relayPolicy.${next}`) : t(nextWorkerRelays ? "network.relayPolicyWorkerRelaysOn" : "network.relayPolicyWorkerRelaysOff"),
+        t("network.relayPolicyPropagates"),
+      );
       invalidate();
       void networkInfo.refetch();
     } catch (error) {
@@ -679,7 +703,7 @@ export function Preferences({ administrative = false }: { administrative?: boole
           <QuicPanel enabled={quicEnabled} authority={node.data?.quic_authority ?? false} busy={quicSaving} onToggle={(next) => void toggleQuic(next)} />
           {<ClusterLogsPanel enabled={node.data?.cluster_logs_enabled ?? false} authority={node.data?.cluster_logs_authority ?? false} busy={logsSaving} onToggle={(next) => void toggleLogs(next)} />}
           <NetworkChatPanel enabled={node.data?.network_chat_enabled ?? false} authority={node.data?.network_chat_authority ?? false} busy={networkChatSaving} onToggle={(next) => void toggleNetworkChat(next)} />
-          {networkInfo.data && <RelayPolicyPanel policy={relayPolicy} authority={node.data?.quic_authority ?? false} busy={relayPolicySaving} onChange={(next) => void saveRelayPolicy(next)} />}
+          {networkInfo.data && <RelayPolicyPanel policy={relayPolicy} workerRelays={workerRelays} authority={node.data?.quic_authority ?? false} busy={relayPolicySaving} onChange={(next) => void saveRelayPolicy(next)} onWorkerRelaysChange={(next) => void saveRelayPolicy(relayPolicy, next)} />}
           {autoDiscoveryLoaded && <AutoDiscoveryPanel status={autoDiscovery} authority={node.data?.quic_authority ?? false} busy={autoDiscoverySaving} onToggle={(next) => void toggleAutoDiscovery(next)} />}
         </> : <>
           <PasswordPanel />

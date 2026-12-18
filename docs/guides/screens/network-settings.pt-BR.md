@@ -26,9 +26,9 @@ Numa rede pública, a localização num mapa, que o diretório usa para a distâ
 
 :::cards
 ### Relé
-Quando a internet alcança esta máquina, ela faz relé para os membros da própria rede por padrão; fazer relé para todos é uma opção aqui.
+Quando a internet alcança um administrador, ele faz relé para os membros da própria rede por padrão (um worker só quando o principal deixa os workers fazerem relé); fazer relé para todos é uma opção aqui, aberta só a um administrador de uma rede pública.
 ### Diretório público
-Abaixo do relé, "Ajudar outras máquinas a encontrar redes públicas" decide se esta máquina guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Automático faz isso enquanto esta máquina é a principal de uma rede pública que a internet alcança; Desligado mantém listada só a própria rede.
+Abaixo do relé, "Ajudar outras máquinas a encontrar redes públicas" decide se esta máquina guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Um host também repassa registros pkarr à DHT para as máquinas que a DHT não atende. Só um administrador de uma rede pública hospeda: Automático faz isso enquanto esta máquina é a principal de uma rede pública que a internet alcança; Desligado mantém listada só a própria rede.
 ### Travessia de NAT
 O painel diz, para duas máquinas que não se enxergam, em qual dos três passos falha: o relatório de NAT, os relés ou o hole punch.
 ### Máquinas admitidas

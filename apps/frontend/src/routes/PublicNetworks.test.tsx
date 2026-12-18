@@ -520,7 +520,7 @@ describe("PublicNetworks", () => {
     await waitFor(() => expect(screen.queryByTestId("network-quick-setup")).toBeNull());
   });
 
-  it("suggests relaying for any network in the quick setup and saves the relay after the network", async () => {
+  it("offers relaying for any network only to a public network in the quick setup and saves the relay after the network", async () => {
     const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own" };
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
@@ -543,15 +543,17 @@ describe("PublicNetworks", () => {
     await waitFor(() => expect(within(wizard).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1Descoberta", "2Informações", "3Relé", "4Revisão"]));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    // Relaying for any network is the suggestion, with the recommendation.
+    // Relaying for any network is a public network's role: a network with
+    // discovery off neither gets it suggested nor may pick it.
     const everyone = within(wizard).getByTestId("relay-everyone") as HTMLInputElement;
-    expect(everyone.checked).toBe(true);
-    expect(everyone.closest("label")!.textContent).toContain("Recomendado");
+    expect(everyone.checked).toBe(false);
+    expect(everyone.disabled).toBe(true);
+    expect(everyone.closest("label")!.textContent).not.toContain("Recomendado");
+    fireEvent.click(within(wizard).getByTestId("relay-transfers"));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    expect(within(wizard).getByTestId("quick-setup-review").textContent).toContain("Servindo de relé para qualquer rede");
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
 
-    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/relay", { everyone: true, cluster: true, transfers: true, anonymous: false }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/relay", { everyone: false, cluster: true, transfers: false, anonymous: false }));
     const order = mocks.post.mock.calls.map(([path]) => path);
     expect(order.indexOf("/api/ui/network/settings")).toBeLessThan(order.indexOf("/api/ui/network/relay"));
   });

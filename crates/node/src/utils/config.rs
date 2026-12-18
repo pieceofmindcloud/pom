@@ -282,6 +282,13 @@ pub struct NetworkSettings {
     /// principal) reads as `all`, today's behavior.
     #[serde(default)]
     pub relay_policy: RelayPolicy,
+    /// Whether a worker relays for the network's members (the member relay
+    /// of `cluster_relay`). Off: only the network's admins relay, so a
+    /// worker's machine carries no other member's traffic (network privacy
+    /// spec, 6.1). For a network with no admin the internet reaches. Set by
+    /// the principal; absent reads as off.
+    #[serde(default)]
+    pub worker_relays: bool,
     /// How much of `location` is published; applied before it is stored.
     #[serde(default)]
     pub location_precision: LocationPrecision,
@@ -327,6 +334,7 @@ impl Default for NetworkSettings {
             deployments_visible_to: Vec::new(),
             demo_mode_active: false,
             relay_policy: RelayPolicy::default(),
+            worker_relays: false,
             location_precision: LocationPrecision::default(),
             location: None,
             metering: MeteringSettings::default(),
@@ -1564,6 +1572,20 @@ mod tests {
         let back: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(back["connection_key"], "own-key");
+    }
+
+    /// A new network uses its own relays only; a saved one keeps its policy
+    /// (network privacy spec, 6.5).
+    #[test]
+    fn a_new_network_starts_on_its_own_relays_and_a_saved_one_keeps_its_policy() {
+        use super::RelayPolicy;
+        let fresh = crate::webui::new_local_network_settings("machine");
+        assert_eq!(fresh.relay_policy, RelayPolicy::Members);
+        assert!(!fresh.worker_relays);
+        let saved: NetworkSettings =
+            serde_json::from_value(serde_json::json!({ "relay_policy": "all" })).unwrap();
+        assert_eq!(saved.relay_policy, RelayPolicy::All);
+        assert!(!saved.worker_relays, "absent reads as off");
     }
 
     #[test]

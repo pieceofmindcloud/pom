@@ -88,13 +88,21 @@ pub(crate) async fn serves(state: &GatewayState) -> bool {
     mode_of(state).await.0 != DirectoryHostMode::Off
 }
 
+/// Whether this machine is an admin of a public network
+/// (`registry::is_public_admin`): the public roles count only then.
+pub(crate) async fn public_admin(state: &GatewayState) -> bool {
+    (state.network.self_is_admin()
+        && state.auth.read().await.network.visibility == crate::config::NetworkVisibility::Public)
+        || crate::registry::is_public_admin(&state.network).await
+}
+
 /// Whether this machine is a host: it syncs with other hosts and lists
-/// itself. `on`, or `auto` on the principal of a public network the internet
-/// reaches.
+/// itself. `on` on an admin of a public network, or `auto` on the principal
+/// of a public network the internet reaches.
 pub(crate) async fn hosting(state: &GatewayState) -> bool {
     match mode_of(state).await.0 {
         DirectoryHostMode::Off => false,
-        DirectoryHostMode::On => true,
+        DirectoryHostMode::On => public_admin(state).await,
         DirectoryHostMode::Auto => {
             reachable(state)
                 && state.network.is_principal()
@@ -373,11 +381,47 @@ pub(crate) fn known_pkarr_relays() -> Vec<crate::pkarr_node::PkarrRelay> {
         .collect()
 }
 
-/// The pkarr relay URLs this machine serves, for its members' feeds and its
-/// own host entry. None until it hosts the relay (phase 4 of the network
-/// privacy spec).
-pub(crate) async fn own_pkarr_relays(_state: &GatewayState) -> Vec<String> {
-    Vec::new()
+/// The pkarr relay URLs this machine serves (`backend/pkarr_relays.rs`),
+/// for its members' feeds and its own host entry: one per public address,
+/// while it hosts and the DHT answers it, and only when it has a public IPv6
+/// address - the machines a pkarr relay exists for are mostly IPv6-only
+/// (network privacy spec, 6.4). Without one it hosts the directory and lists
+/// no relay.
+pub(crate) async fn own_pkarr_relays(state: &GatewayState) -> Vec<String> {
+    let Some(publisher) = state.pkarr_publisher.as_ref() else {
+        return Vec::new();
+    };
+    if !hosting(state).await || publisher.node().via_relays() {
+        return Vec::new();
+    }
+    let mut ips: Vec<std::net::IpAddr> = state
+        .network
+        .self_addr_candidates()
+        .iter()
+        .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+        .map(|a| a.ip())
+        .filter(looks_public)
+        .collect();
+    ips.sort_by_key(|ip| !ip.is_ipv6());
+    ips.dedup();
+    pkarr_relay_urls(&ips, state.gateway_port, state.peer_http.tls_enabled())
+}
+
+/// The relay URL of each address, IPv6 first; none without an IPv6 one.
+fn pkarr_relay_urls(ips: &[std::net::IpAddr], port: u16, tls: bool) -> Vec<String> {
+    if !ips.iter().any(|ip| ip.is_ipv6()) {
+        return Vec::new();
+    }
+    ips.iter()
+        .take(ADDRS_PER_HOST)
+        .map(|ip| {
+            format!(
+                "{}{}",
+                crate::peer_client::peer_base_url(&ip.to_string(), port, tls),
+                crate::pkarr_relays::RELAY_PATH
+            )
+        })
+        .collect()
 }
 
 // ── Talking to a host ────────────────────────────────────────────────────────
@@ -732,6 +776,8 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
     let hosting = hosting(state).await;
     let words = if hosting {
         "hosting"
+    } else if effective == DirectoryHostMode::On && !public_admin(state).await {
+        "needs_public_admin"
     } else if effective != DirectoryHostMode::Off && !reachable(state) {
         "unreachable"
     } else {
@@ -763,6 +809,16 @@ pub(crate) async fn save_directory_host(
     State(state): State<GatewayState>,
     Json(req): Json<SaveDirectoryHost>,
 ) -> Response {
+    if req.mode == DirectoryHostMode::On && !public_admin(&state).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "public_role_needs_public_admin",
+                "message": "only an admin of a public network hosts the public directory",
+            })),
+        )
+            .into_response();
+    }
     {
         let mut cfg = state.auth.write().await;
         let previous = cfg.directory_host;
@@ -846,6 +902,17 @@ mod tests {
         use super::super::*;
         use crate::gateway::testkit;
 
+        /// A host offers the pkarr relay only with a public IPv6 address.
+        #[test]
+        fn a_host_without_ipv6_lists_no_relay() {
+            let v4: std::net::IpAddr = "203.0.113.9".parse().unwrap();
+            let v6: std::net::IpAddr = "2001:db8::9".parse().unwrap();
+            assert!(pkarr_relay_urls(&[v4], 8080, true).is_empty());
+            let urls = pkarr_relay_urls(&[v6, v4], 8080, true);
+            assert_eq!(urls.len(), 2);
+            assert!(urls[0].contains("[2001:db8::9]:8080") && urls[0].ends_with("/api/public/pkarr"), "{urls:?}");
+        }
+
         #[tokio::test]
         async fn off_answers_no_digest_and_takes_no_record() {
             let state = testkit::state_with("host", vec![]).await;
@@ -858,9 +925,33 @@ mod tests {
             assert_eq!(hosts.status(), StatusCode::FORBIDDEN);
         }
 
+        /// `on` is a public role: refused on a machine that is not an admin
+        /// of a public network, and a fixed `on` there does not host
+        /// (network privacy spec, 6.2).
+        #[tokio::test]
+        async fn hosting_is_refused_off_an_admin_of_a_public_network() {
+            let state = testkit::state_with("host", vec![]).await;
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+            let refused = save_directory_host(
+                crate::auth::ConnectionAuth,
+                State(state.clone()),
+                Json(SaveDirectoryHost { mode: DirectoryHostMode::On }),
+            )
+            .await;
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            assert_eq!(testkit::body_of(refused).await["error"], "public_role_needs_public_admin");
+            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            assert!(!hosting(&state).await);
+            let view = testkit::body_of(get_directory_host(crate::auth::ConnectionAuth, State(state.clone())).await).await;
+            assert_eq!(view["state"], "needs_public_admin");
+        }
+
         #[tokio::test]
         async fn the_screen_reads_and_saves_the_choice() {
             let state = testkit::state_with("host", vec![]).await;
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Public;
             let auth = crate::auth::ConnectionAuth;
             let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
             assert_eq!(view["mode"], "auto");

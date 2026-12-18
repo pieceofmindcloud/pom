@@ -21,7 +21,7 @@ Ligado, cada nó manda uma cópia do log de processo a cada administrador por um
 ### Chat da rede
 O canal de conversa de baixa prioridade entre os participantes. Mensagens e arquivos viajam pela rede e são validados pela máquina principal.
 ### Relays
-Quais relays as máquinas podem usar para se alcançar: todos (o padrão), só os da própria rede (os relays dedicados e as máquinas da rede que fazem relay, sem nenhum relay público de terceiros) ou nenhum. O tráfego por um relay já é criptografado de ponta a ponta, então o relay não consegue lê-lo, mas vê quais máquinas conversam, quando e quanto. Sem relay, só funcionam conexões diretas: uma máquina atrás de NAT sem porta aberta não alcança as outras. Só o principal altera, e todas as máquinas aplicam em segundos.
+Quais relays as máquinas podem usar para se alcançar: todos, só os da própria rede (o padrão de uma rede nova) (os relays dedicados e as máquinas da rede que fazem relay, sem nenhum relay público de terceiros) ou nenhum. O tráfego por um relay já é criptografado de ponta a ponta, então o relay não consegue lê-lo, mas vê quais máquinas conversam, quando e quanto. Sem relay, só funcionam conexões diretas: uma máquina atrás de NAT sem porta aberta não alcança as outras. Abaixo da escolha, "Workers também fazem relay para os membros" deixa os workers alcançáveis pela internet fazerem relay para as máquinas da rede; desligado, que é o padrão, só os administradores fazem, e um worker nunca vê quem conversa com quem. Só o principal altera os dois, e todas as máquinas aplicam em segundos.
 ### Descoberta local automática
 Deixa as máquinas da mesma rede local se acharem por broadcast. Vem desligada.
 :::

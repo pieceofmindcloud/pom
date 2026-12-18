@@ -87,7 +87,13 @@ are either workers or visitors.
   endpoints talk, when and how much; the policy keeps third parties out of
   that. Each machine enforces it on its own side by keeping a disallowed relay
   out of its relay map, so a machine that ignores the policy still cannot reach
-  a compliant one through such a relay (`p2p-network.md`).
+  a compliant one through such a relay (`p2p-network.md`). A new network starts
+  on `members`. Inside the network only admins relay for the members unless
+  the principal lets workers too (`NetworkSettings.worker_relays`), so a
+  worker does not see who talks to whom. The public roles - relaying for
+  everyone, hosting the public directory and its pkarr relay - are honoured
+  only on an admin of a public network, and their routes refuse them
+  elsewhere (403 `public_role_needs_public_admin`).
 - A visitor may relay for its network anonymously (`relay.anonymous`, off by
   default): it admits anyone with an admin-signed relay pass for its URL
   (`crate::relay_pass`). An admin signs passes only for a relay URL on a

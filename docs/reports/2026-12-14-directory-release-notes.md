@@ -49,15 +49,51 @@ updated one until it updates.
   over a week.
 - **Network settings > Relay** has a new card, "Help other machines find
   public networks". Automatic hosts the directory while this machine is the
-  principal of a public network the internet reaches. On hosts always. Off
-  keeps only this machine's own network listed. The command line can fix
+  principal of a public network the internet reaches. On hosts while this
+  machine is an admin of a public network. Off keeps only this machine's own
+  network listed. The command line can fix
   the choice with `--directory-host auto|on|off` (`POM_DIRECTORY_HOST`).
 - The relay boards are refreshed every 4 minutes, plus whenever the listing
   changes, instead of every 90 s.
 
+## Network privacy
+
+The same release keeps what a machine says inside its network and away from
+third parties (spec `2026-12-18-network-privacy-design.md`).
+
+- **Members report to their admins only.** An announce goes to the admins of
+  its own network and the peers it is meant for, never to the machines of
+  another network, and no announce goes out over UDP but to the operator's
+  `--bootstrap` nodes. A machine alone advertises nothing on the LAN (mDNS).
+- **pkarr uses the Mainline DHT alone.** Pubky's relays are no longer
+  contacted. A worker or visitor of a private network publishes no record
+  when its admins reach it directly. Where the DHT does not answer (no IPv4,
+  or outbound UDP blocked) a machine falls back on pkarr relays that its
+  network's admins and the directory hosts run, or on the operator's
+  `--pkarr-relays` / `POM_PKARR_RELAYS`.
+- **Public roles belong to the admins of public networks.** Relaying for
+  every network and hosting the public directory are honoured only there;
+  the screens lock them elsewhere and the node refuses them (403
+  `public_role_needs_public_admin`). A machine that saved `relay.everyone` or
+  `directory_host: on` without that role stops doing it after the update.
+- **Only admins relay for the members by default.** A worker the internet
+  reaches no longer relays for its network unless the principal turns on
+  **Administrative preferences > Relays > Workers relay for the members
+  too**.
+- **No third-party relay is built in.** A network created by this release
+  starts on the **Only this network's relays** policy. An existing network
+  keeps the policy it had; its principal switches it under
+  **Administrative preferences > Relays**. The lobby no longer uses n0's
+  relays: it uses those the network's own record names. The built-in
+  directory relay key is gone; set `POM_DIRECTORY_RELAYS` to keep one.
+
 ## Known limits
 
 - Directory hosts on the DHT are reachable over IPv4 only. An IPv6-only
-  machine finds public networks through the built-in seed hosts.
+  machine finds public networks through the hosts it already knows, or
+  through `POM_DIRECTORY_RELAYS`.
+- Invite links that carry a network's pkarr relays are not there yet: a
+  machine without the DHT and without an admin in reach needs
+  `--pkarr-relays` to find its network the first time.
 - A secondary admin does not subscribe to the principal's membership feed
   yet. It keeps learning members from their announces.

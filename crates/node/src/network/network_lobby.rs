@@ -17,7 +17,8 @@
 //! star.
 //!
 //! [`LobbyClient`] is the candidate's side. It is a small endpoint of its own
-//! (dial only, over n0's relays when no direct path answers) so it also runs
+//! (dial only, through the relays the principal's record names when no direct
+//! path answers) so it also runs
 //! in setup mode, where the node has no cluster endpoint yet.
 
 use crate::p2p::Codec;
@@ -252,9 +253,10 @@ pub enum LobbyRequest {
     /// connection, so it also reaches a node behind NAT.
     Describe,
     /// Ask a node which public networks it knows. Answered by nodes that
-    /// serve as a relay or belong to a public network: both hear the
-    /// announces of every cluster that meets on them, which is what a machine
-    /// that has joined nothing lacks (`DirectoryBoard`).
+    /// serve as a relay or belong to a public network: the networks their
+    /// directory holds - published to them by the principals, and synced
+    /// between directory hosts - are what a machine that has joined nothing
+    /// lacks (`DirectoryBoard`).
     Directory,
     /// A network's principal tells a relay about its network, so the relay
     /// can list it. Sent over a direct dial to the relay, which is what makes
@@ -277,8 +279,12 @@ pub const PUBLICATION_REFRESH: Duration = Duration::from_secs(4 * 60);
 /// Relay keys (`pk:...`) every installation asks for the public networks, in
 /// addition to `POM_DIRECTORY_RELAYS` and to the relays already configured.
 /// A key here must parse as a pkarr key: `default_directory_relays_are_keys`.
-pub const DEFAULT_DIRECTORY_RELAYS: &[&str] =
-    &["pk:kyqrhnypyqfu7ic43ej1i7a5kjmyh8nxxrpumzmxjqk6dty4xq6o"];
+///
+/// Empty: no directory is built in (network privacy spec, 6.3). Public
+/// networks come from the directory hosts found on the Mainline DHT
+/// rendezvous (`directory_hosts.rs`); `POM_DIRECTORY_RELAYS` stays the
+/// operator's opt-in.
+pub const DEFAULT_DIRECTORY_RELAYS: &[&str] = &[];
 
 /// Keys from [`DEFAULT_DIRECTORY_RELAYS`] and the `DIRECTORY_RELAYS`
 /// environment variable (comma separated), without repeats.
@@ -1107,6 +1113,9 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 /// Dial-only endpoint that reaches a network's principal by its key.
 pub struct LobbyClient {
     p2p: Arc<crate::p2p::P2p>,
+    /// The endpoint, to add the relays a principal's record names before
+    /// dialing it.
+    endpoint: iroh::Endpoint,
     pkarr: crate::pkarr_node::PkarrNode,
     dial_cache: Mutex<HashMap<String, (Instant, EndpointAddr)>>,
     node_id: String,
@@ -1115,10 +1124,13 @@ pub struct LobbyClient {
 
 impl LobbyClient {
     /// Binds the endpoint. It runs under [`transport_key`], not the node key,
-    /// on an ephemeral port, and reaches the principal over n0's relays when
-    /// no direct path answers: a candidate only ever dials.
+    /// on an ephemeral port, with no relay of its own: when no direct path
+    /// answers it reaches the principal through the relays the principal's
+    /// pkarr record names (its own, a dedicated one or a member relay), added
+    /// to the relay map as each record is resolved. No third party's relay
+    /// is used (network privacy spec, 6.3). A candidate only ever dials.
     pub async fn start(identity: &crate::identity::Identity) -> Result<Arc<Self>> {
-        Self::start_with(identity, iroh::RelayMode::Default).await
+        Self::start_with(identity, iroh::RelayMode::Disabled).await
     }
 
     async fn start_with(
@@ -1137,7 +1149,8 @@ impl LobbyClient {
             .await
             .context("binding the lobby endpoint")?;
         Ok(Arc::new(Self {
-            p2p: crate::p2p::P2p::new(endpoint, book),
+            p2p: crate::p2p::P2p::new(endpoint.clone(), book),
+            endpoint,
             pkarr,
             dial_cache: Mutex::new(HashMap::new()),
             node_id: identity.node_id.0.clone(),
@@ -1174,6 +1187,11 @@ impl LobbyClient {
             .await
             .ok()
             .flatten()?;
+        for url in address.relay_urls() {
+            self.endpoint
+                .insert_relay(url.clone(), crate::discovery::relay_config(url))
+                .await;
+        }
         self.dial_cache
             .lock()
             .expect("lobby dial cache lock")
@@ -1640,15 +1658,11 @@ mod tests {
         assert_eq!(names, ["both", "only-published"]);
     }
 
-    /// A key that does not parse is never dialed, and nothing would say so.
+    /// No directory is built in: a fresh machine asks no third party for
+    /// the public networks (network privacy spec, 6.3).
     #[test]
-    fn default_directory_relays_are_keys() {
-        for key in DEFAULT_DIRECTORY_RELAYS {
-            assert!(
-                crate::pkarr_node::endpoint_id_from_uri(key).is_some(),
-                "{key} is not a pkarr key"
-            );
-        }
+    fn no_directory_relay_is_built_in() {
+        assert!(DEFAULT_DIRECTORY_RELAYS.is_empty());
     }
 
     #[test]

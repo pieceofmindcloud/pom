@@ -406,6 +406,38 @@ pub(crate) fn install(registry: Arc<NetworkRegistry>) {
     let _ = REGISTRY.set(registry);
 }
 
+/// Whether `network` is public and this machine is one of its admins.
+async fn admin_of_public(network: &Network) -> bool {
+    let Some((auth, _)) = network.admission_parts() else {
+        return false;
+    };
+    network.self_is_admin()
+        && auth.read().await.network.visibility == crate::config::NetworkVisibility::Public
+}
+
+/// Whether this machine is an admin of a public network: `own` is public and
+/// this machine administers it, or it is an admin of a public network it is
+/// a member of. The public roles - directory host, pkarr relay, relay for
+/// everyone - count only then (network privacy spec, 6.2): a worker or a
+/// visitor, or the principal of a private network, takes in no stranger's
+/// traffic.
+pub(crate) async fn is_public_admin(own: &Network) -> bool {
+    if admin_of_public(own).await {
+        return true;
+    }
+    let Some(registry) = get() else {
+        return false;
+    };
+    for id in registry.remote_ids() {
+        if let Some(remote) = registry.get(&id) {
+            if admin_of_public(&remote).await {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub(crate) fn get() -> Option<&'static Arc<NetworkRegistry>> {
     REGISTRY.get()
 }

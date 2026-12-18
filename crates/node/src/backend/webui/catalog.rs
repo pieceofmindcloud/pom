@@ -1938,19 +1938,22 @@ pub(super) async fn get_relay(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
 ) -> Response {
-    Json(relay_view(&state)).into_response()
+    Json(relay_view(&state).await).into_response()
 }
 
 /// The relay status, with how many visitors' anonymous relays this node
 /// holds passes for (`Network::anonymous_relays`): on an admin, every one it
-/// sees in the network.
-fn relay_view(state: &GatewayState) -> serde_json::Value {
+/// sees in the network; and `public_role`, whether this machine may relay
+/// for everyone (an admin of a public network, network privacy spec 6.2).
+async fn relay_view(state: &GatewayState) -> serde_json::Value {
     let mut view = serde_json::to_value(state.network.relay_gate().status()).unwrap_or_default();
+    let public_role = crate::directory_hosts::public_admin(state).await;
     if let Some(object) = view.as_object_mut() {
         object.insert(
             "anonymous_relays".into(),
             json!(state.network.anonymous_relays().len()),
         );
+        object.insert("public_role".into(), json!(public_role));
     }
     view
 }
@@ -1971,6 +1974,17 @@ pub(super) async fn save_relay(
                 .to_string(),
         );
     }
+    // Relaying for any network is a public role (network privacy spec, 6.2).
+    if req.everyone && !crate::directory_hosts::public_admin(&state).await {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(json!({
+                "error": "public_role_needs_public_admin",
+                "message": "only an admin of a public network relays for everyone",
+            })),
+        )
+            .into_response();
+    }
     {
         let mut cfg = state.auth.write().await;
         cfg.relay = req;
@@ -1982,7 +1996,7 @@ pub(super) async fn save_relay(
     gate.set(req.everyone, req.cluster, req.transfers);
     gate.set_anonymous(req.anonymous);
     info!("relay options updated from the interface: {req:?}");
-    Json(relay_view(&state)).into_response()
+    Json(relay_view(&state).await).into_response()
 }
 
 #[derive(Deserialize)]

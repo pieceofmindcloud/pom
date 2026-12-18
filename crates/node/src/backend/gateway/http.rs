@@ -31,6 +31,12 @@ pub(crate) fn build_app(state: GatewayState) -> Router {
             get(crate::directory_hosts::directory_hosts),
         )
         .route(
+            "/api/public/pkarr/:key",
+            get(crate::pkarr_relays::relay_get)
+                .put(crate::pkarr_relays::relay_put)
+                .layer(axum::extract::DefaultBodyLimit::max(2048)),
+        )
+        .route(
             "/api/public/directory/records",
             get(public_directory_records)
                 .post(accept_public_directory_record)

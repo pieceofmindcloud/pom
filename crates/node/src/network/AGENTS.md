@@ -105,7 +105,8 @@ dedicated or member, with iroh's hole punching), are in
   with a signature over that transport endpoint id - never the node's own endpoint id, since
   two endpoints under one key knock each other off the relays),
   `LobbyGuests` (presence plus the per-candidate rate) and `LobbyClient`, the candidate's
-  dial-only endpoint (ephemeral port, n0's relays) that also runs in setup mode. The principal's handler is
+  dial-only endpoint (ephemeral port, no relay of its own: `dial_address` inserts the relay URLs
+  the principal's pkarr record names before dialing) that also runs in setup mode. The principal's handler is
   `discovery.rs::answer_lobby_request`; inside the network the lobby is the `lobby` room of
   `network_chat.rs` (`ChatAction::LobbyPresence`, `NetworkChat::{lobby_guests, lobby_enabled,
   auto_approves}`). `Info` and `PublicStats` publish models, node count and VRAM under their own
@@ -116,7 +117,7 @@ dedicated or member, with iroh's hole punching), are in
   `Publish` lets a network's principal hand its description to a relay over a direct dial
   (`DirectoryBoard::accept_publication`) - the listing path that needs no relay.
   `default_directory_relays` is the relay list a fresh installation asks (`DEFAULT_DIRECTORY_RELAYS`,
-  `POM_DIRECTORY_RELAYS`). Admission lives here too: `LobbyRequest::Admission`,
+  empty - no third party is built in - and `POM_DIRECTORY_RELAYS`). Admission lives here too: `LobbyRequest::Admission`,
   `AdmissionRecord` / `AdmissionView` / `AdmissionGrant`, `apply_admission_request` (pending is
   refreshed, approved is kept, rejected waits an hour) and `NetworkChat::{request_admission,
   admission_of, admissions, decide_admission}`. `LobbyRequest::ClaimKey` hands the current key to
@@ -141,7 +142,8 @@ dedicated or member, with iroh's hole punching), are in
 - `discovery.rs` - the iroh endpoint and everything on it: the endpoint under the
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
   dedicated `relay_peers` URLs, member relays added live), mDNS (an address
-  lookup only), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
+  lookup; the machine advertises itself only while it is in a network someone
+  else can reach, `mdns_advertises`), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
   each announce to its own network context's targets, `announce_targets` -
   that network's chain admins by key, plus its live peers on an admin or its
   admins alone on any other member; sealed with the node key's signature;
@@ -374,7 +376,9 @@ dedicated or member, with iroh's hole punching), are in
   `DHT_FAILURES_BEFORE_RELAYS` failed publishes) publishes and lookups go to
   the relays `set_relays` gave (`backend/pkarr_relays.rs`), over the clients
   `set_relay_http` installed, until the DHT answers again (network privacy
-  spec, 4.1).
+  spec, 4.1). `relay_publish`/`relay_resolve` are the DHT side of the pkarr
+  relay a directory host serves (`backend/pkarr_relays.rs`), refused while this
+  node itself is on relays.
 - `public_directory.rs` - the federated protocol of the public catalog. Complete
   records are signed by the network's principal, have a 16 bit proof of work, a
   monotonic sequence, a TTL of seven days and a deterministic merge. The local
@@ -662,9 +666,13 @@ dedicated or member, with iroh's hole punching), are in
   decides when a call tries it first; a `PeerList` neither hands out nor
   adopts an `anon_tunnel`.
 - `network::RelayGate` - whom this node relays for, consulted by the relay server on
-  every connecting endpoint (`allows`): everyone with `relay.everyone`/`--serve-relay`;
-  the admitted members of its cluster when the internet reaches it and
-  `relay.cluster` is on (the default); nobody otherwise, and nobody when the server
+  every connecting endpoint (`allows`): everyone with `relay.everyone`/`--serve-relay`,
+  honoured only on an admin of a public network (`set_public_admin`, from
+  `registry::is_public_admin`, set by `discovery::apply_policy`);
+  the admitted members of its cluster when the internet reaches it,
+  `relay.cluster` is on (the default) and it is an admin (`set_admin`) or the
+  network lets workers relay (`set_worker_relays`, `NetworkSettings.worker_relays`;
+  `member_relay_allowed`); nobody otherwise, and nobody when the server
   did not come up (`set_available`). `set_direct_only` (the flag or the saved
   `no_iroh`) holds the mode against all of it: `serving`, `everyone`, `anonymous_serving`, `offer`
   and `allows` all answer no, and `status().direct_only` shows it on the

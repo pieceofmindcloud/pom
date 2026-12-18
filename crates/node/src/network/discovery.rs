@@ -201,7 +201,7 @@ pub(crate) fn open_announce<'a>(sealed: &'a [u8], author: &EndpointId) -> Option
 
 /// The relay map entry of a relay URL. QUIC address discovery is only asked
 /// of HTTPS relays: a node's embedded relay (`http://`) does not serve it.
-fn relay_config(url: &RelayUrl) -> Arc<iroh::RelayConfig> {
+pub(crate) fn relay_config(url: &RelayUrl) -> Arc<iroh::RelayConfig> {
     let quic = if url.scheme() == "https" {
         Some(Default::default())
     } else {
@@ -495,10 +495,17 @@ impl Discovery {
             }
         }
 
-        // mDNS is always on: `advertise_addr` is a priority hint, not
+        // mDNS always listens: `advertise_addr` is a priority hint, not
         // isolation, and the LAN is still the shortest path between two nodes
-        // on the same network.
-        let mdns = match iroh_mdns_address_lookup::MdnsAddressLookup::builder().build(endpoint.id())
+        // on the same network. It advertises this machine only while it is
+        // in a network someone else on the LAN may be in: its own is not
+        // local, or it has a remote membership. A local machine with no
+        // membership puts nothing on the LAN (network privacy spec, 6.2);
+        // decided at startup, as the crate fixes it at build time.
+        let advertise = mdns_advertises(&network).await;
+        let mdns = match iroh_mdns_address_lookup::MdnsAddressLookup::builder()
+            .advertise(advertise)
+            .build(endpoint.id())
         {
             Ok(mdns) => {
                 if let Ok(services) = endpoint.address_lookup() {
@@ -1068,6 +1075,18 @@ struct PolicyState {
     dedicated_off: bool,
 }
 
+/// Whether mDNS advertises this machine on the LAN: its own network is not
+/// local (detached), or it is a member of another network.
+pub(crate) async fn mdns_advertises(network: &Network) -> bool {
+    if !network.is_detached() {
+        return true;
+    }
+    match network.admission_parts() {
+        Some((auth, _)) => !auth.read().await.memberships.remote.is_empty(),
+        None => false,
+    }
+}
+
 /// Keeps n0's public relays and the dedicated ones in the endpoint's relay
 /// map only while the network's `RelayPolicy` allows them. Member relays
 /// follow the same policy in `apply_policy`. A relay that leaves the map is
@@ -1144,6 +1163,15 @@ async fn apply_policy(
     }
     apply_relay_policy(endpoint, relay_policy, dedicated, public, policy).await;
     gate.set_members(peers.iter().filter_map(|peer| peer.endpoint_id.clone()));
+    gate.set_admin(network.self_is_admin());
+    let public_admin = crate::registry::is_public_admin(network).await;
+    if gate.set_public_admin(public_admin) && gate.everyone_requested() {
+        if public_admin {
+            info!("relay: relaying for everyone, as an admin of a public network");
+        } else {
+            warn!("relay: relaying for everyone is asked for but ignored - only an admin of a public network serves a public relay");
+        }
+    }
 
     // Reachability, from the NAT report: the public address the relays saw
     // is one of this machine's own addresses, so nothing translates it.
@@ -2415,6 +2443,32 @@ mod tests {
     /// A worker announces to its network's admins alone: not to a worker it
     /// knows, not to an endpoint it only has an address hint for (an mDNS
     /// find, another network's principal) - network privacy spec, 3.1.
+    /// A local machine with no membership advertises nothing over mDNS;
+    /// in a network, or with a membership, it does (network privacy spec, 6.2).
+    #[tokio::test]
+    async fn mdns_advertises_only_a_machine_in_a_network() {
+        let auth: crate::auth::AuthState = Arc::new(tokio::sync::RwLock::new(
+            serde_json::from_value(serde_json::json!({ "profile": "admin" })).unwrap(),
+        ));
+        let net = Network::testkit("n".into(), "n-pk".into(), vec![], None, None)
+            .await
+            .unwrap()
+            .with_admission(auth.clone(), privacy_trust("n", 1));
+        assert!(mdns_advertises(&net).await, "attached: in a network");
+        net.detach().await;
+        assert!(!mdns_advertises(&net).await, "local, no membership");
+        auth.write().await.memberships.remote.push(
+            serde_json::from_value(serde_json::json!({
+                "network_id": "c-other",
+                "display_name": "other",
+                "role": "visitor",
+                "connection_key": "",
+            }))
+            .unwrap(),
+        );
+        assert!(mdns_advertises(&net).await, "a member elsewhere");
+    }
+
     #[tokio::test]
     async fn a_worker_announces_to_its_admins_alone() {
         let own_trust = privacy_trust("own-net", 1);

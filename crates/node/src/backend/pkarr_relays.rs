@@ -151,9 +151,272 @@ pub(crate) fn spawn_pkarr_relay_keeper(state: GatewayState) {
     });
 }
 
+// ── The relay a directory host serves ────────────────────────────────────────
+
+/// Where a directory host serves its pkarr relay:
+/// `PUT`/`GET <RELAY_PATH>/<z-base-32 key>`, pkarr's relay protocol.
+pub(crate) const RELAY_PATH: &str = "/api/public/pkarr";
+/// The relay payload: a 64 byte signature, an 8 byte timestamp and a DNS
+/// packet of at most 1000 bytes.
+const MAX_PAYLOAD: usize = 64 + 8 + 1000;
+/// Records held at once; the oldest goes first.
+const CACHE_CAP: usize = 4096;
+/// A record is not kept beyond what the DHT itself keeps.
+const CACHE_TTL: Duration = Duration::from_secs(2 * 60 * 60);
+/// Each source IP's budget: a burst of `BURST`, refilled at `PER_MINUTE`.
+const BURST: f64 = 20.0;
+const PER_MINUTE: f64 = 30.0;
+/// Source IPs tracked before the bucket table is cleared.
+const BUCKETS_CAP: usize = 10_000;
+
+#[derive(Default)]
+struct Relay {
+    /// Packets by key, with when they were stored.
+    cache: HashMap<String, (std::time::Instant, pkarr::SignedPacket)>,
+    /// Each source IP's tokens and when they were last counted.
+    buckets: HashMap<std::net::IpAddr, (f64, std::time::Instant)>,
+}
+
+fn relay() -> &'static Mutex<Relay> {
+    static RELAY: OnceLock<Mutex<Relay>> = OnceLock::new();
+    RELAY.get_or_init(Default::default)
+}
+
+impl Relay {
+    /// Takes one token from `ip`'s bucket; false once it is empty.
+    fn admit(&mut self, ip: std::net::IpAddr, now: std::time::Instant) -> bool {
+        if self.buckets.len() >= BUCKETS_CAP && !self.buckets.contains_key(&ip) {
+            self.buckets.clear();
+        }
+        let (tokens, at) = self.buckets.entry(ip).or_insert((BURST, now));
+        *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * PER_MINUTE / 60.0).min(BURST);
+        *at = now;
+        if *tokens < 1.0 {
+            return false;
+        }
+        *tokens -= 1.0;
+        true
+    }
+
+    fn cached(&mut self, key: &str, now: std::time::Instant) -> Option<pkarr::SignedPacket> {
+        match self.cache.get(key) {
+            Some((at, packet)) if now.duration_since(*at) < CACHE_TTL => Some(packet.clone()),
+            Some(_) => {
+                self.cache.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn store(&mut self, key: String, packet: pkarr::SignedPacket, now: std::time::Instant) {
+        if self.cache.len() >= CACHE_CAP && !self.cache.contains_key(&key) {
+            if let Some(oldest) = self.cache.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) {
+                self.cache.remove(&oldest);
+            }
+        }
+        self.cache.insert(key, (now, packet));
+    }
+}
+
+/// Checks a PUT: the payload verifies under `key` and is newer than the
+/// packet held. The packet to store, or the status to answer.
+fn check_put(
+    key: &pkarr::PublicKey,
+    body: &[u8],
+    held: Option<&pkarr::SignedPacket>,
+) -> Result<pkarr::SignedPacket, (axum::http::StatusCode, &'static str)> {
+    use axum::http::StatusCode;
+    if body.len() > MAX_PAYLOAD {
+        return Err((StatusCode::PAYLOAD_TOO_LARGE, "packet_too_large"));
+    }
+    let packet = pkarr::SignedPacket::from_relay_payload(key, &bytes::Bytes::copy_from_slice(body))
+        .map_err(|_| (StatusCode::BAD_REQUEST, "invalid_signed_packet"))?;
+    if held.is_some_and(|held| !packet.more_recent_than(held)) {
+        return Err((StatusCode::CONFLICT, "not_newer"));
+    }
+    Ok(packet)
+}
+
+/// Whether to serve: this machine hosts the directory.
+async fn relay_open(state: &GatewayState) -> bool {
+    state.pkarr_publisher.is_some() && crate::directory_hosts::hosting(state).await
+}
+
+fn source_ip(peer: Option<&axum::Extension<crate::serve::PeerAddr>>) -> std::net::IpAddr {
+    peer.map(|peer| peer.0 .0.ip())
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+}
+
+fn answer(status: axum::http::StatusCode, reason: &'static str) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (status, axum::Json(serde_json::json!({ "error": reason }))).into_response()
+}
+
+/// `PUT /api/public/pkarr/<key>`: takes a machine's signed packet and writes
+/// it to the DHT. Served only while this machine hosts the directory (404
+/// otherwise). Nothing about the caller is kept beyond its rate budget: no
+/// log names who published which key (network privacy spec, 6.4).
+pub(crate) async fn relay_put(
+    axum::extract::State(state): axum::extract::State<GatewayState>,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    peer: Option<axum::Extension<crate::serve::PeerAddr>>,
+    body: axum::body::Bytes,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    if !relay_open(&state).await {
+        return answer(StatusCode::NOT_FOUND, "not_hosting");
+    }
+    let now = std::time::Instant::now();
+    if !relay().lock().expect("pkarr relay").admit(source_ip(peer.as_ref()), now) {
+        return answer(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    }
+    let Ok(public_key) = pkarr::PublicKey::try_from(key.as_str()) else {
+        return answer(StatusCode::BAD_REQUEST, "invalid_key");
+    };
+    let held = relay().lock().expect("pkarr relay").cached(&key, now);
+    let packet = match check_put(&public_key, &body, held.as_ref()) {
+        Ok(packet) => packet,
+        Err((status, reason)) => return answer(status, reason),
+    };
+    let Some(publisher) = state.pkarr_publisher.as_ref() else {
+        return answer(StatusCode::NOT_FOUND, "not_hosting");
+    };
+    if publisher.node().relay_publish(&packet).await.is_err() {
+        return answer(StatusCode::BAD_GATEWAY, "dht_unreachable");
+    }
+    relay().lock().expect("pkarr relay").store(key, packet, now);
+    axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT)
+}
+
+/// `GET /api/public/pkarr/<key>`: the packet held, else the DHT's.
+pub(crate) async fn relay_get(
+    axum::extract::State(state): axum::extract::State<GatewayState>,
+    axum::extract::Path(key): axum::extract::Path<String>,
+    peer: Option<axum::Extension<crate::serve::PeerAddr>>,
+) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use axum::response::IntoResponse;
+    if !relay_open(&state).await {
+        return answer(StatusCode::NOT_FOUND, "not_hosting");
+    }
+    let now = std::time::Instant::now();
+    if !relay().lock().expect("pkarr relay").admit(source_ip(peer.as_ref()), now) {
+        return answer(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+    }
+    let Ok(public_key) = pkarr::PublicKey::try_from(key.as_str()) else {
+        return answer(StatusCode::BAD_REQUEST, "invalid_key");
+    };
+    let held = relay().lock().expect("pkarr relay").cached(&key, now);
+    let packet = match held {
+        Some(packet) => packet,
+        None => {
+            let Some(publisher) = state.pkarr_publisher.as_ref() else {
+                return answer(StatusCode::NOT_FOUND, "not_hosting");
+            };
+            match publisher.node().relay_resolve(&public_key).await {
+                Some(packet) => {
+                    relay().lock().expect("pkarr relay").store(key, packet.clone(), now);
+                    packet
+                }
+                None => return answer(StatusCode::NOT_FOUND, "not_found"),
+            }
+        }
+    };
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/pkarr.org/relays#payload")],
+        packet.to_relay_payload().to_vec(),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn signed(keypair: &pkarr::Keypair, txt: &str) -> pkarr::SignedPacket {
+        pkarr::SignedPacket::builder()
+            .txt("_pom".try_into().unwrap(), txt.try_into().unwrap(), 300)
+            .sign(keypair)
+            .unwrap()
+    }
+
+    /// A PUT must verify under the key it names and be newer than the
+    /// packet held (network privacy spec, 6.5).
+    #[test]
+    fn a_put_is_checked_for_its_signature_and_its_age() {
+        let keypair = pkarr::Keypair::random();
+        let key = keypair.public_key();
+        let first = signed(&keypair, "a");
+        std::thread::sleep(Duration::from_millis(2));
+        let second = signed(&keypair, "b");
+        assert!(check_put(&key, &second.to_relay_payload(), None).is_ok());
+        assert_eq!(
+            check_put(&key, &first.to_relay_payload(), Some(&second)).unwrap_err().1,
+            "not_newer"
+        );
+        let stranger = pkarr::Keypair::random().public_key();
+        assert_eq!(
+            check_put(&stranger, &second.to_relay_payload(), None).unwrap_err().1,
+            "invalid_signed_packet"
+        );
+        assert_eq!(check_put(&key, &[0u8; MAX_PAYLOAD + 1], None).unwrap_err().1, "packet_too_large");
+    }
+
+    #[test]
+    fn each_source_has_a_budget() {
+        let mut relay = Relay::default();
+        let now = std::time::Instant::now();
+        let ip: std::net::IpAddr = "203.0.113.5".parse().unwrap();
+        let other: std::net::IpAddr = "203.0.113.6".parse().unwrap();
+        for _ in 0..BURST as usize {
+            assert!(relay.admit(ip, now));
+        }
+        assert!(!relay.admit(ip, now), "the burst is spent");
+        assert!(relay.admit(other, now), "another source has its own budget");
+        assert!(relay.admit(ip, now + Duration::from_secs(2)), "it refills");
+    }
+
+    #[test]
+    fn the_cache_is_capped_and_ages_out() {
+        let mut relay = Relay::default();
+        let now = std::time::Instant::now();
+        let keypair = pkarr::Keypair::random();
+        for i in 0..CACHE_CAP + 1 {
+            relay.store(format!("k{i}"), signed(&keypair, "a"), now + Duration::from_millis(i as u64));
+        }
+        assert_eq!(relay.cache.len(), CACHE_CAP);
+        assert!(relay.cached("k0", now).is_none(), "the oldest went first");
+        assert!(relay.cached("k1", now + CACHE_TTL + Duration::from_secs(1)).is_none());
+    }
+
+    mod route {
+        use super::super::*;
+        use crate::gateway::testkit;
+
+        /// The routes answer only while this machine hosts the directory.
+        #[tokio::test]
+        async fn the_relay_is_closed_off_a_directory_host() {
+            let state = testkit::state_with("host", vec![]).await;
+            state.auth.write().await.directory_host = crate::config::DirectoryHostMode::Off;
+            let key = pkarr::Keypair::random().public_key().to_z32();
+            let response = relay_get(
+                axum::extract::State(state.clone()),
+                axum::extract::Path(key.clone()),
+                None,
+            )
+            .await;
+            assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+            let response = relay_put(
+                axum::extract::State(state),
+                axum::extract::Path(key),
+                None,
+                axum::body::Bytes::new(),
+            )
+            .await;
+            assert_eq!(response.status(), axum::http::StatusCode::NOT_FOUND);
+        }
+    }
 
     fn relay(url: &str, node: Option<&str>) -> PkarrRelay {
         PkarrRelay { url: url.into(), node_id: node.map(str::to_string) }

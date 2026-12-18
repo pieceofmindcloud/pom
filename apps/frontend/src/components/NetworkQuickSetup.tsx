@@ -61,10 +61,11 @@ export function quickSetupSteps(visibility: NetworkSettings["visibility"], relay
   return [...steps, ...(relay ? ["relay" as const] : []), "review"];
 }
 
-/** The wizard's suggestion: relaying for any network, unless the command line fixed it. */
-function suggestedRelay(status: RelayStatus): RelayChoice {
+/** The wizard's suggestion: relaying for any network on a public network,
+ * unless the command line fixed it; only a public network's admin may. */
+function suggestedRelay(status: RelayStatus, publicNetwork: boolean): RelayChoice {
   return {
-    everyone: status.fixed.everyone ? status.everyone : true,
+    everyone: status.fixed.everyone ? status.everyone : publicNetwork,
     cluster: status.cluster,
     transfers: status.transfers,
     anonymous: status.anonymous ?? false,
@@ -104,8 +105,8 @@ export function NetworkQuickSetup({ open, network, onClose, onSaved, t, readOnly
   }, [open, network]);
 
   useEffect(() => {
-    setRelay(open && canRelay(relayStatus) ? suggestedRelay(relayStatus) : null);
-  }, [open, relayStatus]);
+    setRelay(open && canRelay(relayStatus) ? suggestedRelay(relayStatus, draft?.visibility === "public") : null);
+  }, [open, relayStatus, draft?.visibility]);
 
   if (!open || !draft) return null;
   const update = (patch: Partial<NetworkSettings>) => setDraft({ ...draft, ...patch });
@@ -173,7 +174,7 @@ export function NetworkQuickSetup({ open, network, onClose, onSaved, t, readOnly
         {step === "info" && <InfoFields draft={draft} update={update} t={t} autoFocus />}
         {step === "access" && <AccessFields draft={draft} update={update} t={t} />}
         {step === "location" && <LocationEditor value={draft} source={NETWORK_GEO} required t={t} onChange={(place) => update(place)} />}
-        {step === "relay" && relayStatus && relay && <RelayChoices value={relay} status={relayStatus} onChange={(option, checked) => setRelay({ ...relay, [option]: checked })} t={t} />}
+        {step === "relay" && relayStatus && relay && <RelayChoices value={relay} status={relayStatus} publicRole={publicNetwork} onChange={(option, checked) => setRelay({ ...relay, [option]: checked })} t={t} />}
         {step === "review" && (
           <dl className="grid gap-x-6 gap-y-3 rounded-lg border border-line bg-raised/40 p-4 sm:grid-cols-2" data-testid="quick-setup-review">
             <Summary label={t("network.visibility")}>{t(VISIBILITY_LABELS[draft.visibility])}</Summary>

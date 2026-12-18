@@ -2158,8 +2158,10 @@ mod tests {
                 require_admin_for_surface,
             ));
         // The internet reaches this node: by default it relays for its
-        // cluster and lets files cross.
+        // cluster and lets files cross. It is an admin, as the policy round
+        // would mark it: only an admin relays for the members.
         state.network.relay_gate().set_reachable(true);
+        state.network.relay_gate().set_admin(true);
         assert_eq!(
             state.network.relay_gate().offer(),
             Some(crate::network::RelayOffer {
@@ -2193,6 +2195,8 @@ mod tests {
         let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(answer["transfers"], false);
         assert_eq!(answer["serving"], true);
+        // A worker of a network with no admission is no public admin.
+        assert_eq!(answer["public_role"], false);
 
         assert!(!state.auth.read().await.relay.transfers);
         let wire = state.network.gossip_announce_bytes(None).unwrap();

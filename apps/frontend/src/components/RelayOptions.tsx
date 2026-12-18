@@ -37,6 +37,9 @@ export interface RelayStatus {
   /** iroh is off on this machine (the saved `--no-iroh`): it serves no relay
    * of any kind, whatever the options say (spec 2026-11-15). */
   direct_only: boolean;
+  /** This machine may relay for everyone: an admin of a public network
+   * (network privacy spec, 6.2). Absent from an older node: read as allowed. */
+  public_role?: boolean;
 }
 
 export type RelayOption = "everyone" | "cluster" | "transfers" | "anonymous";
@@ -82,8 +85,10 @@ export function useRelayStatus(enabled = true) {
  * "Recommended" badge: the more machines relay, the better networks behind
  * routers reach each other.
  */
-export function RelayChoices({ value, status, onChange, disabled = false, anonymousOffered = false, t }: {
+export function RelayChoices({ value, status, onChange, disabled = false, anonymousOffered = false, publicRole, t }: {
   value: RelayChoice;
+  /** Overrides `status.public_role`: the quick setup knows the visibility it is about to save. */
+  publicRole?: boolean;
   /** Offer the anonymous relay (a visitor's choice). */
   anonymousOffered?: boolean;
   /** The node's report: fixed options and whether the internet reaches it. */
@@ -92,8 +97,19 @@ export function RelayChoices({ value, status, onChange, disabled = false, anonym
   disabled?: boolean;
   t: Translate;
 }) {
+  // Relaying for everyone is a public role: only an admin of a public network
+  // takes it, and the node refuses it otherwise. One already on can be turned off.
+  const mayRelayForEveryone = publicRole ?? status.public_role ?? true;
   const rows: { option: RelayOption; icon: ReactNode; label: string; hint: string; fixed: boolean; off: boolean; badge?: string }[] = [
-    { option: "everyone", icon: <Globe2 className="h-5 w-5" />, label: t("network.relayEveryone"), hint: t("network.relayEveryoneHint"), fixed: status.fixed.everyone, off: false, badge: t("quickSetup.recommended") },
+    {
+      option: "everyone",
+      icon: <Globe2 className="h-5 w-5" />,
+      label: t("network.relayEveryone"),
+      hint: mayRelayForEveryone ? t("network.relayEveryoneHint") : t("network.relayEveryoneNeedsPublic"),
+      fixed: status.fixed.everyone,
+      off: !mayRelayForEveryone && !value.everyone,
+      badge: mayRelayForEveryone ? t("quickSetup.recommended") : undefined,
+    },
     { option: "cluster", icon: <Network className="h-5 w-5" />, label: t("network.relayCluster"), hint: t("network.relayClusterHint"), fixed: status.fixed.no_cluster, off: false },
     // Nothing to allow when the machine relays for nobody of its network.
     { option: "transfers", icon: <ArrowLeftRight className="h-5 w-5" />, label: t("network.relayTransfers"), hint: t("network.relayTransfersHint"), fixed: status.fixed.no_transfers, off: !value.cluster },
@@ -135,7 +151,7 @@ export interface DirectoryHostStatus {
   /** The choice in force: the command line's when `fixed`. */
   effective: DirectoryHostMode;
   fixed: boolean;
-  state: "hosting" | "not_hosting" | "unreachable";
+  state: "hosting" | "not_hosting" | "unreachable" | "needs_public_admin";
   /** Listed on the DHT rendezvous, where other machines find hosts. */
   announces: boolean;
   hosts_known: number;

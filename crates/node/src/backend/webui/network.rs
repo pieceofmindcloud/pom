@@ -163,7 +163,11 @@ pub(crate) async fn save_network_settings(
     }
     // The relay policy has its own route: a screen that does not know the
     // field never turns it back to `all`.
-    settings.relay_policy = state.auth.read().await.network.relay_policy;
+    {
+        let saved = &state.auth.read().await.network;
+        settings.relay_policy = saved.relay_policy;
+        settings.worker_relays = saved.worker_relays;
+    }
 
     match apply_network_settings_with_key(&state, settings, true, None, None).await {
         Ok(synced_peers) => {
@@ -182,6 +186,10 @@ pub(crate) async fn save_network_settings(
 #[derive(Deserialize)]
 pub(crate) struct RelayPolicyRequest {
     pub relay_policy: config::RelayPolicy,
+    /// Whether workers relay for the members too (`NetworkSettings::worker_relays`);
+    /// absent keeps the saved value.
+    #[serde(default)]
+    pub worker_relays: Option<bool>,
 }
 
 /// `POST /api/ui/network/relay-policy`: the principal decides which relays
@@ -202,11 +210,16 @@ pub(crate) async fn save_relay_policy(
     }
     let mut settings = state.auth.read().await.network.clone();
     settings.relay_policy = request.relay_policy;
+    if let Some(worker_relays) = request.worker_relays {
+        settings.worker_relays = worker_relays;
+    }
+    let worker_relays = settings.worker_relays;
     match apply_network_settings_with_key(&state, settings, true, None, None).await {
         Ok(synced_peers) => {
-            info!(policy = ?request.relay_policy, synced_peers, "relay policy set from the interface");
+            info!(policy = ?request.relay_policy, worker_relays, synced_peers, "relay policy set from the interface");
             Json(json!({
                 "relay_policy": request.relay_policy,
+                "worker_relays": worker_relays,
                 "synced_peers": synced_peers,
             }))
             .into_response()
@@ -320,6 +333,9 @@ pub(crate) fn settings_changes(before: &NetworkSettings, after: &NetworkSettings
             }
         ));
     }
+    if before.worker_relays != after.worker_relays {
+        out.push(flag(after.worker_relays, "workers relay for the members", "only admins relay for the members"));
+    }
     for (name, old, new) in [
         ("description", &before.description, &after.description),
         ("rules", &before.rules, &after.rules),
@@ -430,6 +446,7 @@ async fn apply_network_settings_with_key(
     }
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.relay_policy);
+    state.network.relay_gate().set_worker_relays(settings.worker_relays);
     // "Workers may use the models" lives in every worker's vouch: an admin
     // re-signs them now (the principal on its edit, a secondary admin when the
     // edit reaches it), instead of waiting for the next vouch round.

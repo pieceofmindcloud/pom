@@ -579,6 +579,8 @@ export interface NetworkSettings {
   deployments_visible_to?: EnrollmentRole[];
   /** Which relays the machines may use; absent reads as `all`. */
   relay_policy?: RelayPolicy;
+  /** Workers relay for the members too; absent or off, only the admins do. */
+  worker_relays?: boolean;
   location: NetworkLocation | null;
   /** GPU work metering; absent from an older node. */
   metering?: MeteringSettings;

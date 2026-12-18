@@ -2425,12 +2425,13 @@ network.countryRequired,Required for a public network,Obrigatório para uma rede
 network.description,Description,Descrição
 network.detached,Disconnected from network,Fora da rede
 network.directoryHost,Help other machines find public networks,Ajudar outras máquinas a encontrar redes públicas
-network.directoryHostHint,Keeps the signed list of public networks and answers machines looking for one. Automatic hosts while this machine is the principal of a public network the internet reaches.,Guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Automático hospeda enquanto esta máquina é a principal de uma rede pública que a internet alcança.
+network.directoryHostHint,"Keeps the signed list of public networks, answers machines looking for one and relays their pkarr records where the DHT does not answer them. Only an admin of a public network hosts; Automatic hosts while this machine is the principal of a public network the internet reaches.","Guarda a lista assinada de redes públicas, responde às máquinas que procuram uma e repassa seus registros pkarr onde a DHT não as atende. Só um administrador de uma rede pública hospeda; Automático hospeda enquanto esta máquina é a principal de uma rede pública que a internet alcança."
 network.directoryHostMode.auto,Automatic,Automático
 network.directoryHostMode.off,Off,Desligado
 network.directoryHostMode.on,On,Ligado
 network.directoryHostSaved,The directory choice applies within a minute.,A escolha do diretório vale em até um minuto.
 network.directoryHostState.hosting,Hosting the public directory,Hospedando o diretório público
+network.directoryHostState.needs_public_admin,Not hosting: only an admin of a public network hosts the directory,Não hospeda: só um administrador de uma rede pública hospeda o diretório
 network.directoryHostState.not_hosting,Not hosting the public directory,Não hospeda o diretório público
 network.directoryHostState.unreachable,Not hosting: the internet does not reach this machine,Não hospeda: a internet não alcança esta máquina
 network.download,Download,Baixar
@@ -2569,6 +2570,7 @@ network.relayClusterHint,"When the internet reaches this machine, members of thi
 network.relayDirectOnly,iroh is off on this machine: it serves no relay of any kind,iroh está desligado nesta máquina: ela não serve nenhum relay de nenhum tipo
 network.relayEveryone,Relay for any network,Servir de relé para qualquer rede
 network.relayEveryoneHint,"Makes this machine a public relay: nodes of other networks may use it too. A public relay never carries file transfers.","Torna esta máquina um relé público: nós de outras redes também podem usá-la. Um relé público nunca transporta arquivos."
+network.relayEveryoneNeedsPublic,"Only an admin of a public network relays for every network: make this network public first.","Só um administrador de uma rede pública faz relay para todas as redes: torne esta rede pública antes."
 network.relayFixed,Set on the command line for this run,Definido na linha de comando nesta execução
 network.relayPolicy.all,All relays,Todos os relays
 network.relayPolicy.allDetail,"n0's public relays, this network's dedicated relays and member relays. Machines behind NAT connect without an open port.","Relays públicos da n0, relays dedicados desta rede e relays de membros. Máquinas atrás de NAT conectam sem porta aberta."
@@ -2577,12 +2579,16 @@ network.relayPolicy.membersDetail,Dedicated relays (relay_peers) and machines of
 network.relayPolicy.none,No relay,Nenhum relay
 network.relayPolicy.noneDetail,"Direct connections only: local network, public address or an open port. Nothing passes through a relay.","Só conexões diretas: rede local, endereço público ou porta aberta. Nada passa por relay."
 network.relayPolicyFailed,Could not change the relay policy,Não foi possível alterar a regra de relays
-network.relayPolicyHowItWorks,"Traffic through a relay is already end-to-end encrypted: the relay cannot read it, but it sees which machines talk, when and how much. Each machine removes the relays this policy does not allow from its own list, so it never connects to them, and a machine that ignores the policy still cannot reach a compliant one through them. Before joining, the lobby and the public directory still use n0's relays.","O tráfego por um relay já é criptografado de ponta a ponta: o relay não consegue lê-lo, mas vê quais máquinas conversam, quando e quanto. Cada máquina tira da própria lista os relays que esta regra não permite, então nunca se conecta a eles, e uma máquina que ignore a regra ainda assim não alcança uma que a cumpre por eles. Antes de entrar na rede, o lobby e o diretório público continuam usando os relays da n0."
+network.relayPolicyHowItWorks,"Traffic through a relay is already end-to-end encrypted: the relay cannot read it, but it sees which machines talk, when and how much. Each machine removes the relays this policy does not allow from its own list, so it never connects to them, and a machine that ignores the policy still cannot reach a compliant one through them. Before joining, the lobby uses only the relays the network's own record names; no third-party relay is built in.","O tráfego por um relay já é criptografado de ponta a ponta: o relay não consegue lê-lo, mas vê quais máquinas conversam, quando e quanto. Cada máquina tira da própria lista os relays que esta regra não permite, então nunca se conecta a eles, e uma máquina que ignore a regra ainda assim não alcança uma que a cumpre por eles. Antes de entrar na rede, o lobby usa só os relays que o registro da própria rede indica; nenhum relay de terceiros vem embutido."
 network.relayPolicyNoneWarning,"Without a relay, a machine behind NAT (CGNAT, home or office router) without an open port cannot reach the others, and the anonymous relay of visitors stops. Make sure the machines see each other directly (same network, VPN or forwarded port) before choosing this.","Sem relay, uma máquina atrás de NAT (CGNAT, roteador de casa ou escritório) sem porta aberta não alcança as outras, e o relay anônimo dos visitantes para. Garanta que as máquinas se enxerguem direto (mesma rede, VPN ou porta liberada) antes de escolher isto."
 network.relayPolicyNotAuthority,Only the network's principal admin changes this.,Só o administrador principal da rede altera isto.
 network.relayPolicyPropagates,Every machine of the network applies it within a few seconds.,Todas as máquinas da rede aplicam em alguns segundos.
 network.relayPolicySubtitle,Which relays the machines of this network may use to reach each other,Quais relays as máquinas desta rede podem usar para se alcançar
 network.relayPolicyTitle,Relays,Relays
+network.relayPolicyWorkerRelays,Workers relay for the members too,Workers também fazem relay para os membros
+network.relayPolicyWorkerRelaysHint,"Off, only the admins relay for this network's machines, so a worker never sees who talks to whom. On, a worker the internet reaches relays too.","Desligado, só os administradores fazem relay para as máquinas desta rede, e um worker nunca vê quem conversa com quem. Ligado, um worker alcançável pela internet também faz relay."
+network.relayPolicyWorkerRelaysOff,Only admins relay for the members,Só administradores fazem relay para os membros
+network.relayPolicyWorkerRelaysOn,Workers relay for the members,Workers fazem relay para os membros
 network.relaySaveFailed,Could not save the relay options,Não foi possível salvar as opções de relé
 network.relaySaved,Relay options saved,Opções de relé salvas
 network.relaySavedDetail,They apply now; no restart is needed.,"Valem a partir de agora, sem reiniciar."

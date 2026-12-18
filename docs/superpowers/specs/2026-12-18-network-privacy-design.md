@@ -1,6 +1,7 @@
 # Spec: network privacy - members report to their admins, admins publish, the DHT is the only third party
 
-Status: proposed, 2026-12-18. Builds on the need-to-know workers spec
+Status: shipped, 2026-12-18 (all four phases; see section 11 for where the
+code differs from this text). Builds on the need-to-know workers spec
 (`2026-12-01-need-to-know-workers-design.md`) and the directory without
 gossip (`2026-12-13-directory-without-gossip-design.md`).
 
@@ -510,3 +511,34 @@ operator lists them (4.2, item 4).
   providers, MCP).
 - Running a public pkarr relay or directory service of POM's own, or
   shipping seed relay URLs in the binary.
+
+## 11. As shipped (2026-12-18)
+
+All four phases are in the branch, inside protocol 3. Where the code differs
+from the text above:
+
+- **Phase 3 is narrower.** UDP still carries announces and sweeps to the
+  operator's `--bootstrap` nodes: an `ip:port` has no endpoint id to dial, so
+  those nodes would otherwise be unreachable. Nothing else goes out on UDP,
+  and the `Heartbeat`/`LocalDiscover` messages are gone.
+- **Operator relays come from the command line only** (`--pkarr-relays` /
+  `POM_PKARR_RELAYS`); there is no `Config.pkarr_relays` field or screen.
+- **The admins' pkarr relays travel as a membership feed frame**
+  (`pkarr_relays`), not in the vouch or the settings; an earlier member
+  skips the unknown frame.
+- **Invite links (4.3) are deferred.** A machine with neither the DHT nor an
+  admin in reach needs `--pkarr-relays` the first time.
+- **`relay_hints` are unchanged.** A host's relay URLs reach the machines
+  through the host list and the feed, not the trust document.
+- **mDNS advertising is decided at startup** (`mdns_advertises`); joining a
+  network while running starts advertising on the next start.
+- **No screen state for "pkarr through relays"** on My machine and no "no
+  relay of its own" warning on Network settings yet; the relay policy panel
+  gained the `worker_relays` switch, and the relay cards lock "relay for
+  everyone" off a public network's admin (`public_role` in
+  `GET /api/ui/network/relay`).
+- **A pkarr relay is listed only with a public IPv6 address**: a machine
+  that needs one is usually without IPv4, so an IPv4-only host would not
+  help it.
+- The "two members stay alive on direct announces" test of 5.1 was not
+  added; the phase 1 tests of the direct announce cover the path.

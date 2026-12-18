@@ -463,6 +463,28 @@ impl PkarrNode {
             .ok()
     }
 
+    /// Writes another machine's signed packet to the DHT, as a pkarr relay
+    /// (`backend/pkarr_relays.rs`). DHT only: a host the DHT does not answer
+    /// relays nothing, so no record is passed from relay to relay.
+    pub async fn relay_publish(&self, packet: &SignedPacket) -> Result<()> {
+        if self.via_relays() {
+            anyhow::bail!("this host does not reach the DHT");
+        }
+        self.client.publish(packet).await?;
+        Ok(())
+    }
+
+    /// Looks another machine's packet up on the DHT, as a pkarr relay.
+    pub async fn relay_resolve(&self, key: &pkarr::PublicKey) -> Option<SignedPacket> {
+        if self.via_relays() {
+            return None;
+        }
+        self.client
+            .resolve(key, pkarr::ResolvePolicy::CacheFirst)
+            .await
+            .ok()
+    }
+
     /// Returns the `pk:` URI string for this node's public key.
     pub fn public_key_uri(&self) -> String {
         self.keypair.to_uri_string()

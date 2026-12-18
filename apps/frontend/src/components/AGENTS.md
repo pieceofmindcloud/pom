@@ -500,11 +500,16 @@ Per-file list:
 - `RelayOptions.tsx` - also `DirectoryHostChoice` ("Help other machines find
   public networks", `useDirectoryHost`, `/api/ui/network/directory-host`):
   Automatic / On / Off, saved live, locked while the command line fixed it,
+  its state `needs_public_admin` when On is chosen off a public network's admin,
   drawn under the relay cards and, behind a NAT, alone in the panel.
 - `RelayOptions.tsx` - Whom this machine relays for: three cards
   (`RelayChoices`: any network, with the "Recommended" badge, this network,
   file transfers of this network) read from `GET /api/ui/network/relay`
-  (`useRelayStatus`). `RelayOptions` saves each change at once with `POST`,
+  (`useRelayStatus`). "Any network" is locked, with the reason and without
+  the badge, while the node says `public_role: false` (only an admin of a
+  public network may relay for everyone; one already on can still be turned
+  off); the quick setup passes `publicRole` from the visibility it is about
+  to save, and suggests it only for a public network. `RelayOptions` saves each change at once with `POST`,
   which the node applies live, inside a panel or, with `section`, inside the
   caller's own section (Network settings); the quick setup uses
   `RelayChoices` as a draft and saves it at the end. Nothing is drawn while

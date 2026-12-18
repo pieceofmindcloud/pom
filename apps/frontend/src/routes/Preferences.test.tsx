@@ -150,12 +150,27 @@ describe("Preferences", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^nenhum relay/i }));
 
     await waitFor(() => {
-      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/relay-policy", { relay_policy: "none" });
+      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/relay-policy", { relay_policy: "none", worker_relays: false });
     });
     cleanup();
     mocks.relayPolicy = "none";
     mount(<Preferences administrative />);
     expect(screen.getByText(/sem relay, uma máquina atrás de nat/i)).toBeTruthy();
+    // With no relay at all there is no one to relay: the workers' switch leaves.
+    expect(screen.queryByTestId("relay-policy-worker-relays")).toBeNull();
+  });
+
+  it("lets the principal have the workers relay for the members too", async () => {
+    mocks.post.mockResolvedValue({ relay_policy: "all", worker_relays: true });
+    mount(<Preferences administrative />);
+
+    const workers = screen.getByTestId("relay-policy-worker-relays") as HTMLInputElement;
+    expect(workers.checked).toBe(false);
+    fireEvent.click(workers);
+
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/relay-policy", { relay_policy: "all", worker_relays: true });
+    });
   });
 
   it("keeps the relay choice read-only outside the principal", () => {

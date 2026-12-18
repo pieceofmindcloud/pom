@@ -222,7 +222,8 @@ Notable pairs:
   by volunteer directory hosts found through a Mainline DHT rendezvous and
   synced by digest, with a per-machine `directory_host` opt-out; the shared
   gossip topic was retired with protocol 3. All four phases shipped.
-- `2026-12-18-network-privacy-design.md` - proposed: members report only to
+- `2026-12-18-network-privacy-design.md` - shipped (section 11 lists the
+  differences): members report only to
   their network's admins (announce targets per network, receivers check the
   caller, no announce on UDP), pkarr on the DHT first and only for a network
   that needs it, falling back to pkarr relays that directory hosts run when

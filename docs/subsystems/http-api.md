@@ -69,8 +69,19 @@ last):
   node's own record, and POST, the digest and the hosts answer 403
   `not_hosting` (`p2p-network.md`, "Federated directory of public networks").
   `GET/POST /api/ui/network/directory-host` (`LocalOnly`) read and save that
-  choice: `{mode, effective, fixed, state: hosting|not_hosting|unreachable,
-  announces, hosts_known}`, `POST {mode}`.
+  choice: `{mode, effective, fixed, state: hosting|not_hosting|unreachable|needs_public_admin,
+  announces, hosts_known}`, `POST {mode}`; `on` off an admin of a public
+  network is 403 `public_role_needs_public_admin`. A host entry also carries
+  `pkarr_relays` (the host's relay URLs, only while its DHT answers and it has
+  a public IPv6 address).
+- **pkarr relay** (`backend/pkarr_relays.rs`, public, body limit 2 KiB):
+  `PUT /api/public/pkarr/<z-base-32 key>` takes a signed packet in pkarr's
+  relay payload form and publishes it to the DHT (204; 400
+  `invalid_signed_packet` / `packet_too_large`, 409 `not_newer`), `GET`
+  answers it (`application/pkarr.org/relays#payload`, 404 when unknown).
+  Served only on a directory host (404 `not_hosting` elsewhere), refused while
+  the host's DHT does not answer (502 `dht_unreachable`), and budgeted per
+  source IP (429). See `p2p-network.md`, "Directory hosts".
 - **Public networks** (`gateway/http.rs`, no authentication): `GET
   /api/public/network` (the local network, when public) and `GET
   /api/public/networks` (local, directory and the live peers' pkarr records) return
@@ -537,8 +548,11 @@ source of the scope the gateway enforces:
   advertised address (`POST /api/ui/network/advertise-addr`), its own name
   (`POST /api/ui/network/node-name`), its own relay
   options (`GET`/`POST /api/ui/network/relay`: `everyone`, `cluster`,
-  `transfers`, `anonymous`; the answer adds the state and `anonymous_relays`,
-  how many visitors' anonymous relays this node holds passes for), leaving/rejoining
+  `transfers`, `anonymous`; the answer adds the state, `anonymous_relays`,
+  how many visitors' anonymous relays this node holds passes for, and
+  `public_role`, whether this machine may relay for everyone; saving
+  `everyone` off an admin of a public network is 403
+  `public_role_needs_public_admin`), leaving/rejoining
   the network (`/api/ui/leave`, `/api/ui/rejoin`) and the node's local plugins
   (`/api/ui/plugins*`: activating licenses, GitHub repositories, installing,
   updating and the plugin UIs);
@@ -2197,11 +2211,14 @@ TLS between nodes has no switch: it is always on (`p2p-network.md`, section
 the rank that will run the call.
 
 **`POST /api/ui/network/relay-policy`** - body `{ relay_policy: "all" |
-"members" | "none" }`, `PrincipalOnly`: which iroh relays every machine may
-use (`p2p-network.md`, "The network's relay policy"). It saves the policy in
-the principal's `NetworkSettings` and sends the document to the members, who
-apply it at once; the answer is `{ relay_policy, synced_peers }`. The policy is
-read in `GET /api/ui/network/info` (`network.relay_policy`). `POST
+"members" | "none", worker_relays?: bool }`, `PrincipalOnly`: which iroh
+relays every machine may use (`p2p-network.md`, "The network's relay
+policy") and whether workers relay for the members too (absent keeps the
+saved value; off, only admins do). It saves both in the principal's
+`NetworkSettings` and sends the document to the members, who apply it at
+once; the answer is `{ relay_policy, worker_relays, synced_peers }`. Both are
+read in `GET /api/ui/network/info` (`network.relay_policy`,
+`network.worker_relays`). `POST
 /api/ui/network/settings` never changes it: it keeps the value already saved,
 so a screen that does not know the field cannot reset it.
 

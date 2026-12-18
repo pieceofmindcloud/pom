@@ -574,6 +574,19 @@ fn brand_network_fallback() -> String {
     format!("{}-local", crate::brand::slug())
 }
 
+/// The settings a machine's own network starts with. A network created
+/// from now on uses its own relays only: n0's public relays stay out until
+/// its principal allows them (network privacy spec, 6.1). A saved network
+/// keeps the policy it was saved with.
+pub(crate) fn new_local_network_settings(name: &str) -> crate::config::NetworkSettings {
+    crate::config::NetworkSettings {
+        public_name: name.to_string(),
+        visibility: crate::config::NetworkVisibility::Local,
+        relay_policy: crate::config::RelayPolicy::Members,
+        ..Default::default()
+    }
+}
+
 /// Gives a machine without a network one of its own, with no question asked:
 /// this node is its admin, the network is named after the host, and
 /// discovery is off (`NetworkVisibility::Local`), so nothing is announced and
@@ -595,11 +608,7 @@ pub async fn bootstrap_local_network(
         Some(name) if !name.is_empty() => local_network_name(name),
         _ => local_network_name(&sysmon::sample().await.hostname),
     };
-    let network = crate::config::NetworkSettings {
-        public_name: name.clone(),
-        visibility: crate::config::NetworkVisibility::Local,
-        ..Default::default()
-    };
+    let network = new_local_network_settings(&name);
     crate::config::validate_network_settings(&network)?;
     let metadata = trust_metadata_from_network(&network, &[], &[])?;
     let (document, _fingerprint, _public_key) =

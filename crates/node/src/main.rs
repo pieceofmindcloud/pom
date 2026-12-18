@@ -1785,8 +1785,11 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
         );
     }
     // The network's relay policy holds from the first relay map on.
-    net.relay_gate()
-        .set_policy(args.auth.read().await.network.relay_policy);
+    {
+        let settings = &args.auth.read().await.network;
+        net.relay_gate().set_policy(settings.relay_policy);
+        net.relay_gate().set_worker_relays(settings.worker_relays);
+    }
     net.set_policy_principal_pubkey(primary_authority_pubkey);
     // TLS between nodes is always on: set before the probing task, so no
     // URL is ever built as plain HTTP.

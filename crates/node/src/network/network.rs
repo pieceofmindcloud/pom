@@ -131,6 +131,17 @@ pub struct RelayGate {
     /// The network's `RelayPolicy` (`as_u8`): with `none` this node relays
     /// for nobody, whatever the options above say.
     policy: std::sync::atomic::AtomicU8,
+    /// This machine is an admin of the network, refreshed by the policy
+    /// round. Only an admin offers the member relay (network privacy spec,
+    /// 6.1) unless the network lets workers relay (`worker_relays`).
+    admin: AtomicBool,
+    /// The network's `NetworkSettings.worker_relays`.
+    worker_relays: AtomicBool,
+    /// This machine is an admin of a public network
+    /// (`registry::is_public_admin`), refreshed by the policy round: relaying
+    /// for everyone is a public role and counts only then (network privacy
+    /// spec, 6.2).
+    public_admin: AtomicBool,
     /// Every endpoint that asked to connect, for the tests to read what a
     /// relay learns.
     #[cfg(test)]
@@ -179,6 +190,9 @@ impl RelayGate {
             members: std::sync::RwLock::new(Default::default()),
             url: std::sync::RwLock::new(None),
             policy: std::sync::atomic::AtomicU8::new(0),
+            admin: AtomicBool::new(false),
+            worker_relays: AtomicBool::new(false),
+            public_admin: AtomicBool::new(false),
             anonymous: AtomicBool::new(false),
             direct_only: AtomicBool::new(false),
             passes: std::sync::RwLock::new(None),
@@ -224,6 +238,35 @@ impl RelayGate {
 
     pub fn set_policy(&self, policy: crate::config::RelayPolicy) {
         self.policy.store(policy.as_u8(), Ordering::Relaxed);
+    }
+
+    /// Whether this machine is an admin of the network (the policy round).
+    pub fn set_admin(&self, admin: bool) {
+        self.admin.store(admin, Ordering::Relaxed);
+    }
+
+    /// Whether this machine is an admin of a public network (the policy
+    /// round). Answers whether that changes what this node relays: the
+    /// round warns once when a requested public relay stops or starts.
+    pub fn set_public_admin(&self, public_admin: bool) -> bool {
+        public_admin != self.public_admin.swap(public_admin, Ordering::Relaxed)
+    }
+
+    /// Relaying for everyone was asked for (the screen or `--serve-relay`),
+    /// whether or not this machine may serve it.
+    pub fn everyone_requested(&self) -> bool {
+        self.everyone.load(Ordering::Relaxed)
+    }
+
+    /// The network's `worker_relays` setting.
+    pub fn set_worker_relays(&self, worker_relays: bool) {
+        self.worker_relays.store(worker_relays, Ordering::Relaxed);
+    }
+
+    /// May this machine be a member relay: an admin, or any member while
+    /// the network lets workers relay.
+    fn member_relay_allowed(&self) -> bool {
+        self.admin.load(Ordering::Relaxed) || self.worker_relays.load(Ordering::Relaxed)
     }
 
     pub fn anonymous_serving(&self) -> bool {
@@ -305,7 +348,10 @@ impl RelayGate {
 
     /// A public relay: it relays for any node of any network.
     pub fn everyone(&self) -> bool {
-        !self.direct_only() && self.policy().allows_any() && self.everyone.load(Ordering::Relaxed)
+        !self.direct_only()
+            && self.policy().allows_any()
+            && self.public_admin.load(Ordering::Relaxed)
+            && self.everyone.load(Ordering::Relaxed)
     }
 
     /// Whether this node relays at all right now.
@@ -314,7 +360,9 @@ impl RelayGate {
             && self.policy().allows_any()
             && self.available.load(Ordering::Relaxed)
             && (self.everyone()
-                || (self.cluster.load(Ordering::Relaxed) && self.reachable.load(Ordering::Relaxed)))
+                || (self.cluster.load(Ordering::Relaxed)
+                    && self.reachable.load(Ordering::Relaxed)
+                    && self.member_relay_allowed()))
     }
 
     /// What goes into the announce.
@@ -7272,6 +7320,47 @@ mod tests {
         assert!(!network.path_carries_transfers(None).await);
     }
 
+    /// The gate of an admin of a public network, which every relay role is
+    /// open to.
+    fn admin_gate(everyone: bool, cluster: bool, transfers: bool) -> RelayGate {
+        let gate = RelayGate::new(everyone, cluster, transfers);
+        gate.set_admin(true);
+        gate.set_public_admin(true);
+        gate
+    }
+
+    /// Relaying is an admin's job (network privacy spec, 6.1, 6.2): a worker
+    /// never offers the member relay unless the network lets workers relay,
+    /// and relaying for everyone counts only on an admin of a public network.
+    #[test]
+    fn only_an_admin_relays_unless_the_network_lets_workers() {
+        let member = crate::p2p::random_endpoint_id().to_string();
+        let stranger = crate::p2p::random_endpoint_id().to_string();
+        let worker = RelayGate::new(false, true, true);
+        worker.set_members([member.clone()]);
+        worker.set_reachable(true);
+        worker.set_url(Some("http://203.0.113.9:52777".into()));
+        assert!(!worker.serving());
+        assert_eq!(worker.offer(), None);
+        assert!(!worker.allows(&member, None, "conn-1"));
+
+        worker.set_worker_relays(true);
+        assert!(worker.serving());
+        assert!(worker.allows(&member, None, "conn-2"));
+        worker.set_worker_relays(false);
+        worker.set_admin(true);
+        assert!(worker.allows(&member, None, "conn-3"), "an admin relays for its members");
+
+        let public = RelayGate::new(true, true, true);
+        public.set_admin(true);
+        assert!(!public.everyone(), "an admin of a private network");
+        assert!(!public.allows(&stranger, None, "conn-4"));
+        assert!(public.set_public_admin(true), "the change is reported");
+        assert!(!public.set_public_admin(true), "and only the change");
+        assert!(public.everyone());
+        assert!(public.allows(&stranger, None, "conn-5"));
+    }
+
     /// A network whose policy allows no relay: this node relays for nobody,
     /// members, the public or pass holders, and offers nothing; `members`
     /// keeps relaying for the cluster.
@@ -7279,7 +7368,7 @@ mod tests {
     fn a_network_without_relays_makes_no_node_relay() {
         use crate::config::RelayPolicy;
         let member = crate::p2p::random_endpoint_id().to_string();
-        let gate = RelayGate::new(true, true, true);
+        let gate = admin_gate(true, true, true);
         gate.set_members([member.clone()]);
         gate.set_reachable(true);
         gate.set_url(Some("http://203.0.113.9:52777".into()));
@@ -7309,7 +7398,7 @@ mod tests {
         use crate::config::RelayPolicy;
         let member = crate::p2p::random_endpoint_id().to_string();
         let stranger = crate::p2p::random_endpoint_id().to_string();
-        let gate = RelayGate::new(true, true, true);
+        let gate = admin_gate(true, true, true);
         gate.set_members([member.clone()]);
         gate.set_reachable(true);
         gate.set_url(Some("http://203.0.113.9:52777".into()));
@@ -7404,7 +7493,7 @@ mod tests {
     fn a_node_relays_for_its_cluster_only_when_the_internet_reaches_it() {
         let member = crate::p2p::random_endpoint_id().to_string();
         let stranger = crate::p2p::random_endpoint_id().to_string();
-        let gate = RelayGate::new(false, true, true);
+        let gate = admin_gate(false, true, true);
         gate.set_members([member.clone()]);
         assert!(!gate.serving());
         assert_eq!(gate.offer(), None);
@@ -7429,7 +7518,7 @@ mod tests {
         assert!(!gate.allows(&member, None, "conn-4"));
         gate.set_available(true);
 
-        let off = RelayGate::new(false, false, true);
+        let off = admin_gate(false, false, true);
         off.set_reachable(true);
         off.set_members([member.clone()]);
         assert!(
@@ -7437,7 +7526,7 @@ mod tests {
             "cluster relay turned off"
         );
 
-        let public = RelayGate::new(true, true, false);
+        let public = admin_gate(true, true, false);
         assert!(public.allows(&stranger, None, "conn-6"));
         assert_eq!(
             public.offer(),
@@ -7452,7 +7541,7 @@ mod tests {
         // stays whatever is saved.
         gate.set(false, false, true);
         assert!(!gate.allows(&member, None, "conn-7"));
-        let fixed = RelayGate::new(false, true, true).with_overrides(RelayOverrides {
+        let fixed = admin_gate(false, true, true).with_overrides(RelayOverrides {
             everyone: true,
             no_cluster: false,
             no_transfers: true,

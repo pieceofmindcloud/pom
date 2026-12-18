@@ -773,8 +773,10 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   node's embedded relay does not serve it. `examples/relay-node/docker-compose.yml`
   is the example of a dedicated relay, outside the network it serves.
 - **The network's relay policy** (`NetworkSettings.relay_policy`, set only by
-  the principal through `POST /api/ui/network/relay-policy`, absent reads as
-  `all`): `all` keeps the map above; `members` takes n0's public relays out
+  the principal through `POST /api/ui/network/relay-policy`; a network created
+  from this release on starts on `members`, `setup::new_local_network_settings`,
+  and a saved network keeps what it had, absent reading as `all`): `all` keeps
+  the map above; `members` takes n0's public relays out
   of every machine's map, leaving the dedicated and member relays; `none`
   takes every relay out, and the node relays for nobody (`RelayGate` checks
   the policy in `serving`, `everyone`, `anonymous_serving` and `allows`) and
@@ -789,9 +791,9 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   reach a compliant one through such a relay. Without any relay iroh still
   dials direct paths (LAN, mDNS, public or announced address) but cannot
   punch a NAT, so a machine behind NAT without an open port is unreachable.
-  Before a node joins (lobby, public directory) it still uses n0's relays,
-  since the policy is not yet known there; pkarr lookups are not relays and
-  are not affected.
+  Before a node joins, the lobby client starts with no relay and uses only
+  the relay URLs the principal's own pkarr record names (section 6.1); pkarr
+  lookups are not relays and are not affected.
 - **Hole punching.** iroh punches the NAT on its own, coordinated over the
   relay, and moves the same connection from the relay path to a direct one when
   it closes. There is no separate event to wire, nor a reservation to ask for:
@@ -808,8 +810,17 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   `relay.everyone` in the config file): that is a public relay. Otherwise a
   node the internet reaches (the NAT report says its public address is one of
   its own interfaces, or `--public-addr`) relays for the **admitted members of
-  its own cluster** and nobody else; this is on by default and
-  `relay.cluster: false` (`--no-cluster-relay`) turns it off. A node behind NAT
+  its own cluster** and nobody else, when it is an **admin** of that network
+  (`RelayGate::set_admin`, set each policy round from the chain) or the
+  network lets its workers relay too (`NetworkSettings.worker_relays`, off by
+  default, the principal's switch beside the relay policy): a relay sees who
+  talks to whom, which is an admin's to see (network privacy spec, 6.1). This
+  is on by default and `relay.cluster: false` (`--no-cluster-relay`) turns it
+  off. Relaying for everyone is a public role: it is honoured only on an
+  admin of a public network (`RelayGate::set_public_admin`, from
+  `registry::is_public_admin` over the own network and every membership), the
+  save route refuses it elsewhere (403 `public_role_needs_public_admin`), and
+  `GET /api/ui/network/relay` says whether this machine may (`public_role`). A node behind NAT
   relays for nobody. An iroh relay cannot tell an endpoint that makes it its
   home from one that only sends through it, so a member relay admits members
   only, sender included: a candidate that is not a member yet reaches a member
@@ -887,9 +898,12 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
 - **mDNS** (`iroh-mdns-address-lookup`): resolves keys on the LAN, as one of
   the endpoint's address lookups, which is how a member finds its principal
   on a LAN without internet. An endpoint it finds is never an announce
-  target. It is always on: `advertise_addr` is a priority hint, not
+  target. Lookups are always on: `advertise_addr` is a priority hint, not
   isolation, and the LAN is the shortest path between two nodes on the same
-  network.
+  network. The machine advertises itself on the LAN only while it is in a
+  network someone else can reach - its own network not detached, or at least
+  one remote membership (`discovery::mdns_advertises`, decided at startup): a
+  machine alone tells the LAN nothing.
 - **Request/response protocols.** One ALPN per protocol, served by an
   `iroh::protocol::Router`: the inference tunnel (`/pom/infer-tunnel/1.0.0`),
   its streamed twin for gateway calls (`/pom/infer-tunnel-stream/1.0.0`),
@@ -1062,15 +1076,30 @@ role any machine takes on. `Config.directory_host` (`auto`, `on`, `off`;
 `--directory-host` / `POM_DIRECTORY_HOST` fixes it for a run) decides: `off`
 answers only its own network's record and takes none (403 `not_hosting`),
 `auto` and `on` answer and take records as every node did before, and a
-machine *hosts* - syncs with other hosts and lists itself - with `on`, or
-with `auto` while it is the principal of a public network the NAT report says
-the internet reaches. A reachable host with iroh on announces its gateway
+machine *hosts* - syncs with other hosts and lists itself - with `on` while
+it is an admin of a public network (`directory_hosts::public_admin`; the
+route refuses `on` elsewhere with 403 `public_role_needs_public_admin` and
+the status reads `needs_public_admin`), or with `auto` while it is the
+principal of a public network the NAT report says the internet reaches.
+
+A host also serves a **pkarr relay** at `/api/public/pkarr/<z-base-32 key>`
+(`backend/pkarr_relays.rs`, pkarr's relay protocol): `PUT` takes a signed
+packet (verified, at most 1000 bytes of DNS, refused when not newer than the
+one it holds) and publishes it to the DHT, `GET` answers from a cache (4096
+records, 2 h) or the DHT. It is open to anyone, with a budget per source IP
+(a burst of 20, then 30 a minute: 429), closed off a host (404
+`not_hosting`) and refused while the host's own DHT does not answer (502).
+A host lists its relay URL in its host entry only while the DHT answers it
+and it has a public IPv6 address (a machine that needs a relay is usually
+one without IPv4), and an admin sends its own over the membership feed. A reachable host with iroh on announces its gateway
 port on the Mainline DHT under `SHA1("<slug>-directory/1")` every 30 min
 (`mainline` crate, IPv4 only, see the spec); a machine looking for hosts asks
 the same hash (`get_peers`). Hosts also list each other at
 `GET /api/public/directory/hosts` (`{pkarr_key, addrs, gateway_port,
-seen_at}`, keyed hosts heard within the hour), and the seeds are the
-built-in directory relay keys, resolved through pkarr. A keyed host is
+seen_at}`, keyed hosts heard within the hour, each with its `pkarr_relays`),
+and the seeds are the directory relay keys the operator configured
+(`POM_DIRECTORY_RELAYS`, `relay_peers`), resolved through pkarr; none is
+built in. A keyed host is
 dialed with the client pinned to its key; an address the rendezvous gave is
 dialed unpinned, since every record is validated anyway. Every 10 min a host
 compares digests with up to 3 hosts (`GET /api/public/directory/digest`,
@@ -2106,14 +2135,16 @@ forge one or point it at another key. The descriptive fields (name, city,
 `public_stats`) are as the answering node reports them.
 
 Which relays a fresh installation asks: `DEFAULT_DIRECTORY_RELAYS`
-(`network_lobby.rs`, one relay key today), the `POM_DIRECTORY_RELAYS` environment
+(`network_lobby.rs`, empty: no third party is built in), the `POM_DIRECTORY_RELAYS` environment
 variable (comma separated `pk:` keys), the `relay_peers` already in the
 config, and the keys typed in the wizard. They are keys, resolved through
 pkarr at dial time, never addresses.
 
 The candidate's side is `LobbyClient`: a small endpoint of its own under the
-derived transport key, dial only, on an ephemeral port and n0's relays, that
-resolves the publisher's `pk:` key through pkarr at dial time. It is separate
+derived transport key, dial only, on an ephemeral port and with no relay
+(`RelayMode::Disabled`), that resolves the publisher's `pk:` key through
+pkarr at dial time and adds the relay URLs that record names
+(`insert_relay`) before dialing. It is separate
 from the node's endpoint on
 purpose, so it also runs in setup mode, where the node has no cluster yet. It
 is started on first use (`network_lobby::client`). End to end coverage of the

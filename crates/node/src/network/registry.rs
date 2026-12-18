@@ -213,8 +213,7 @@ impl NetworkRegistry {
                     }
                 }
             }
-            P2PMessage::PeerRequest { from: node }
-            | P2PMessage::Heartbeat { node_id: node, .. } => {
+            P2PMessage::PeerRequest { from: node } => {
                 if self.own.peers.read().await.contains_key(node) {
                     return UdpMessageContext {
                         network: self.own.clone(),

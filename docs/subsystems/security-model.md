@@ -52,7 +52,7 @@ are either workers or visitors.
   with visitors only to a requester it knows as an admin or a worker
   (`Network::peer_list_for`). The role is the peer's roster vouch, else its
   announced profile. A visitor's own announce goes straight to
-  its admins, never on the LAN broadcast
+  its admins, and no announce goes on the LAN
   (`p2p-network.md`, "Admission before the `peers` table").
 - Since phase B of the admin-hub routing a **worker** delegates its generation
   requests to an admin entry node too, always (no escape hatch). The entry
@@ -570,8 +570,7 @@ plugin never sees a cookie. Design:
 - **Unsigned peer snapshots**: a `PeerList` never moves the addresses of a peer
   heard first hand in the last 30 s, but can seed a forged address for a peer
   not yet known; TLS pinning then refuses it, so that is a denial of service at
-  most. The UDP `Heartbeat` is unsigned and can keep a departed peer looking
-  alive.
+  most.
 - **Clock skew** beyond 30 s breaks token checks between the affected nodes.
 - **Plugins** enforce roles themselves through `caller.role`.
 - **Local mode without a password**: the gate admits every loopback request as

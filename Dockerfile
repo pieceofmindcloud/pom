@@ -205,6 +205,9 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
 FROM build-base AS frontend
 
 COPY apps/frontend/package.json apps/frontend/package-lock.json apps/frontend/
+# `@openuidev/lang-core` (the Chat's widgets) reports each install to its
+# authors unless told not to; a build of POM reports nothing.
+ENV OPENUI_TELEMETRY_DISABLED=1
 # Retries: a cold npm cache downloads every package at once, and one reset
 # connection used to fail the whole image build.
 RUN --mount=type=cache,target=/root/.npm \

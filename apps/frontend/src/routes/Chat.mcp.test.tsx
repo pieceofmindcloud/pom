@@ -391,8 +391,12 @@ describe("Chat with plugin tools", () => {
     await sendText("manda");
     await screen.findByText("pronto");
     expect(screen.getByTestId("chat-tool-calls")).toBeTruthy();
+    const modelMark = /model used at conversation start|modelo usado no início da conversa/;
+    expect(screen.getByText(modelMark)).toBeTruthy();
     fireEvent.click(screen.getByTestId("chat-calm-toggle"));
     expect(screen.queryByTestId("chat-tool-calls")).toBeNull();
+    // Nor the model's name between the turns.
+    expect(screen.queryByText(modelMark)).toBeNull();
     expect(screen.getByText("pronto")).toBeTruthy();
     fireEvent.click(screen.getByTestId("chat-calm-toggle"));
     expect(screen.getByTestId("chat-tool-calls")).toBeTruthy();

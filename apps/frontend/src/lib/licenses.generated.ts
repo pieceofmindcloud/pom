@@ -17,6 +17,13 @@ export const POM_LICENSE = {
 
 export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
   {
+    "name": "@ag-ui/core",
+    "version": "0.0.53",
+    "license": "Not declared",
+    "repository": "https://www.npmjs.com/package/@ag-ui/core",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "@agentclientprotocol/sdk",
     "version": "1.5.0",
     "license": "Apache-2.0",
@@ -28,6 +35,41 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "7.29.7",
     "license": "MIT",
     "repository": "https://github.com/babel/babel",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@date-fns/tz",
+    "version": "1.5.0",
+    "license": "MIT",
+    "repository": "https://github.com/date-fns/date-fns",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@floating-ui/core",
+    "version": "1.8.1",
+    "license": "MIT",
+    "repository": "https://github.com/floating-ui/floating-ui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@floating-ui/dom",
+    "version": "1.8.1",
+    "license": "MIT",
+    "repository": "https://github.com/floating-ui/floating-ui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@floating-ui/react-dom",
+    "version": "2.1.10",
+    "license": "MIT",
+    "repository": "https://github.com/floating-ui/floating-ui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@floating-ui/utils",
+    "version": "0.2.13",
+    "license": "MIT",
+    "repository": "https://github.com/floating-ui/floating-ui",
     "ecosystem": "frontend"
   },
   {
@@ -171,10 +213,353 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "@openuidev/devtools",
+    "version": "0.3.2",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/lang-core",
+    "version": "1.3.1",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/observability",
+    "version": "0.0.4",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/react-components",
+    "version": "0.0.8",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/react-headless",
+    "version": "0.20.6",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/react-lang",
+    "version": "1.3.1",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@openuidev/react-ui",
+    "version": "0.20.6",
+    "license": "MIT",
+    "repository": "https://github.com/thesysdev/openui",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-accordion",
+    "version": "1.3.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-arrow",
+    "version": "1.1.21",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-aspect-ratio",
+    "version": "1.2.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-checkbox",
+    "version": "1.4.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-collapsible",
+    "version": "1.2.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-collection",
+    "version": "1.2.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-compose-refs",
+    "version": "1.1.7",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-context",
+    "version": "1.3.2",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-dialog",
+    "version": "1.3.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-direction",
+    "version": "1.2.2",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-dismissable-layer",
+    "version": "1.2.5",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-dropdown-menu",
+    "version": "2.3.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-focus-guards",
+    "version": "1.2.2",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-focus-scope",
+    "version": "1.3.5",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-id",
+    "version": "1.1.7",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-label",
+    "version": "2.1.21",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-menu",
+    "version": "2.3.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-popper",
+    "version": "1.5.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-portal",
+    "version": "1.3.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-presence",
+    "version": "1.1.15",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-primitive",
+    "version": "2.2.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-radio-group",
+    "version": "1.5.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-roving-focus",
+    "version": "1.2.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-select",
+    "version": "2.5.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-separator",
+    "version": "1.2.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-slider",
+    "version": "1.7.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-slot",
+    "version": "1.5.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-switch",
+    "version": "1.4.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-tabs",
+    "version": "1.2.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-toggle",
+    "version": "1.2.5",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-toggle-group",
+    "version": "1.2.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-tooltip",
+    "version": "1.5.1",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-callback-ref",
+    "version": "1.1.7",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-controllable-state",
+    "version": "1.3.4",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-effect-event",
+    "version": "0.0.7",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-is-hydrated",
+    "version": "0.1.5",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-layout-effect",
+    "version": "1.1.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-use-size",
+    "version": "1.1.8",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/react-visually-hidden",
+    "version": "1.2.17",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@radix-ui/utils",
+    "version": "0.0.6",
+    "license": "MIT",
+    "repository": "https://github.com/radix-ui/primitives",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "@remix-run/router",
     "version": "1.23.3",
     "license": "MIT",
     "repository": "https://github.com/remix-run/react-router",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@sindresorhus/is",
+    "version": "4.6.0",
+    "license": "MIT",
+    "repository": "https://github.com/sindresorhus/is",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@tabby_ai/hijri-converter",
+    "version": "1.0.5",
+    "license": "MIT",
+    "repository": "https://www.npmjs.com/package/@tabby_ai/hijri-converter",
     "ecosystem": "frontend"
   },
   {
@@ -189,6 +574,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "5.101.4",
     "license": "MIT",
     "repository": "https://github.com/TanStack/query",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@tanstack/react-table",
+    "version": "8.21.3",
+    "license": "MIT",
+    "repository": "https://github.com/TanStack/table",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@tanstack/table-core",
+    "version": "8.21.3",
+    "license": "MIT",
+    "repository": "https://github.com/TanStack/table",
     "ecosystem": "frontend"
   },
   {
@@ -297,6 +696,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "@types/katex",
+    "version": "0.16.8",
+    "license": "MIT",
+    "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "@types/mdast",
     "version": "4.0.4",
     "license": "MIT",
@@ -327,6 +733,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
   {
     "name": "@types/react",
     "version": "18.3.31",
+    "license": "MIT",
+    "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "@types/react-dom",
+    "version": "18.3.7",
     "license": "MIT",
     "repository": "https://github.com/DefinitelyTyped/DefinitelyTyped",
     "ecosystem": "frontend"
@@ -458,6 +871,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "char-regex",
+    "version": "1.0.2",
+    "license": "MIT",
+    "repository": "https://github.com/Richienb/char-regex",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "character-entities",
     "version": "2.0.2",
     "license": "MIT",
@@ -497,6 +917,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "2.0.3",
     "license": "MIT",
     "repository": "https://github.com/wooorm/comma-separated-tokens",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "commander",
+    "version": "8.3.0",
+    "license": "MIT",
+    "repository": "https://github.com/tj/commander.js",
     "ecosystem": "frontend"
   },
   {
@@ -612,6 +1039,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "d3-selection",
+    "version": "3.0.1",
+    "license": "ISC",
+    "repository": "https://github.com/d3/d3-selection",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "d3-shape",
     "version": "3.2.0",
     "license": "ISC",
@@ -637,6 +1071,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "3.0.1",
     "license": "ISC",
     "repository": "https://github.com/d3/d3-timer",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "date-fns",
+    "version": "4.4.0",
+    "license": "MIT",
+    "repository": "https://github.com/date-fns/date-fns",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "date-fns-jalali",
+    "version": "4.1.0-0",
+    "license": "MIT",
+    "repository": "https://github.com/date-fns-jalali/date-fns-jalali",
     "ecosystem": "frontend"
   },
   {
@@ -675,6 +1123,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "detect-node-es",
+    "version": "1.1.0",
+    "license": "MIT",
+    "repository": "https://github.com/thekashey/detect-node",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "devlop",
     "version": "1.1.0",
     "license": "MIT",
@@ -707,6 +1162,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "1.1.1",
     "license": "MIT",
     "repository": "https://github.com/jonathanong/ee-first",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "emojilib",
+    "version": "2.4.0",
+    "license": "MIT",
+    "repository": "https://github.com/muan/emojilib",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "emoticon",
+    "version": "4.1.0",
+    "license": "MIT",
+    "repository": "https://github.com/wooorm/emoticon",
     "ecosystem": "frontend"
   },
   {
@@ -836,10 +1305,24 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "fault",
+    "version": "1.0.4",
+    "license": "MIT",
+    "repository": "https://github.com/wooorm/fault",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "finalhandler",
     "version": "2.1.1",
     "license": "MIT",
     "repository": "https://github.com/pillarjs/finalhandler",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "format",
+    "version": "0.2.2",
+    "license": "MIT",
+    "repository": "https://github.com/samsonjs/format",
     "ecosystem": "frontend"
   },
   {
@@ -878,6 +1361,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "get-nonce",
+    "version": "1.0.1",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/get-nonce",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "get-proto",
     "version": "1.0.1",
     "license": "MIT",
@@ -889,6 +1379,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "2.0.0",
     "license": "ISC",
     "repository": "https://github.com/Flet/github-slugger",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "goober",
+    "version": "2.1.19",
+    "license": "MIT",
+    "repository": "https://github.com/cristianbote/goober",
     "ecosystem": "frontend"
   },
   {
@@ -913,10 +1410,24 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "hast-util-from-dom",
+    "version": "5.0.1",
+    "license": "ISC",
+    "repository": "https://github.com/syntax-tree/hast-util-from-dom",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "hast-util-from-html",
     "version": "2.0.3",
     "license": "MIT",
     "repository": "https://github.com/syntax-tree/hast-util-from-html",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "hast-util-from-html-isomorphic",
+    "version": "2.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/syntax-tree/hast-util-from-html-isomorphic",
     "ecosystem": "frontend"
   },
   {
@@ -1029,6 +1540,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "11.11.1",
     "license": "BSD-3-Clause",
     "repository": "https://github.com/highlightjs/highlight.js",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "highlight.js",
+    "version": "10.7.3",
+    "license": "BSD-3-Clause",
+    "repository": "https://github.com/highlightjs/highlight.js",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "highlightjs-vue",
+    "version": "1.0.0",
+    "license": "CC0-1.0",
+    "repository": "https://github.com/highlightjs/highlightjs-vue",
     "ecosystem": "frontend"
   },
   {
@@ -1200,6 +1725,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "katex",
+    "version": "0.16.47",
+    "license": "MIT",
+    "repository": "https://github.com/KaTeX/KaTeX",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "leaflet",
     "version": "1.9.4",
     "license": "BSD-2-Clause",
@@ -1208,6 +1740,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
   },
   {
     "name": "lodash",
+    "version": "4.18.1",
+    "license": "MIT",
+    "repository": "https://github.com/lodash/lodash",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "lodash-es",
     "version": "4.18.1",
     "license": "MIT",
     "repository": "https://github.com/lodash/lodash",
@@ -1232,6 +1771,27 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "3.3.0",
     "license": "MIT",
     "repository": "https://github.com/wooorm/lowlight",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "lowlight",
+    "version": "1.20.0",
+    "license": "MIT",
+    "repository": "https://github.com/wooorm/lowlight",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "lucide-react",
+    "version": "0.562.0",
+    "license": "ISC",
+    "repository": "https://github.com/lucide-icons/lucide",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "lucide-react",
+    "version": "0.575.0",
+    "license": "ISC",
+    "repository": "https://github.com/lucide-icons/lucide",
     "ecosystem": "frontend"
   },
   {
@@ -1312,6 +1872,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "mdast-util-math",
+    "version": "3.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/syntax-tree/mdast-util-math",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "mdast-util-mdx-expression",
     "version": "2.0.1",
     "license": "MIT",
@@ -1330,6 +1897,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "2.0.1",
     "license": "MIT",
     "repository": "https://github.com/syntax-tree/mdast-util-mdxjs-esm",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "mdast-util-newline-to-break",
+    "version": "2.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/syntax-tree/mdast-util-newline-to-break",
     "ecosystem": "frontend"
   },
   {
@@ -1435,6 +2009,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "2.1.0",
     "license": "MIT",
     "repository": "https://github.com/micromark/micromark-extension-gfm-task-list-item",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "micromark-extension-math",
+    "version": "3.1.0",
+    "license": "MIT",
+    "repository": "https://github.com/micromark/micromark-extension-math",
     "ecosystem": "frontend"
   },
   {
@@ -1613,6 +2194,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "node-emoji",
+    "version": "2.2.0",
+    "license": "MIT",
+    "repository": "https://github.com/omnidan/node-emoji",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "node-fetch",
     "version": "2.7.0",
     "license": "MIT",
@@ -1718,6 +2306,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "prismjs",
+    "version": "1.30.0",
+    "license": "MIT",
+    "repository": "https://github.com/PrismJS/prism",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "prop-types",
     "version": "15.8.1",
     "license": "MIT",
@@ -1767,6 +2362,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "react-day-picker",
+    "version": "9.14.0",
+    "license": "MIT",
+    "repository": "https://github.com/gpbl/react-day-picker",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "react-dom",
     "version": "18.3.1",
     "license": "MIT",
@@ -1802,6 +2404,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "react-remove-scroll",
+    "version": "2.7.2",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/react-remove-scroll",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "react-remove-scroll-bar",
+    "version": "2.3.9",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/react-remove-scroll-bar",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "react-router",
     "version": "6.30.4",
     "license": "MIT",
@@ -1820,6 +2436,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "4.0.4",
     "license": "MIT",
     "repository": "https://github.com/recharts/react-smooth",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "react-style-singleton",
+    "version": "2.2.3",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/react-style-singleton",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "react-syntax-highlighter",
+    "version": "16.1.2",
+    "license": "MIT",
+    "repository": "https://github.com/react-syntax-highlighter/react-syntax-highlighter",
     "ecosystem": "frontend"
   },
   {
@@ -1893,6 +2523,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "rehype-katex",
+    "version": "7.0.1",
+    "license": "MIT",
+    "repository": "https://github.com/remarkjs/remark-math/tree/main/packages/rehype-katex",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "rehype-parse",
     "version": "9.0.1",
     "license": "MIT",
@@ -1942,6 +2579,20 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "remark-breaks",
+    "version": "4.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/remarkjs/remark-breaks",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "remark-emoji",
+    "version": "5.0.2",
+    "license": "MIT",
+    "repository": "https://github.com/rhysd/remark-emoji",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "remark-gfm",
     "version": "4.0.1",
     "license": "MIT",
@@ -1953,6 +2604,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "1.3.1",
     "license": "MIT",
     "repository": "https://github.com/jaywcjlove/remark-github-blockquote-alert",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "remark-math",
+    "version": "6.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/remarkjs/remark-math/tree/main/packages/remark-math",
     "ecosystem": "frontend"
   },
   {
@@ -2068,6 +2726,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "skin-tone",
+    "version": "2.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/sindresorhus/skin-tone",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "space-separated-tokens",
     "version": "2.0.2",
     "license": "MIT",
@@ -2166,6 +2831,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "unicode-emoji-modifier-base",
+    "version": "1.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/mathiasbynens/unicode-emoji-modifier-base",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "unified",
     "version": "11.0.5",
     "license": "MIT",
@@ -2201,6 +2873,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "ecosystem": "frontend"
   },
   {
+    "name": "unist-util-remove-position",
+    "version": "5.0.0",
+    "license": "MIT",
+    "repository": "https://github.com/syntax-tree/unist-util-remove-position",
+    "ecosystem": "frontend"
+  },
+  {
     "name": "unist-util-stringify-position",
     "version": "4.0.0",
     "license": "MIT",
@@ -2233,6 +2912,27 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "1.0.0",
     "license": "MIT",
     "repository": "https://github.com/stream-utils/unpipe",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "use-callback-ref",
+    "version": "1.3.3",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/use-callback-ref",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "use-sidecar",
+    "version": "1.1.3",
+    "license": "MIT",
+    "repository": "https://github.com/theKashey/use-sidecar",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "use-sync-external-store",
+    "version": "1.7.0",
+    "license": "MIT",
+    "repository": "https://github.com/react/react",
     "ecosystem": "frontend"
   },
   {
@@ -2321,6 +3021,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
   },
   {
     "name": "zod",
+    "version": "3.25.76",
+    "license": "MIT",
+    "repository": "https://github.com/colinhacks/zod",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "zod",
     "version": "4.6.7",
     "license": "MIT",
     "repository": "https://github.com/colinhacks/zod",
@@ -2331,6 +3038,13 @@ export const THIRD_PARTY_LICENSES: readonly LicenseEntry[] = [
     "version": "3.25.2",
     "license": "ISC",
     "repository": "https://github.com/StefanTerdell/zod-to-json-schema",
+    "ecosystem": "frontend"
+  },
+  {
+    "name": "zustand",
+    "version": "4.5.7",
+    "license": "MIT",
+    "repository": "https://github.com/pmndrs/zustand",
     "ecosystem": "frontend"
   },
   {

@@ -1562,6 +1562,53 @@ sync state is not deduced from a zero time. If the collection fails, the screen
 says unavailable or not measured instead of filling in zero. In a one-machine
 pipeline, it explains that there are no edges between peers.
 
+### Widgets in answers (OpenUI)
+
+An answer can carry widgets - cards, tables, charts, metrics, steps, tabs,
+forms and follow-up buttons - drawn by OpenUI
+(`https://github.com/thesysdev/openui`, MIT) with its chat component library.
+Nothing on the node changes: the widgets are text the model writes and the
+browser draws.
+
+- **The prompt.** With a conversation's **Widgets** switch on (the default,
+  `ChatSession.widgetsEnabled`, absent means on), each `/v1/chat/completions`
+  turn starts with one `system` message that teaches the OpenUI Lang
+  (`lib/chatWidgetsPrompt.generated.ts`, ~23k characters). The model answers in
+  Markdown and adds at most one fenced ` ```openui-lang ` block where a layout
+  reads better than prose; it is told never to invent data for one. The node
+  takes the `system` part as the shared prefix of the prefix cache, so after
+  the first conversation the prompt costs little prefill. An ACP agent's turn
+  gets no prompt and the switch is not drawn for one.
+- **The library.** `lib/chatWidgetsLibrary.ts` is OpenUI's `openuiChatLibrary`
+  less images (an image would be a request to an address the model wrote) and
+  the rarer components, to keep the prompt small. The prompt is generated
+  from it and committed; `chatWidgetsLibrary.test.ts` fails when they differ
+  (`UPDATE_WIDGET_PROMPT=1 npm test -- chatWidgetsLibrary` rewrites it) and
+  parses every example of the prompt against the library.
+- **Drawing.** `components/Markdown.tsx` hands a ` ```openui-lang ` fence to
+  `components/ChatWidget.tsx` only inside the Chat (`ChatWidgetContext`,
+  provided by `Bubble`); anywhere else it stays a code block. The widget is
+  drawn inline, in the answer's flow, while it streams (OpenUI re-parses the
+  growing block; forms wait for the end). OpenUI's tokens point at the panel's
+  CSS variables, written to the widget's own wrapper (`.pom-openui`), so the
+  theme follows the panel and nothing outside the widget changes. A widget
+  that cannot be drawn shows its source.
+- **What a widget can do.** `@ToAssistant` becomes the Chat's next turn: the
+  person sees the button's message, the model also gets the form's values
+  (`lib/chatWidgets.ts` `widgetTurn`). `@OpenUrl` opens only an http(s)
+  address in a new tab with `noopener`. No tool provider is given, so
+  `Query`/`Mutation` reach nothing. Form values are not saved with the
+  conversation.
+- **Loading.** OpenUI is two lazy chunks (`ChatWidget`, `chatWidgetsLibrary`,
+  about 620 KB gzip with its CSS), fetched the first time an answer carries a
+  widget; sending a turn loads only the prompt's small chunk.
+  `vite.config.ts` keeps OpenUI's nested copies of lucide-react and the
+  markdown packages out of the shared vendor chunks.
+- **Install telemetry.** `@openuidev/lang-core`'s `postinstall` reports each
+  `npm install` to its authors unless `OPENUI_TELEMETRY_DISABLED=1` (or
+  `DO_NOT_TRACK=1`) is set; the Dockerfile, the workflows and the release
+  scripts set it. Its runtime telemetry is opt-in and never runs in a browser.
+
 ## Documentation: two audiences on the same route
 
 `apps/frontend/src/routes/Documentation.tsx`, with the tabs in `?tab=`.

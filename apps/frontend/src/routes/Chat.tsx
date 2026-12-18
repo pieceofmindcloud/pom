@@ -70,6 +70,7 @@ import { TelemetryLine } from "../components/TelemetryLine";
 import { InferenceHeadChoice } from "../components/InferenceHeadChoice";
 import { Badge, Button } from "../components/ui";
 import { isNearBottom } from "../lib/chatScroll";
+import { ChatWidgetContext, widgetSystemPrompt, type ChatWidgetHost, type WidgetTurn } from "../lib/chatWidgets";
 import { copyText } from "../lib/clipboard";
 import {
   CHAT_TELEMETRY_SLOT,
@@ -520,6 +521,8 @@ export function Bubble({
   message,
   streaming,
   onAsk,
+  onWidgetTurn,
+  widgetsDisabled = false,
   calm = false,
   analysisDisabled = false,
   telemetryPlugin = null,
@@ -532,6 +535,10 @@ export function Bubble({
   streaming: boolean;
   /** Sends a follow-up turn on behalf of the telemetry plugin. */
   onAsk?: (question: ChatTelemetryQuestion) => void;
+  /** Sends the turn a widget's button asked for (`@ToAssistant`). Absent: widgets draw as code. */
+  onWidgetTurn?: (turn: WidgetTurn) => void;
+  /** The Chat cannot take a turn now: widget buttons stay inert. */
+  widgetsDisabled?: boolean;
   analysisDisabled?: boolean;
   /** The plugin claiming the `chat.telemetry` slot, when one is active. */
   telemetryPlugin?: ResolvedPluginSlot | null;
@@ -551,7 +558,13 @@ export function Bubble({
   const trace = message.trace ?? telemetryTrace;
   const timings = message.timings ?? telemetryTimings;
   const source = message.source ?? telemetrySource;
-  if (message.role === "event") return message.pluginEvent ? <PluginEventCard event={message.pluginEvent} /> : <EventMark message={message} />;
+  // What a widget in this answer may do: draw while streaming, and send its buttons as turns.
+  const widgetHost = useMemo<ChatWidgetHost | null>(
+    () => (onWidgetTurn ? { streaming, sendTurn: onWidgetTurn, disabled: widgetsDisabled } : null),
+    [onWidgetTurn, streaming, widgetsDisabled],
+  );
+  // Calm mode keeps the conversation only: no "model changed to" marks between the turns.
+  if (message.role === "event") return message.pluginEvent ? <PluginEventCard event={message.pluginEvent} /> : calm ? null : <EventMark message={message} />;
   // The Chat's own turn that handed plugin events to the model: the answer shows them.
   if (message.eventTurn) return null;
   const isUser = message.role === "user";
@@ -604,7 +617,9 @@ export function Bubble({
           {!calm && <AnswerActivity message={message} live={streaming} voice={spoken.voice} />}
           {/* a reply made only of spoken parts still shows them in calm mode */}
           {(spoken.text || (calm && spoken.voice.length > 0)) && (
-            <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
+            <ChatWidgetContext.Provider value={widgetHost}>
+              <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
+            </ChatWidgetContext.Provider>
           )}
           {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} />}
           {message.imageProgress && (
@@ -1154,7 +1169,15 @@ function ChatScreen() {
   const [calm, setCalm] = useCalmMode();
   const windowFrame = useWindowFrame();
   const pendingEvents = useRef<PluginEvent[]>([]);
-  const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<unknown>) | null>(null);
+  const sendRef = useRef<((options: { events: PluginEvent[] } | WidgetTurn) => Promise<unknown>) | null>(null);
+  /**
+   * A widget's button (`@ToAssistant`): its message is the person's next turn.
+   * Stable across renders: it reaches every answer's widgets through context,
+   * and a new function each render would redraw every answer on every token.
+   */
+  const sendWidgetTurn = useCallback((turn: WidgetTurn) => {
+    void sendRef.current?.(turn);
+  }, []);
   const [eventTick, setEventTick] = useState(0);
   const onPluginEvent = useCallback((event: PluginEvent) => {
     const open = (sessionRef.current.openPlugins ?? []).includes(event.plugin);
@@ -1494,6 +1517,9 @@ function ChatScreen() {
   const visionAvailable = providers.has(model) || chatCapabilities.data?.vision === "supported";
   const thinkingAvailable = chatCapabilities.data?.thinking === "supported";
   const thinkingEnabled = session.thinkingEnabled ?? thinkingAvailable;
+  // Widgets (OpenUI): on unless this conversation turned them off. An ACP
+  // agent writes its own answers, so the switch is not drawn for one.
+  const widgetsEnabled = session.widgetsEnabled ?? true;
   // The switch only exists while the network has a RAG server; without one
   // there is nothing to turn off.
   const ragAvailable = chatCapabilities.data?.rag === "supported";
@@ -2164,6 +2190,15 @@ function ChatScreen() {
     const toolRuns: ChatToolRun[] = [];
     const imageTools: unknown[] = offerImageTool && imageWorkflow ? [generateImageTool, ...workflowTools(imageWorkflows)] : [];
     const allTools = withoutTools ? [] : [...imageTools, ...mcpSet.tools];
+    // The widgets' prompt goes as a system message; a failure to load it only costs the widgets.
+    let system: string | undefined;
+    if (widgetsEnabled && !agent) {
+      try {
+        system = await widgetSystemPrompt();
+      } catch {
+        system = undefined;
+      }
+    }
     autoFollow.current = true;
     window.requestAnimationFrame(grow);
 
@@ -2185,6 +2220,7 @@ function ChatScreen() {
       // chooses among the heads by their cost and queue.
       inferenceHead: headChoice.model === model ? headChoice.nodeId ?? undefined : undefined,
       thinkingEnabled,
+      system,
       ragEnabled: ragAvailable ? ragEnabled : undefined,
       ragCollection: ragAvailable && ragCollection ? ragCollection : undefined,
       ...(allTools.length > 0
@@ -2552,6 +2588,27 @@ function ChatScreen() {
                       {t("chat.thinkToggle")}
                     </Button>
                   )}
+                  {!agent && (
+                    <Button
+                      size="sm"
+                      variant={widgetsEnabled ? "outline" : "ghost"}
+                      aria-pressed={widgetsEnabled}
+                      aria-label={t("chat.widgetsToggle")}
+                      title={t("chat.widgetsToggleHint")}
+                      data-testid="chat-widgets-toggle"
+                      onClick={() => {
+                        const updated = { ...session, widgetsEnabled: !widgetsEnabled };
+                        setSession(updated);
+                        upsert(updated);
+                      }}
+                      className={clsx(
+                        "shrink-0",
+                        widgetsEnabled ? "border-iris/50 bg-iris/[0.08] text-iris" : "text-faint",
+                      )}
+                    >
+                      {t("chat.widgetsToggle")}
+                    </Button>
+                  )}
                   {speechSupported && (
                     <button
                       type="button"
@@ -2767,7 +2824,8 @@ function ChatScreen() {
           <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
               <div className="space-y-6">
                 <AnimatePresence initial={false}>
-                  {modelAtStart && <ModelIntroMark model={modelAtStart} />}
+                  {/* Calm mode keeps the conversation only: the model's name is not drawn in it. */}
+                  {modelAtStart && !calm && <ModelIntroMark model={modelAtStart} />}
                   {session.messages.map((m, index, all) => {
                     // Plugin event rows (events with no answer to join, or
                     // saved by an earlier release) fold into one Events chip.
@@ -2786,6 +2844,8 @@ function ChatScreen() {
                         message={m}
                         streaming={streaming && m.id === session.messages[session.messages.length - 1]?.id}
                         onAsk={askAboutTelemetry}
+                        onWidgetTurn={sendWidgetTurn}
+                        widgetsDisabled={streaming || (!model && !agent)}
                         calm={calm}
                         analysisDisabled={streaming || !model}
                         telemetryPlugin={showTelemetry ? telemetryPlugin : null}

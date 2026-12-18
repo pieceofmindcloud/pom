@@ -26,6 +26,8 @@ Qual modelo responde. Só aparecem aqui os modelos que alguma máquina da rede e
 Quando mais de uma máquina tem a primeira camada, este seletor escolhe por qual delas a pergunta entra. **Auto** balanceia pela fila de cada uma.
 ### Think
 Aparece só para um modelo que sabe pensar antes de responder. A escolha fica com a conversa até você mudar.
+### Widgets
+Ligado por padrão. O modelo pode responder com widgets além de texto - cartões, tabelas, gráficos, métricas, passos, abas, formulários e botões de sugestão - desenhados dentro da própria resposta. O botão de um widget envia a mensagem dele como sua próxima pergunta; um formulário envia o que você preencheu. Desligar economiza os alguns milhares de tokens de instruções que cada mensagem leva; a escolha fica com a conversa.
 ### Anexos
 O clipe adiciona um ou mais arquivos à mensagem; imagens vão para modelos que têm visão. Um PDF vira texto antes do envio, e páginas escaneadas são lidas por OCR, que leva alguns segundos por página e pode trocar uma palavra, por isso esse anexo mostra uma marca OCR. Um PDF pode ter até 100 MB, 1000 páginas e 100 páginas escaneadas.
 ### Arquivos ao lado do chat

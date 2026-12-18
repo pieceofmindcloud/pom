@@ -55,6 +55,17 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   Vitest. `Chat.tsx` records each plugin event received, answered or only
   shown, each inbox turn and each tool call; `chatInbox.ts` each delivery
   and how many Chats were live.
+- `chatWidgets.ts` - the Chat's OpenUI widgets, light side: `ChatWidgetContext`
+  (`ChatWidgetHost`: streaming, `sendTurn`, `disabled`), `isWidgetFence`,
+  `widgetTurn` (the button's message shown, the form values added for the
+  model), `safeWidgetUrl` (http(s) only) and `widgetSystemPrompt`, which loads
+  `chatWidgetsPrompt.generated.ts` on demand. `chatWidgetsLibrary.ts` is the
+  heavy side: OpenUI's chat library less `REMOVED_COMPONENTS`, and the prompt
+  built from it with our preamble and examples; `chatWidgetsLibrary.test.ts`
+  keeps the generated file equal to it (`UPDATE_WIDGET_PROMPT=1 npm test --
+  chatWidgetsLibrary`). `chatWidgetsNoDevtools.ts` keeps OpenUI's dev
+  inspector off `npm run dev`. See `docs/subsystems/web-ui.md`, "Widgets in
+  answers (OpenUI)".
 - `chatAsk.ts` - `askChat`, a plugin's turn answered without the Chat screen
   (`plugin(code).chat.ask`, host version 12): streams `/v1/chat/completions`
   with the chat key and keeps the turns in the plugin's conversation

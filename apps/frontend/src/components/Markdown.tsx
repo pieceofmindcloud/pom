@@ -5,15 +5,20 @@
  * tables scroll inside themselves rather than widening the thread, and every
  * code block has a copy button — the answers here are mostly commands the
  * operator is about to run. Inside the Chat (`FileOpenContext`), a file name
- * in inline code or a link to a relative path opens the file viewer.
+ * in inline code or a link to a relative path opens the file viewer, and a
+ * ```openui-lang block is drawn as a widget (`ChatWidgetContext`,
+ * `lib/chatWidgets.ts`), loaded on demand.
  */
 import { Check, Copy } from "lucide-react";
-import { memo, useState } from "react";
+import { lazy, memo, Suspense, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../lib/clipboard";
+import { isWidgetFence, useChatWidgetHost } from "../lib/chatWidgets";
 import { looksLikeFile, useFileOpener } from "../lib/fileViewer";
+
+const ChatWidget = lazy(() => import("./ChatWidget"));
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -63,6 +68,7 @@ function FileLink({ path, open, children, code }: { path: string; open: (path: s
 
 export const Markdown = memo(function Markdown({ children, compact = false }: { children: string; compact?: boolean }) {
   const openFile = useFileOpener();
+  const widgetHost = useChatWidgetHost();
   return (
     <div className={compact ? COMPACT : "min-w-0 text-[0.9rem] leading-[1.7] text-fg"}>
       <ReactMarkdown
@@ -134,6 +140,13 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
             const fenced = /language-/.test(className ?? "") || text.includes("\n");
             if (!fenced && openFile && looksLikeFile(text)) {
               return <FileLink path={text} open={openFile} code>{children}</FileLink>;
+            }
+            if (fenced && widgetHost && isWidgetFence(className)) {
+              return (
+                <Suspense fallback={<span className="my-3 block h-24 animate-pulse rounded-xl border border-line bg-raised" />}>
+                  <ChatWidget code={text} host={widgetHost} />
+                </Suspense>
+              );
             }
             if (!fenced) {
               return (

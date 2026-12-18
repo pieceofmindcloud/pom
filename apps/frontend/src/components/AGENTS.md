@@ -209,6 +209,13 @@ Per-file list:
 - `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
   inline code or a relative link that `looksLikeFile` becomes a `FileLink`
   button opening the file viewer; elsewhere it stays code or a link.
+- `ChatWidget.tsx` - one OpenUI widget of a Chat answer, loaded lazily by
+  `Markdown.tsx` for a ```openui-lang fence inside the Chat
+  (`ChatWidgetContext`): OpenUI's `Renderer` with the Chat's library, its
+  theme tokens mapped onto the panel's CSS variables and scoped to the
+  `.pom-openui` wrapper, `@ToAssistant` sent as a turn, `@OpenUrl` http(s)
+  only, the source shown when it cannot be drawn. Tests in
+  `ChatWidget.test.tsx`; see `docs/subsystems/web-ui.md`, "Widgets in answers".
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced
   code split, every fenced block gets a copy button (answers here are mostly

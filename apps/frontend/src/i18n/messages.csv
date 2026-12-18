@@ -549,6 +549,8 @@ chat.wait.wake.3,Loading the model back into the GPUs...,Colocando o modelo de v
 chat.wait.wake.4,Warming up the GPUs. Coffee is brewing...,Aquecendo as GPUs. O café está passando...
 chat.wait.wake.5,"Putting the mind back together, piece by piece...","Remontando a mente, peça por peça..."
 chat.wait.wake.6,Almost awake. Your request is first in line...,Quase acordados. Seu pedido é o primeiro da fila...
+chat.widgetsToggle,Widgets,Widgets
+chat.widgetsToggleHint,"Let the model answer with widgets (cards, tables, charts, forms) besides text. It adds a few thousand tokens of instructions to each message; the choice stays in this conversation.","Permite que o modelo responda com widgets (cartões, tabelas, gráficos, formulários) além de texto. Acrescenta alguns milhares de tokens de instruções a cada mensagem; a escolha fica nesta conversa."
 chatAudio.failed,Could not transcribe the audio,Não foi possível transcrever o áudio
 chatAudio.noModel,No audio model is deployed on the network: deploy a Whisper model first.,Nenhum modelo de áudio implantado na rede: implante um modelo Whisper antes.
 chatAudio.tooLarge,"{name} is larger than 25 MiB","{name} tem mais de 25 MiB"

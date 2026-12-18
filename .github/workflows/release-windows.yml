@@ -37,6 +37,8 @@ permissions:
   contents: write
 
 env:
+  # @openuidev/lang-core (the Chat's widgets) reports each npm install unless told not to.
+  OPENUI_TELEMETRY_DISABLED: "1"
   # Where POM's own MoE kernels run; ggml-cuda.dll arrives ready from the fork. The same
   # list llama.cpp gives that DLL under CUDA 13, so the two cover the same cards. It has to
   # be written out: without it nvcc takes its one default target (see "GPU architectures").

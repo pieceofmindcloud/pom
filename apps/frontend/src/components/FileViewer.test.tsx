@@ -11,7 +11,7 @@ vi.mock("../lib/api", async (original) => ({
 
 import { FileViewer } from "./FileViewer";
 import { Markdown } from "./Markdown";
-import { FileOpenContext, inlinePageFor, looksLikeFile, type ViewerTarget } from "../lib/fileViewer";
+import { FileOpenContext, inlinePageFor, isHtmlCode, looksLikeFile, type ViewerTarget } from "../lib/fileViewer";
 
 const PAGE = "<!DOCTYPE html>\n<html><head><title>Pac-Man</title></head><body><canvas></canvas></body></html>";
 const ANSWER = [
@@ -82,6 +82,35 @@ describe("Markdown in the Chat", () => {
     fireEvent.click(previews[0]);
     const target = open.mock.calls.at(-1)?.[0] as ViewerTarget;
     expect(target).toEqual({ path: "Pac-Man", inline: { name: "Pac-Man", html: PAGE }, inlineOnly: true });
+  });
+});
+
+describe("isHtmlCode", () => {
+  it("takes markup by what it says, not only by the fence", () => {
+    expect(isHtmlCode("language-html", "anything")).toBe(true);
+    expect(isHtmlCode(undefined, "<!DOCTYPE html><p>x</p>")).toBe(true);
+    expect(isHtmlCode("hljs language-javascript", "<!doctype html>\n<html></html>")).toBe(true);
+    expect(isHtmlCode("hljs language-xml", '<div class="card">x</div>')).toBe(true);
+    expect(isHtmlCode("language-svg", '<svg viewBox="0 0 10 10"></svg>')).toBe(true);
+    expect(isHtmlCode(undefined, "<!-- a card -->\n<section>x</section>")).toBe(true);
+    expect(isHtmlCode("language-tsx", "<div>{x}</div>")).toBe(false);
+    expect(isHtmlCode("hljs language-xml", '<?xml version="1.0"?><project/>')).toBe(false);
+    expect(isHtmlCode(undefined, "npm run build")).toBe(false);
+  });
+
+  it("puts Preview on an unmarked page in the Chat, beside copy", () => {
+    const open = vi.fn();
+    render(
+      <LocaleProvider initialLocale="en">
+        <FileOpenContext.Provider value={open}>
+          <Markdown>{"```\n<!DOCTYPE html>\n<html><body>hi</body></html>\n```\n\n```js\nconsole.log(1)\n```"}</Markdown>
+        </FileOpenContext.Provider>
+      </LocaleProvider>,
+    );
+    const previews = screen.getAllByTestId("html-preview");
+    expect(previews).toHaveLength(1);
+    fireEvent.click(previews[0]);
+    expect(open.mock.calls[0][0]).toMatchObject({ inlineOnly: true, inline: { html: "<!DOCTYPE html>\n<html><body>hi</body></html>" } });
   });
 });
 

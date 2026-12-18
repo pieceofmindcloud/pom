@@ -131,10 +131,12 @@ Code: `crates/node/src/workspace_view.rs`.
   an audio file is framed without a sandbox, since the browser's own viewer
   needs it and runs no page script.
 - A page the answer only wrote as code is drawn from that code, with no
-  request to the node: each ```html block of an answer has a Preview button,
-  and a link to an HTML file that is not in the workspace falls back to the
-  answer's largest ```html block (a whole document before a snippet;
-  `lib/fileViewer.ts` `inlinePageFor`). The frame gets it as `srcdoc` with
+  request to the node: each HTML block of an answer has a Preview button
+  beside copy - marked `html`, a whole document whatever its language, or a
+  fragment opening with a common tag in an unmarked or markup block
+  (`lib/fileViewer.ts` `isHtmlCode`) - and a link to an HTML file that is not
+  in the workspace falls back to the answer's largest HTML block (a whole
+  document before a snippet; `inlinePageFor`). The frame gets it as `srcdoc` with
   the same `sandbox` (opaque origin), a line under the name says it is not
   saved in the workspace, and there is no new-tab button: a page opened from
   the panel would carry the panel's origin.

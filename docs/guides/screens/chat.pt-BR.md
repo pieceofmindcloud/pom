@@ -29,7 +29,7 @@ Aparece só para um modelo que sabe pensar antes de responder. A escolha fica co
 ### Widgets
 Ligado por padrão. O modelo pode responder com widgets além de texto - cartões, tabelas, gráficos, métricas, passos, abas, formulários e botões de sugestão - desenhados dentro da própria resposta. O botão de um widget envia a mensagem dele como sua próxima pergunta; um formulário envia o que você preencheu. Desligar economiza os alguns milhares de tokens de instruções que cada mensagem leva; a escolha fica com a conversa.
 ### Páginas e arquivos
-Um nome de arquivo na resposta abre o arquivo ao lado da conversa. Uma página que o modelo só escreveu como código tem um botão **Visualizar** sobre o bloco, que a desenha ali também, e o link de uma página que nunca foi salva mostra esse código em vez de um erro. Para guardar a página, peça ao modelo que a salve: ele grava o arquivo no workspace desta máquina, depois que você confirma.
+Um nome de arquivo na resposta abre o arquivo ao lado da conversa. Todo bloco de código HTML da resposta tem um botão **Visualizar** ao lado do copiar, que desenha a página ali sem salvar nada, e o link de uma página que nunca foi salva mostra esse código em vez de um erro. Para guardar a página, peça ao modelo que a salve: ele grava o arquivo no workspace desta máquina, depois que você confirma.
 ### Anexos
 O clipe adiciona um ou mais arquivos à mensagem; imagens vão para modelos que têm visão. Um PDF vira texto antes do envio, e páginas escaneadas são lidas por OCR, que leva alguns segundos por página e pode trocar uma palavra, por isso esse anexo mostra uma marca OCR. Um PDF pode ter até 100 MB, 1000 páginas e 100 páginas escaneadas.
 ### Arquivos ao lado do chat

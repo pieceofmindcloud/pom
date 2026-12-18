@@ -18,7 +18,7 @@ import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../lib/clipboard";
 import { isWidgetFence, useChatWidgetHost } from "../lib/chatWidgets";
-import { htmlTitle, inlinePageFor, isHtmlFence, looksLikeFile, useFileOpener, type ViewerTarget } from "../lib/fileViewer";
+import { htmlTitle, inlinePageFor, isHtmlCode, looksLikeFile, useFileOpener, type ViewerTarget } from "../lib/fileViewer";
 import { useI18n } from "../i18n/provider";
 
 const ChatWidget = lazy(() => import("./ChatWidget"));
@@ -40,7 +40,8 @@ function CopyButton({ text }: { text: string }) {
           window.setTimeout(() => setCopied(false), 1600);
         });
       }}
-      className="absolute right-2 top-2 flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-[0.7rem] text-muted opacity-0 transition-opacity duration-150 hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
+      type="button"
+      className="flex h-7 items-center gap-1.5 rounded-md border border-line bg-surface px-2 text-[0.7rem] text-muted opacity-0 transition-opacity duration-150 hover:text-fg focus-visible:opacity-100 group-hover:opacity-100"
     >
       {copied ? <Check className="h-3 w-3 text-aqua" /> : <Copy className="h-3 w-3" />}
       {copied ? "copiado" : "copiar"}
@@ -48,7 +49,7 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-/** Draws an answer's ```html block in the Chat's viewer. */
+/** Draws an answer's HTML block in the Chat's viewer; always shown, unlike copy. */
 function PreviewButton({ html, open }: { html: string; open: (target: ViewerTarget) => void }) {
   const { t } = useI18n();
   return (
@@ -190,15 +191,15 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
                 </code>
               );
             }
+            const page = Boolean(openFile) && isHtmlCode(className, text);
             return (
               <span className="group relative my-3 block">
-                {openFile && isHtmlFence(className) ? (
-                  <span className="mb-1.5 flex justify-start">
-                    <PreviewButton html={text} open={openFile} />
-                  </span>
-                ) : null}
-                <CopyButton text={text} />
-                <span className="block max-w-full overflow-x-auto rounded-lg border border-line bg-ink p-3.5">
+                <span className="absolute right-2 top-2 z-10 flex items-center gap-1.5">
+                  {page && openFile ? <PreviewButton html={text} open={openFile} /> : null}
+                  <CopyButton text={text} />
+                </span>
+                {/* Preview never hides, so the code starts below it. */}
+                <span className={`block max-w-full overflow-x-auto rounded-lg border border-line bg-ink p-3.5 ${page ? "pt-11" : ""}`}>
                   <code
                     className={`${className ?? ""} block whitespace-pre font-mono text-[0.8rem] leading-relaxed`}
                     {...rest}

@@ -39,9 +39,22 @@ export function useFileOpener(): ((target: ViewerTarget) => void) | null {
   return useContext(FileOpenContext);
 }
 
-/** Whether a fenced block's language is a page the viewer can draw. */
-export function isHtmlFence(className: string | undefined): boolean {
-  return /(?:^|\s)language-(?:html|htm|xhtml)(?:\s|$)/.test(className ?? "");
+/** Languages a page may be marked with, or that the highlighter guesses for one. */
+const MARKUP_LANGUAGES = new Set(["html", "htm", "xhtml", "xml", "svg", "markup", "plaintext", "text", "txt"]);
+
+/**
+ * Whether a code block is a page the viewer can draw: marked ```html, or
+ * whose text is markup - a whole document whatever the block's language, or
+ * a fragment that opens with a common tag when the block has no language
+ * (the highlighter then names it `xml`) or a markup one.
+ */
+export function isHtmlCode(className: string | undefined, text: string): boolean {
+  const language = /(?:^|\s)language-([\w-]+)/.exec(className ?? "")?.[1]?.toLowerCase();
+  if (language === "html" || language === "htm" || language === "xhtml") return true;
+  const body = text.replace(/^\s*(?:<!--[\s\S]*?-->\s*)*/, "");
+  if (/^<!doctype html|^<html[\s>]/i.test(body)) return true;
+  if (language && !MARKUP_LANGUAGES.has(language)) return false;
+  return /^<(?:svg|head|body|div|main|section|article|header|nav|style|script|canvas|table|form|h[1-6]|p|ul|ol|button|iframe|span|a|img)[\s>/]/i.test(body);
 }
 
 /** The page's `<title>`, else `fallback`. */
@@ -52,13 +65,15 @@ export function htmlTitle(html: string, fallback: string): string {
 
 /**
  * The page an answer wrote as code for the HTML file `path` names: the
- * largest ```html block, a whole document before a snippet that embeds it.
+ * largest HTML block (`isHtmlCode`), a whole document before a snippet that
+ * embeds it.
  */
 export function inlinePageFor(markdown: string, path: string): InlineDocument | undefined {
   if (!/\.x?html?$/i.test(path)) return undefined;
   let best = "";
-  for (const match of markdown.matchAll(/```[ \t]*(?:html|htm|xhtml)[^\n]*\n([\s\S]*?)```/gi)) {
-    const code = match[1];
+  for (const match of markdown.matchAll(/```[ \t]*([\w-]*)[^\n]*\n([\s\S]*?)```/g)) {
+    const code = match[2];
+    if (!isHtmlCode(match[1] ? `language-${match[1]}` : undefined, code)) continue;
     const whole = /<html|<!doctype/i.test(code);
     const bestWhole = /<html|<!doctype/i.test(best);
     if ((whole && !bestWhole) || (whole === bestWhole && code.length > best.length)) best = code;

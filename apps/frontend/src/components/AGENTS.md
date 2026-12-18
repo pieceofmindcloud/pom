@@ -212,7 +212,10 @@ Per-file list:
 - `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
   inline code or a relative link that `looksLikeFile` becomes a `FileLink`
   button opening the file viewer, carrying the answer's page for an HTML file
-  (`inlinePageFor`), and a ```html block gets a Preview button; elsewhere it
+  (`inlinePageFor`), and a block of HTML (`isHtmlCode`: marked html, a whole
+  document whatever its language, or a fragment opening with a common tag in
+  an unmarked or markup block) gets a Preview button beside copy, always
+  shown; elsewhere it
   stays code or a link. A code block's text is read from the hast `node`
   (`textOf`), since highlighted children are spans.
 - `ChatWidget.tsx` - one OpenUI widget of a Chat answer, loaded lazily by

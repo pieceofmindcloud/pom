@@ -112,8 +112,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `openWorkspaceFile` (`POST /api/ui/workspace/view`, answers
   `{url, name, path, mime}`), `needsNativeViewer`, and the answer's own
   pages: `ViewerTarget` (a path, an `inline` page to fall back on, or
-  `inlineOnly`), `isHtmlFence`, `htmlTitle` and `inlinePageFor` (the largest
-  ```html block of an answer, a whole document first). Contract:
+  `inlineOnly`), `isHtmlCode` (a block is a page by its fence or by its
+  text), `htmlTitle` and `inlinePageFor` (the largest HTML block of an
+  answer, a whole document first). Contract:
   `docs/subsystems/mcp-servers.md` section 3.
 - `clipboard.ts` - `copyText(text)`: every copy button goes through it. It uses `navigator.clipboard` only in a secure context (HTTPS or localhost) and falls back to a hidden `<textarea>` + `document.execCommand("copy")`, so copying works when the UI is opened over plain HTTP. Never call `navigator.clipboard` directly.
 - `chatModels.ts` - presentation-only options for the chat; hides deployment-qualified ids containing `@d-` while leaving the backend catalog unchanged.

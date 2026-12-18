@@ -222,6 +222,11 @@ Notable pairs:
   by volunteer directory hosts found through a Mainline DHT rendezvous and
   synced by digest, with a per-machine `directory_host` opt-out; the shared
   gossip topic was retired with protocol 3. All four phases shipped.
+- `2026-12-18-network-privacy-design.md` - proposed: members report only to
+  their network's admins (announce targets per network, receivers check the
+  caller, no announce on UDP), pkarr on the DHT alone and only for a network
+  that needs it, public roles and relaying on admins, `members` as the relay
+  default and no built-in directory relay.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

@@ -139,6 +139,9 @@ machine's IP. Nothing in the settings or the docs mentions them.
   run only on admins of that network.
 - A default installation contacts no third party for discovery or transport
   except the Mainline DHT (its bootstrap routers included).
+- A machine that cannot reach the DHT (no IPv4, or UDP blocked) still
+  publishes and resolves records, through pkarr relays run by the admins of
+  public networks, never through a built-in third-party relay.
 
 ### Non-goals
 
@@ -202,16 +205,81 @@ trust document resolves on the LAN.
 - An all-LAN pair with pkarr off still finds the principal by key through
   mDNS.
 
-## 4. Phase 2 - pkarr: the DHT only, and only for a network that needs it
+## 4. Phase 2 - pkarr: the DHT first, our own relays as fallback, and only for a network that needs it
 
-### 4.1 DHT only
+### 4.1 DHT first, relays only when the DHT cannot be reached
 
-`pkarr = { version = "8.1", default-features = false, features = ["dht"] }`,
-and `PkarrNode::from_signing_key` builds the client with `.no_relays()` as a
-second guard. Records and lookups go to the Mainline DHT alone. The license
-catalog is regenerated (`reqwest` and others may leave the pkarr subtree).
+`PkarrNode` holds two pkarr clients instead of one: a **DHT client**
+(`.no_relays()`), used by default, and a **relay client** (`.no_dht()`)
+whose relay list this machine builds itself (4.2). The `relays` feature stays
+compiled in; `reqwest` is already a dependency of the node. No client is
+built with pkarr's built-in `DEFAULT_RELAYS`.
 
-### 4.2 Who publishes
+**The trigger is "the DHT does not answer", not "no IPv4".** An interface
+check is wrong both ways: a machine with IPv4 behind a firewall that drops
+outbound UDP has an address and no DHT, and an IPv4 address without a route
+looks fine. The mainline crate is IPv4 only, so an IPv6-only machine falls in
+the same case. The signals:
+
+- the startup bootstrap of the DHT finds no node (`AsyncDht::bootstrapped()`
+  is false; the directory rendezvous already runs a mainline client);
+- or the DHT client fails publishes and lookups several times in a row (the
+  republisher's `PublishBackoff` already counts them).
+
+On either signal the machine switches its publishes and lookups to the relay
+client, logs it once, and shows "pkarr through relays" on My Machine with the
+relays in use, so the operator sees that this machine talks to relays. It
+probes the DHT again every 10 minutes and returns to the DHT client as soon
+as the bootstrap finds nodes. A machine that reaches the DHT never contacts a
+relay.
+
+### 4.2 Where a relay comes from
+
+A pkarr relay answers `PUT /<key>` (a signed packet) and `GET /<key>`; the
+stock client appends the key to a base URL (`relay_client.rs`,
+`build_url`), so a base URL with a path works. The relay client's list is
+built in this order:
+
+1. **The own networks' admins.** A principal that hosts the directory (6.4)
+   puts its relay URL in the trust document's `relay_hints` and in the
+   membership feed; a member uses the relays of the admins of every network
+   it belongs to first. This covers the main case: a member finding its
+   principal again after the principal's addresses changed.
+2. **Hosts seen before.** The machine keeps the last directory host list it
+   received (`GET /api/public/directory/hosts`, with each host's relay URL)
+   in its database and uses those next.
+3. **A host reached another way**: through mDNS, a pinned or `--bootstrap`
+   address, an invite link (4.3) or a URL the operator typed; its host list
+   gives the rest.
+4. **Operator-listed relays** (`Config.pkarr_relays`, `--pkarr-relays`): any
+   pkarr relay the operator chooses, Pubky's included. Empty by default.
+
+**Order of delivery.** The relay side (the routes a directory host serves)
+ships in phase 4 (6.4). Between the two phases the relay client has only
+items 3 and 4: a machine without the DHT works only with a relay its
+operator lists.
+
+**The cold start has no answer without a seed.** A new machine with no DHT,
+no address of any host, no LAN peer and no invite link has no one to ask.
+Pubky's client solves that with two built-in URLs; this spec does not ship
+any, so such a machine joins only through an invite link, mDNS, or a relay
+its operator types in.
+
+**TLS.** A host's gateway certificate derives from its node key, which a
+stock HTTPS client refuses. The relay client is built on a `reqwest` client
+that verifies the certificate against the host's key from the host list
+(`SHA256(pubkey) == node_id`, as between peers): stronger than a web PKI
+check, and the only kind of relay URL that carries a key. An operator-listed
+relay (item 4) is checked by the web PKI.
+
+### 4.3 Invite links carry a relay
+
+The join link a principal shares (the network's key, as today) gains the
+principal's relay URLs when it hosts, so a machine without the DHT can
+resolve the principal from the link alone. Optional field: a link without it
+works as before.
+
+### 4.4 Who publishes
 
 A machine publishes its record only while its **own network** is `Private`
 or `Public`, as today, and adds two rules:
@@ -228,16 +296,24 @@ that network's own needs: it is reached by key from the trust document
 (`latest_secondary`), so it keeps a record while it holds that grant, without
 the geo label unless that network is `Public`.
 
-### 4.3 The locate route
+### 4.5 The locate route
 
 `locatable_keys` stops accepting live peers' keys: only publishers this node
 lists and its own principal. A member's key is never something this node
 resolves for a browser.
 
-### 4.4 Tests
+### 4.6 Tests
 
-- The pkarr client is built with no HTTP relays (a test on the builder's
-  effective relay list, or a feature check at compile time).
+- The DHT client has no relays, and no client is ever built with pkarr's
+  `DEFAULT_RELAYS`.
+- A machine whose DHT bootstrap finds no node switches to the relay client;
+  a probe that finds nodes switches it back; a machine whose DHT answers
+  never sends a request to a relay (a capturing relay in the test).
+- The relay list puts the own networks' admins first, then saved hosts,
+  then operator-listed relays.
+- The relay client refuses a host whose certificate does not match the key
+  in the host list.
+- A join link with a relay URL resolves the principal with the DHT off.
 - A `Local` own network with a remote worker membership publishes nothing.
 - A `Private` own network publishes without the geo label; a `Public` one
   with it.
@@ -314,10 +390,46 @@ this phase ships inside the same break and needs no new protocol number.
 - `LobbyRequest::Directory`'s doc comment stops saying relays hear every
   cluster's announces (the gossip topic is gone).
 
-### 6.4 Tests
+### 6.4 Directory hosts are also pkarr relays
+
+The directory host role (`directory_hosts.rs`) gains the pkarr relay of
+4.2: same switch (`directory_host`), same eligibility (6.2), same listing.
+There is no separate opt-in: a machine that keeps the public directory for
+other networks also proxies their records, and `off` stops both.
+
+- **Routes:** `PUT /api/public/pkarr/<key>` and `GET /api/public/pkarr/<key>`
+  on the gateway port, compatible with the pkarr relay protocol, served only
+  while `hosting` is true; otherwise `404`.
+- **What a host checks:** a PUT is a signed packet of at most 1000 bytes
+  whose signature verifies under `<key>`, newer than the one it holds; it is
+  stored and written to the DHT through the host's mainline client. A GET
+  answers from the cache, else looks the key up on the DHT.
+- **Limits:** requests per source IP (a token bucket, the directory
+  routes' budget as the model), a capped cache (oldest evicted), and no
+  record kept beyond its DHT lifetime.
+- **No lookup log.** The host keeps no record of which IP asked for which
+  key; the request logs skip these routes.
+- **IPv6.** A host offers the relay only while it is reachable over IPv6 as
+  well, since the clients it exists for are mostly IPv6-only. Without IPv6
+  it hosts the directory and lists no relay URL, and a UDP-blocked IPv4
+  client can still use it by an address it knows.
+- **Listing:** `GET /api/public/directory/hosts` adds each host's relay URL
+  (optional field). A principal that hosts adds it to `relay_hints` and the
+  feed (4.2, item 1).
+
+What a relay learns: the IP of each machine that publishes or resolves
+through it, and which keys. That is what Pubky's relays learned from every
+machine; here only machines that cannot reach the DHT talk to a relay, and
+they try their own admins first, who already know them.
+
+### 6.5 Tests
 
 - A new local network starts with `RelayPolicy::Members`; a saved `all`
   stays `all`.
+- The pkarr relay routes answer only while hosting, refuse a packet whose
+  signature does not verify or that is older than the cached one, and limit
+  requests per source.
+- A host without IPv6 lists no relay URL.
 - A worker never offers the member relay unless `worker_relays` is on.
 - `directory_host = on` is refused on a machine that is not an admin of a
   public network.
@@ -337,6 +449,11 @@ this phase ships inside the same break and needs no new protocol number.
   that publish or resolve it. This is the one third party the rules accept.
 - **mDNS on a LAN** reveals that a POM machine with a given key is present,
   to anyone on that segment, while it advertises.
+- **A pkarr relay sees its clients' lookups**: a machine that cannot reach
+  the DHT shows the relay it uses its IP and the keys it publishes or
+  resolves. Its own admins are tried first.
+- **A cold start without the DHT needs a seed**: an invite link with a relay
+  URL, a LAN peer, or a relay the operator types in (4.2).
 
 ## 8. Protocol and compatibility
 
@@ -344,8 +461,10 @@ Phases 1, 3 and the target rules of phase 2 change what crosses between
 machines. They ship inside protocol 3, which is not released, and the
 2026-12-14 release notes gain a privacy section. Phase 4's defaults change
 only new networks; saved settings are read as saved. Building pkarr for the
-DHT alone changes nothing on the wire: records were already published to
-the DHT, and the HTTP relays only mirrored them.
+DHT first changes nothing on the wire: records were already published to
+the DHT, and the HTTP relays only mirrored them. The pkarr relay routes, the
+relay URL in the host list and in join links, and `Config.pkarr_relays` are
+new optional fields and routes: an earlier build ignores them.
 
 ## 9. Documentation to update
 
@@ -354,9 +473,12 @@ the DHT, and the HTTP relays only mirrored them.
   directory relays.
 - `docs/subsystems/security-model.md`: roles and public services, the relay
   default, "What still leaks".
-- `docs/subsystems/http-api.md`: the locate route's keys, the new 403.
-- `docs/subsystems/build-and-run.md`: `--bootstrap` semantics, pkarr
-  features.
+- `docs/subsystems/http-api.md`: the locate route's keys, the new 403, the
+  pkarr relay routes and the relay URL in the host list.
+- `docs/subsystems/build-and-run.md`: `--bootstrap` semantics,
+  `--pkarr-relays` / `POM_PKARR_RELAYS`.
+- `docs/guides/screens/my-machine.md` and `.pt-BR.md`: the "pkarr through
+  relays" state.
 - `crates/node/src/network/AGENTS.md`, `crates/node/src/backend/AGENTS.md`.
 - `docs/guides/screens/network-settings.md` and `.pt-BR.md`: relay policy
   default, the "no relay of its own" warning, `worker_relays`.
@@ -375,10 +497,16 @@ the DHT, and the HTTP relays only mirrored them.
    operator relies on `--bootstrap` across segments with iroh off on one end,
    the endpoint hint covers it only when the other end runs iroh.
 
+Decided with the operator (2026-12-18): public network admins act as pkarr
+relays as part of the directory host role, with no separate opt-in (6.4),
+and no third-party relay is built in: Pubky's relays are used only if an
+operator lists them (4.2, item 4).
+
 ## 11. Out of scope
 
 - Per-membership keys (section 7).
 - Hiding pipeline neighbours from each other.
 - Operator-initiated external services (downloads, updates, licenses,
   providers, MCP).
-- Running a public pkarr relay or directory service of POM's own.
+- Running a public pkarr relay or directory service of POM's own, or
+  shipping seed relay URLs in the binary.

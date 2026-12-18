@@ -109,9 +109,10 @@ NAT-hidden visitors enter. Design:
 What such a node **sees** is what it dials, and the principal is enough:
 `spawn_pkarr_bootstrap` resolves the chain's principals and `--pkarr-peers` by
 key, and the dial round enters those addresses in the endpoint's address book
-(`p2p.learn`) and in the dialed set; every announce round then sends the
-sealed announce to the dialed and learned peers on `pom/announce-direct/1`,
-which is also the connection that first opens each one. What a direct-only
+(`p2p.learn`) and in the announce hints; every announce round then sends
+the sealed announce to that network's chain admins (by key) and, on an
+admin, to its live peers, on `pom/announce-direct/1`, which is also the
+connection that first opens each one. What a direct-only
 worker does not need is a full table: it never plans - the admin holds its
 announce, plans, deploys,
 fans out `reload_model`, dials its serving hops and names the transfer
@@ -163,25 +164,36 @@ from an admin, and only what it needs.
   admin lists nobody to anybody.
 - **`PeerRequest`**: a member that is not an admin answers its admins only.
 - **Announces:** there is no shared gossip topic since network protocol 3.
-  An admin sends its sealed announce each round to every peer in its
-  `alive_peers` and every endpoint it dialed through pkarr or found by mDNS
-  (`discovery::direct_announce_targets`), and only admins broadcast on the
-  LAN. Every other member, worker or visitor, sends its announce straight to
-  the admins in its `alive_peers` and to the endpoints it dialed
-  (`discovery::admin_announce_targets`). Both go over the
-  `pom/announce-direct/1` ALPN (`AnnounceCodec`). Over UDP a member that is
-  not an admin announces only to the admins it keeps. A member hears the
-  other members it needs to know through its admins' membership feed
-  (`directory` frames).
+  Each announce belongs to one network context, the one whose cluster it
+  claims, and goes to that network's targets alone
+  (`discovery::announce_targets`, network privacy spec 3.1): the chain's
+  principal and latest secondary, by key, so iroh resolves them through mDNS
+  or pkarr even before any address is known; and that context's
+  `alive_peers` - all of them on an admin, its admins alone on any other
+  member. Addresses pkarr resolved are hints for a key that is already a
+  target, never a target by themselves, so another network's admin or an
+  endpoint mDNS found on the LAN never receives this network's announce. It
+  goes over the `pom/announce-direct/1` ALPN (`AnnounceCodec`). Only admins
+  broadcast on the LAN; over UDP a member that is not an admin announces only
+  to the admins it keeps. A member hears the other members it needs to know
+  through its admins' membership feed (`directory` frames).
+- **Receiving an announce** (`discovery::refuse_announce`, spec 3.3): after
+  the signature verifies, an announce is dropped when it claims a network this
+  machine has no context for, when the endpoint that delivered it is not its
+  author (a copy someone else passes on), when its timestamp is further than
+  `ANNOUNCE_FRESHNESS_SECS` (5 min) from now, or when neither this node nor
+  the author is an admin of the network: a member hears its admins alone.
 - **Worker-to-worker latency:** a worker measures only the peers it knows, so
   the deploy survey estimates the other pairs from the admin's own readings and
   measures the chosen links after planning (`deployment.md`, section 3).
 
 A remote membership's `Announce` (a context of `network/registry.rs`, built in
-`main.rs` beside the own one and claiming that network's cluster) is broadcast
-straight over `AnnounceCodec` to the peers that membership's context knows
-and to its chain's principal and latest secondary
-(`discovery::membership_announce_targets`).
+`main.rs` beside the own one and claiming that network's cluster) goes
+straight over `AnnounceCodec` to that membership's targets by the same rule
+(`discovery::announce_targets` on the membership's context): its chain's
+principal and latest secondary, and the peers of that context the rule
+allows. It never goes to the own network's peers, and the own network's
+announce never goes to a membership's admins.
 The admission probe (`/handshake`, over HTTPS or the tunnel) names the network
 asking with the network header, so a peer that is a member of it as a remote
 membership answers from that membership's router, with that network's key;
@@ -251,8 +263,8 @@ container's interfaces and the other network could not reach its
   from `PeerList` is never accepted as proof, and the transitive list is
   revalidated before inserting an unknown peer or updating an existing one.
 
-A public stranger can still show up in the endpoint's events, because mDNS and
-gossip need to keep working to find addresses. It is
+A public stranger can still show up in the endpoint's events, because mDNS
+keeps resolving addresses on the LAN. It is
 silently dropped at the application boundary, without logging credentials or
 answering with failure details, and does not show up in `/api/ui/cluster`, in
 the routes or in inference planning. The private probe has a short timeout and
@@ -869,12 +881,15 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   over `addr` (the `0.0.0.0` literal only survives if nothing was announced),
   goes through admission, and its addresses go into the address book; a
   tunnel-capable peer gets its tunnel connection warmed up in the background.
-  The targets are the admitted peers of the table, mDNS discoveries and pkarr
-  resolutions (the `dial_tx` channel), filtered by role as section 2 says.
-- **mDNS** (`iroh-mdns-address-lookup`): LAN discovery feeding the endpoint's
-  address lookup and the announce targets. It is always on: `advertise_addr`
-  is a priority hint, not isolation, and the LAN is the shortest path between
-  two nodes on the same network.
+  The targets are the network's chain admins and the admitted peers of its
+  context, filtered by role as section 2 says; pkarr resolutions (the
+  `dial_tx` channel) only give addresses for them.
+- **mDNS** (`iroh-mdns-address-lookup`): resolves keys on the LAN, as one of
+  the endpoint's address lookups, which is how a member finds its principal
+  on a LAN without internet. An endpoint it finds is never an announce
+  target. It is always on: `advertise_addr` is a priority hint, not
+  isolation, and the LAN is the shortest path between two nodes on the same
+  network.
 - **Request/response protocols.** One ALPN per protocol, served by an
   `iroh::protocol::Router`: the inference tunnel (`/pom/infer-tunnel/1.0.0`),
   its streamed twin for gateway calls (`/pom/infer-tunnel-stream/1.0.0`),
@@ -960,7 +975,8 @@ one record in the DHT, so the two would overwrite each other.
   `--pkarr-peers` and the principals (current and last secondary) of the local
   trust chain that are not yet in `alive_peers`, and hands the address to
   `Discovery` (`dial_tx`), which adds it to the address book and to the
-  announce targets (`PolicyState::dialed`). It replaces the IP the trust
+  announce hints (`PolicyState::hints`); the key is a target already, as a
+  chain admin. It replaces the IP the trust
   document used to carry: a node that only has the document finds the
   principal by its key. `Discovery` does not redial a target that is already
   connected or backing off. A key that stays out of the table backs off on its own
@@ -1994,8 +2010,8 @@ could never succeed - were what exhausted the relay.
 **Discovery off.** A network with `visibility: local` announces nothing: the
 node starts detached (`Network::detach`), publishes no pkarr record
 (`PkarrPublishHandle::publish_if_changed`) and no directory record. It also
-ignores any announce delivered to it (`discovery.rs`, `handle_announce` and
-the mDNS arm). It is what
+ignores any announce delivered to it (`discovery.rs`, `handle_announce`).
+It is what
 a first launch creates. Saving another visibility in Network settings rejoins;
 saving `local` again detaches. Such a node still lists other networks, because
 `GET /api/public/networks` also asks its relays (`directory_relay_keys`:

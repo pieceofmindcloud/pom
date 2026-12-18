@@ -707,7 +707,7 @@ const ANNOUNCE_SIGNATURE_LABEL: &[u8] = b"pom-announce/v1\n";
 /// How far an announce's `timestamp` may be from the receiver's clock. It
 /// bounds how long a recorded announce can be replayed, and tolerates
 /// clocks that disagree by a few minutes.
-const ANNOUNCE_FRESHNESS_SECS: i64 = 300;
+pub(crate) const ANNOUNCE_FRESHNESS_SECS: i64 = 300;
 /// How long a peer's own announce keeps a `PeerList` from moving its
 /// addresses: a few announces.
 const FIRSTHAND_WINDOW: StdDuration = StdDuration::from_secs(ANNOUNCE_FLOOR_SECS * 4);
@@ -8036,9 +8036,9 @@ mod tests {
         assert_eq!(learned.map(|peer| peer.anon_tunnel), Some(None));
     }
 
-    /// A visitor announces itself straight to the admins it knows and to the
-    /// endpoints it dialed through pkarr. Workers, other visitors and itself are
-    /// none of those in the default view.
+    /// A visitor announces itself straight to the admins it knows. Workers,
+    /// other visitors, itself and an endpoint it only has an address hint for
+    /// are none of those (network privacy spec, 3.1).
     #[tokio::test]
     async fn a_visitor_announces_only_to_admins() {
         use crate::profile::NodeProfile;
@@ -8068,19 +8068,15 @@ mod tests {
                 .await
                 .insert(peer.node_id.clone(), peer);
         }
-        let mut dialed = std::collections::HashMap::new();
-        dialed.insert(endpoint(4), vec!["198.51.100.4:4000".to_string()]);
+        let mut hints = std::collections::HashMap::new();
+        hints.insert(endpoint(4), vec!["198.51.100.4:4000".to_string()]);
 
-        let mut targets: Vec<_> =
-            crate::discovery::direct_announce_targets(&visitor, endpoint(9), &dialed)
-                .await
-                .into_iter()
-                .map(|(id, _)| id)
-                .collect();
-        targets.sort();
-        let mut expected = vec![endpoint(3), endpoint(4)];
-        expected.sort();
-        assert_eq!(targets, expected);
+        let targets: Vec<_> = crate::discovery::announce_targets(&visitor, endpoint(9), &hints)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(targets, vec![endpoint(3)]);
         assert!(visitor.is_visitor());
     }
 

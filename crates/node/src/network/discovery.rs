@@ -6,7 +6,8 @@
 //!   only. There is no shared gossip topic since network protocol 3
 //!   (directory spec 2026-12-13, phase 4); admission decides who enters the
 //!   table, and the admins push the rest over the membership feed.
-//! - **mDNS** finds endpoints on the LAN.
+//! - **mDNS** resolves keys on the LAN, as one of the endpoint's address
+//!   lookups. An endpoint it finds is never an announce target.
 //! - **Relays**: n0's public relays (unless `--no-default-relays`), the
 //!   dedicated ones the operator configured (`relay_peers`), and the member
 //!   relays other nodes of the cluster announce. iroh holds the connection to
@@ -109,36 +110,39 @@ impl Codec for AnnounceCodec {
     }
 }
 
-/// Where a direct-only admin sends its announce: the members it knows (a
-/// visitor's
-/// `alive_peers` never holds a visitor), and the endpoints it dialed through
-/// pkarr before it knew any, which is how it reaches the principal first.
-pub(crate) async fn direct_announce_targets(
+/// Where this node's announce for `network` goes: that network's chain
+/// admins (principal and latest secondary, by key, so iroh resolves them
+/// through mDNS or pkarr when no address is known yet), and the alive peers
+/// of that network context - all of them on an admin, its admins alone on
+/// any other member (need-to-know workers spec, 12.1).
+///
+/// `hints` are addresses learned for keys (pkarr dials): they only help
+/// reach a key that is already a target here, and never add one. Another
+/// network's admin, or an endpoint mDNS found on the LAN, is never a target
+/// (network privacy spec, 3.1).
+pub(crate) async fn announce_targets(
     network: &Network,
     own: EndpointId,
-    dialed: &std::collections::HashMap<EndpointId, Vec<String>>,
+    hints: &std::collections::HashMap<EndpointId, Vec<String>>,
 ) -> Vec<(EndpointId, Vec<String>)> {
-    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> = dialed.clone();
-    for peer in network.alive_peers().await {
-        if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
-            targets.insert(id, peer.endpoint_dialable_addrs());
+    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> =
+        std::collections::HashMap::new();
+    if let Some((_, trust)) = network.admission_parts() {
+        if trust.is_anchored() {
+            let admins =
+                std::iter::once(trust.current_primary()).chain(trust.latest_secondary());
+            for admin in admins {
+                let id = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&admin.pubkey)
+                    .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri));
+                if let Some(id) = id {
+                    targets.insert(id, hints.get(&id).cloned().unwrap_or_default());
+                }
+            }
         }
     }
-    targets.remove(&own);
-    targets.into_iter().collect()
-}
-
-/// Where a member that is not an admin sends its announce: the admins it
-/// knows, and the endpoints it dialed through pkarr before it knew any, which
-/// is how it reaches the principal first (need-to-know workers spec, 12.1).
-pub(crate) async fn admin_announce_targets(
-    network: &Network,
-    own: EndpointId,
-    dialed: &std::collections::HashMap<EndpointId, Vec<String>>,
-) -> Vec<(EndpointId, Vec<String>)> {
-    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> = dialed.clone();
+    let admin = network.self_is_admin();
     for peer in network.alive_peers().await {
-        if !network.peer_is_admin(&peer) {
+        if !admin && !network.peer_is_admin(&peer) {
             continue;
         }
         if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
@@ -162,35 +166,6 @@ async fn membership_of_announce(own: &Arc<Network>, data: &[u8]) -> Option<Arc<N
         .context_for_message(&message, unspecified, None)
         .await;
     (!Arc::ptr_eq(&context.network, own)).then_some(context.network)
-}
-
-/// Where a remote membership's announce goes directly: the peers that
-/// network's context knows, and its admins (principal and latest secondary)
-/// that pkarr already dialed - the way in before any member admitted it.
-pub(crate) async fn membership_announce_targets(
-    remote: &Network,
-    own: EndpointId,
-    dialed: &std::collections::HashMap<EndpointId, Vec<String>>,
-) -> Vec<(EndpointId, Vec<String>)> {
-    let mut targets: std::collections::HashMap<EndpointId, Vec<String>> =
-        std::collections::HashMap::new();
-    if let Some((_, trust)) = remote.admission_parts() {
-        let admins = std::iter::once(trust.current_primary()).chain(trust.latest_secondary());
-        for admin in admins {
-            let id = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&admin.pubkey)
-                .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri));
-            if let Some(id) = id {
-                targets.insert(id, dialed.get(&id).cloned().unwrap_or_default());
-            }
-        }
-    }
-    for peer in remote.alive_peers().await {
-        if let Some(id) = peer.endpoint_id.as_deref().and_then(p2p::parse_endpoint_id) {
-            targets.insert(id, peer.endpoint_dialable_addrs());
-        }
-    }
-    targets.remove(&own);
-    targets.into_iter().collect()
 }
 
 fn announce_signed_bytes(payload: &[u8]) -> Vec<u8> {
@@ -728,9 +703,9 @@ impl Discovery {
             let ctx = ctx.clone();
             p2p::Serve::new(
                 AnnounceCodec,
-                move |_connection: Connection, sealed: Vec<u8>| {
+                move |connection: Connection, sealed: Vec<u8>| {
                     let ctx = ctx.clone();
-                    async move { handle_announce(&ctx, &sealed).await }
+                    async move { handle_announce(&ctx, connection.remote_id(), &sealed).await }
                 },
             )
             .on_connection(tracker.clone())
@@ -822,12 +797,10 @@ impl Discovery {
             anon,
         } = self;
         let endpoint = router.endpoint().clone();
-        let mut mdns_events: std::pin::Pin<
-            Box<dyn futures::Stream<Item = iroh_mdns_address_lookup::DiscoveryEvent> + Send>,
-        > = match &mdns {
-            Some(mdns) => Box::pin(mdns.subscribe().await),
-            None => Box::pin(futures::stream::pending()),
-        };
+        // mDNS only resolves keys on the LAN (it is one of the endpoint's
+        // address lookups): an endpoint it finds is never an announce target
+        // (network privacy spec, 3.2). Held for the life of the loop.
+        let _mdns = mdns;
         let mut policy = PolicyState::default();
         // The first map already follows the policy (`new`).
         let first = ctx.network.relay_gate().policy();
@@ -845,72 +818,33 @@ impl Discovery {
                 msg = announce_rx.recv() => {
                     let Some(data) = msg else { break };
                     let sealed = seal_announce(&secret, &data);
-                    // A remote membership's announce (it claims that network's
-                    // cluster) also goes straight to that network's peers and
-                    // admins over this endpoint, which is how that network's
-                    // admins admit the membership.
-                    if let Some(remote) = membership_of_announce(&network, &data).await {
-                        let targets = membership_announce_targets(&remote, endpoint.id(), &policy.dialed).await;
-                        debug!(
-                            "membership announce for {}: {} target(s)",
-                            remote.cluster_id().unwrap_or_default(),
-                            targets.len()
-                        );
-                        for (peer_id, addrs) in targets {
-                            if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
-                                debug!("membership announce to {}: backing off", peer_id.fmt_short());
-                                continue;
-                            }
-                            let transport = ctx.p2p.clone();
-                            let sealed = sealed.clone();
-                            tokio::spawn(async move {
-                                match transport.call(AnnounceCodec, peer_id, &addrs, sealed).await {
-                                    Ok(_) => debug!("membership announce to {}: delivered", peer_id.fmt_short()),
-                                    Err(error) => debug!("membership announce to {}: {error}", peer_id.fmt_short()),
-                                }
-                            });
+                    // The announce belongs to one network context, the one
+                    // whose cluster it claims: a remote membership's, or the
+                    // own network's. It goes to that network's targets and to
+                    // no other network's (network privacy spec, 3.1).
+                    let context = membership_of_announce(&network, &data)
+                        .await
+                        .unwrap_or_else(|| network.clone());
+                    let targets = announce_targets(&context, endpoint.id(), &policy.hints).await;
+                    debug!(
+                        "announce for {}: {} target(s)",
+                        context.cluster_id().unwrap_or_default(),
+                        targets.len()
+                    );
+                    for (peer_id, addrs) in targets {
+                        if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
+                            debug!("announce to {}: backing off", peer_id.fmt_short());
+                            continue;
                         }
-                    }
-                    if !network.self_is_admin() {
-                        // Need to know (spec 12.1): a member that is not an
-                        // admin announces itself to its admins alone.
-                        for (peer_id, addrs) in
-                            admin_announce_targets(&network, endpoint.id(), &policy.dialed).await
-                        {
-                            if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
-                                continue;
+                        let transport = ctx.p2p.clone();
+                        let sealed = sealed.clone();
+                        tokio::spawn(async move {
+                            if let Err(error) =
+                                transport.call(AnnounceCodec, peer_id, &addrs, sealed).await
+                            {
+                                debug!("announce to {}: {error}", peer_id.fmt_short());
                             }
-                            let transport = ctx.p2p.clone();
-                            let sealed = sealed.clone();
-                            tokio::spawn(async move {
-                                if let Err(error) =
-                                    transport.call(AnnounceCodec, peer_id, &addrs, sealed).await
-                                {
-                                    debug!("announce to {}: {error}", peer_id.fmt_short());
-                                }
-                            });
-                        }
-                    } else {
-                        // An admin announces itself to every member it knows
-                        // and to every endpoint it dialed: there is no shared
-                        // topic since network protocol 3, so this is how the
-                        // other admins and the members hear it.
-                        for (peer_id, addrs) in
-                            direct_announce_targets(&network, endpoint.id(), &policy.dialed).await
-                        {
-                            if ctx.p2p.backing_off(&peer_id) && !ctx.p2p.is_connected(&peer_id) {
-                                continue;
-                            }
-                            let transport = ctx.p2p.clone();
-                            let sealed = sealed.clone();
-                            tokio::spawn(async move {
-                                if let Err(error) =
-                                    transport.call(AnnounceCodec, peer_id, &addrs, sealed).await
-                                {
-                                    debug!("announce to {}: {error}", peer_id.fmt_short());
-                                }
-                            });
-                        }
+                        });
                     }
                 }
                 addr = dial_rx.recv() => {
@@ -921,23 +855,7 @@ impl Discovery {
                     }
                     info!("pkarr: dialling {}", addr.id.fmt_short());
                     ctx.p2p.learn(addr.id, &p2p::addr_texts(&addr));
-                    policy.dialed.insert(addr.id, p2p::addr_texts(&addr));
-                }
-                event = mdns_events.next() => {
-                    if let Some(iroh_mdns_address_lookup::DiscoveryEvent::Discovered { endpoint_info, .. }) = event {
-                        let id = endpoint_info.endpoint_id;
-                        // mDNS repeats a discovery on every response it hears,
-                        // so only an endpoint not already dialed is news. The
-                        // announces go to it from then on, the way they go to
-                        // an endpoint pkarr found.
-                        if !network.is_detached()
-                            && id != endpoint.id()
-                            && !policy.dialed.contains_key(&id)
-                        {
-                            info!("mDNS: {}", id.fmt_short());
-                            policy.dialed.insert(id, Vec::new());
-                        }
-                    }
+                    policy.hints.insert(addr.id, p2p::addr_texts(&addr));
                 }
                 _ = policy_tick.tick() => {
                     ctx.chat.purge_stale_threads();
@@ -1138,10 +1056,10 @@ impl Discovery {
 /// What the periodic policy round remembers between rounds.
 #[derive(Default)]
 struct PolicyState {
-    /// Endpoints dialed through pkarr or found by mDNS, with their addresses:
-    /// where this node sends its announce before it knows any member
-    /// (`direct_announce_targets`, `admin_announce_targets`).
-    dialed: std::collections::HashMap<EndpointId, Vec<String>>,
+    /// Addresses pkarr resolved for keys this node dialed: hints for
+    /// reaching a key `announce_targets` already names, never a target by
+    /// themselves.
+    hints: std::collections::HashMap<EndpointId, Vec<String>>,
     /// Member relays this node added to its relay map.
     member_relays: HashSet<RelayUrl>,
     /// n0's public relays were taken out of the map by the relay policy.
@@ -1307,7 +1225,9 @@ async fn apply_policy(
 }
 
 /// An `Announce` that came over the direct announce.
-async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
+/// `caller` is the endpoint the announce arrived from: an announce is
+/// believed only from its own author (network privacy spec, 3.3).
+async fn handle_announce(ctx: &Ctx, caller: EndpointId, sealed: &[u8]) {
     // The author is the endpoint the announce declares; its signature has to
     // verify before anything in it is believed.
     const SIGNATURE_LEN: usize = 64;
@@ -1335,15 +1255,25 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
     if network.is_detached() {
         return;
     }
-    let (cluster_logs_enabled, quic, network_chat_enabled) = match &message {
-        P2PMessage::Announce {
-            cluster_logs_enabled,
-            quic,
-            network_chat_enabled,
-            ..
-        } => (*cluster_logs_enabled, *quic, *network_chat_enabled),
-        _ => return,
-    };
+    let (cluster_logs_enabled, quic, network_chat_enabled, timestamp, claimed_cluster) =
+        match &message {
+            P2PMessage::Announce {
+                cluster_logs_enabled,
+                quic,
+                network_chat_enabled,
+                timestamp,
+                cluster_id,
+                ..
+            } => (
+                *cluster_logs_enabled,
+                *quic,
+                *network_chat_enabled,
+                *timestamp,
+                cluster_id.clone(),
+            ),
+            _ => return,
+        };
+
     let Some(peer) = peer_from_announce(message) else {
         return;
     };
@@ -1361,6 +1291,22 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
         return;
     }
     if author == ctx.p2p.id() {
+        return;
+    }
+    if let Some(reason) = refuse_announce(
+        network,
+        caller,
+        author,
+        timestamp,
+        claimed_cluster.as_deref(),
+        &peer,
+        chrono::Utc::now(),
+    ) {
+        debug!(
+            "p2p: dropped an Announce from {} delivered by {}: {reason}",
+            author.fmt_short(),
+            caller.fmt_short()
+        );
         return;
     }
 
@@ -1416,6 +1362,42 @@ async fn handle_announce(ctx: &Ctx, sealed: &[u8]) {
             }
         });
     }
+}
+
+/// Why an announce whose signature verified is still refused, or `None` to
+/// go on to admission (network privacy spec, 3.3):
+///
+/// - it claims a network this machine has no context for;
+/// - it was delivered by an endpoint that is not its author (a copy someone
+///   else received and passes on);
+/// - its timestamp is further from now than the UDP path allows;
+/// - this node is not an admin of the network and the author is not one
+///   either: a member hears its admins alone, and learns the rest from them
+///   over the membership feed.
+pub(crate) fn refuse_announce(
+    network: &Network,
+    caller: EndpointId,
+    author: EndpointId,
+    timestamp: chrono::DateTime<chrono::Utc>,
+    claimed_cluster: Option<&str>,
+    peer: &PeerInfo,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<&'static str> {
+    if let (Some(claimed), Some(ours)) = (claimed_cluster, network.cluster_id()) {
+        if claimed != ours {
+            return Some("a network this node is not in");
+        }
+    }
+    if author != caller {
+        return Some("not delivered by its author");
+    }
+    if (now - timestamp).num_seconds().abs() > crate::network::ANNOUNCE_FRESHNESS_SECS {
+        return Some("stale");
+    }
+    if !network.self_is_admin() && !network.peer_is_admin(peer) {
+        return Some("not an admin of this network");
+    }
+    None
 }
 
 /// The `PeerInfo` an announce describes, before its signature or membership
@@ -2388,6 +2370,170 @@ mod tests {
     }
 
     use super::*;
+
+    fn privacy_trust(cluster: &str, seed: u8) -> Arc<crate::admin_trust::AdminTrust> {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+            format!("p{seed}"),
+            format!("e{seed}"),
+            &key,
+        );
+        Arc::new(
+            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(cluster, principal, &key)
+                .unwrap(),
+        )
+    }
+
+    fn privacy_auth() -> crate::auth::AuthState {
+        Arc::new(tokio::sync::RwLock::new(
+            serde_json::from_value(serde_json::json!({"profile": "worker"})).unwrap(),
+        ))
+    }
+
+    fn privacy_endpoint(seed: u8) -> EndpointId {
+        crate::p2p::SecretKey::from_bytes(&[seed; 32]).public()
+    }
+
+    /// The endpoint id a trust document's principal is dialed by.
+    fn principal_endpoint(trust: &crate::admin_trust::AdminTrust) -> EndpointId {
+        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.current_primary().pubkey)
+            .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri))
+            .unwrap()
+    }
+
+    /// The peer a node with this identity describes in its announce,
+    /// reachable at `endpoint`.
+    async fn privacy_peer(node_id: &str, pubkey: &str, endpoint: EndpointId) -> PeerInfo {
+        let sender = Network::testkit(node_id.into(), pubkey.into(), vec![], None, None)
+            .await
+            .unwrap();
+        let mut peer = peer_from_announce(sender.self_announce(None)).unwrap();
+        peer.endpoint_id = Some(endpoint.to_string());
+        peer
+    }
+
+    /// A worker announces to its network's admins alone: not to a worker it
+    /// knows, not to an endpoint it only has an address hint for (an mDNS
+    /// find, another network's principal) - network privacy spec, 3.1.
+    #[tokio::test]
+    async fn a_worker_announces_to_its_admins_alone() {
+        let own_trust = privacy_trust("own-net", 1);
+        let other_trust = privacy_trust("other-net", 2);
+        let worker = Network::testkit("w".into(), "w-pk".into(), vec![], None, None)
+            .await
+            .unwrap()
+            .with_admission(privacy_auth(), own_trust.clone());
+        assert!(!worker.self_is_admin());
+        let fellow = privacy_peer("w2", "w2-pk", privacy_endpoint(7)).await;
+        worker
+            .peers
+            .write()
+            .await
+            .insert(fellow.node_id.clone(), fellow);
+        let mut hints = std::collections::HashMap::new();
+        hints.insert(principal_endpoint(&other_trust), vec!["198.51.100.2:4000".into()]);
+        hints.insert(privacy_endpoint(8), vec!["192.168.1.8:4000".into()]);
+
+        let targets: Vec<_> = announce_targets(&worker, privacy_endpoint(9), &hints)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(targets, vec![principal_endpoint(&own_trust)]);
+    }
+
+    /// An admin announces to its chain admins and every member it knows,
+    /// and still never to an endpoint it only has a hint for.
+    #[tokio::test]
+    async fn an_admin_announces_to_its_members_and_no_stranger() {
+        let trust = privacy_trust("own-net", 1);
+        let principal = trust.current_primary();
+        let admin = Network::testkit(
+            principal.node_id.clone(),
+            principal.pubkey.clone(),
+            vec![],
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .with_admission(privacy_auth(), trust.clone());
+        assert!(admin.self_is_admin());
+        let member = privacy_peer("w2", "w2-pk", privacy_endpoint(7)).await;
+        admin
+            .peers
+            .write()
+            .await
+            .insert(member.node_id.clone(), member);
+        let mut hints = std::collections::HashMap::new();
+        hints.insert(privacy_endpoint(8), vec!["192.168.1.8:4000".into()]);
+
+        let targets: Vec<_> = announce_targets(&admin, principal_endpoint(&trust), &hints)
+            .await
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(targets, vec![privacy_endpoint(7)]);
+    }
+
+    /// The receive checks of network privacy spec 3.3.
+    #[tokio::test]
+    async fn an_announce_is_believed_only_from_its_author_and_in_its_network() {
+        let trust = privacy_trust("own-net", 1);
+        let principal = trust.current_primary();
+        let worker = Network::testkit("w".into(), "w-pk".into(), vec![], None, None)
+            .await
+            .unwrap()
+            .with_admission(privacy_auth(), trust.clone());
+        let cluster = worker.cluster_id();
+        let admin_peer =
+            privacy_peer(&principal.node_id, &principal.pubkey, privacy_endpoint(3)).await;
+        let fellow = privacy_peer("w2", "w2-pk", privacy_endpoint(7)).await;
+        let now = chrono::Utc::now();
+        let author = privacy_endpoint(3);
+        let refuse = |caller, timestamp, claimed: Option<&str>, peer: &PeerInfo| {
+            refuse_announce(&worker, caller, author, timestamp, claimed, peer, now)
+        };
+
+        assert_eq!(refuse(author, now, cluster.as_deref(), &admin_peer), None);
+        assert_eq!(
+            refuse(privacy_endpoint(4), now, cluster.as_deref(), &admin_peer),
+            Some("not delivered by its author")
+        );
+        assert_eq!(
+            refuse(
+                author,
+                now - chrono::Duration::seconds(crate::network::ANNOUNCE_FRESHNESS_SECS + 5),
+                cluster.as_deref(),
+                &admin_peer
+            ),
+            Some("stale")
+        );
+        assert_eq!(
+            refuse(author, now, Some("another-net"), &admin_peer),
+            Some("a network this node is not in")
+        );
+        assert_eq!(
+            refuse(author, now, cluster.as_deref(), &fellow),
+            Some("not an admin of this network")
+        );
+
+        // An admin hears its members.
+        let admin = Network::testkit(
+            principal.node_id.clone(),
+            principal.pubkey.clone(),
+            vec![],
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+        .with_admission(privacy_auth(), trust);
+        assert_eq!(
+            refuse_announce(&admin, author, author, now, cluster.as_deref(), &fellow, now),
+            None
+        );
+    }
 
     /// A signed announce carrying `lent` keeps it on the announce path, and
     /// leaves it out of the wire while false (older nodes verify the same bytes).

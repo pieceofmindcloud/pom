@@ -568,8 +568,9 @@ boundary.
 - `webui/membership_feed.rs` - the membership feed: a member's long-lived
   `POST /api/internal/membership/feed` to an admin, which pushes the chain,
   revocations, the member's own vouch, relay passes, the principal's
-  settings, the deployment view and the member directory (`directory`
-  frames, need to know, diffed per subscriber) as NDJSON lines when they
+  settings, the deployment view, the member directory (`directory`
+  frames, need to know, diffed per subscriber) and the admin's own pkarr
+  relays (`pkarr_relays`, `backend/pkarr_relays.rs`) as NDJSON lines when they
   change (`feed_changed`, called from the hooks that change them); the
   member hands its own announce back at `POST /api/internal/membership/entry`
   (`internal_entry`, `send_entries`). The member
@@ -763,6 +764,15 @@ boundary.
   because the scheduler and the socket's grouping are not part of the SSE contract.
 - `tool_call.rs` (725) - tool-call text rendering + `TagScanner` output scan.
 - `devupdate.rs` (647) - env-gated remote `git pull` + rebuild + self-restart.
+- `pkarr_relays.rs` - the pkarr relays a machine falls back on where the DHT
+  does not answer it (network privacy spec, 4.2): the admins' (from the
+  membership feed's `pkarr_relays` frames, each pinned to the admin that sent
+  it), the known directory hosts' (`directory_hosts::known_pkarr_relays`)
+  and the operator's `--pkarr-relays`, in that order; rebuilt every minute,
+  what was learned saved as `pkarr_relays_learned` in `local_settings`, and
+  handed to `PkarrNode::set_relays`. It also installs the relay clients:
+  pinned by node id through `peer_http.for_peer`, the web PKI for an
+  operator's relay. No relay is built in.
 - `directory_hosts.rs` - public directory hosts (directory spec 2026-12-13,
   phase 3): the `directory_host` choice and its `--directory-host` override,
   the Mainline DHT rendezvous, the known hosts, the digest sync, the push of
@@ -1390,7 +1400,11 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 - `prefix_reuse_lab::unknown_session_recovery_is_bounded` failed in two
   full `cargo test -p node` runs on 2026-12-13 and passed alone and in
   repeated runs of its module: timing dependent under the full suite's
-  load, not traced.
+  load, not traced. On 2026-12-18 its sibling
+  `prefix_reuse_lab::mid_prefill_transport_failure_does_not_corrupt_recurrent_session`
+  failed the same way once (passed alone), and so did
+  `webui::peer_runtime_tests::the_peers_health_is_forwarded_whole`
+  (`webui/tests/core_b.rs`).
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

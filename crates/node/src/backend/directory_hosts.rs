@@ -113,7 +113,7 @@ async fn announces(state: &GatewayState) -> bool {
 // ── Known hosts ──────────────────────────────────────────────────────────────
 
 /// One directory host, as `GET /api/public/directory/hosts` lists it.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct HostEntry {
     /// The host's pkarr key (`pk:...`): resolved, it gives every address the
     /// host publishes, and the host must prove it on the connection. Empty
@@ -127,6 +127,10 @@ pub(crate) struct HostEntry {
     /// Unix seconds this machine last synced with it.
     #[serde(default)]
     pub seen_at: i64,
+    /// The pkarr relay URLs the host serves (network privacy spec, 6.4), for
+    /// a machine the DHT does not answer. Empty on a host that offers none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pkarr_relays: Vec<String>,
 }
 
 impl HostEntry {
@@ -145,6 +149,8 @@ impl HostEntry {
         }
         self.addrs.retain(|addr| addr.parse::<std::net::IpAddr>().is_ok());
         self.addrs.truncate(ADDRS_PER_HOST);
+        self.pkarr_relays.retain(|url| crate::pkarr_node::relay_base(url).is_some());
+        self.pkarr_relays.truncate(ADDRS_PER_HOST);
         if self.gateway_port == 0 || (self.pkarr_key.is_empty() && self.addrs.is_empty()) {
             return None;
         }
@@ -312,6 +318,7 @@ async fn discover_on_rendezvous(own_port: u16, own_addrs: &[String]) {
                 addrs: vec![ip],
                 gateway_port: addr.port(),
                 seen_at: 0,
+                pkarr_relays: Vec::new(),
             });
             found += 1;
         }
@@ -329,8 +336,48 @@ fn learn_seeds() {
         }
         // The port comes from the key's record at dial time; any non-zero
         // placeholder keeps the entry.
-        learn(HostEntry { pkarr_key: key, addrs: Vec::new(), gateway_port: 1, seen_at: 0 });
+        learn(HostEntry {
+            pkarr_key: key,
+            addrs: Vec::new(),
+            gateway_port: 1,
+            seen_at: 0,
+            pkarr_relays: Vec::new(),
+        });
     }
+}
+
+/// The pkarr relays of the keyed hosts this machine knows, each pinned to
+/// its host's node id, newest seen first.
+pub(crate) fn known_pkarr_relays() -> Vec<crate::pkarr_node::PkarrRelay> {
+    let mut hosts: Vec<HostEntry> = known()
+        .lock()
+        .expect("hosts lock")
+        .values()
+        .map(|known| known.entry.clone())
+        .filter(|entry| !entry.pkarr_key.is_empty() && !entry.pkarr_relays.is_empty())
+        .collect();
+    hosts.sort_by_key(|entry| std::cmp::Reverse(entry.seen_at));
+    hosts
+        .into_iter()
+        .filter_map(|entry| {
+            let pubkey = pubkey_hex_of(&entry.pkarr_key)?;
+            let node_id = metering_core::node_id_of_pubkey_hex(&pubkey)?;
+            Some(
+                entry
+                    .pkarr_relays
+                    .into_iter()
+                    .map(move |url| crate::pkarr_node::PkarrRelay { url, node_id: Some(node_id.clone()) }),
+            )
+        })
+        .flatten()
+        .collect()
+}
+
+/// The pkarr relay URLs this machine serves, for its members' feeds and its
+/// own host entry. None until it hosts the relay (phase 4 of the network
+/// privacy spec).
+pub(crate) async fn own_pkarr_relays(_state: &GatewayState) -> Vec<String> {
+    Vec::new()
 }
 
 // ── Talking to a host ────────────────────────────────────────────────────────
@@ -560,6 +607,7 @@ async fn own_entry(state: &GatewayState) -> Option<HostEntry> {
         addrs,
         gateway_port: state.gateway_port,
         seen_at: now_secs(),
+        pkarr_relays: own_pkarr_relays(state).await,
     })
 }
 
@@ -767,14 +815,14 @@ mod tests {
     #[test]
     fn host_entries_are_cleaned_and_a_keyed_one_replaces_its_bare_address() {
         let key = "pk:kyqrhnypyqfu7ic43ej1i7a5kjmyh8nxxrpumzmxjqk6dty4xq6o".to_string();
-        assert!(HostEntry { pkarr_key: "pk:nope".into(), addrs: vec![], gateway_port: 8080, seen_at: 0 }
+        assert!(HostEntry { pkarr_key: "pk:nope".into(), gateway_port: 8080, ..Default::default() }
             .sanitized()
             .is_none());
         let cleaned = HostEntry {
             pkarr_key: String::new(),
             addrs: vec!["203.0.113.9".into(), "not-an-ip".into()],
             gateway_port: 8080,
-            seen_at: 0,
+            ..Default::default()
         }
         .sanitized()
         .unwrap();
@@ -782,7 +830,13 @@ mod tests {
 
         learn(cleaned.clone());
         assert!(known().lock().unwrap().contains_key(&cleaned.id()));
-        learn(HostEntry { pkarr_key: key.clone(), addrs: vec!["203.0.113.9".into()], gateway_port: 8080, seen_at: 1 });
+        learn(HostEntry {
+            pkarr_key: key.clone(),
+            addrs: vec!["203.0.113.9".into()],
+            gateway_port: 8080,
+            seen_at: 1,
+            ..Default::default()
+        });
         let known = known().lock().unwrap();
         assert!(!known.contains_key(&cleaned.id()), "the bare entry gave way to the keyed one");
         assert!(known.contains_key(&key));

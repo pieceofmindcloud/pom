@@ -239,8 +239,25 @@ impl PkarrPublishHandle {
         &self.node
     }
 
-    /// The record this node should have published right now.
+    /// The record this node should have published right now, with its geo
+    /// label only while the own network is public.
     pub(crate) fn desired_record(&self) -> crate::pkarr_node::PkarrRecord {
+        self.desired_record_for(true)
+    }
+
+    /// Whether the own network is public. The geo label is published only
+    /// then: only public listings use it, and a private network's principal
+    /// has no reason to say where it is (network privacy spec, 4.4).
+    async fn own_network_is_public(&self) -> bool {
+        match self.network.admission_parts() {
+            Some((auth, _)) => {
+                auth.read().await.network.visibility == crate::config::NetworkVisibility::Public
+            }
+            None => false,
+        }
+    }
+
+    fn desired_record_for(&self, public: bool) -> crate::pkarr_node::PkarrRecord {
         let pinned = self.network.pinned_endpoint_addr();
         let (addrs, relays) = record_addrs(&self.network.endpoint_addrs(), pinned.as_deref());
         let geo_label = self.geo_label.lock().expect("geo label lock").clone();
@@ -253,7 +270,7 @@ impl PkarrPublishHandle {
             // other networks find a relay by its key. Read live, because
             // the option changes from the screen.
             is_relay: self.network.relay_gate().everyone(),
-            geo_label: (!geo_label.trim().is_empty()).then_some(geo_label),
+            geo_label: (public && !geo_label.trim().is_empty()).then_some(geo_label),
         }
     }
 
@@ -274,7 +291,7 @@ impl PkarrPublishHandle {
         if self.network.is_detached() || self.network.is_direct_only() {
             return Ok(false);
         }
-        let desired = self.desired_record();
+        let desired = self.desired_record_for(self.own_network_is_public().await);
         let mut last = self.last.lock().await;
         if last
             .as_ref()
@@ -329,13 +346,6 @@ impl PkarrPublishHandle {
         });
     }
 
-    /// Resolve a public directory candidate from its announced hex key.
-    pub(crate) async fn resolve_public_peer(
-        &self,
-        pubkey: &str,
-    ) -> Option<crate::pkarr_node::ResolvedPeer> {
-        self.node.resolve_public_peer(pubkey).await
-    }
 }
 
 /// Wait between failed pkarr publications: doubles from
@@ -2409,6 +2419,79 @@ pub(super) fn runtime_capacity_from_peers(
 mod pkarr_record_tests {
     use super::{record_addrs, PublishBackoff, PKARR_CHECK_INTERVAL, PKARR_REFRESH};
     use std::time::Instant;
+
+    async fn handle(visibility: &str, detached: bool) -> super::PkarrPublishHandle {
+        let net = std::sync::Arc::new(
+            crate::network::Network::testkit("n".into(), "n-pk".into(), vec![], None, None)
+                .await
+                .unwrap()
+                .with_admission(
+                    std::sync::Arc::new(tokio::sync::RwLock::new(
+                        serde_json::from_value(serde_json::json!({
+                            "profile": "admin",
+                            "network": {"visibility": visibility}
+                        }))
+                        .unwrap(),
+                    )),
+                    {
+                        let key = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+                        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+                            "p".to_string(),
+                            "e".to_string(),
+                            &key,
+                        );
+                        std::sync::Arc::new(
+                            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
+                                "net", principal, &key,
+                            )
+                            .unwrap(),
+                        )
+                    },
+                ),
+        );
+        if detached {
+            net.detach().await;
+        }
+        let node = std::sync::Arc::new(crate::pkarr_node::PkarrNode::with_client(
+            {
+                let mut builder = pkarr::Client::builder();
+                builder
+                    .no_default_network()
+                    .bootstrap(&["127.0.0.1:9"])
+                    .dht(|dht| {
+                        dht.bind_address = Some(std::net::Ipv4Addr::LOCALHOST);
+                        dht
+                    })
+                    .dht_request_timeout(std::time::Duration::from_millis(100));
+                builder.build().unwrap()
+            },
+            pkarr::Keypair::random(),
+        ));
+        super::PkarrPublishHandle::new(node, Some(8080), None, net, "com.example.city".into())
+    }
+
+    /// The geo label goes into the record only while the own network is
+    /// public (network privacy spec, 4.4).
+    #[tokio::test]
+    async fn the_geo_label_is_published_for_a_public_network_alone() {
+        let private = handle("private", false).await;
+        assert!(!private.own_network_is_public().await);
+        assert_eq!(private.desired_record_for(false).geo_label, None);
+        let public = handle("public", false).await;
+        assert!(public.own_network_is_public().await);
+        assert_eq!(
+            public.desired_record_for(true).geo_label.as_deref(),
+            Some("com.example.city")
+        );
+    }
+
+    /// A machine whose own network is local (discovery off) publishes no
+    /// record, whatever it is a member of elsewhere.
+    #[tokio::test]
+    async fn a_local_own_network_publishes_nothing() {
+        let local = handle("local", true).await;
+        assert!(!local.publish_if_changed().await.unwrap());
+    }
 
     /// Consecutive failures double the wait up to the cap and only powers of
     /// two warn; a success resets everything.

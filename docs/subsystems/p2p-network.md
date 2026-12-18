@@ -950,8 +950,15 @@ under its own key (the same as the `node_id` and the endpoint id), a signed
 deliberately not used: it signs a record under the same key, and one key holds
 one record in the DHT, so the two would overwrite each other.
 
-- **Publication** (`gateway::PkarrPublishHandle`): always, with or without a
-  deployment - an idle admin is exactly who a new node needs to find.
+- **The DHT alone, no third party** (network privacy spec, 4.1): the crate is
+  built with its `dht` feature only and the client with `no_relays`, so
+  pkarr's own HTTP relays (run by a third party) are never contacted.
+- **Publication** (`gateway::PkarrPublishHandle`): with or without a
+  deployment - an idle admin is exactly who a new node needs to find - while
+  the own network is `private` or `public`; a machine whose own network is
+  `local` publishes nothing, whatever it is a member of elsewhere (a
+  membership never causes a record). The geo label (`g`) goes in only while
+  the own network is `public`: only public listings use it.
   `desired_record` comes from `Network::endpoint_addrs` on the spot;
   `record_addrs` keeps the relay URLs and the public direct addresses and
   **leaves out every detected private address** (LAN, CGNAT, Tailscale,
@@ -982,6 +989,24 @@ one record in the DHT, so the two would overwrite each other.
   connected or backing off. A key that stays out of the table backs off on its own
   (`main::pkarr_bootstrap_wait`): 30 s after the first miss, doubling up to
   10 min, and back to every tick once it is alive.
+- **Relays only where the DHT does not answer** (`PkarrNode` fallback,
+  network privacy spec 4.1-4.2). A probe at startup and every 10 min
+  (`spawn_dht_probe`: a Mainline bootstrap that finds at least one node), or
+  3 failed publishes in a row (`DHT_FAILURES_BEFORE_RELAYS`), take the DHT
+  for unreachable - no IPv4, or outbound UDP blocked. Publishes and lookups
+  then go to the machine's pkarr relays (`PUT`/`GET <base>/<z-base-32
+  key>`, pkarr's relay protocol, spoken by `pkarr_node.rs` itself), until a
+  probe finds the DHT again; a machine with no relay stays on the DHT. The
+  list (`backend/pkarr_relays.rs`, rebuilt every minute, what was learned
+  saved in `pom.db` as `pkarr_relays_learned`), in order: the relays the
+  admins of every network this machine is in send over the membership feed
+  (`pkarr_relays` frames), each pinned to that admin's node id; the directory
+  hosts' relays from their host list (`HostEntry.pkarr_relays`), pinned to
+  each host's key; then the operator's `--pkarr-relays` /
+  `POM_PKARR_RELAYS`, checked by the web PKI. None is built in. A relay
+  learns the IP of each machine that uses it and the keys it publishes or
+  resolves. The relays themselves are directory hosts (section "Federated
+  directory of public networks").
 - **No internet** (`--no-pkarr` / `POM_NO_PKARR=1`): no pkarr client is
   created - no publication, no key resolution and no cold dial by key;
   `/api/public/networks/locate` answers `unresolved`. Paths stay on UDP/mDNS on
@@ -1003,7 +1028,9 @@ by the dependency as WSAETIMEDOUT (10060); that is idle polling, not a QUIC or
 model load retry, and the actor does not share the UI loop. The binary filters
 that expected warning, keeping real errors. The `/api/public/networks` endpoint
 cannot enumerate arbitrary DHT records: it only resolves the publishers of
-the directory records, the live peers and the local cache. So a global IPv6
+the directory records and the local cache. It never resolves this node's own
+members: that would tell the DHT whom this machine looks for while listing
+nothing new. So a global IPv6
 address announced without an external route is not enough for a new node to
 discover the network.
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ChatWidgetContext, type ChatWidgetHost } from "../lib/chatWidgets";
 import { Markdown } from "./Markdown";
 
@@ -20,7 +20,17 @@ const ANSWER = [
   "That is all.",
 ].join("\n");
 
+/** Each test may wait this long: drawing OpenUI's first widget takes seconds on a CI runner. */
+const SLOW = 15_000;
+const FIND = { timeout: 10_000 };
+
 afterEach(cleanup);
+
+// The widget is a lazy chunk with OpenUI's whole library: load it once here,
+// so no single test pays the import inside the default 5 s.
+beforeAll(async () => {
+  await import("./ChatWidget");
+}, 60_000);
 
 function renderIn(host: ChatWidgetHost | null) {
   return render(
@@ -31,20 +41,20 @@ function renderIn(host: ChatWidgetHost | null) {
 }
 
 describe("a widget in a Chat answer", () => {
-  it("is drawn inside the Chat, between the answer's text", async () => {
+  it("is drawn inside the Chat, between the answer's text", { timeout: SLOW }, async () => {
     renderIn({ streaming: false, sendTurn: () => {} });
-    const widget = await screen.findByTestId("chat-widget", {}, { timeout: 5000 });
-    await waitFor(() => expect(widget.textContent).toContain("Install the CLI"));
+    const widget = await screen.findByTestId("chat-widget", {}, FIND);
+    await waitFor(() => expect(widget.textContent).toContain("Install the CLI"), FIND);
     expect(widget.textContent).toContain("Run the installer.");
     expect(screen.getByText("Here are the steps:")).toBeTruthy();
     expect(screen.getByText("That is all.")).toBeTruthy();
     expect(widget.textContent).not.toContain("root = Card");
   });
 
-  it("sends its button as the next turn", async () => {
+  it("sends its button as the next turn", { timeout: SLOW }, async () => {
     const sendTurn = vi.fn();
     renderIn({ streaming: false, sendTurn });
-    const button = await screen.findByRole("button", { name: "Tell me more" }, { timeout: 5000 });
+    const button = await screen.findByRole("button", { name: "Tell me more" }, FIND);
     fireEvent.click(button);
     expect(sendTurn).toHaveBeenCalledWith({
       visibleText: "Tell me more about the installer",
@@ -52,10 +62,10 @@ describe("a widget in a Chat answer", () => {
     });
   });
 
-  it("keeps its buttons inert while the Chat cannot take a turn", async () => {
+  it("keeps its buttons inert while the Chat cannot take a turn", { timeout: SLOW }, async () => {
     const sendTurn = vi.fn();
     renderIn({ streaming: false, sendTurn, disabled: true });
-    fireEvent.click(await screen.findByRole("button", { name: "Tell me more" }, { timeout: 5000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "Tell me more" }, FIND));
     expect(sendTurn).not.toHaveBeenCalled();
   });
 

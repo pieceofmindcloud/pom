@@ -64,7 +64,9 @@ afterEach(() => {
 });
 
 describe("About", () => {
-  it("shows the MIT license, the LGPD notice and the project links", () => {
+  // The first mount renders the whole dependency catalog (over a thousand rows) and
+  // the role queries walk all of it: seconds on a CI runner, past the 5 s default.
+  it("shows the MIT license, the LGPD notice and the project links", { timeout: 20_000 }, () => {
     mount();
 
     expect(screen.getByRole("heading", { name: "Sobre" })).toBeTruthy();

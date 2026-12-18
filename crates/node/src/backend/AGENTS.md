@@ -1241,6 +1241,15 @@ change lands in the right place.
   `TagScanner::with_tools` / `parse_output_with_tools`) when exactly one tool
   takes every parameter it carries, a trailing `</function>` included;
   otherwise it stays text.
+  `ToolSignatures` also carries each tool's `ParamTypes`: a parameter its
+  schema types as `"string"` (or `["string", "null"]`) keeps its raw text in
+  every XML-like dialect (`<parameter=P>`, invoke, `<arg_value>`, attribute
+  values), even when that text is JSON, instead of being decoded by
+  `decode_parameter_value`; other or missing types decode as before. A
+  nameless call is read untyped to attribute it, then again with that tool's
+  types. `CallArgsStreamer::new(eager, tools)` reads the same types, so a
+  string parameter streams eagerly whatever its first character and the
+  fragments still concatenate to the blocking arguments.
   `parse_call_body` accepts the nested `<function=...>` XML form or the legacy
   Hermes JSON-object form, including an extra JSON-encoded `arguments` string;
   a sole object parameter named `arguments` is unwrapped for provider schemas;

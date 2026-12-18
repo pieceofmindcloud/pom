@@ -1192,6 +1192,18 @@ because `true`/`false`/`null` are short literals). A file that starts with `{`
 is held back - it costs latency in a rare case, and is the price of never
 delivering an array turned into text.
 
+The request's tool schemas settle the type where they can (`ParamTypes` in
+`tool_call.rs`, carried by `ToolSignatures`). A parameter the schema types as
+`"string"` (or `["string", "null"]`) keeps its raw text, trimmed only of the
+format's surrounding newlines, even when that text is JSON: a `write_file`
+call writing a `.json` file gets `content` as a string, not an object. Such a
+parameter streams in eager mode above the threshold whatever its first
+character. A bare `null` in a nullable string parameter is `null`. A
+parameter with another type, or with no declared type, is decoded as above.
+The streaming and blocking paths read the same types, so their arguments
+still agree. The Hermes JSON form and Gemma 4's native form carry their own
+types and are not changed.
+
 The invariant that holds it all up is **monotonicity**: the streamable prefix
 only grows, never shrinks or diverges, because there is no unsending an SSE
 fragment. From it come trimming whitespace at the end of the value, holding

@@ -363,12 +363,94 @@ const CALL_FORMATS: &[CallFormat] = &[
     },
 ];
 
-/// The request's declared tools, by name and parameter names. It lets the
-/// scanner attribute a call the model wrote with no name at all
+/// The request's declared tools, by name, parameter names and the parameters
+/// whose schema types them as plain text. It lets the scanner attribute a call
+/// the model wrote with no name at all
 /// (`<tool_call><parameter name="command">ls</parameter></invoke>`): the
-/// parameters name the tool when exactly one declared tool takes them all.
+/// parameters name the tool when exactly one declared tool takes them all. It
+/// also tells the parsers which values to keep as written (see [`ParamTypes`]).
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ToolSignatures(std::sync::Arc<Vec<(String, Vec<String>)>>);
+pub(crate) struct ToolSignatures(std::sync::Arc<Vec<Signature>>);
+
+/// One declared tool, as [`ToolSignatures`] keeps it.
+#[derive(Debug, Clone)]
+struct Signature {
+    name: String,
+    params: Vec<String>,
+    types: ParamTypes,
+}
+
+/// How the parameter values of one tool's call are typed.
+///
+/// The XML-like call forms (`<parameter=P>value</parameter>`, the invoke
+/// dialect, `<arg_value>`) carry no type: the chat templates write a string
+/// value raw and any other value as JSON, so `decode_parameter_value` guesses
+/// by trying JSON. That guess is wrong for a `string` parameter whose text
+/// happens to be JSON (a `write_file` call writing a `.json` file came back
+/// with `content` as an object and the client rejected it). The reference
+/// Qwen3-coder parser reads the declared schema instead, and so does this: a
+/// parameter declared `string` keeps its raw text; a parameter declared with
+/// any other type, or not declared, is decoded as before.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ParamTypes {
+    /// Parameters typed `"string"`.
+    text: Vec<String>,
+    /// Parameters typed `["string", "null"]`: raw text, except a bare `null`.
+    nullable_text: Vec<String>,
+}
+
+impl ParamTypes {
+    fn of(schema: &serde_json::Value) -> Self {
+        let mut types = Self::default();
+        let Some(properties) = schema.get("properties").and_then(|p| p.as_object()) else {
+            return types;
+        };
+        for (name, property) in properties {
+            match property.get("type") {
+                Some(serde_json::Value::String(kind)) if kind == "string" => {
+                    types.text.push(name.clone());
+                }
+                Some(serde_json::Value::Array(kinds)) => {
+                    let named = |k: &str| kinds.iter().any(|kind| kind.as_str() == Some(k));
+                    let only_text = kinds
+                        .iter()
+                        .all(|kind| matches!(kind.as_str(), Some("string" | "null")));
+                    if only_text && named("string") {
+                        if named("null") {
+                            types.nullable_text.push(name.clone());
+                        } else {
+                            types.text.push(name.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        types
+    }
+
+    /// Whether the schema types `pname` as text, so its value is never
+    /// decoded as JSON.
+    fn keeps_text(&self, pname: &str) -> bool {
+        self.text.iter().any(|p| p == pname) || self.nullable_text.iter().any(|p| p == pname)
+    }
+
+    /// The value of parameter `pname`, from the text between its tags (already
+    /// trimmed of the format's surrounding newlines).
+    fn decode(&self, pname: &str, value_raw: &str) -> serde_json::Value {
+        if self.text.iter().any(|p| p == pname) {
+            return serde_json::Value::String(value_raw.to_string());
+        }
+        if self.nullable_text.iter().any(|p| p == pname) {
+            return if value_raw == "null" {
+                serde_json::Value::Null
+            } else {
+                serde_json::Value::String(value_raw.to_string())
+            };
+        }
+        decode_parameter_value(value_raw)
+    }
+}
 
 impl ToolSignatures {
     pub(crate) fn of(tools: &[ToolDef]) -> Self {
@@ -382,15 +464,32 @@ impl ToolSignatures {
                         .and_then(|p| p.as_object())
                         .map(|p| p.keys().cloned().collect())
                         .unwrap_or_default();
-                    (tool.name.clone(), params)
+                    Signature {
+                        name: tool.name.clone(),
+                        params,
+                        types: ParamTypes::of(&tool.input_schema),
+                    }
                 })
                 .collect(),
         ))
     }
 
+    /// How the parameters of a call to `name` are typed; untyped (every value
+    /// decoded as JSON when it is JSON) for a tool that was not declared.
+    fn types(&self, name: &str) -> &ParamTypes {
+        static UNTYPED: ParamTypes = ParamTypes {
+            text: Vec::new(),
+            nullable_text: Vec::new(),
+        };
+        self.0
+            .iter()
+            .find(|signature| signature.name == name)
+            .map_or(&UNTYPED, |signature| &signature.types)
+    }
+
     /// Whether `name` may be called: any name when no tools were declared.
     fn declares(&self, name: &str) -> bool {
-        self.0.is_empty() || self.0.iter().any(|(declared, _)| declared == name)
+        self.0.is_empty() || self.0.iter().any(|signature| signature.name == name)
     }
 
     /// The earliest `<NAME>` of a declared tool that opens a
@@ -399,7 +498,7 @@ impl ToolSignatures {
     /// arrived; prose like `use the <terminal> tool` never opens one.
     fn element_opening(&self, text: &str) -> Option<ElementOpening> {
         let mut earliest: Option<ElementOpening> = None;
-        for (name, _) in self.0.iter() {
+        for Signature { name, .. } in self.0.iter() {
             let tag = format!("<{name}>");
             let mut from = 0;
             while let Some(relative) = text[from..].find(&tag) {
@@ -427,7 +526,7 @@ impl ToolSignatures {
     fn element_prefix_hold(&self, text: &str) -> usize {
         self.0
             .iter()
-            .map(|(name, _)| longest_prefix_overlap(text, &format!("<{name}>")))
+            .map(|signature| longest_prefix_overlap(text, &format!("<{}>", signature.name)))
             .max()
             .unwrap_or(0)
     }
@@ -437,9 +536,9 @@ impl ToolSignatures {
         let mut matching = self
             .0
             .iter()
-            .filter(|(_, params)| keys.keys().all(|key| params.contains(key)));
-        let (name, _) = matching.next()?;
-        matching.next().is_none().then(|| name.clone())
+            .filter(|signature| keys.keys().all(|key| signature.params.contains(key)));
+        let signature = matching.next()?;
+        matching.next().is_none().then(|| signature.name.clone())
     }
 }
 
@@ -500,8 +599,12 @@ fn element_follows(after: &str) -> Option<bool> {
 
 /// A [`CallKind::NamedElement`] body read as the `<function=NAME>` call it
 /// stands for, or the literal markup when it does not parse.
-fn named_element_call(name: &str, raw: &str) -> Result<(String, serde_json::Value), String> {
-    parse_function_call_xml(&format!("<function={name}>{raw}</{name}>"))
+fn named_element_call(
+    name: &str,
+    raw: &str,
+    tools: &ToolSignatures,
+) -> Result<(String, serde_json::Value), String> {
+    parse_function_call_xml(&format!("<function={name}>{raw}</{name}>"), tools)
         .ok_or_else(|| format!("<{name}>{raw}</{name}>"))
 }
 
@@ -535,11 +638,15 @@ fn attribute_nameless(
         .strip_suffix(BARE_FUNCTION_CLOSE)
         .unwrap_or(&normalized)
         .trim_end();
+    // The name comes from the parameters, so they are read untyped to find
+    // it and then once more with the attributed tool's types.
     let call = body
         .starts_with("<parameter")
-        .then(|| parse_invoke_parameters(body))
+        .then(|| parse_invoke_parameters(body, &ParamTypes::default()))
         .flatten()
-        .and_then(|arguments| Some((tools.attribute(&arguments)?, arguments)));
+        .and_then(|arguments| tools.attribute(&arguments))
+        .and_then(|name| Some((parse_invoke_parameters(body, tools.types(&name))?, name)))
+        .map(|(arguments, name)| (name, arguments));
     match call {
         Some(call) => vec![ScanEvent::ToolCallClose(Ok(call))],
         None => events,
@@ -765,7 +872,11 @@ impl TagScanner {
                                 raw.push_str(&head);
                                 events.push(ScanEvent::ToolCallChunk(head));
                             }
-                            events.push(ScanEvent::ToolCallClose(named_element_call(&name, &raw)));
+                            events.push(ScanEvent::ToolCallClose(named_element_call(
+                                &name,
+                                &raw,
+                                &self.tools,
+                            )));
                         }
                         None => {
                             let hold = longest_prefix_overlap(&self.pending, &close);
@@ -811,7 +922,7 @@ impl TagScanner {
                                 events.push(ScanEvent::ToolCallChunk(head));
                             }
                             events.extend(attribute_nameless(
-                                complete_call_events(&raw, kind),
+                                complete_call_events(&raw, kind, &self.tools),
                                 &raw,
                                 kind,
                                 &self.tools,
@@ -861,7 +972,7 @@ impl TagScanner {
             ScanState::Inside(raw, CallKind::NamedElement) => {
                 let name = self.element.unwrap_or_default();
                 let body = format!("{raw}{}", self.pending);
-                match named_element_call(&name, &body) {
+                match named_element_call(&name, &body, &self.tools) {
                     Ok(call) => {
                         let mut events = Vec::new();
                         if !self.pending.is_empty() {
@@ -878,8 +989,12 @@ impl TagScanner {
                 // wrote is a whole call, it is one: the missing closer is the
                 // quantized model's slip, not a reason to show the markup.
                 let body = format!("{raw}{}", self.pending);
-                let calls =
-                    attribute_nameless(complete_call_events(&body, kind), &body, kind, &self.tools);
+                let calls = attribute_nameless(
+                    complete_call_events(&body, kind, &self.tools),
+                    &body,
+                    kind,
+                    &self.tools,
+                );
                 let whole = kind != CallKind::BareFunction
                     && !calls.is_empty()
                     && calls.iter().all(|e| {
@@ -929,20 +1044,26 @@ impl TagScanner {
             ScanState::Inside(raw, CallKind::NamedElement) => {
                 let name = self.element.unwrap_or_default();
                 let body = format!("{raw}{}", self.pending);
-                let events = parse_partial_function_call_xml(&format!("<function={name}>{body}"))
-                    .map(ScanEvent::ToolCallTruncated)
-                    .into_iter()
-                    .collect();
+                let events = parse_partial_function_call_xml(
+                    &format!("<function={name}>{body}"),
+                    &self.tools,
+                )
+                .map(ScanEvent::ToolCallTruncated)
+                .into_iter()
+                .collect();
                 (events, true)
             }
             ScanState::Inside(raw, kind) => {
                 let body = format!("{raw}{}", self.pending);
                 let events = if kind == CallKind::FunctionCalls {
-                    partial_function_call_events(&strip_namespace(&body))
+                    partial_function_call_events(&strip_namespace(&body), &self.tools)
                 } else if kind == CallKind::Invoke {
-                    partial_function_call_events(&strip_namespace(&format!("{INVOKE_OPEN}{body}")))
+                    partial_function_call_events(
+                        &strip_namespace(&format!("{INVOKE_OPEN}{body}")),
+                        &self.tools,
+                    )
                 } else {
-                    parse_partial_call_body(&body, kind)
+                    parse_partial_call_body(&body, kind, &self.tools)
                         .map(ScanEvent::ToolCallTruncated)
                         .into_iter()
                         .collect()
@@ -959,7 +1080,11 @@ impl TagScanner {
 /// Mirrors [`parse_call_body`], but tolerating the missing end: the
 /// `</function>` that never came, the `</parameter>` left open, the JSON
 /// without the closing brace. `None` when not even the tool name came out whole.
-fn parse_partial_call_body(raw: &str, kind: CallKind) -> Option<PartialCall> {
+fn parse_partial_call_body(
+    raw: &str,
+    kind: CallKind,
+    tools: &ToolSignatures,
+) -> Option<PartialCall> {
     match kind {
         // `<function>NAME` with no closing: `NAME` may be half written, and
         // half a name identifies no tool at all.
@@ -967,13 +1092,15 @@ fn parse_partial_call_body(raw: &str, kind: CallKind) -> Option<PartialCall> {
         // Resolved by `TagScanner::finish_truncated`, which knows the name.
         CallKind::NamedElement => None,
         CallKind::Native => parse_partial_native_call(raw),
-        CallKind::BareXml => parse_partial_function_call_xml(&format!("{BARE_XML_OPEN}{raw}")),
+        CallKind::BareXml => {
+            parse_partial_function_call_xml(&format!("{BARE_XML_OPEN}{raw}"), tools)
+        }
         CallKind::Wrapped => {
             let trimmed = raw.trim_start();
             if trimmed.starts_with("<function=") {
-                parse_partial_function_call_xml(trimmed)
+                parse_partial_function_call_xml(trimmed, tools)
             } else if let Some(repaired) = repair_parameter_opening(trimmed) {
-                parse_partial_function_call_xml(&repaired)
+                parse_partial_function_call_xml(&repaired, tools)
             } else {
                 parse_partial_function_call_json(trimmed)
             }
@@ -1013,7 +1140,7 @@ fn unterminated_arguments(
 
 /// `<function=NAME>` with zero or more complete `<parameter=P>v</parameter>`
 /// and, possibly, a last open parameter the cut caught in the middle.
-fn parse_partial_function_call_xml(raw: &str) -> Option<PartialCall> {
+fn parse_partial_function_call_xml(raw: &str, tools: &ToolSignatures) -> Option<PartialCall> {
     let rest = raw.strip_prefix("<function=")?;
     // Without the `>` the name itself is half written.
     let (name, mut cursor) = rest.split_once('>')?;
@@ -1021,6 +1148,7 @@ fn parse_partial_function_call_xml(raw: &str) -> Option<PartialCall> {
     if name.is_empty() {
         return None;
     }
+    let types = tools.types(name);
 
     let mut complete: Vec<(String, serde_json::Value)> = Vec::new();
     let mut partial: Option<(String, String)> = None;
@@ -1037,7 +1165,8 @@ fn parse_partial_function_call_xml(raw: &str) -> Option<PartialCall> {
         match after_name.find(PARAM_CLOSE) {
             Some(close) => {
                 let value_raw = after_name[..close].trim();
-                complete.push((pname, decode_parameter_value(value_raw)));
+                let value = types.decode(&pname, value_raw);
+                complete.push((pname, value));
                 cursor = &after_name[close + PARAM_CLOSE.len()..];
             }
             None => {
@@ -1390,36 +1519,38 @@ fn strip_namespace(text: &str) -> std::borrow::Cow<'_, str> {
 /// `<function_calls>` container may hold several `<invoke>` calls; each one
 /// becomes its own open/close pair so streaming adapters allocate distinct
 /// tool-call indexes without ever exposing the container markup as content.
-fn complete_call_events(raw: &str, kind: CallKind) -> Vec<ScanEvent> {
+fn complete_call_events(raw: &str, kind: CallKind, tools: &ToolSignatures) -> Vec<ScanEvent> {
     let fallback = || format!("{}{raw}{}", kind.open(), kind.close());
     match kind {
         CallKind::Wrapped | CallKind::BareFunction | CallKind::Native => {
-            return vec![ScanEvent::ToolCallClose(parse_call_body(raw, kind))];
+            return vec![ScanEvent::ToolCallClose(parse_call_body(raw, kind, tools))];
         }
         // `<function_calls>` around the `<function=NAME>` body of a
         // `<tool_call>`: one call, read the way the real wrapper is.
         CallKind::FunctionCalls if raw.trim_start().starts_with("<function=") => {
-            let call = parse_call_body(raw, CallKind::Wrapped).map_err(|_| fallback());
+            let call = parse_call_body(raw, CallKind::Wrapped, tools).map_err(|_| fallback());
             return vec![ScanEvent::ToolCallClose(call)];
         }
         CallKind::Invoke => {
-            let call = parse_function_calls_xml(&invoke_body(raw))
+            let call = parse_function_calls_xml(&invoke_body(raw), tools)
                 .filter(|calls| calls.len() == 1)
                 .and_then(|mut calls| calls.pop())
                 .ok_or_else(fallback);
             return vec![ScanEvent::ToolCallClose(call)];
         }
         CallKind::BareXml => {
-            let call =
-                parse_function_call_xml(&format!("{BARE_XML_OPEN}{raw}{BARE_FUNCTION_CLOSE}"))
-                    .ok_or_else(fallback);
+            let call = parse_function_call_xml(
+                &format!("{BARE_XML_OPEN}{raw}{BARE_FUNCTION_CLOSE}"),
+                tools,
+            )
+            .ok_or_else(fallback);
             return vec![ScanEvent::ToolCallClose(call)];
         }
         // Resolved by `TagScanner`, which knows the name its closer needs.
         CallKind::NamedElement => return vec![ScanEvent::ToolCallClose(Err(raw.to_string()))],
         CallKind::FunctionCalls => {}
     }
-    match parse_function_calls_xml(&strip_namespace(raw)) {
+    match parse_function_calls_xml(&strip_namespace(raw), tools) {
         Some(calls) if !calls.is_empty() => calls
             .into_iter()
             .enumerate()
@@ -1445,15 +1576,19 @@ fn complete_call_events(raw: &str, kind: CallKind) -> Vec<ScanEvent> {
 /// [`complete_call_events`] because one container may contain several calls.
 /// Any failure degrades to the literal tagged text, never a crash or a dropped
 /// response.
-fn parse_call_body(raw: &str, kind: CallKind) -> Result<(String, serde_json::Value), String> {
+fn parse_call_body(
+    raw: &str,
+    kind: CallKind,
+    tools: &ToolSignatures,
+) -> Result<(String, serde_json::Value), String> {
     let fallback = || format!("{}{raw}{}", kind.open(), kind.close());
     match kind {
         CallKind::BareFunction => parse_bare_function_call(raw).ok_or_else(fallback),
         CallKind::BareXml => {
-            parse_function_call_xml(&format!("{BARE_XML_OPEN}{raw}{BARE_FUNCTION_CLOSE}"))
+            parse_function_call_xml(&format!("{BARE_XML_OPEN}{raw}{BARE_FUNCTION_CLOSE}"), tools)
                 .ok_or_else(fallback)
         }
-        CallKind::FunctionCalls | CallKind::Invoke => parse_function_calls_xml(raw)
+        CallKind::FunctionCalls | CallKind::Invoke => parse_function_calls_xml(raw, tools)
             .filter(|calls| calls.len() == 1)
             .and_then(|mut calls| calls.pop())
             .ok_or_else(fallback),
@@ -1464,25 +1599,25 @@ fn parse_call_body(raw: &str, kind: CallKind) -> Result<(String, serde_json::Val
             let normalized = normalize_wrapped_body(raw);
             let raw = normalized.as_str();
             if raw.trim_start().starts_with("<invoke") {
-                return parse_function_calls_xml(raw)
+                return parse_function_calls_xml(raw, tools)
                     .filter(|calls| calls.len() == 1)
                     .and_then(|mut calls| calls.pop())
                     .ok_or_else(fallback);
             }
             if raw.trim_start().starts_with("<function=") {
-                return parse_function_call_xml(raw)
-                    .or_else(|| parse_loose_function_call(raw))
+                return parse_function_call_xml(raw, tools)
+                    .or_else(|| parse_loose_function_call(raw, tools))
                     .ok_or_else(fallback);
             }
             if let Some(repaired) = repair_parameter_opening(raw) {
                 if raw.trim_end().ends_with("</function>") {
-                    return parse_function_call_xml(&repaired).ok_or_else(fallback);
+                    return parse_function_call_xml(&repaired, tools).ok_or_else(fallback);
                 }
             }
-            if let Some(call) = parse_loose_function_call(raw) {
+            if let Some(call) = parse_loose_function_call(raw, tools) {
                 return Ok(call);
             }
-            if let Some(call) = parse_arg_key_call(raw) {
+            if let Some(call) = parse_arg_key_call(raw, tools) {
                 return Ok(call);
             }
             serde_json::from_str::<serde_json::Value>(raw.trim())
@@ -1526,11 +1661,17 @@ fn parse_json_call(value: &serde_json::Value) -> Option<(String, serde_json::Val
 /// `>`), then nothing, regular `<parameter=K>V</parameter>` parameters, or
 /// parameters written as attributes (`<parameter=parameter code="x">`,
 /// `<parameter code="x"/>`), whose `key="value"` pairs are the arguments.
-fn parse_loose_function_call(raw: &str) -> Option<(String, serde_json::Value)> {
+fn parse_loose_function_call(
+    raw: &str,
+    tools: &ToolSignatures,
+) -> Option<(String, serde_json::Value)> {
     let body = raw.trim();
     let body = body.strip_prefix('<').unwrap_or(body);
     let after = body.strip_prefix("function")?.trim_start();
-    let after = after.strip_prefix('=').or_else(|| after.strip_prefix(':'))?.trim_start();
+    let after = after
+        .strip_prefix('=')
+        .or_else(|| after.strip_prefix(':'))?
+        .trim_start();
     let after = after.trim_start_matches(['"', '\'']);
     let name_len = after
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')))
@@ -1549,15 +1690,17 @@ fn parse_loose_function_call(raw: &str) -> Option<(String, serde_json::Value)> {
     }
     // Regular parameters: read as the `<function=NAME>` form.
     if rest.contains("</parameter>") {
-        return parse_function_call_xml(&format!("<function={name}>{rest}</function>"));
+        return parse_function_call_xml(&format!("<function={name}>{rest}</function>"), tools);
     }
     // Parameters as attributes of `<parameter...>` tags.
+    let types = tools.types(name);
     let mut args = serde_json::Map::new();
     let mut tail = rest;
     while let Some(open) = tail.find("<parameter") {
         let tag_end = tail[open..].find('>').map(|i| open + i)?;
         let tag = &tail[open + "<parameter".len()..tag_end];
-        let mut attrs = tag.trim_start_matches(|c: char| c == '=' || c.is_ascii_alphanumeric() || c == '_');
+        let mut attrs =
+            tag.trim_start_matches(|c: char| c == '=' || c.is_ascii_alphanumeric() || c == '_');
         if tag.starts_with(char::is_whitespace) {
             attrs = tag;
         }
@@ -1566,8 +1709,15 @@ fn parse_loose_function_call(raw: &str) -> Option<(String, serde_json::Value)> {
             let key = rest_attrs[..eq].trim();
             let value_start = eq + 2;
             let close = rest_attrs[value_start..].find('"')? + value_start;
-            if !key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
-                args.insert(key.to_string(), decode_parameter_value(&rest_attrs[value_start..close]));
+            if !key.is_empty()
+                && key
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            {
+                args.insert(
+                    key.to_string(),
+                    types.decode(key, &rest_attrs[value_start..close]),
+                );
             }
             rest_attrs = &rest_attrs[close + 1..];
         }
@@ -1585,7 +1735,7 @@ fn parse_loose_function_call(raw: &str) -> Option<(String, serde_json::Value)> {
 /// raw and any other value as JSON, so a value is read the way
 /// `<parameter=…>` values are (`decode_parameter_value`). A call without
 /// arguments is the bare name. Anything else is not this dialect.
-fn parse_arg_key_call(raw: &str) -> Option<(String, serde_json::Value)> {
+fn parse_arg_key_call(raw: &str, tools: &ToolSignatures) -> Option<(String, serde_json::Value)> {
     let raw = raw.trim();
     let (name, mut rest) = match raw.find(ARG_KEY_OPEN) {
         Some(at) => (raw[..at].trim(), &raw[at..]),
@@ -1598,6 +1748,7 @@ fn parse_arg_key_call(raw: &str) -> Option<(String, serde_json::Value)> {
     if !named {
         return None;
     }
+    let types = tools.types(name);
     let mut args = serde_json::Map::new();
     while !rest.trim().is_empty() {
         let after_open = rest.trim_start().strip_prefix(ARG_KEY_OPEN)?;
@@ -1608,7 +1759,7 @@ fn parse_arg_key_call(raw: &str) -> Option<(String, serde_json::Value)> {
         if key.is_empty() {
             return None;
         }
-        args.insert(key.to_string(), decode_parameter_value(value));
+        args.insert(key.to_string(), types.decode(key, value));
         rest = after_value;
     }
     Some((name.to_string(), serde_json::Value::Object(args)))
@@ -1708,11 +1859,18 @@ fn decode_json_arguments(arguments: serde_json::Value) -> serde_json::Value {
 /// literally named `arguments`, yielding `{"arguments": {…}}`. Providers
 /// expect the inner object. Only the unambiguous single-key/object shape is
 /// unwrapped; a scalar or a real call with other parameters is left intact.
-fn normalize_arguments_wrapper(arguments: serde_json::Value) -> serde_json::Value {
+fn normalize_arguments_wrapper(
+    arguments: serde_json::Value,
+    types: &ParamTypes,
+) -> serde_json::Value {
     let mut object = match arguments {
         serde_json::Value::Object(object) => object,
         other => return other,
     };
+    // A tool that really declares a text parameter named `arguments` gets it.
+    if types.keeps_text("arguments") {
+        return serde_json::Value::Object(object);
+    }
     if object.len() != 1 {
         return serde_json::Value::Object(object);
     }
@@ -1779,7 +1937,10 @@ fn parameter_open(s: &str) -> Option<(&str, &str)> {
     (!name.is_empty()).then_some((name, after))
 }
 
-fn parse_function_call_xml(raw: &str) -> Option<(String, serde_json::Value)> {
+fn parse_function_call_xml(
+    raw: &str,
+    tools: &ToolSignatures,
+) -> Option<(String, serde_json::Value)> {
     let raw = raw.trim();
     let rest = raw.strip_prefix("<function=")?;
     let (name, rest) = rest.split_once('>')?;
@@ -1792,10 +1953,11 @@ fn parse_function_call_xml(raw: &str) -> Option<(String, serde_json::Value)> {
         .strip_suffix("</function>")
         .or_else(|| rest.strip_suffix(&format!("</{name}>")))?
         .trim();
-    let args = parse_parameters(body, serde_json::Map::new())?;
+    let types = tools.types(name);
+    let args = parse_parameters(body, serde_json::Map::new(), types)?;
     Some((
         name.to_string(),
-        normalize_arguments_wrapper(serde_json::Value::Object(args)),
+        normalize_arguments_wrapper(serde_json::Value::Object(args), types),
     ))
 }
 
@@ -1807,6 +1969,7 @@ fn parse_function_call_xml(raw: &str) -> Option<(String, serde_json::Value)> {
 fn parse_parameters(
     body: &str,
     mut args: serde_json::Map<String, serde_json::Value>,
+    types: &ParamTypes,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let cursor = body.trim_start();
     if cursor.is_empty() {
@@ -1815,8 +1978,8 @@ fn parse_parameters(
     if let Some((pname, after_name)) = parameter_open(cursor) {
         let close_idx = after_name.find(PARAM_CLOSE)?;
         let value_raw = after_name[..close_idx].trim();
-        args.insert(pname.to_string(), decode_parameter_value(value_raw));
-        return parse_parameters(&after_name[close_idx + PARAM_CLOSE.len()..], args);
+        args.insert(pname.to_string(), types.decode(pname, value_raw));
+        return parse_parameters(&after_name[close_idx + PARAM_CLOSE.len()..], args, types);
     }
     let (pname, after_name) = element_open(cursor)?;
     let close_tag = format!("</{pname}>");
@@ -1825,8 +1988,9 @@ fn parse_parameters(
         let close_idx = from + found;
         let mut candidate = args.clone();
         let value_raw = after_name[..close_idx].trim();
-        candidate.insert(pname.to_string(), decode_parameter_value(value_raw));
-        if let Some(done) = parse_parameters(&after_name[close_idx + close_tag.len()..], candidate)
+        candidate.insert(pname.to_string(), types.decode(pname, value_raw));
+        if let Some(done) =
+            parse_parameters(&after_name[close_idx + close_tag.len()..], candidate, types)
         {
             return Some(done);
         }
@@ -1873,7 +2037,7 @@ fn quoted_attribute<'a>(tag: &'a str, attribute: &str) -> Option<&'a str> {
     None
 }
 
-fn parse_invoke_parameters(body: &str) -> Option<serde_json::Value> {
+fn parse_invoke_parameters(body: &str, types: &ParamTypes) -> Option<serde_json::Value> {
     let mut args = serde_json::Map::new();
     let mut cursor = body;
     loop {
@@ -1888,16 +2052,22 @@ fn parse_invoke_parameters(body: &str) -> Option<serde_json::Value> {
         let close = after_open.find(PARAM_CLOSE)?;
         args.insert(
             name.to_string(),
-            decode_parameter_value(after_open[..close].trim()),
+            types.decode(name, after_open[..close].trim()),
         );
         cursor = &after_open[close + PARAM_CLOSE.len()..];
     }
-    Some(normalize_arguments_wrapper(serde_json::Value::Object(args)))
+    Some(normalize_arguments_wrapper(
+        serde_json::Value::Object(args),
+        types,
+    ))
 }
 
 /// Parses the older repair dialect, including several calls in one outer
 /// `<function_calls>` container.
-fn parse_function_calls_xml(raw: &str) -> Option<Vec<(String, serde_json::Value)>> {
+fn parse_function_calls_xml(
+    raw: &str,
+    tools: &ToolSignatures,
+) -> Option<Vec<(String, serde_json::Value)>> {
     let mut calls = Vec::new();
     let mut cursor = raw;
     loop {
@@ -1925,7 +2095,7 @@ fn parse_function_calls_xml(raw: &str) -> Option<Vec<(String, serde_json::Value)
         }
         let after_open = &trimmed[open_end + 1..];
         let close = after_open.find("</invoke>")?;
-        let arguments = parse_invoke_parameters(&after_open[..close])?;
+        let arguments = parse_invoke_parameters(&after_open[..close], tools.types(name))?;
         calls.push((name.to_string(), arguments));
         cursor = &after_open[close + "</invoke>".len()..];
     }
@@ -1935,11 +2105,12 @@ fn parse_function_calls_xml(raw: &str) -> Option<Vec<(String, serde_json::Value)
 /// A cut `<invoke>` has the same provider shape as a cut canonical call: a
 /// complete name and an unfinished JSON argument string. Closed parameters
 /// retain their decoded types; the last open parameter is a string fragment.
-fn parse_partial_invoke(opening: &str, body: &str) -> Option<PartialCall> {
+fn parse_partial_invoke(opening: &str, body: &str, tools: &ToolSignatures) -> Option<PartialCall> {
     let name = quoted_attribute(opening, "name")?.trim();
     if name.is_empty() {
         return None;
     }
+    let types = tools.types(name);
     let mut complete: Vec<(String, serde_json::Value)> = Vec::new();
     let mut partial: Option<(String, String)> = None;
     let mut cursor = body;
@@ -1962,10 +2133,8 @@ fn parse_partial_invoke(opening: &str, body: &str) -> Option<PartialCall> {
         let after_open = &after_marker[open_end + 1..];
         match after_open.find(PARAM_CLOSE) {
             Some(close) => {
-                complete.push((
-                    parameter,
-                    decode_parameter_value(after_open[..close].trim()),
-                ));
+                let value = types.decode(&parameter, after_open[..close].trim());
+                complete.push((parameter, value));
                 cursor = &after_open[close + PARAM_CLOSE.len()..];
             }
             None => {
@@ -2002,7 +2171,7 @@ fn parse_partial_invoke(opening: &str, body: &str) -> Option<PartialCall> {
 /// Recovers every complete invoke before the cut and, when its name is whole,
 /// the final incomplete invoke. The scanner already emitted one outer open;
 /// subsequent recovered calls therefore receive synthetic opens.
-fn partial_function_call_events(raw: &str) -> Vec<ScanEvent> {
+fn partial_function_call_events(raw: &str, tools: &ToolSignatures) -> Vec<ScanEvent> {
     enum Recovered {
         Complete((String, serde_json::Value)),
         Partial(PartialCall),
@@ -2028,14 +2197,16 @@ fn partial_function_call_events(raw: &str) -> Vec<ScanEvent> {
                 else {
                     break;
                 };
-                let Some(arguments) = parse_invoke_parameters(&after_open[..close]) else {
+                let Some(arguments) =
+                    parse_invoke_parameters(&after_open[..close], tools.types(name))
+                else {
                     break;
                 };
                 recovered.push(Recovered::Complete((name.to_string(), arguments)));
                 cursor = &after_open[close + "</invoke>".len()..];
             }
             None => {
-                if let Some(partial) = parse_partial_invoke(opening, after_open) {
+                if let Some(partial) = parse_partial_invoke(opening, after_open, tools) {
                     recovered.push(Recovered::Partial(partial));
                 }
                 break;
@@ -2092,7 +2263,12 @@ const EAGER_MIN_VALUE_BYTES: usize = 64;
 ///
 /// Holding back a file that starts with `{` costs latency in a rare case;
 /// delivering an array turned into text costs correctness. The choice is obvious.
-fn streams_eagerly(eager: bool, value_seen: &str) -> bool {
+///
+/// A parameter the tool's schema types as `string` (`text`) is a string
+/// whatever its first character (see [`ParamTypes`]), so above the threshold
+/// it always streams - a JSON file written through a `string` parameter is
+/// no longer held back.
+fn streams_eagerly(eager: bool, value_seen: &str, text: bool) -> bool {
     if !eager {
         return false;
     }
@@ -2100,7 +2276,7 @@ fn streams_eagerly(eager: bool, value_seen: &str) -> bool {
     if value.len() <= EAGER_MIN_VALUE_BYTES {
         return false;
     }
-    !matches!(
+    text || !matches!(
         value.as_bytes().first(),
         Some(b'{' | b'[' | b'"' | b'-' | b'+' | b'0'..=b'9')
     )
@@ -2124,13 +2300,14 @@ fn json_string_body(raw: &str) -> String {
 /// or the body is not the XML form. The Hermes form (`{"name":…}`) is not
 /// transcoded live because the name lives inside the very JSON that would be
 /// transmitted; it goes out whole at the close, as before.
-fn streamable_arguments_prefix(raw: &str, eager: bool) -> Option<String> {
+fn streamable_arguments_prefix(raw: &str, eager: bool, tools: &ToolSignatures) -> Option<String> {
     let trimmed = raw.trim_start();
     let rest = trimmed.strip_prefix("<function=")?;
     let (name, mut cursor) = rest.split_once('>')?;
     if name.trim().is_empty() {
         return None;
     }
+    let types = tools.types(name.trim());
 
     let mut out = String::from("{");
     let mut first = true;
@@ -2146,9 +2323,11 @@ fn streamable_arguments_prefix(raw: &str, eager: bool) -> Option<String> {
         match after_name.find("</parameter>") {
             Some(close) => {
                 let value_raw = after_name[..close].trim();
+                let text = types.keeps_text(pname);
                 parameters += 1;
                 sole_arguments_object = parameters == 1
                     && pname == "arguments"
+                    && !text
                     && decode_json_arguments(decode_parameter_value(value_raw)).is_object();
                 if parameters > 1 {
                     sole_arguments_object = false;
@@ -2162,19 +2341,21 @@ fn streamable_arguments_prefix(raw: &str, eager: bool) -> Option<String> {
                 // The parameter that was transmitted in fragments closes as a
                 // string, because that is how it went out. The others carry
                 // the decoded type, same as the non-streaming path.
-                if streams_eagerly(eager, value_raw) {
+                if streams_eagerly(eager, value_raw, text) {
                     out.push('"');
                     out.push_str(&json_string_body(value_raw));
                     out.push('"');
                 } else {
-                    out.push_str(&decode_parameter_value(value_raw).to_string());
+                    out.push_str(&types.decode(pname, value_raw).to_string());
                 }
                 cursor = &after_name[close + "</parameter>".len()..];
             }
             None => {
                 // Parameter still open. Only eager mode emits anything of it,
                 // and only after the value gets large enough.
-                if let Some(partial) = open_parameter_prefix(after_name, eager) {
+                if let Some(partial) =
+                    open_parameter_prefix(after_name, eager, types.keeps_text(pname))
+                {
                     if !first {
                         out.push(',');
                     }
@@ -2209,14 +2390,14 @@ fn streamable_arguments_prefix(raw: &str, eager: bool) -> Option<String> {
 ///   the end of what was seen so far may be the whitespace that will vanish.
 ///   It only goes out when something that is not whitespace comes after it -
 ///   and then it was internal content.
-fn open_parameter_prefix(value_seen: &str, eager: bool) -> Option<String> {
+fn open_parameter_prefix(value_seen: &str, eager: bool, text: bool) -> Option<String> {
     let hold = [PARAM_CLOSE, "</function>"]
         .iter()
         .map(|tag| longest_prefix_overlap(value_seen, tag))
         .max()
         .unwrap_or(0);
     let visible = &value_seen[..value_seen.len() - hold];
-    if !streams_eagerly(eager, visible) {
+    if !streams_eagerly(eager, visible, text) {
         return None;
     }
     let emittable = visible.trim_start().trim_end();
@@ -2256,13 +2437,17 @@ pub(crate) fn peek_call_name(raw_body: &str) -> Option<String> {
 /// what the client already has.
 pub(crate) struct CallArgsStreamer {
     eager: bool,
+    /// The request's declared tools: their parameter types decide what a
+    /// value becomes, exactly as on the non-streaming path.
+    tools: ToolSignatures,
     emitted: String,
 }
 
 impl CallArgsStreamer {
-    pub(crate) fn new(eager: bool) -> Self {
+    pub(crate) fn new(eager: bool, tools: ToolSignatures) -> Self {
         Self {
             eager,
+            tools,
             emitted: String::new(),
         }
     }
@@ -2276,7 +2461,7 @@ impl CallArgsStreamer {
     /// The next fragment, given the call body seen so far.
     /// `None` when there is nothing new to say.
     pub(crate) fn advance(&mut self, raw_body_so_far: &str) -> Option<String> {
-        let prefix = streamable_arguments_prefix(raw_body_so_far, self.eager)?;
+        let prefix = streamable_arguments_prefix(raw_body_so_far, self.eager, &self.tools)?;
         // The brace alone is not content: while no parameter has closed (or
         // started being transmitted) this call has not started going out yet.
         // That is what lets a malformed call keep falling back to text at the
@@ -2307,7 +2492,7 @@ impl CallArgsStreamer {
         raw_body: &str,
         parsed: &serde_json::Value,
     ) -> Option<String> {
-        match streamable_arguments_prefix(raw_body, self.eager) {
+        match streamable_arguments_prefix(raw_body, self.eager, &self.tools) {
             Some(mut prefix) => {
                 prefix.push('}');
                 // A redundant sole `arguments` object is intentionally held
@@ -2456,7 +2641,9 @@ mod tests {
 
     #[test]
     fn a_function_opener_without_brackets_is_still_a_call() {
-        let plain = super::parse_output("Vou verificar.\n\n<tool_call> function=pom__list_mcp_servers </tool_call>");
+        let plain = super::parse_output(
+            "Vou verificar.\n\n<tool_call> function=pom__list_mcp_servers </tool_call>",
+        );
         assert!(
             matches!(&plain[..], [super::OutputPart::Text(_), super::OutputPart::ToolCall { name, arguments }]
                 if name == "pom__list_mcp_servers" && arguments == &serde_json::json!({})),
@@ -2478,7 +2665,9 @@ mod tests {
                 if name == "pom__fetch" && arguments == &serde_json::json!({"url": "https://a.example"})),
             "{regular:?}"
         );
-        let attribute = super::parse_output("<tool_call><function=pom__close_plugin <parameter code=\"chat\"/></tool_call>");
+        let attribute = super::parse_output(
+            "<tool_call><function=pom__close_plugin <parameter code=\"chat\"/></tool_call>",
+        );
         assert!(
             matches!(&attribute[..], [super::OutputPart::ToolCall { name, arguments }]
                 if name == "pom__close_plugin" && arguments == &serde_json::json!({"code": "chat"})),
@@ -2552,7 +2741,8 @@ mod tests {
     fn parse_function_call_xml_preserves_internal_newlines_in_a_multiline_value() {
         let raw =
             "<function=Write>\n<parameter=content>\nline 1\nline 2\n</parameter>\n</function>";
-        let (name, parsed) = parse_function_call_xml(raw).expect("parses");
+        let (name, parsed) =
+            parse_function_call_xml(raw, &ToolSignatures::default()).expect("parses");
         assert_eq!(name, "Write");
         assert_eq!(parsed["content"], "line 1\nline 2");
     }
@@ -2560,17 +2750,19 @@ mod tests {
     #[test]
     fn parse_function_call_xml_rejects_a_missing_closing_function_tag() {
         assert!(parse_function_call_xml(
-            "<function=Bash>\n<parameter=command>\nls\n</parameter>\n"
+            "<function=Bash>\n<parameter=command>\nls\n</parameter>\n",
+            &ToolSignatures::default(),
         )
         .is_none());
     }
 
     #[test]
     fn parse_function_call_xml_rejects_an_unclosed_parameter() {
-        assert!(
-            parse_function_call_xml("<function=Bash>\n<parameter=command>\nls\n</function>")
-                .is_none()
-        );
+        assert!(parse_function_call_xml(
+            "<function=Bash>\n<parameter=command>\nls\n</function>",
+            &ToolSignatures::default(),
+        )
+        .is_none());
     }
 
     #[test]
@@ -2622,7 +2814,7 @@ mod tests {
         // JSON, not the rejected {"arguments": {...}} shape.
         let body =
             "<function=bash><parameter=arguments>\n{\"command\":\"pwd\"}\n</parameter></function>";
-        let mut streamer = CallArgsStreamer::new(true);
+        let mut streamer = CallArgsStreamer::new(true, ToolSignatures::default());
         assert_eq!(streamer.advance(body), None);
         assert_eq!(
             streamer.finish_complete(body, &json!({"command": "pwd"})),
@@ -2639,7 +2831,7 @@ mod tests {
         );
         let encoded_body =
             r#"<function=bash><parameter=arguments>"{\"command\":\"pwd\"}"</parameter></function>"#;
-        let mut streamer = CallArgsStreamer::new(true);
+        let mut streamer = CallArgsStreamer::new(true, ToolSignatures::default());
         assert_eq!(streamer.advance(encoded_body), None);
         assert_eq!(
             streamer.finish_complete(encoded_body, &json!({"command": "pwd"})),
@@ -3126,7 +3318,7 @@ mod tests {
         let script = long_call_script();
         let script = &script[..until.unwrap_or(script.len())];
         let mut sc = TagScanner::new();
-        let mut streamer = CallArgsStreamer::new(eager);
+        let mut streamer = CallArgsStreamer::new(eager, ToolSignatures::default());
         let mut body = String::new();
         let mut out = Vec::new();
         let mut parsed_final = None;
@@ -3250,7 +3442,8 @@ mod tests {
     #[test]
     fn a_short_call_keeps_its_argument_types_even_in_eager_mode() {
         let raw = "<function=Bash>\n<parameter=command>\nls -la\n</parameter>\n                     <parameter=limit>\n5\n</parameter>\n";
-        let prefix = streamable_arguments_prefix(raw, true).expect("transcodes");
+        let prefix =
+            streamable_arguments_prefix(raw, true, &ToolSignatures::default()).expect("transcodes");
         assert_eq!(prefix, r#"{"command":"ls -la","limit":5"#);
     }
 
@@ -3264,13 +3457,21 @@ mod tests {
         );
         assert!(array.len() > EAGER_MIN_VALUE_BYTES);
         assert!(
-            !streams_eagerly(true, &array),
+            !streams_eagerly(true, &array, false),
             "a long array cannot be transmitted"
         );
-        assert!(!streams_eagerly(true, &format!("{{\"a\": {array}}}")));
-        assert!(!streams_eagerly(true, &format!("\"{}\"", "x".repeat(80))));
+        assert!(!streams_eagerly(
+            true,
+            &format!("{{\"a\": {array}}}"),
+            false
+        ));
+        assert!(!streams_eagerly(
+            true,
+            &format!("\"{}\"", "x".repeat(80)),
+            false
+        ));
         // Already text that cannot be JSON, that one yes.
-        assert!(streams_eagerly(true, &"linha de codigo ".repeat(10)));
+        assert!(streams_eagerly(true, &"linha de codigo ".repeat(10), false));
     }
 
     /// **Monotonicity**, feeding byte by byte: the transmittable prefix
@@ -3290,7 +3491,9 @@ mod tests {
                 for ev in sc.feed(chunk) {
                     if let ScanEvent::ToolCallChunk(f) = ev {
                         body.push_str(&f);
-                        if let Some(p) = streamable_arguments_prefix(&body, eager) {
+                        if let Some(p) =
+                            streamable_arguments_prefix(&body, eager, &ToolSignatures::default())
+                        {
                             assert!(
                                 p.starts_with(&anterior),
                                 "eager={eager}: the prefix diverged\nbefore: {anterior:?}\nafter: {p:?}"
@@ -3555,8 +3758,9 @@ mod tests {
             .strip_prefix("<tool_call>")
             .and_then(|rest| rest.split("</tool_call>").next())
             .unwrap();
-        let (_, parsed) = parse_call_body(body, CallKind::Wrapped).unwrap();
-        let mut streamer = CallArgsStreamer::new(true);
+        let (_, parsed) =
+            parse_call_body(body, CallKind::Wrapped, &ToolSignatures::default()).unwrap();
+        let mut streamer = CallArgsStreamer::new(true, ToolSignatures::default());
         let mut out = String::new();
         for end in (0..=body.len()).filter(|&i| body.is_char_boundary(i)) {
             if let Some(delta) = streamer.advance(&body[..end]) {
@@ -3897,14 +4101,14 @@ mod tests {
     #[test]
     fn a_mixed_spelling_call_streams_every_parameter() {
         let raw = "<function=edit>\n<parameter=path>\nf\n</parameter>\n<parameter name=\"oldText\">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa</parameter>\n</function>\n";
-        let mut streamer = CallArgsStreamer::new(true);
+        let mut streamer = CallArgsStreamer::new(true, ToolSignatures::default());
         let mut out = String::new();
         for end in 1..=raw.len() {
             if let Some(delta) = streamer.advance(&raw[..end]) {
                 out.push_str(&delta);
             }
         }
-        let (_, parsed) = parse_function_call_xml(raw).unwrap();
+        let (_, parsed) = parse_function_call_xml(raw, &ToolSignatures::default()).unwrap();
         if let Some(delta) = streamer.finish_complete(raw, &parsed) {
             out.push_str(&delta);
         }
@@ -4047,5 +4251,209 @@ mod tests {
                 "chunk {size}"
             );
         }
+    }
+
+    // ── parameter types from the declared schema ─────────────────────────────
+
+    /// A `write_file` tool as an agent declares it: `content` and `path` are
+    /// text, `lines` a number and `options` an object.
+    fn typed_signatures() -> ToolSignatures {
+        ToolSignatures::of(&[ToolDef {
+            name: "write_file".to_string(),
+            description: None,
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "content": {"type": "string"},
+                    "note": {"type": ["string", "null"]},
+                    "lines": {"type": "integer"},
+                    "options": {"type": "object"},
+                    "free": {},
+                },
+            }),
+            eager_input_streaming: None,
+        }])
+    }
+
+    /// The call that came back with `content` as an object, three times in a
+    /// row, when the model wrote a JSON file through a `string` parameter.
+    const JSON_FILE_CALL: &str = "<tool_call>\n<function=write_file>\n\
+         <parameter=path>\ncotacao.json\n</parameter>\n\
+         <parameter=content>\n{\"aereo\": {\"nota\": \"2 adultos\", \"total\": 1493.80}}\n</parameter>\n\
+         <parameter=lines>\n3\n</parameter>\n\
+         <parameter=options>\n{\"overwrite\": true}\n</parameter>\n\
+         <parameter=free>\n{\"a\": 1}\n</parameter>\n\
+         </function>\n</tool_call>";
+
+    fn only_typed_call(text: &str) -> serde_json::Value {
+        let parts = parse_output_with_tools(text, &typed_signatures());
+        match parts.as_slice() {
+            [OutputPart::ToolCall { arguments, .. }] => arguments.clone(),
+            other => panic!("expected one call, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_string_parameter_holding_json_text_stays_a_string() {
+        let args = only_typed_call(JSON_FILE_CALL);
+        assert_eq!(
+            args["content"], "{\"aereo\": {\"nota\": \"2 adultos\", \"total\": 1493.80}}",
+            "the text is kept byte for byte, not re-serialized"
+        );
+        assert_eq!(args["path"], "cotacao.json");
+    }
+
+    #[test]
+    fn typed_and_untyped_non_string_parameters_are_still_decoded() {
+        let args = only_typed_call(JSON_FILE_CALL);
+        assert_eq!(args["lines"], 3);
+        assert_eq!(args["options"], json!({"overwrite": true}));
+        assert_eq!(args["free"], json!({"a": 1}), "no type: decoded as before");
+    }
+
+    #[test]
+    fn a_string_parameter_keeps_text_that_looks_like_a_number_or_a_literal() {
+        let args = only_typed_call(
+            "<tool_call>\n<function=write_file>\n<parameter=path>\n42\n</parameter>\n\
+             <parameter=content>\n\"quoted\"\n</parameter>\n<parameter=note>\nnull\n</parameter>\n\
+             </function>\n</tool_call>",
+        );
+        assert_eq!(args["path"], "42");
+        assert_eq!(args["content"], "\"quoted\"");
+        assert_eq!(args["note"], serde_json::Value::Null, "nullable text: null");
+    }
+
+    #[test]
+    fn an_undeclared_tool_decodes_its_values_as_before() {
+        let parts = parse_output_with_tools(
+            "<tool_call>\n<function=other>\n<parameter=content>\n{\"a\": 1}\n</parameter>\n</function>\n</tool_call>",
+            &typed_signatures(),
+        );
+        let [OutputPart::ToolCall { arguments, .. }] = parts.as_slice() else {
+            panic!("{parts:?}");
+        };
+        assert_eq!(arguments["content"], json!({"a": 1}));
+    }
+
+    #[test]
+    fn the_other_dialects_read_the_declared_types_too() {
+        let invoke = only_typed_call(
+            "<function_calls>\n<invoke name=\"write_file\">\n\
+             <parameter name=\"content\">{\"a\": 1}</parameter>\n\
+             <parameter name=\"lines\">3</parameter>\n</invoke>\n</function_calls>",
+        );
+        assert_eq!(invoke["content"], "{\"a\": 1}");
+        assert_eq!(invoke["lines"], 3);
+        let arg_key = only_typed_call(
+            "<tool_call>write_file<arg_key>content</arg_key><arg_value>[1, 2]</arg_value>\
+             <arg_key>lines</arg_key><arg_value>3</arg_value></tool_call>",
+        );
+        assert_eq!(arg_key["content"], "[1, 2]");
+        assert_eq!(arg_key["lines"], 3);
+        // A nameless call is attributed, then read with that tool's types.
+        let nameless = only_typed_call(
+            "<tool_call>\n<parameter=content>\n{\"a\": 1}\n</parameter>\n\
+             <parameter=options>\n{\"b\": 2}\n</parameter>\n</tool_call>",
+        );
+        assert_eq!(nameless["content"], "{\"a\": 1}");
+        assert_eq!(nameless["options"], json!({"b": 2}));
+    }
+
+    #[test]
+    fn a_cut_call_keeps_a_closed_string_parameter_as_text() {
+        let raw =
+            "<tool_call>\n<function=write_file>\n<parameter=content>\n{\"a\": 1}\n</parameter>\n\
+                   <parameter=path>\ncota";
+        let mut scanner = TagScanner::with_tools(typed_signatures());
+        let mut events = scanner.feed(raw);
+        let (tail, cut) = scanner.finish_truncated();
+        events.extend(tail);
+        assert!(cut);
+        let partial = events
+            .into_iter()
+            .find_map(|e| match e {
+                ScanEvent::ToolCallTruncated(p) => Some(p),
+                _ => None,
+            })
+            .expect("a cut call");
+        assert_eq!(partial.recovered["content"], "{\"a\": 1}");
+        assert!(
+            partial.arguments.starts_with(r#"{"content":"{\"a\": 1}","#),
+            "{}",
+            partial.arguments
+        );
+    }
+
+    /// The streamed fragments of `text`, fed in `size`-byte chunks, and the
+    /// blocking path's arguments for the same text.
+    fn typed_stream(text: &str, size: usize, eager: bool) -> (String, serde_json::Value) {
+        let tools = typed_signatures();
+        let mut scanner = TagScanner::with_tools(tools.clone());
+        let mut streamer = CallArgsStreamer::new(eager, tools.clone());
+        let mut body = String::new();
+        let mut streamed = String::new();
+        let mut events = Vec::new();
+        for chunk in text.as_bytes().chunks(size) {
+            events.extend(scanner.feed(std::str::from_utf8(chunk).unwrap()));
+        }
+        events.extend(scanner.finish());
+        for event in events {
+            match event {
+                ScanEvent::ToolCallChunk(fragment) => {
+                    body.push_str(&fragment);
+                    if let Some(delta) = streamer.advance(&body) {
+                        streamed.push_str(&delta);
+                    }
+                }
+                ScanEvent::ToolCallClose(Ok((_, arguments))) => {
+                    if let Some(delta) = streamer.finish_complete(&body, &arguments) {
+                        streamed.push_str(&delta);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let blocking = match parse_output_with_tools(text, &tools).as_slice() {
+            [OutputPart::ToolCall { arguments, .. }] => arguments.clone(),
+            other => panic!("{other:?}"),
+        };
+        (streamed, blocking)
+    }
+
+    #[test]
+    fn streaming_and_blocking_agree_on_typed_parameters() {
+        let big_json = format!(
+            "{{\"itens\": [{}]}}",
+            (0..20)
+                .map(|i| format!("{{\"n\": {i}}}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let long_call = format!(
+            "<tool_call>\n<function=write_file>\n<parameter=path>\na.json\n</parameter>\n\
+             <parameter=content>\n{big_json}\n</parameter>\n<parameter=lines>\n3\n</parameter>\n\
+             </function>\n</tool_call>"
+        );
+        for text in [JSON_FILE_CALL, long_call.as_str()] {
+            for eager in [true, false] {
+                for size in [1, 3, 7, 64] {
+                    let (streamed, blocking) = typed_stream(text, size, eager);
+                    let parsed: serde_json::Value = serde_json::from_str(&streamed)
+                        .unwrap_or_else(|e| panic!("{e}: {streamed}"));
+                    assert_eq!(parsed, blocking, "eager {eager}, chunk {size}");
+                    assert!(blocking["content"].is_string(), "{blocking}");
+                }
+            }
+        }
+        // A large JSON text in a `string` parameter now streams in fragments.
+        let tools = typed_signatures();
+        let mut streamer = CallArgsStreamer::new(true, tools);
+        let open = format!(
+            "<function=write_file>\n<parameter=content>\n{}",
+            &big_json[..big_json.len() - 10]
+        );
+        let first = streamer.advance(&open).expect("streams before the close");
+        assert!(first.starts_with(r#"{"content":"{\"itens\""#), "{first}");
     }
 }

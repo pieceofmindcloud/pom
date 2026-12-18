@@ -3261,7 +3261,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 [[package]]
 name = "llama-cpp-sys-2"
 version = "0.1.154"
-source = "git+https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git?rev=9e319e0c098b9a0610030c343c9d99fec0006e51#9e319e0c098b9a0610030c343c9d99fec0006e51"
+source = "git+https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git?rev=071b4dae61f0cc3d46edf3c28323d89a60e42e67#071b4dae61f0cc3d46edf3c28323d89a60e42e67"
 dependencies = [
  "bindgen",
  "cc",
@@ -3274,7 +3274,7 @@ dependencies = [
 [[package]]
 name = "llama-engine"
 version = "0.1.0"
-source = "git+https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git?rev=9e319e0c098b9a0610030c343c9d99fec0006e51#9e319e0c098b9a0610030c343c9d99fec0006e51"
+source = "git+https://github.com/pieceofmindcloud/pom-plugin-llama.cpp.git?rev=071b4dae61f0cc3d46edf3c28323d89a60e42e67#071b4dae61f0cc3d46edf3c28323d89a60e42e67"
 dependencies = [
  "anyhow",
  "cc",

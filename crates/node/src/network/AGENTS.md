@@ -140,11 +140,13 @@ dedicated or member, with iroh's hole punching), are in
   policy".
 - `discovery.rs` - the iroh endpoint and everything on it: the endpoint under the
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
-  dedicated `relay_peers` URLs, member relays added live), mDNS, the direct
-  announce (`AnnounceCodec`, `pom/announce-direct/1`: an admin's to every peer
-  it knows and every endpoint it dialed, `direct_announce_targets`; any other
-  member's to its admins only, `admin_announce_targets`; sealed with the node
-  key's signature; each network's announce goes out when it changes and at
+  dedicated `relay_peers` URLs, member relays added live), mDNS (an address
+  lookup only), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
+  each announce to its own network context's targets, `announce_targets` -
+  that network's chain admins by key, plus its live peers on an admin or its
+  admins alone on any other member; sealed with the node key's signature;
+  `refuse_announce` drops one not delivered by its author, stale, for a
+  network this node is not in, or from a non-admin to a non-admin; each network's announce goes out when it changes and at
   least every 15 s, `network::announce_due`). There is no gossip topic since
   network protocol 3 (directory spec 2026-12-13, phase 4). The embedded relay server
   on TCP on the same port (`GateAccess` asks `RelayGate`), the `Router` serving the
@@ -158,8 +160,8 @@ dedicated or member, with iroh's hole punching), are in
   addresses and the reachability from the NAT report. On a direct-only node
   (`--no-iroh` or the saved `no_iroh`, `Network::is_direct_only`) the endpoint holds
   no relay on its map, no relay server and no ephemeral anon endpoint. pkarr
-  resolutions and mDNS discoveries enter `PolicyState::dialed`, the announce
-  targets of a node that knows no member yet.
+  resolutions enter `PolicyState::hints`: addresses for keys that are targets
+  already, never targets by themselves (network privacy spec 3.1).
 - `network.rs` network protocol: `NETWORK_PROTOCOL` (3), `protocol_of`,
   `IncompatiblePeer`, `Network::incompatible_peers` and the check in
   `admission_without_probe`; `discovery.rs::protocol_refusal` for the lobby.
@@ -265,8 +267,8 @@ dedicated or member, with iroh's hole punching), are in
   other. A visitor's `announce` skips the LAN broadcast, and `discovery.rs`
   sends its sealed announce to each admin and worker over `AnnounceCodec`
   (`pom/announce-direct/1`). A remote membership's announce
-  goes directly to that membership's peers and chain
-  admins (`membership_of_announce`, `membership_announce_targets`). On a public network the
+  goes only to that membership's targets (`membership_of_announce`,
+  `announce_targets` on its context). On a public network the
   rigor follows the `network.access_policy`: with `authorized` (the default) the
   `cluster_id` only selects the chain and the tuple `{node_id, peer_id, pubkey}`
   must be an active concession in `admin_trust.rs`; with `anyone_with_anchor` a
@@ -807,7 +809,7 @@ visitor's table holds only admins; and a node kept from visitors
 `peer_list_for` a worker lists only the admins, its successors in its
 deployment and its own machine's nodes (`needs_to_know`); a node that is not
 an admin (`self_is_admin`) lists nobody, answers only its admins'
-`PeerRequest`, announces only to admins (`discovery::admin_announce_targets`)
+`PeerRequest`, announces only to admins (`discovery::announce_targets`)
 and never broadcasts on the LAN.
 
 ## Maintaining this file

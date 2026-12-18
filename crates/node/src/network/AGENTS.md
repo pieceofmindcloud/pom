@@ -264,8 +264,9 @@ dedicated or member, with iroh's hole punching), are in
   connection key is checked against (`auth::caller_is_member`). On a visitor, `admit_peer`
   refuses another visitor and `alive_peers` leaves one out (`hides`, role from
   the roster vouch, else the announced profile): visitors never know each
-  other. A visitor's `announce` skips the LAN broadcast, and `discovery.rs`
-  sends its sealed announce to each admin and worker over `AnnounceCodec`
+  other. `announce` sends over UDP to the operator's bootstrap nodes only,
+  whatever the role (no peer, no LAN broadcast: network privacy spec, phase
+  3), and `discovery.rs` sends the sealed announce over `AnnounceCodec`
   (`pom/announce-direct/1`). A remote membership's announce
   goes only to that membership's targets (`membership_of_announce`,
   `announce_targets` on its context). On a public network the
@@ -495,8 +496,8 @@ dedicated or member, with iroh's hole punching), are in
   announce's destination pinned to loopback; `testkit_with_broadcast_addr` allows
   injecting a loopback endpoint to observe the datagram and refuses the global
   broadcast.
-- `Network::start` - spawns the receive loop, the gossip loop (5 s: unconditional
-  announce + `discovery_sweep` + `cleanup_dead_peers`) and the route and RTT
+- `Network::start` - spawns the receive loop, the gossip loop (5 s: the
+  announce to the bootstrap nodes when due + `discovery_sweep` + `cleanup_dead_peers`) and the route and RTT
   measurement task (30 s, a slow probe does not hold up the gossip). The initial TLS
   policy is applied before `start`; the task probes `/health` on each candidate's
   inference port and measures the RTT over the p2p tunnel when the peer announces it.
@@ -509,8 +510,9 @@ dedicated or member, with iroh's hole punching), are in
   and calls `merge_observed` only when there are no explicit candidates), PeerRequest
   (answers an immediate Announce using the selected context's assignment + a
   chunked `PeerList` from `peer_list_for`, which names visitors only to a known
-  admin or worker), PeerList, Heartbeat,
-  LocalDiscover. The `PeerList` also
+  admin or worker), PeerList and LocalAutoDiscovery (`Heartbeat` and
+  `LocalDiscover` were removed in phase 3 of the network privacy spec: unsent
+  and unsigned). The `PeerList` also
   updates an already known peer when the snapshot is newer, preserving the local
   verification state and the address candidates **this node has not yet proven
   dead**; older snapshots are
@@ -518,9 +520,9 @@ dedicated or member, with iroh's hole punching), are in
   learns nor answers. A received pin does not gain the source address as an extra
   candidate.
 - `Network::request_peer_addresses` - when **every** known address of a peer is
-  discredited, it sends `PeerRequest` to the bootstrap nodes and to the other live
-  peers and prunes the dead candidates from the local entry, so the next
-  `Announce` can re-prove them. Once per `REDISCOVERY_INTERVAL` (30 s) per peer;
+  discredited, it prunes the dead candidates from the local entry, so the
+  peer's next announce (direct, or the feed's directory) can re-prove them; it
+  asks nothing over UDP. Once per `REDISCOVERY_INTERVAL` (30 s) per peer;
   `is_rediscovering` is what the Dashboard reads to say "finding it again" instead
   of "unreadable", and it expires in `REDISCOVERY_GIVE_UP` (90 s) - a promise
   without a deadline would be the same dishonest warning with another word.
@@ -543,9 +545,9 @@ dedicated or member, with iroh's hole punching), are in
   `devupdate`) had one address and no plan B.
   Same discipline as `pipeline::resolve_step_url`: a guess does not go in front of a
   known fact.
-- `Network::discovery_sweep` - a rotating PeerRequest: 3 per sweep, a sweep every 6
-  ticks (30 s), the rotation covers the whole cluster. It is what learns transitive
-  peers outside the LAN; without it the discovery is a portrait of the startup.
+- `Network::discovery_sweep` - a `PeerRequest` to each bootstrap node every 6
+  ticks (30 s), so a bootstrap node that came up later is found; no live peer
+  is asked over UDP.
 - `Network::normalize` - maps an IPv4 destination to `::ffff:a.b.c.d` on the
   dual-stack socket. Without it macOS returns EINVAL on every send and the discovery
   dies in one direction only (Linux accepts it, which is why it looked one-sided).
@@ -821,8 +823,8 @@ visitor's table holds only admins; and a node kept from visitors
 `peer_list_for` a worker lists only the admins, its successors in its
 deployment and its own machine's nodes (`needs_to_know`); a node that is not
 an admin (`self_is_admin`) lists nobody, answers only its admins'
-`PeerRequest`, announces only to admins (`discovery::announce_targets`)
-and never broadcasts on the LAN.
+`PeerRequest`, announces only to admins (`discovery::announce_targets`);
+no node broadcasts on the LAN.
 
 ## Maintaining this file
 

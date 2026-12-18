@@ -27,26 +27,9 @@ pub const PEER_TIMEOUT_SECS: i64 = 60;
 /// round (`GOSSIP_INTERVAL_SECS`).
 pub const ANNOUNCE_FLOOR_SECS: u64 = 15;
 
-/// How many gossip ticks between discovery sweeps.
-///
-/// 6 ticks x 5 s = 30 s. It cannot be every tick: answering a `PeerRequest`
-/// costs 1 `Announce` + the `PeerList`s sliced by MTU, so asking every
-/// peer every 5 s is O(peers^2) traffic in a short interval.
+/// How many gossip ticks between discovery sweeps to the bootstrap nodes
+/// (6 ticks x 5 s = 30 s).
 pub const DISCOVERY_SWEEP_TICKS: u64 = 6;
-
-/// How many live peers are asked per sweep.
-///
-/// It is a round-robin, not a sample: the sweep with index `k` starts at
-/// `k * SWEEP_FANOUT` over the peer list sorted by `node_id`, so that
-/// the whole cluster is covered in `ceil(peers / SWEEP_FANOUT)` sweeps
-/// (2 minutes in a cluster of 8) without ever exceeding 3 questions per tick.
-///
-/// Cost in a cluster of 8 nodes: each node sends 3 `PeerRequest`s every 30 s; each
-/// answer is 1 `Announce` (~700 B) + ~4 `PeerList`s of 1200 B, i.e. ~5.5 kB.
-/// Per node: ~16.5 kB / 30 s. Whole cluster: ~132 kB / 30 s ≈ 4.4 kB/s. There is no
-/// amplification: the answer to a `PeerRequest` is an `Announce` and `PeerList`s, and
-/// neither of them provokes another `PeerRequest`.
-pub const SWEEP_FANOUT: usize = 3;
 
 #[cfg(not(test))]
 const ADMISSION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -955,13 +938,9 @@ pub enum P2PMessage {
     PeerRequest { from: String },
     /// Response with known peers
     PeerList { peers: Vec<PeerInfo> },
-    /// Heartbeat to signal liveness
-    Heartbeat {
-        node_id: String,
-        timestamp: DateTime<Utc>,
-    },
-    /// mDNS-style local broadcast
-    LocalDiscover { from: String, port: u16 },
+    // `Heartbeat` and `LocalDiscover` were removed with phase 3 of the
+    // network privacy spec: nothing sent them, and neither was signed. A
+    // datagram of either kind is now unreadable and dropped.
     /// First-access LAN bootstrap. The Offer carries only trust metadata; the
     /// trust document and connection key are fragmented and encrypted only
     /// after an accepted Proof.
@@ -1642,6 +1621,9 @@ pub struct Network {
     local_discovery: Arc<crate::local_discovery::LocalDiscoveryRuntime>,
     #[cfg(test)]
     test_panic_on_next_message: AtomicBool,
+    /// Datagrams `handle_message` got past the injected panic with.
+    #[cfg(test)]
+    test_messages_handled: std::sync::atomic::AtomicUsize,
     /// Set while the operator has taken this node off the network.
     ///
     /// A detached node keeps serving its own UI and API — that is how the
@@ -1766,9 +1748,6 @@ pub struct Network {
     /// gossipsub). A `PeerList` is another node's unsigned snapshot, and it
     /// never moves the addresses of a peer heard first hand recently.
     firsthand: std::sync::Mutex<HashMap<String, Instant>>,
-    /// Avoids repeating in gossip a permanent warning, such as the global broadcast
-    /// being unavailable inside a container.
-    broadcast_warning_logged: AtomicBool,
     /// This node's own address, as the relays saw it (the endpoint's NAT
     /// report, `global_v4`) with this node's UDP port. `host:port`, same
     /// shape as `advertise_addr`. Set from `discovery.rs`'s policy round, so
@@ -1855,12 +1834,6 @@ fn message_context(msg: &P2PMessage) -> String {
         }
         P2PMessage::PeerRequest { from } => format!("PeerRequest from={}", short(from)),
         P2PMessage::PeerList { peers } => format!("PeerList peers={}", peers.len()),
-        P2PMessage::Heartbeat { node_id, .. } => {
-            format!("Heartbeat node_id={}", short(node_id))
-        }
-        P2PMessage::LocalDiscover { from, port } => {
-            format!("LocalDiscover from={} port={port}", short(from))
-        }
         P2PMessage::LocalAutoDiscovery { message } => {
             format!("LocalAutoDiscovery {message:?}")
         }
@@ -2044,6 +2017,9 @@ impl Network {
                 Ok(s) => {
                     let socket = UdpSocket::from_std(s)?;
                     let bind_addr = socket.local_addr()?;
+                    // Not in tests: the suite's real-socket networks would race
+                    // the one test that sets this port by hand.
+                    #[cfg(not(test))]
                     SELF_P2P_PORT.store(bind_addr.port(), std::sync::atomic::Ordering::Relaxed);
                     info!("UDP socket bound to [::]:{} (dual-stack)", bind_addr.port());
                     (socket, bind_addr)
@@ -2060,6 +2036,9 @@ impl Network {
                     })?;
                     s.set_broadcast(true)?;
                     let bind_addr = s.local_addr()?;
+                    // Not in tests: the suite's real-socket networks would race
+                    // the one test that sets this port by hand.
+                    #[cfg(not(test))]
                     SELF_P2P_PORT.store(bind_addr.port(), std::sync::atomic::Ordering::Relaxed);
                     info!("UDP socket bound to 0.0.0.0:{} (IPv4)", bind_addr.port());
                     (s, bind_addr)
@@ -2233,6 +2212,8 @@ impl Network {
             local_discovery,
             #[cfg(test)]
             test_panic_on_next_message: AtomicBool::new(false),
+            #[cfg(test)]
+            test_messages_handled: std::sync::atomic::AtomicUsize::new(0),
             detached: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             routes: Arc::new(crate::route::RouteTable::new()),
@@ -2267,7 +2248,6 @@ impl Network {
             feed_frame_at: std::sync::Mutex::new(None),
             readmission: std::sync::RwLock::new(None),
             firsthand: std::sync::Mutex::new(HashMap::new()),
-            broadcast_warning_logged: AtomicBool::new(false),
             observed_addr: std::sync::RwLock::new(None),
             endpoint_addrs: std::sync::RwLock::new(Vec::new()),
             traversal: std::sync::RwLock::new(TraversalStatus::new()),
@@ -2905,50 +2885,15 @@ impl Network {
         Ok(())
     }
 
-    /// Sends to the known addresses until one send is accepted by the socket.
-    /// The announced address is a cache, so an IPv6 rotation cannot
-    /// prevent the announce from reaching the other live paths.
-    async fn send_to_candidates(&self, msg: &P2PMessage, addresses: &[String]) -> Result<()> {
-        let data = serde_json::to_vec(msg)?;
-        let mut last_error = None;
-        for address in addresses {
-            match self.send_bytes(&data, address).await {
-                Ok(()) => {
-                    debug!("Sent {:?} to {}", std::mem::discriminant(msg), address);
-                    return Ok(());
-                }
-                Err(error) => last_error = Some((address, error)),
-            }
-        }
-        if let Some((address, error)) = last_error {
-            warn!("Failed to send to {}: {}", address, error);
-        }
-        Ok(())
-    }
-
-    /// Broadcast to the configured discovery destination.
-    pub async fn broadcast_local(&self, msg: &P2PMessage) -> Result<()> {
-        let data = serde_json::to_vec(msg)?;
-        if let Err(e) = self
-            .send_bytes(&data, &self.broadcast_addr.to_string())
-            .await
-        {
-            if !self.broadcast_warning_logged.swap(true, Ordering::Relaxed) {
-                debug!("LAN broadcast failed: {e}");
-            }
-        }
-        Ok(())
-    }
-
     /// Build this node's `Announce`.
     ///
     /// A node configured through the web UI has no `LayerAssignment` until a
     /// model is bound to it. It must still announce itself, otherwise it is
     /// invisible to the rest of the cluster — it just announces zero layers.
     ///
-    /// This is the node's **only** `Announce` builder: UDP (bootstrap,
-    /// peers, broadcast and the reply to `PeerRequest`) and the periodic publish on
-    /// gossip all go through here. A second builder in `main.rs`
+    /// This is the node's **only** `Announce` builder: UDP (the bootstrap
+    /// nodes and the reply to their `PeerRequest`) and the direct announce
+    /// all go through here. A second builder in `main.rs`
     /// announced fewer capabilities, with empty `role`/`hostname` and only when
     /// there was an assignment, so a peer that arrived over the internet through a
     /// different node saw something different from what the LAN saw.
@@ -4012,41 +3957,22 @@ impl Network {
         self.announce(assignment).await
     }
 
-    /// Announce this node's existence and layer assignment to the network
+    /// Announces this node over UDP, to the operator's bootstrap nodes only
+    /// (network privacy spec, phase 3). A bootstrap node is an `ip:port` with
+    /// no endpoint id, so the endpoint cannot dial it until its answer - an
+    /// `Announce` and a `PeerList` - names one; every other announce goes
+    /// over `pom/announce-direct/1` (`discovery.rs`), sealed, to the targets
+    /// `announce_targets` picks. Nothing is sent to peers over UDP and
+    /// nothing is broadcast on the LAN: a plain-text announce reached every
+    /// machine on the segment and on the path.
     pub async fn announce(&self, assignment: Option<&LayerAssignment>) -> Result<()> {
-        if self.is_detached() {
+        if self.is_detached() || self.bootstrap_nodes.is_empty() {
             return Ok(());
         }
         let msg = self.self_announce(assignment);
-
-        // Announce to bootstrap nodes
         for bootstrap in &self.bootstrap_nodes {
             self.send_to(&msg, bootstrap).await?;
         }
-
-        // Announce to known peers
-        let peers = self.peers.read().await;
-        let withheld = self.self_withheld_from_visitors();
-        // Need to know (spec 12.1): a member that is not an admin announces
-        // to its admins only, and never on the LAN.
-        let admin = self.self_is_admin();
-        for peer in peers.values() {
-            if peer.is_alive()
-                && !self.hides(peer)
-                && !(withheld && self.peer_is_visitor(peer))
-                && (admin || self.peer_is_admin(peer))
-            {
-                let addresses = peer.dialable_addrs();
-                self.send_to_candidates(&msg, &addresses).await?;
-            }
-        }
-
-        // Broadcast locally, except on a visitor: the LAN may hold other
-        // visitors, and they never learn of each other.
-        if admin {
-            self.broadcast_local(&msg).await?;
-        }
-
         Ok(())
     }
 
@@ -4069,17 +3995,14 @@ impl Network {
         Ok(())
     }
 
-    /// Periodic discovery sweep: re-asks who the other peers' peers are, to the
-    /// bootstrap nodes and to a rotating subset of the live
-    /// peers.
+    /// Periodic discovery sweep: asks the operator's bootstrap nodes again
+    /// who is in the network, so a bootstrap node that came up after this one
+    /// is still found. Live peers are never asked over UDP (network privacy
+    /// spec, phase 3): the members a node needs come from the membership
+    /// feed, and the admins learn every member from its direct announce.
     ///
-    /// Without this, transitive discovery is a snapshot of startup: `PeerRequest`
-    /// only went out once, and only to the bootstrap nodes. On the LAN the IPv4 broadcast
-    /// hid the defect; across sites, a node that joined the neighbor's cluster later
-    /// was never learned.
-    ///
-    /// Returns how many peers were asked on this tick (0 outside the sweep,
-    /// 0 if detached), which is what the tests observe.
+    /// Returns how many bootstrap nodes were asked on this tick (0 outside
+    /// the sweep, 0 if detached), which is what the tests observe.
     pub async fn discovery_sweep(&self, tick: u64) -> Result<usize> {
         if self.is_detached() || tick == 0 || tick % DISCOVERY_SWEEP_TICKS != 0 {
             return Ok(0);
@@ -4087,36 +4010,10 @@ impl Network {
         let msg = P2PMessage::PeerRequest {
             from: self.node_id.clone(),
         };
-
         for bootstrap in &self.bootstrap_nodes {
             self.send_to(&msg, bootstrap).await?;
         }
-
-        // Stable order (by node_id) so the round-robin actually advances instead
-        // of drawing the same peers on every round.
-        let mut targets: Vec<Vec<String>> = {
-            let peers = self.peers.read().await;
-            let mut v: Vec<(&String, &PeerInfo)> = peers
-                .iter()
-                .filter(|(_, p)| p.is_alive() && !self.hides(p) && !p.dialable_addrs().is_empty())
-                .collect();
-            v.sort_by(|a, b| a.0.cmp(b.0));
-            v.into_iter().map(|(_, p)| p.dialable_addrs()).collect()
-        };
-        if targets.is_empty() {
-            return Ok(0);
-        }
-
-        let sweep = (tick / DISCOVERY_SWEEP_TICKS) as usize;
-        let len = targets.len();
-        let start = sweep.wrapping_mul(SWEEP_FANOUT) % len;
-        targets.rotate_left(start);
-        targets.truncate(SWEEP_FANOUT.min(len));
-
-        for addresses in &targets {
-            self.send_to_candidates(&msg, addresses).await?;
-        }
-        Ok(targets.len())
+        Ok(self.bootstrap_nodes.len())
     }
 
     /// Re-asks the current address of a peer that became unreadable.
@@ -4126,19 +4023,14 @@ impl Network {
     /// resurrects the peer is the network saying again where it is. Two fronts,
     /// because neither alone is enough:
     ///
-    /// 1. `PeerRequest` to the bootstrap nodes and to the other live peers -
-    ///    whoever answers sends its own `Announce` **and** the `PeerList`, and that is
-    ///    where the address the lost peer announces today comes from;
-    /// 2. the discredited candidates leave the local entry, so that the
-    ///    peer's next `Announce` repopulates it from scratch instead of adding to
-    ///    the corpse - `merge_observed` only appends.
-    ///
-    /// There is no LAN broadcast here, on purpose: the peer is still alive (it is the one
-    /// in `alive_peers`) and its `Announce` arrives every
-    /// `GOSSIP_INTERVAL_SECS` anyway. The broadcast would bring nothing that
-    /// this `Announce` does not bring, and transmitting on the LAN from a read
-    /// handler would break the rule that the route suite never speaks real
-    /// UDP.
+    /// The discredited candidates leave the local entry, so that the peer's
+    /// next announce repopulates it from scratch instead of adding to the
+    /// corpse - `merge_observed` only appends. The address the lost peer uses
+    /// today arrives on its own: its direct announce (to an admin) or the
+    /// membership feed's directory (to a member) every
+    /// `GOSSIP_INTERVAL_SECS`. Nothing is asked over UDP (network privacy
+    /// spec, phase 3): a `PeerRequest` to the other peers told every one of
+    /// them, in plain text, whom this node was looking for.
     ///
     /// Limited to once per `REDISCOVERY_INTERVAL` per peer: the Dashboard re-reads the
     /// cluster in a short cycle, and without a brake this would become a UDP storm
@@ -4186,25 +4078,6 @@ impl Network {
             "🔎 Rediscovering {}: no known address answers",
             short(node_id)
         );
-
-        let question = P2PMessage::PeerRequest {
-            from: self.node_id.clone(),
-        };
-        for bootstrap in &self.bootstrap_nodes {
-            let _ = self.send_to(&question, bootstrap).await;
-        }
-        let neighbors: Vec<Vec<String>> = {
-            let peers = self.peers.read().await;
-            peers
-                .values()
-                .filter(|p| p.node_id != node_id && p.is_alive())
-                .map(PeerInfo::dialable_addrs)
-                .filter(|addresses| !addresses.is_empty())
-                .collect()
-        };
-        for addresses in &neighbors {
-            let _ = self.send_to_candidates(&question, addresses).await;
-        }
         true
     }
 
@@ -4491,6 +4364,8 @@ impl Network {
         {
             panic!("injected UDP message handler panic");
         }
+        #[cfg(test)]
+        self.test_messages_handled.fetch_add(1, Ordering::SeqCst);
 
         // A node the operator took off the network does not learn peers and does
         // not answer them. The socket stays bound so rejoining costs nothing.
@@ -4717,27 +4592,6 @@ impl Network {
             }
 
             P2PMessage::PeerList { peers } => self.apply_peer_list(peers).await,
-
-            P2PMessage::Heartbeat { node_id, timestamp } => {
-                let mut peers = self.peers.write().await;
-                if let Some(peer) = peers.get_mut(&node_id) {
-                    peer.last_seen = timestamp;
-                }
-            }
-
-            P2PMessage::LocalDiscover { from, port } => {
-                if from != self.node_id {
-                    let reply_addr = match src.ip() {
-                        IpAddr::V4(v4) => format!("{}:{}", v4, port),
-                        IpAddr::V6(v6) => format!("[{}]:{}", v6, port),
-                    };
-                    info!("📡 Local discovery from {} — responding", src.ip());
-                    let req = P2PMessage::PeerRequest {
-                        from: self.node_id.clone(),
-                    };
-                    let _ = self.send_to(&req, &reply_addr).await;
-                }
-            }
 
             P2PMessage::LocalAutoDiscovery { message } => {
                 self.local_discovery.handle(message, src).await;
@@ -5710,10 +5564,10 @@ mod tests {
             SocketAddr::new(IpAddr::V4(std::net::Ipv4Addr::BROADCAST), DISCOVERY_PORT)
         );
 
-        // Only an admin broadcasts on the LAN (need-to-know workers, 12.1).
+        // Nothing is broadcast any more (network privacy spec, phase 3).
         *net.profile.write().unwrap() = crate::profile::NodeProfile::Admin;
         net.announce(None).await.unwrap();
-        assert!(recv_msg(&probe, 500).await.is_some());
+        assert!(recv_msg(&probe, 300).await.is_none());
     }
 
     #[tokio::test]
@@ -8541,77 +8395,68 @@ mod tests {
         assert_eq!(net.peer_count().await, 0);
     }
 
-    /// Transitive discovery was one-shot: `PeerRequest` only went out at
-    /// startup and only to the bootstrap nodes. Outside the LAN (without the IPv4 broadcast
-    /// to mask it) a known peer was never asked again, so *its*
-    /// peers were never learned. The gossip loop has to go back to
-    /// asking, periodically, the live peers too.
+    /// The sweep asks the operator's bootstrap nodes again, and never a live
+    /// peer: over UDP that question went out in plain text (network privacy
+    /// spec, phase 3).
     #[tokio::test]
-    async fn a_known_peer_is_asked_for_its_peers_periodically() {
-        let (sock, addr) = probe().await;
-        let net = Network::testkit("n".into(), "p".into(), vec![], None, None)
+    async fn the_sweep_asks_the_bootstrap_nodes_and_no_peer() {
+        let (bootstrap, bootstrap_addr) = probe().await;
+        let (peer, peer_addr) = probe().await;
+        let net = Network::testkit("n".into(), "p".into(), vec![bootstrap_addr], None, None)
             .await
             .unwrap();
+        *net.profile.write().unwrap() = crate::profile::NodeProfile::Admin;
         net.peers
             .write()
             .await
-            .insert("peer-a".into(), dummy_peer("peer-a", &addr));
+            .insert("peer-a".into(), dummy_peer("peer-a", &peer_addr));
 
-        // A tick that falls on a discovery sweep.
-        net.discovery_sweep(DISCOVERY_SWEEP_TICKS).await.unwrap();
-
-        let msg = recv_msg(&sock, 500)
-            .await
-            .expect("nothing arrived at the peer");
-        assert!(
-            matches!(msg, P2PMessage::PeerRequest { .. }),
-            "expected PeerRequest, got {msg:?}"
-        );
+        assert_eq!(net.discovery_sweep(DISCOVERY_SWEEP_TICKS - 1).await.unwrap(), 0);
+        assert_eq!(net.discovery_sweep(DISCOVERY_SWEEP_TICKS).await.unwrap(), 1);
+        let msg = recv_msg(&bootstrap, 500).await.expect("the bootstrap node was not asked");
+        assert!(matches!(msg, P2PMessage::PeerRequest { .. }), "got {msg:?}");
+        assert!(recv_msg(&peer, 200).await.is_none(), "a peer was asked over UDP");
     }
 
-    /// The sweep cannot ask everyone on every tick: that is
-    /// O(peers^2) of PeerList. Each sweep tick talks to at most
-    /// `SWEEP_FANOUT` peers, and the round-robin covers the whole cluster over
-    /// time.
+    /// No announce leaves the UDP socket for a peer or the LAN, whatever the
+    /// role (network privacy spec 5.1); the bootstrap nodes alone get one.
     #[tokio::test]
-    async fn the_sweep_rotates_over_a_bounded_subset() {
-        let net = Network::testkit("n".into(), "p".into(), vec![], None, None)
+    async fn no_announce_leaves_over_udp_but_to_the_bootstrap_nodes() {
+        for profile in [
+            crate::profile::NodeProfile::Admin,
+            crate::profile::NodeProfile::Worker,
+            crate::profile::NodeProfile::Visitor,
+        ] {
+            let (broadcast, broadcast_addr) = probe().await;
+            let (peer, peer_addr) = probe().await;
+            let net = Network::testkit_with_broadcast_addr(
+                "n".into(),
+                "p".into(),
+                vec![],
+                None,
+                None,
+                broadcast_addr.parse().unwrap(),
+            )
             .await
             .unwrap();
-        let mut probes = Vec::new();
-        {
-            let mut peers = net.peers.write().await;
-            for i in 0..8 {
-                let (sock, addr) = probe().await;
-                let id = format!("peer-{i}");
-                peers.insert(id.clone(), dummy_peer(&id, &addr));
-                probes.push((id, sock));
-            }
+            *net.profile.write().unwrap() = profile;
+            net.peers
+                .write()
+                .await
+                .insert("peer-a".into(), dummy_peer("peer-a", &peer_addr));
+            net.announce(None).await.unwrap();
+            assert!(net.request_peer_addresses("peer-a").await);
+            assert!(recv_msg(&broadcast, 200).await.is_none(), "{profile:?} broadcast");
+            assert!(recv_msg(&peer, 100).await.is_none(), "{profile:?} told a peer");
         }
 
-        let mut asked: std::collections::HashSet<String> = Default::default();
-        let mut sweeps = 0u64;
-        // Runs enough ticks for the round-robin to go all the way around.
-        for tick in 1..=(DISCOVERY_SWEEP_TICKS * 8) {
-            let sent = net.discovery_sweep(tick).await.unwrap();
-            if tick % DISCOVERY_SWEEP_TICKS == 0 {
-                sweeps += 1;
-                assert!(
-                    sent <= SWEEP_FANOUT,
-                    "the sweep talked to {sent} peers, above the limit {SWEEP_FANOUT}"
-                );
-            } else {
-                assert_eq!(sent, 0, "a tick outside the sweep must ask nothing");
-            }
-        }
-        assert_eq!(sweeps, 8);
-
-        for (id, sock) in &probes {
-            if recv_msg(sock, 50).await.is_some() {
-                asked.insert(id.clone());
-            }
-        }
-        assert_eq!(asked.len(), 8, "the rotation must cover all the peers");
+        let (bootstrap, bootstrap_addr) = probe().await;
+        let net = Network::testkit("n".into(), "p".into(), vec![bootstrap_addr], None, None)
+            .await
+            .unwrap();
+        net.announce(None).await.unwrap();
+        let msg = recv_msg(&bootstrap, 500).await.expect("the bootstrap node got nothing");
+        assert!(matches!(msg, P2PMessage::Announce { .. }), "got {msg:?}");
     }
 
     /// Same guard as `a_detached_node_neither_announces_nor_looks_for_bootstrap`,
@@ -8642,7 +8487,6 @@ mod tests {
                 .unwrap(),
         );
         let assignment = Arc::new(RwLock::new(None));
-        let initial = Utc::now();
         net.peers
             .write()
             .await
@@ -8660,20 +8504,13 @@ mod tests {
             net.bind_addr.port(),
         );
 
-        let panic_message = P2PMessage::Heartbeat {
-            node_id: "peer".into(),
-            timestamp: initial,
-        };
+        let panic_message = P2PMessage::PeerList { peers: vec![] };
         sender
             .send_to(&serde_json::to_vec(&panic_message).unwrap(), destination)
             .await
             .unwrap();
 
-        let next_timestamp = initial + chrono::Duration::seconds(1);
-        let next_message = P2PMessage::Heartbeat {
-            node_id: "peer".into(),
-            timestamp: next_timestamp,
-        };
+        let next_message = P2PMessage::PeerList { peers: vec![] };
         sender
             .send_to(&serde_json::to_vec(&next_message).unwrap(), destination)
             .await
@@ -8681,7 +8518,7 @@ mod tests {
 
         tokio::time::timeout(Duration::from_secs(1), async {
             loop {
-                if net.peers.read().await["peer"].last_seen == next_timestamp {
+                if net.test_messages_handled.load(Ordering::SeqCst) == 1 {
                     break;
                 }
                 tokio::task::yield_now().await;

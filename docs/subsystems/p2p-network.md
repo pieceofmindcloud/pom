@@ -36,7 +36,7 @@ address, and an IP written into a document goes stale. Therefore:
 
 | Mechanism | Used for | Not used for |
 |---|---|---|
-| UDP broadcast + mDNS | finding peers on the LAN, and the wizard handshake | anything outside the LAN |
+| UDP + mDNS | the operator's `--bootstrap` nodes, mDNS addresses for the endpoint, and the wizard handshake | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
 | pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the trust document's principal, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
 | iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
@@ -57,10 +57,12 @@ address, and an IP written into a document goes stale. Therefore:
 
 ## 1. Overview and topology
 
-- **UDP path (LAN):** dual-stack UDP socket, broadcast `255.255.255.255`,
-  explicit bootstrap and periodic gossip. It works with no infrastructure at
-  all on the local network and is the only transport that always talks (it
-  announces even without a model).
+- **UDP path:** dual-stack UDP socket, used for the operator's explicit
+  bootstrap nodes only (an `Announce` and a `PeerRequest` to each, answered
+  with an `Announce` and a `PeerList` that name endpoint ids) and the first
+  run handshake (`LocalAutoDiscovery`). Since phase 3 of the network privacy
+  spec nothing is announced to peers or broadcast on the LAN over UDP: a
+  plain-text announce reached every machine on the segment and the path.
 - **iroh path (internet):** an iroh endpoint on UDP `p2p_port + 10000` under
   the node key, with the direct announce (`pom/announce-direct/1`) to send
   `Announce`, mDNS and pkarr to find
@@ -173,9 +175,8 @@ from an admin, and only what it needs.
   member. Addresses pkarr resolved are hints for a key that is already a
   target, never a target by themselves, so another network's admin or an
   endpoint mDNS found on the LAN never receives this network's announce. It
-  goes over the `pom/announce-direct/1` ALPN (`AnnounceCodec`). Only admins
-  broadcast on the LAN; over UDP a member that is not an admin announces only
-  to the admins it keeps. A member hears the other members it needs to know
+  goes over the `pom/announce-direct/1` ALPN (`AnnounceCodec`). Over UDP an
+  announce goes to the operator's bootstrap nodes only, whatever the role. A member hears the other members it needs to know
   through its admins' membership feed (`directory` frames).
 - **Receiving an announce** (`discovery::refuse_announce`, spec 3.3): after
   the signature verifies, an announce is dropped when it claims a network this
@@ -314,11 +315,10 @@ A JSON tagged enum (`serde(tag = "type")`) over UDP:
   `serde(default)` so an old node stays parseable in a mixed-version cluster.
 - **`PeerRequest`** - asks a known node for its peer list.
 - **`PeerList`** - answer with `Vec<PeerInfo>`, sliced by MTU (see below).
-- **`Heartbeat`** - liveness; updates `last_seen`. Defined and handled on
-  receipt, but no code path emits it today (the 5 s `Announce` plays that
-  role).
-- **`LocalDiscover`** - mDNS-style discovery on the LAN. Also only has the
-  receiving side (answers with `PeerRequest`).
+- `Heartbeat` and `LocalDiscover` were removed with phase 3 of the network
+  privacy spec: nothing sent them and neither was signed (a `Heartbeat` could
+  keep a departed peer looking alive). A datagram of either kind no longer
+  parses and is dropped.
 - **`LocalAutoDiscovery`** - the explicit, temporary handshake of the first
   setup. `Probe` and `Offer` only carry the challenge, ephemeral keys and the
   public trust document. `Proof` binds the request to both ends; only after it
@@ -400,7 +400,7 @@ moves the addresses, ports, `pubkey` or endpoint fields of a peer whose own
 announce arrived in the last `FIRSTHAND_WINDOW` (30 s, `Network::firsthand`),
 nor what that peer serves (model, deploy, layer range, capabilities, `idle`,
 runtime capacity, TP and `cluster_id`); only its liveness still applies. A
-snapshot can be stale and still look newer, because `Heartbeat` refreshes
+snapshot can be stale and still look newer, because a liveness refresh moves
 `last_seen` without touching the layers: a machine in two networks announces
 `0-0` in the one it serves nothing for, and a node that kept that copy used to
 roll the serving peer back to empty every `PeerList`, taking it out of the plan. A peer known only through `PeerList`s
@@ -421,8 +421,8 @@ a forged address there reaches only a node the TLS pinning then refuses.
 2. **Bootstrap:** `Network::start` calls `bootstrap_discovery` right at the
    start (sends `PeerRequest` to each configured bootstrap).
 3. **Gossip (5 s rounds, 15 s floor):** every `GOSSIP_INTERVAL_SECS` the
-   node looks at its announce and sends it (bootstrap + live peers + local
-   broadcast) only when it changed or `Network::announce_floor` went by -
+   node looks at its announce and sends it (over UDP to the bootstrap nodes;
+   the direct announce in `discovery.rs` to `announce_targets`) only when it changed or `Network::announce_floor` went by -
    `ANNOUNCE_FLOOR_SECS` (15 s), or `FED_ANNOUNCE_FLOOR_SECS` (45 s) while an
    admin's membership feed carries this member's directory entry
    (`http-api.md`, "Membership feed") - (`announce_due` over
@@ -431,10 +431,11 @@ a forged address there reaches only a node the TLS pinning then refuses.
    expires the dead. When there is an `advertise_addr`,
    the announcement only contains that endpoint, not the enumeration of local
    interfaces.
-4. **Discovery sweep:** `discovery_sweep` asks peers again every 6 ticks (30 s),
-   rotating `SWEEP_FANOUT` = 3 per sweep starting at `k * 3` over the list
-   sorted by `node_id`. That is what learns transitive peers outside the LAN;
-   without it discovery would be a snapshot of startup.
+4. **Discovery sweep:** `discovery_sweep` asks the bootstrap nodes again
+   every 6 ticks (30 s), so one that came up later is still found. Live peers
+   are never asked over UDP: a member learns the members it needs from the
+   membership feed, and an admin learns every member from its direct
+   announce.
 5. **Timeout (60 s):** `cleanup_dead_peers` removes peers with `last_seen`
    older than `PEER_TIMEOUT_SECS`.
 
@@ -534,15 +535,14 @@ Today:
   inference HTTP URL does not erase the P2P port's `addr_candidates` on the same
   host. That keeps the P2P transport eligible when only the inference service
   had a hiccup, without stopping a new `Announce` from replacing old addresses.
-- That is where `Network::request_peer_addresses` comes in: it sends
-  `PeerRequest` to the bootstrap nodes and to the other live peers (whoever
-  answers sends `Announce` + `PeerList`) and **prunes the discredited
-  candidates from the local entry**, so the next `Announce` repopulates it
-  instead of adding to the corpse. Limited to once per `REDISCOVERY_INTERVAL`
-  (30 s) per peer, because the Dashboard rereads the cluster on a short cycle.
-  No LAN broadcast: the peer is still alive and its `Announce` arrives every
-  5 s anyway, and broadcasting from the route suite would break the rule of
-  never speaking real UDP in tests.
+- That is where `Network::request_peer_addresses` comes in: it **prunes the
+  discredited candidates from the local entry**, so the peer's next announce
+  (direct to an admin, or the membership feed's directory to a member)
+  repopulates it instead of adding to the corpse. It asks nothing over UDP
+  since phase 3 of the network privacy spec: a `PeerRequest` to the other
+  peers told each of them, in plain text, whom this node was looking for.
+  Limited to once per `REDISCOVERY_INTERVAL` (30 s) per peer, because the
+  Dashboard rereads the cluster on a short cycle.
 - The warning "Reencontrando ... nenhum endereço conhecido responde"
   ("rediscovering ... no known address answers") can come from that pruning.
   The investigation found a link: the old comparison treated an HTTP failure on
@@ -2124,9 +2124,3 @@ with a live cluster endpoint.
 
 ## 7. Defects noted
 
-- **DEFECT NOTED: `Heartbeat` is unsigned.** A `Heartbeat` names a `node_id`
-  and a `timestamp` and nothing proves either, so anyone on the LAN can keep
-  a peer that went away looking alive for as long as it keeps sending them.
-  It moves no address and grants nothing, and no code path emits it today
-  (the signed `Announce` plays that role), so it is only a nuisance. Dropping
-  the variant or signing it like the `Announce` fixes it.

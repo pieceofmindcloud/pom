@@ -339,8 +339,11 @@ last):
   again when renewed an hour later), `relays` (its relay passes, again at
   half their 10 min life), `settings` (the `NetworkSettingsEnvelope` with
   the key and a pending rotation's `key_effective_at`, from the principal
-  only) and `access` (`full`, whether it sees every deployment) - and a
-  `ping` on a 30 s tick with nothing to send. The admin looks at once when
+  only), `access` (`full`, whether it sees every deployment) and
+  `pkarr_relays` (`urls`: the pkarr relays the admin serves as a directory
+  host, which the member pins to that admin and falls back on where the DHT
+  does not answer it, `backend/pkarr_relays.rs`; empty while it serves none)
+  - and a `ping` on a 30 s tick with nothing to send. The admin looks at once when
   something changes (`feed_changed`: a revocation learned, vouches
   published, the chain adopted or fanned out, settings saved, the key
   rotated) and ends the stream after a ban, after which the member's
@@ -420,8 +423,8 @@ last):
   `POST /api/ui/network-chat` and `room_id: "lobby"`. `GET
   /api/public/networks/locate?key=pk:...` resolves the key through pkarr on the
   node and answers `{reachability: "direct"|"relayed"|"unresolved", relays}`; it
-  only accepts keys the node already lists (404 otherwise) and caches the answer
-  for 30 s. "Lists" includes the publishers of the networks the last
+  only accepts keys the node already lists (404 otherwise) - never this
+  node's own members' keys - and caches the answer for 30 s. "Lists" includes the publishers of the networks the last
   `GET /api/public/networks` returned, kept for 30 min: a node on its own local
   network hears no announce, so the networks it shows come from the relays and
   are known nowhere else.

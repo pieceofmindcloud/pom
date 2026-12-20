@@ -1,6 +1,8 @@
 # Spec: LAN discovery on demand - mDNS only when the principal asks for it
 
-Status: shipped, 2026-12-20 (section 8 lists the differences). Builds on the network privacy spec
+Status: shipped, 2026-12-20 (section 8 lists the differences). Its setting
+and screens are replaced by `2026-12-20-network-settings-remodel-design.md`;
+the mechanism stays. Builds on the network privacy spec
 (`2026-12-18-network-privacy-design.md`, section 6.2 and the "mDNS decided
 at startup" item of its section 11).
 

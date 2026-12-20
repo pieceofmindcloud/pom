@@ -234,6 +234,13 @@ Notable pairs:
   principal (off, a time-boxed pairing window, always), live; only admins
   advertise, under a service name derived from the principal's key, members
   and joiners only listen; joining by LAN address as the fallback.
+- `2026-12-20-network-settings-remodel-design.md` - proposed: Network
+  settings as three questions (who sees it: private / hidden, listed on the
+  LAN / public; who joins: closed / ask / automatic; how machines connect:
+  direct / own relays / any relay), LAN browsing and direct connect for
+  hidden networks, the UDP auto-discovery and the old fields deleted with
+  no compatibility (protocol 4). Replaces the LAN discovery spec's setting
+  and screens.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

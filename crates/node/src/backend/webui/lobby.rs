@@ -199,6 +199,13 @@ async fn exchange(
         .copied();
     let identity = client.proof();
     let asking = matches!(ask, Ask::Admission { .. });
+    // Opening a network's lobby or asking to join it: listen for that
+    // network on the LAN a while, in case its principal opened a pairing
+    // window there (LAN discovery spec, 3.4). Only the service name goes out.
+    let joining = asking || matches!(ask, Ask::Fetch);
+    if joining && crate::lan_discovery::note_join(key) {
+        crate::lan_discovery::reconcile_now().await;
+    }
     let asked_delegation = match &ask {
         Ask::Admission {
             role,
@@ -308,6 +315,80 @@ async fn exchange(
         )
             .into_response(),
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LanAddressAsk {
+    /// The principal's key (`pk:...`).
+    pub key: String,
+    /// The principal's address on this LAN: `ip` or `ip:port`, the port
+    /// defaulting to the endpoint's default one. Empty forgets it.
+    #[serde(default)]
+    pub address: String,
+}
+
+/// The endpoint port of a node started without `--port`.
+const DEFAULT_ENDPOINT_PORT: u16 = 42777 + crate::p2p::P2P_PORT_OFFSET;
+
+/// Reads `ip` or `ip:port` (`[v6]:port` too); a LAN address only.
+fn parse_lan_address(text: &str) -> Option<std::net::SocketAddr> {
+    let text = text.trim();
+    let socket = text.parse::<std::net::SocketAddr>().ok().or_else(|| {
+        text.trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|ip| std::net::SocketAddr::new(ip, DEFAULT_ENDPOINT_PORT))
+    })?;
+    let lan = match socket.ip() {
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local(),
+        std::net::IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    };
+    lan.then_some(socket)
+}
+
+/// `POST /api/ui/network-chat/lobby/lan-address` - the operator typed the
+/// principal's address on this LAN, for a network whose principal pkarr and
+/// mDNS do not find (LAN discovery spec, 3.7). The lobby dials it for that
+/// key only; the dial still proves the key.
+pub(super) async fn lobby_lan_address(
+    _auth: ConnectionAuth,
+    Json(ask): Json<LanAddressAsk>,
+) -> Response {
+    if crate::pkarr_node::endpoint_id_from_uri(ask.key.trim()).is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "invalid_key" })),
+        )
+            .into_response();
+    }
+    let client = match network_lobby::client().await {
+        Ok(client) => client,
+        Err(error) => {
+            warn!("lobby: could not start the client: {error:#}");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "lobby_unavailable" })),
+            )
+                .into_response();
+        }
+    };
+    if ask.address.trim().is_empty() {
+        client.set_lan_hint(ask.key.trim(), None);
+        return Json(json!({ "address": null })).into_response();
+    }
+    let Some(address) = parse_lan_address(&ask.address) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "not_a_lan_address" })),
+        )
+            .into_response();
+    };
+    client.set_lan_hint(ask.key.trim(), Some(address));
+    Json(json!({ "address": address.to_string() })).into_response()
 }
 
 /// `GET /api/ui/network-chat/lobby?key=pk:...` - recent lobby history of the
@@ -434,6 +515,10 @@ pub(crate) fn spawn_admission_poller(state: GatewayState) {
                 .map(|request| request.key.clone())
                 .collect();
             for key in pending {
+                // A pending request keeps this machine listening on the LAN.
+                if crate::lan_discovery::note_join(&key) {
+                    crate::lan_discovery::reconcile_now().await;
+                }
                 let _ = exchange(&key, Ask::Fetch, None, Some(&state.database)).await;
             }
         }
@@ -1086,6 +1171,20 @@ pub async fn setup_public_networks(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_typed_lan_address_is_a_lan_address_with_a_port() {
+        use super::parse_lan_address;
+        assert_eq!(
+            parse_lan_address("192.168.0.7").unwrap().to_string(),
+            format!("192.168.0.7:{}", super::DEFAULT_ENDPOINT_PORT)
+        );
+        assert_eq!(parse_lan_address(" 10.1.2.3:5000 ").unwrap().port(), 5000);
+        assert!(parse_lan_address("[fe80::1]:52777").is_some());
+        assert!(parse_lan_address("fd00::2").is_some());
+        assert!(parse_lan_address("8.8.8.8").is_none(), "a public address is not this LAN");
+        assert!(parse_lan_address("nas.local").is_none(), "a name is not resolved here");
+    }
+
     use super::*;
 
     #[test]

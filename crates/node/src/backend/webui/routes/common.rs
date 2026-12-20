@@ -244,6 +244,11 @@ pub(super) fn routes() -> Router<GatewayState> {
             delete(remove_custom_network),
         )
         .route("/api/ui/network-chat/lobby/info", get(lobby_info))
+        .route("/api/ui/lan-discovery", get(lan_discovery_status))
+        .route(
+            "/api/ui/network-chat/lobby/lan-address",
+            post(lobby_lan_address),
+        )
         .route("/api/ui/network-chat/lobby/latency", get(lobby_latency))
         .route(
             "/api/ui/network-chat/lobby/admission",

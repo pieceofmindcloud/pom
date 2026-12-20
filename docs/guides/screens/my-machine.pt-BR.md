@@ -26,6 +26,8 @@ Só um rótulo para as outras. Vazio, usa o hostname do sistema.
 Um endereço ou nome DNS opcional que as outras tentam primeiro. Vazio, o nó descobre os próprios endereços: o público que os relés observaram, senão o da rede local. É uma dica, nunca a identidade.
 ### Conexões
 Como esta máquina alcança a rede. Com o iroh ligado, ela usa descoberta, relés e furos de NAT. Com o iroh desligado, não usa nada disso: fala e é alcançada só nos endereços que anuncia - o worker que o mundo externo nunca vê, para uma máquina que o hub ou a rede local discam direto. Desligar o iroh vale na hora; religá-lo vale na próxima iniciação, e um modo ligado pela linha de comando fica até a flag ser retirada. Uma máquina atrás de NAT não pode ter o iroh desligado: sem furar o NAT seus endereços param de responder e o hub a recusa.
+### Na rede local
+Para cada rede cujo administrador principal ligou a descoberta na rede local: se esta máquina se anuncia na rede local (um administrador) ou só escuta (qualquer outra máquina, ou uma pedindo para entrar), e até quando numa janela de pareamento. O administrador principal decide isso nas Preferências administrativas.
 ### Delegação aos admins
 Num worker: se os admins da rede podem baixar modelos e gerenciar plugins nesta máquina a partir do próprio painel. Foi escolhida ao entrar; **Delegar aos admins** e **Retirar delegação** mudam isso na hora. Sem delegação, esta máquina recusa esses pedidos de qualquer outro nó, inclusive de um admin.
 :::

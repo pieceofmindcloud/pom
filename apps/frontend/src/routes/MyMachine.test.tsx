@@ -144,4 +144,22 @@ describe("MyMachine", () => {
     expect(screen.getByTestId("transport-state").textContent).toBe("Salvo: iroh desligado vale na próxima iniciação");
     expect(screen.getByText(/O transporte de uma execução é decidido quando o nó inicia/)).toBeTruthy();
   });
+
+  it("says what this machine does on the LAN for each network", async () => {
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path === "/api/ui/lan-discovery") {
+        return {
+          networks: [
+            { network_id: "a", name: "Laboratório", own: true, mode: "always", lan_window_until: null, active: true, admin: true, advertising: true, listening: true },
+            { network_id: "b", name: "Vizinhos", own: false, mode: "off", lan_window_until: null, active: false, admin: false, advertising: false, listening: false },
+          ],
+        };
+      }
+      throw new Error("not in this test");
+    });
+    mount();
+    await screen.findByTestId("lan-discovery");
+    const lines = screen.getAllByTestId("lan-discovery-line").map((line) => line.textContent);
+    expect(lines).toEqual(["Anunciando nesta rede local", "Desligado: nada na rede local"]);
+  });
 });

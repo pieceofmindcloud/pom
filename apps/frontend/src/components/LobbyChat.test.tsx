@@ -200,4 +200,25 @@ describe("LobbyChat", () => {
     await screen.findByRole("button", { name: "Pedir admissão" });
     expect(screen.queryByTestId("lobby-as-validator")).toBeNull();
   });
+
+  it("offers the principal's LAN address when the network cannot be found", async () => {
+    mocks.get.mockRejectedValueOnce(new Error("publisher_unresolved")).mockResolvedValue(exchange);
+    mocks.post.mockResolvedValue({ ok: true });
+    mount();
+    const field = await screen.findByLabelText("Endereço do principal nesta rede local");
+    fireEvent.change(field, { target: { value: "192.168.0.10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Conectar" }));
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network-chat/lobby/lan-address", { key: "pk:curitiba", address: "192.168.0.10" });
+    });
+    expect(await screen.findByText("Quem é você?")).toBeTruthy();
+    expect(screen.queryByTestId("lobby-lan-address")).toBeNull();
+  });
+
+  it("does not offer a LAN address in the setup wizard", async () => {
+    mocks.get.mockRejectedValue(new Error("publisher_unresolved"));
+    mount("/api/setup/lobby");
+    await waitFor(() => expect(mocks.get).toHaveBeenCalled());
+    expect(screen.queryByTestId("lobby-lan-address")).toBeNull();
+  });
 });

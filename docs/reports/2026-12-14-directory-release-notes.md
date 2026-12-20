@@ -65,6 +65,14 @@ third parties (spec `2026-12-18-network-privacy-design.md`).
   its own network and the peers it is meant for, never to the machines of
   another network, and no announce goes out over UDP but to the operator's
   `--bootstrap` nodes. A machine alone advertises nothing on the LAN (mDNS).
+- **LAN discovery is off until a principal turns it on.** mDNS now runs per
+  network, switched in Administrative preferences: off (the default, and what
+  every existing network gets), a pairing window of up to an hour, or always
+  on. Only admins advertise. A network whose machines share a LAN without
+  internet needs `always`, or a window while they join; a candidate that
+  finds nothing can type the principal's LAN address in the lobby. Members
+  remember their admins' LAN addresses, so an existing LAN keeps working
+  after a restart with the switch off as long as those addresses hold.
 - **pkarr uses the Mainline DHT alone.** Pubky's relays are no longer
   contacted. A worker or visitor of a private network publishes no record
   when its admins reach it directly. Where the DHT does not answer (no IPv4,

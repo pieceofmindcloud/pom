@@ -531,7 +531,9 @@ from the text above:
 - **`relay_hints` are unchanged.** A host's relay URLs reach the machines
   through the host list and the feed, not the trust document.
 - **mDNS advertising is decided at startup** (`mdns_advertises`); joining a
-  network while running starts advertising on the next start.
+  network while running starts advertising on the next start. Resolved by
+  the LAN discovery spec (`2026-12-20-lan-discovery-design.md`): mDNS is now
+  switched per network, live, and `mdns_advertises` is gone.
 - **No screen state for "pkarr through relays"** on My machine and no "no
   relay of its own" warning on Network settings yet; the relay policy panel
   gained the `worker_relays` switch, and the relay cards lock "relay for

@@ -95,6 +95,11 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
   const [joinConfirm, setJoinConfirm] = useState(false);
   const [unloadAsk, setUnloadAsk] = useState(false);
   const [joining, setJoining] = useState(false);
+  // The principal's address on this LAN, typed when neither pkarr nor mDNS
+  // finds it (LAN discovery spec, 3.7).
+  const [lanAddress, setLanAddress] = useState("");
+  const [lanSaving, setLanSaving] = useState(false);
+  const [lanFailure, setLanFailure] = useState<string | null>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const admissionRef = useRef<HTMLDivElement>(null);
   const page = layout === "page";
@@ -164,6 +169,23 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
       setFailure("lobby.errorUnreachable");
     } finally {
       setSending(false);
+    }
+  }
+
+  async function saveLanAddress() {
+    if (!key || !lanAddress.trim()) return;
+    setLanSaving(true);
+    setLanFailure(null);
+    try {
+      await api.post(`${endpoint}/lan-address`, { key, address: lanAddress.trim() });
+      // The next poll dials it; ask now instead of waiting for it.
+      const next = await api.get<LobbyExchange>(`${endpoint}?key=${encodeURIComponent(key)}`, { auth });
+      adopt(next);
+    } catch (error) {
+      const reason = (error as { body?: { error?: string } }).body?.error;
+      setLanFailure(reason === "not_a_lan_address" ? "lobby.lanAddressInvalid" : "lobby.lanAddressFailed");
+    } finally {
+      setLanSaving(false);
     }
   }
 
@@ -279,6 +301,23 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
         <div className={page ? `min-h-0 min-w-0 overflow-y-auto ${closed ? "mx-auto w-full max-w-lg rounded-xl border border-line bg-raised/50 p-4 sm:p-5" : ""}` : "min-w-0"} data-testid="lobby-request">
           <p className="eyebrow mb-2">{t("lobby.yourCard")}</p>
           {exchange ? <LobbyHardwareCard nodeId={exchange.node_id} card={exchange.card} self /> : <p className="text-xs text-faint">{t("lobby.connecting")}</p>}
+          {canAsk && !exchange && failure === "lobby.errorUnreachable" && (
+            <div className="mt-3 space-y-2 rounded-lg border border-line p-3" data-testid="lobby-lan-address">
+              <p className="text-xs leading-relaxed text-muted">{t("lobby.lanAddressHint")}</p>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={lanAddress}
+                  aria-label={t("lobby.lanAddressLabel")}
+                  placeholder={t("lobby.lanAddressPlaceholder")}
+                  spellCheck={false}
+                  onChange={(event) => setLanAddress(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void saveLanAddress(); } }}
+                />
+                <Button size="sm" variant="primary" loading={lanSaving} disabled={!lanAddress.trim()} onClick={() => void saveLanAddress()}>{t("lobby.lanAddressConnect")}</Button>
+              </div>
+              {lanFailure && <p role="alert" className="text-xs text-amber">{t(lanFailure)}</p>}
+            </div>
+          )}
           <p className="mt-2 text-[0.68rem] leading-relaxed text-faint">{t(closed ? "lobby.cardNoteRequest" : "lobby.cardNote")}</p>
           {closed && failure && <p role="alert" className="mt-2 text-xs text-amber">{t(failure)}</p>}
           {canAsk && exchange && (

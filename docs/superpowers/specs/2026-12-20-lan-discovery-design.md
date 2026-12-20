@@ -1,6 +1,6 @@
 # Spec: LAN discovery on demand - mDNS only when the principal asks for it
 
-Status: proposed, 2026-12-20. Builds on the network privacy spec
+Status: shipped, 2026-12-20 (section 8 lists the differences). Builds on the network privacy spec
 (`2026-12-18-network-privacy-design.md`, section 6.2 and the "mDNS decided
 at startup" item of its section 11).
 
@@ -383,3 +383,35 @@ the folder `AGENTS.md` files it touches, in the same commit.
   drift.
 - **Listen-only everywhere, with no advertising**, does not work: someone has
   to answer.
+
+## 8. As shipped
+
+All three phases shipped on 2026-12-20. Where the code differs from the
+text above:
+
+- **The service name hashes the principal's node id**, not the `NetworkId`:
+  a joiner holds only the `pk:` key, from which it computes the node id, and
+  the principal is fixed for the network's life (a principal transfer changes
+  the name, and the members follow it with the settings).
+- **Reconciliation runs on the discovery policy tick** (5 s) rather than on
+  event hooks: a saved setting, a join, a leave or a role change reaches the
+  service set within one tick, and the save route also reconciles at once.
+- **Checks 3.5 and 3.6 hold by construction**, not by a packet capture in
+  the test suite: `lan_only` keeps private, link-local and ULA addresses only
+  and strips relay URLs and user data before anything is published, and a
+  listener's service is built under a throwaway id.
+- **The joiner's fallback appears on a lobby failure**, not after 15 s: the
+  lobby reports an unreachable network at once, and the same view offers the
+  LAN address field (`POST /api/ui/network-chat/lobby/lan-address`, `{key,
+  address}`, LocalOnly; an empty address forgets it). The address is a dial
+  hint for the lobby client; the key is still what the connection checks.
+- **Listening for a join starts when the lobby is opened**, not only when the
+  admission is asked, so the lobby itself can reach a principal on a LAN
+  without internet.
+- **Remembered addresses live in `pom.db` `local_settings`**
+  (`lan_admin_addrs:<network_id>`), refreshed every minute from the admins in
+  sight, and offered to the endpoint once at startup.
+- **`GET /api/ui/lan-discovery`** (LocalOnly) was added for My Machine: per
+  network, the mode, whether it is active, and whether this machine
+  advertises or listens. The save route also answers `synced_peers`.
+

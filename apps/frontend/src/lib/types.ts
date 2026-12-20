@@ -581,6 +581,10 @@ export interface NetworkSettings {
   relay_policy?: RelayPolicy;
   /** Workers relay for the members too; absent or off, only the admins do. */
   worker_relays?: boolean;
+  /** Whether the machines find each other over mDNS on the LAN; absent reads as `off`. */
+  lan_discovery?: LanDiscovery;
+  /** The end of a pairing window (unix seconds), read only while `lan_discovery` is `window`. */
+  lan_window_until?: number | null;
   location: NetworkLocation | null;
   /** GPU work metering; absent from an older node. */
   metering?: MeteringSettings;
@@ -2799,6 +2803,25 @@ export interface PlannedCopy {
 /** The network's relay policy (`NetworkSettings.relay_policy`), decided by the principal. */
 export type RelayPolicy = "all" | "members" | "none";
 export const RELAY_POLICIES: readonly RelayPolicy[] = ["all", "members", "none"];
+
+/** LAN discovery (`NetworkSettings.lan_discovery`), decided by the principal. */
+export type LanDiscovery = "off" | "window" | "always";
+export const LAN_DISCOVERY_MODES: readonly LanDiscovery[] = ["off", "window", "always"];
+/** The lengths offered for a pairing window, in minutes (the node takes 1 to 60). */
+export const LAN_WINDOW_MINUTES: readonly number[] = [5, 10, 30, 60];
+
+/** One network's line of `GET /api/ui/lan-discovery`: what this machine does on the LAN for it. */
+export interface LanDiscoveryLine {
+  network_id: string | null;
+  name: string;
+  own: boolean;
+  mode: LanDiscovery;
+  lan_window_until: number | null;
+  active: boolean;
+  admin: boolean;
+  advertising: boolean;
+  listening: boolean;
+}
 
 /** An ACP agent a plugin of this machine serves (`GET /api/ui/chat/agents`). */
 export interface ChatAgent {

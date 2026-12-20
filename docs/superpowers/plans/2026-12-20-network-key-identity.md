@@ -35,7 +35,7 @@ so every task here compiles and tests on its own.
   Test `the_id_of_a_key_is_the_old_anchor_fingerprint`: build a document with
   `local_primary_document`, and check that `of_key(primary)` equals
   `of_document`. This is the one test that touches the old module, and it is
-  deleted with it in 2.6.
+  deleted with it in 3.8.
 - [ ] **1.2 `AdminRoster`.** Add `AdminRoster`, `AdminEntry`,
   `sign_roster(key, net, seq, admins, now)` and
   `verify_roster(&roster, &NetworkKey)`. The signature is domain-separated
@@ -50,11 +50,12 @@ so every task here compiles and tests on its own.
   - a card round-trips;
   - a changed field breaks the signature;
   - `relay_hints` accepts only `pk:` keys (reuse `webui::trust::relay_hint_keys`, which moves into
-    the new module when 2.6 deletes the rest of `trust.rs`).
+    the new module when 3.8 deletes the rest of `trust.rs`).
 - [ ] **1.4 `NetworkAuthority`.** The state that replaces `AdminTrust`:
-  - It holds the key, the newest roster and card, and the replay, vouch and
-    revocation ledgers moved from `admin_trust.rs` (`ReplayLedger`,
-    `RevocationLedger`, `VouchLedger` and their `*_path_for`).
+  - It holds the key, the newest roster and card, and the replay ledger
+    moved from `admin_trust.rs` (`ReplayLedger`, `replay_path_for`). The
+    vouch and revocation ledgers move over too, only so the crate keeps
+    working until 3.8 deletes them.
   - Files: `<slug>-authority.json` beside the old `admin_trust_path()`, plus
     the `.replay` / `.vouches` / `.revocations` ledgers beside it.
   - `adopt_roster` and `adopt_card` take only a verified copy with a higher
@@ -72,7 +73,7 @@ so every task here compiles and tests on its own.
 - [ ] **1.5 Signed objects name the network by id.** In the new module,
   `verify_vouch`, `verify_revocation`, the relay pass and home statement
   checks, and the envelope verification all take a `&NetworkAuthority` and
-  compare `net` with the `NetworkId`. The old functions stay until 2.1
+  compare `net` with the `NetworkId`. The old functions stay until 3.1
   switches the callers. Tests:
   - a vouch from a rostered admin passes;
   - the same vouch fails after a roster without that admin;
@@ -87,9 +88,50 @@ so every task here compiles and tests on its own.
   - a stranger is refused;
   - an issuer unknown with a higher `roster_seq` yields `RosterBehind`.
 
-## 2. Switching the node over (spec 4.2, 4.3)
+## 2. The admins' shared database (spec 4.6)
 
-- [ ] **2.1 One type change across the crate.** This is one commit, because
+Written beside the rest and used by nothing until 3.1, like phase 1.
+
+- [ ] **2.1 The file and its rows.** New file
+  `crates/node/src/network_db.rs`:
+  - `NetworkDb::open(net)` opens `<slug>-network-<NetworkId>.db` (through
+    `rusqlite`, like `db.rs`), with one table
+    `rows(tbl, key, value, updated_at, author, signature)`, primary key
+    `(tbl, key)`.
+  - `SharedRow`, `sign_row` and `verify_row`, with their own domain label
+    over `(net, tbl, key, value, updated_at)`.
+  - The write rules, as one function `may_write(tbl, author, roster)`:
+    `admissions` for any admin; `roster`, `card`, `settings` and
+    `sidecar_links` for the principal only.
+
+  Tests:
+  - a row round-trips;
+  - a changed value breaks the signature;
+  - a secondary's `settings` row is refused;
+  - a stranger's row is refused;
+  - a row from the future past `CLOCK_LEEWAY_SECS` is refused.
+- [ ] **2.2 Merging.** `NetworkDb::merge(rows) -> Vec<SharedRow>` keeps the
+  newer `updated_at` per `(tbl, key)`, with the author key breaking ties,
+  and returns what changed. Tests:
+  - the newer of a ban and an approval wins, either order;
+  - merging the same rows twice changes nothing;
+  - a row from an admin no longer in the roster is refused.
+- [ ] **2.3 Digest and exchange.** `digest()` hashes the sorted
+  `(tbl, key, updated_at, author)`; `versions()` and `missing(theirs)` drive
+  the exchange. Test: two databases that differ in both directions converge
+  in one exchange in each direction.
+- [ ] **2.4 Typed access.** Thin typed wrappers over the rows:
+  - `admissions()` and `set_admission(record)` over `AdmissionRecord`, with
+    `last_seen_at` left out because it stays local;
+  - `roster()`, `card()`, `settings()`, `sidecar_links()` and their setters,
+    which sign as the local admin.
+
+  Test: an admission written through the wrapper reads back equal, without
+  `last_seen_at`.
+
+## 3. Switching the node over (spec 4.2, 4.3, 4.5)
+
+- [ ] **3.1 One type change across the crate.** This is one commit, because
   the crate compiles only as a whole.
   - `AdminTrust` becomes `NetworkAuthority` in the places that hold it:
     `GatewayState.admin_trust` (renamed `authority`), `Network`'s admission
@@ -97,8 +139,13 @@ so every task here compiles and tests on its own.
     `main.rs`'s startup.
   - The objects that read `document().anchor.cluster_id` switch to the
     `NetworkId`: `relay_pass.rs:66,86`, `backend/metering.rs:97,136,831`,
-    `home_statement.rs:80,113`, `membership.rs` (vouch and revocation
-    `net`).
+    `home_statement.rs:80,113`, and `membership.rs` (vouch and revocation
+    `net`, until 3.8 deletes them).
+  - On every admin, `NetworkAuthority` opens the network's shared database.
+    The principal moves its admission list (`PomDb::lobby_admissions`) and
+    sidecar links (`model_sidecar_links`) into it, signed as itself. Then
+    `NetworkChat::load_admissions` / `store_admissions` and
+    `webui/sidecars.rs` read and write the shared database.
   - Readers of `document().primary` switch to `principal()`:
     `delegation.rs`, `discovery.rs`, `standby.rs`, `catalog.rs`,
     `gateway/state.rs`, `payments/runtime.rs`, `plugin_services.rs`,
@@ -107,7 +154,7 @@ so every task here compiles and tests on its own.
   The full node suite stays green, with test fixtures rewritten to
   `NetworkAuthority` (`gateway::testkit::state_with_secondary_admin` builds a
   roster).
-- [ ] **2.2 Announces carry the network id.** `P2PMessage::Announce.cluster_id`
+- [ ] **3.2 Announces carry the network id.** `P2PMessage::Announce.cluster_id`
   and `PeerInfo.cluster_id` become `network: Option<NetworkId>`:
   - `network.rs:954,1034,2942,3756,4405,4433,5115`;
   - `discovery.rs:826,1270-1460,2522`;
@@ -117,7 +164,7 @@ so every task here compiles and tests on its own.
   `routing/fastest.rs`, the `network.rs` tests) follow. Test: the registry
   routes an announce to the context whose `NetworkId` it names (adapt
   `registry.rs` test at line 795).
-- [ ] **2.3 First run and settings save.**
+- [ ] **3.3 First run and settings save.**
   - `setup.rs::bootstrap_local_network` creates the authority from the node
     key, signs card `seq 1` and keeps the roster empty. `unique_cluster_id`
     is deleted.
@@ -129,19 +176,40 @@ so every task here compiles and tests on its own.
     file;
   - saving a rename raises `card.seq`;
   - saving an unrelated field (description) leaves it.
-- [ ] **2.4 Promote and demote.**
+- [ ] **3.4 Promote and demote.**
   - `admin.rs::promote_node_to_admin` signs roster `seq + 1` with the
     subject, delivers it to the target, and takes it back with a new roster
     when the target answers without becoming an admin.
-  - `demote_secondary` signs a roster without the admin.
+  - `demote_secondary` signs a roster without the admin, and first re-signs
+    as the principal every `banned` admission row that admin wrote.
+  - The roster is also written as the shared database's `roster` row, so it
+    reaches the other admins through 3.5's sync.
   - `AdminLevel` and the `admin_authority_view` contract stay; their source
     is the roster.
 
   Tests:
   - promote, then the target `is_admin_key`;
   - demote, then it is not;
-  - a secondary cannot sign a roster (403).
-- [ ] **2.5 Keeping members in step.**
+  - a secondary cannot sign a roster (403);
+  - a ban a demoted admin wrote survives on a node that receives it after
+    the demotion.
+- [ ] **3.5 Syncing the admins.**
+  - Every write to the shared database is pushed at once to every admin in
+    sight, through the new `POST /api/internal/network/rows` (admins only:
+    the caller must be in the roster).
+  - A keeper runs every 30 s: it trades digests with one admin per tick
+    (`POST /api/internal/network/digest`), and rows only when the digests
+    differ.
+  - A changed `admissions` row runs today's admission hooks: a ban or an
+    expiry drops the member and triggers the principal's key rotation, as
+    `on_revoked` does now.
+
+  Tests:
+  - a ban by a secondary with the principal offline reaches the other
+    secondary, and the principal when it comes back;
+  - the principal's settings change reaches the secondaries;
+  - a member caller of `/rows` gets 403.
+- [ ] **3.6 Keeping members in step.**
   - The membership feed (`webui/membership_feed.rs`) gets `card` and
     `admins` frames, sent on change through `feed_changed`, and the member
     side applies them with `adopt_card` / `adopt_roster`.
@@ -154,9 +222,40 @@ so every task here compiles and tests on its own.
 
   Tests:
   - a member sees a promotion and a demotion through the feed;
-  - a node behind accepts a new admin's envelope after the fetch;
-  - a secondary keeps admitting with the principal offline.
-- [ ] **2.6 Deleting the chain.**
+  - a node behind accepts a new admin's envelope after the fetch.
+- [ ] **3.7 Members ask an admin (spec 4.5).**
+  - New internal route `POST /api/internal/network/member-status
+    {node_id, pubkey}` returns `{member, role, consume}`. Any admin answers
+    it from the shared database, for a caller that is a member, and
+    remembers the asker for `MEMBER_STATUS_TTL` (5 min).
+  - `Network::is_member_key` (`network.rs:3851`) answers yes for an admin or
+    this machine. Otherwise it uses `NetworkAuthority`'s status cache, keyed
+    by `(node_id, pubkey)`, and asks the admin whose feed it holds on a
+    miss. It re-checks after the TTL, and keeps the cached answer when no
+    admin answers.
+  - Feed frames:
+    - `member_dropped {node_id}`, sent by each admin to the askers it
+      remembers when an admission row's status changes; the member clears
+      the cache and closes that machine's connections (`drop_revoked`);
+    - `you {role, consume}`, which replaces `refresh_own_vouch` and
+      `vouched_consumer`;
+    - `removed`, sent to the banned member itself before its feed is
+      closed.
+  - At launch and replan (`deploy::lifecycle`), the admin sends each hop the
+    answers for its predecessor, successor and tensor parallel group as
+    `member_status` frames, so they are cached before the first frame.
+  - The lobby's answer to a visitor that was away says whether it was
+    removed. This replaces `revocations_from_principal`.
+
+  Tests:
+  - a worker accepts its predecessor without asking (preloaded);
+  - a worker asks about an unknown member and accepts it;
+  - after a ban, the worker that asked drops the banned machine's
+    connection;
+  - with no admin answering, a cached member is kept and an unknown one is
+    refused;
+  - a worker's consume right follows the `you` frame.
+- [ ] **3.8 Deleting the chain, the vouches and the member revocations.**
   - In `admin_trust.rs`, everything the spec 4.3 lists, and then the file
     itself.
   - In `backend/admin.rs`: `resign_authority`, `publish_chain_version`,
@@ -165,7 +264,7 @@ so every task here compiles and tests on its own.
     `/admin/authority/resign`, `/api/ui/network/trust-sync` and
     `/api/internal/admin-trust/{reconcile,chain,complete-transfer}`.
   - In `webui/trust.rs`: the trust-anchor routes, `refresh_setup_block` and
-    `trust_share` (replaced in 3.2).
+    `trust_share` (replaced in 4.3).
   - In `webui/setup.rs`: the readers of the `setup` block,
     `network_from_trust_metadata`, and the deprecated wizard's
     `/api/setup/trust-anchor` and `/api/setup/admin-anchor/preview`.
@@ -173,13 +272,22 @@ so every task here compiles and tests on its own.
     startup hint about it (`main.rs:2116`).
   - In `webui/standby.rs`: the trust-document reading.
   - In `auth.rs`: `set_aside_orphan_trust`.
+  - In `membership.rs`: `Vouch`, `Revocation` and their signing and
+    verification.
+  - In `webui/membership.rs`: `sign_vouches`, `publish_vouches`,
+    `internal_vouches`, `spawn_vouch_keeper`, `refresh_own_vouch`,
+    `push_revocations`, `internal_revocations`, `spawn_revocation_keeper`,
+    `revocations_from_principal`, `spawn_roster_keeper`, `internal_roster`
+    and `ROSTER_SETTING`, with their routes (`VOUCHES_PATH`,
+    `REVOCATIONS_PATH`, `ROSTER_PATH`).
+  - In `webui/membership_feed.rs`: the revocation and vouch frames.
+  - In `NetworkAuthority`: the vouch and revocation ledgers moved over in
+    1.4.
 
   The suite stays green with the chain tests deleted, not ported.
-- [ ] **2.7 Old files at startup.**
-  - The own chain file and its ledgers are removed with an `info` line.
-    Vouches come back at the admins' next keeper tick.
-  - The principal re-signs a revocation for every ban in its admission list
-    (`spawn_revocation_keeper`'s first tick).
+- [ ] **3.9 Old files at startup.**
+  - The own chain file and its ledgers are removed with an `info` line, and
+    so is a secondary's `ROSTER_SETTING`.
   - A remote membership without an authority file is kept in `pom.json` but
     not started: it is shown as "re-join needed" (`Memberships::note_ended`
     with the new reason `rejoin_required`).
@@ -187,9 +295,9 @@ so every task here compiles and tests on its own.
   Test: a home with an old chain and one old membership starts, leaves no
   chain, and lists the membership as `rejoin_required`.
 
-## 3. Directory, LAN, export and import (spec 4.2)
+## 4. Directory, LAN, export and import (spec 4.2)
 
-- [ ] **3.1 The card replaces the transported document.**
+- [ ] **4.1 The card replaces the transported document.**
   - `PublicNetworkView.trust_document` (`gateway/http.rs:517`) becomes
     `card: NetworkCard`.
   - `local_network_view` (`http.rs:1180`) puts the authority's card there.
@@ -201,7 +309,7 @@ so every task here compiles and tests on its own.
   Tests:
   - a record whose card is signed by another key is refused;
   - a LAN answer round-trips the card.
-- [ ] **3.2 The admission grant.**
+- [ ] **4.2 The admission grant.**
   - `AdmissionGrant` (`network_lobby.rs:327`): `trust_document` becomes
     `card` plus `roster`, and `network` is required.
   - `lobby.rs::join_network` checks that `card.key` is the asked `pk:` key
@@ -212,7 +320,7 @@ so every task here compiles and tests on its own.
   - a grant for another key is refused (`grant_invalid`);
   - a grant without settings does not deserialize;
   - joining creates the authority file.
-- [ ] **3.3 Export and import.**
+- [ ] **4.3 Export and import.**
   - `GET /api/ui/network/card` (any profile, own network) answers the signed
     card. `POST /api/ui/networks/custom` takes `{card}` and verifies it.
   - `networks.rs::network_from_trust_document` becomes `network_from_card`,
@@ -221,9 +329,9 @@ so every task here compiles and tests on its own.
   - Port the test `an_exported_document_carries_the_saved_name` to cards:
     rename, export, import, and the shown name is the new one.
 
-## 4. Frontend and docs (spec 4.3)
+## 5. Frontend and docs (spec 4.3)
 
-- [ ] **4.1 Types and calls.**
+- [ ] **5.1 Types and calls.**
   - `lib/types.ts`: `trust_document` becomes `card` on public networks;
     delete `AdminTransferOffer`, `AdminResignationState` and
     `pending_transfer`.
@@ -231,7 +339,7 @@ so every task here compiles and tests on its own.
   - `lib/clusterVersion.ts` and `components/ClusterVersion.tsx`: read
     `{card_seq, roster_seq}`, and delete the trust-sync button.
   - `lib/queries.ts` follows.
-- [ ] **4.2 Screens.**
+- [ ] **5.2 Screens.**
   - `components/AdminAuthorityPanel.tsx`: delete the resignation block.
   - `components/Notifications.tsx`: delete the authority offer rows.
   - `routes/PublicNetworks.tsx`: export downloads the card from
@@ -245,7 +353,7 @@ so every task here compiles and tests on its own.
 
   The vitest files listed above follow, and `npx tsc -b`, vitest and
   `npm run build` pass.
-- [ ] **4.3 Docs.**
+- [ ] **5.3 Docs.**
   - Subsystem docs: `security-model.md` (the trust chain section becomes
     "the network key, the admin roster and the card"), `p2p-network.md`,
     `http-api.md` (routes added and deleted), `web-ui.md`.
@@ -257,7 +365,7 @@ so every task here compiles and tests on its own.
     paragraph.
   - Guides: `docs/guides/screens/{networks,administration,sharing}.md` and
     `concepts/profiles.md`, both locales.
-- [ ] **4.4 Release notes.** In
+- [ ] **5.4 Release notes.** In
   `docs/reports/2026-12-20-network-settings-release-notes.md`, add:
   - the spec's section 6 table;
   - every remote membership must be re-joined;
@@ -265,23 +373,22 @@ so every task here compiles and tests on its own.
   - a network ever transferred gets a new id;
   - imported networks are imported again.
 
-## 5. Machine backup and restore (spec 4.4)
+## 6. Machine backup and restore (spec 4.4)
 
-- [ ] **5.1 The sealed format.** New file `crates/node/src/machine_backup.rs`:
+- [ ] **6.1 The sealed format.** New file `crates/node/src/machine_backup.rs`:
   - `seal(payload, passphrase)` and `open(file, passphrase)` use Argon2id
     (the `argon2` crate, parameters in the file) and XChaCha20-Poly1305 (the
     `chacha20poly1305` crate). `version: 1`.
   - The passphrase needs at least 12 characters.
-  - `BackupPayload` holds: the key bytes, the card, the roster, the admission
-    list, the revocations, the connection key, `NetworkSettings` and the
-    machine name.
+  - `BackupPayload` holds: the key bytes, the own network's shared
+    database file (2.1), the connection key and the machine name.
 
   Tests:
   - the payload round-trips;
   - a wrong passphrase fails;
   - a flipped byte fails;
   - a short passphrase is refused.
-- [ ] **5.2 Making a backup.** `POST /api/ui/machine/backup
+- [ ] **6.2 Making a backup.** `POST /api/ui/machine/backup
   {passphrase, password}` (`LocalOnly`):
   - it verifies the human password against the Argon2id hash `auth.rs`
     keeps;
@@ -293,7 +400,7 @@ so every task here compiles and tests on its own.
   Tests:
   - a wrong password gives 403;
   - a backup then an admission gives `stale: true`.
-- [ ] **5.3 Restoring.** `POST /api/ui/machine/restore` (multipart):
+- [ ] **6.3 Restoring.** `POST /api/ui/machine/restore` (multipart):
   - It is accepted only while no `pom.json` exists, and only from loopback
     (`serve::PeerAddr`).
   - It writes `.pom-node.key`, `pom.json`, `pom.db`'s settings and the
@@ -305,7 +412,7 @@ so every task here compiles and tests on its own.
   - refused when `pom.json` exists;
   - refused off loopback;
   - a restore yields the same `NetworkId` and a higher `card.seq`.
-- [ ] **5.4 Screens.**
+- [ ] **6.4 Screens.**
   - My Machine gets a "Back up this machine" card: passphrase twice,
     password, download, the last backup date and the "changed since" dot,
     plus the warning against running the old machine again.
@@ -313,23 +420,24 @@ so every task here compiles and tests on its own.
     backup" beside naming the machine.
   - i18n in both locales. vitest covers the card's states and the wizard's
     branch.
-- [ ] **5.5 Docs.**
+- [ ] **6.5 Docs.**
   - Guides: `docs/guides/screens/my-machine.md` and `.pt-BR.md`, the first
     run guide, and a `concepts/` paragraph saying the key file is the
     machine and its network.
   - `http-api.md` for the two routes, `security-model.md` for the backup's
     content and guards, and the folder `AGENTS.md` files.
 
-## 6. Verification
+## 7. Verification
 
-- [ ] **6.1 Full suites.** The node suite, `cargo test --workspace`, and the
+- [ ] **7.1 Full suites.** The node suite, `cargo test --workspace`, and the
   frontend's tsc, vitest and build.
-- [ ] **6.2 Live run on three machines.**
+- [ ] **7.2 Live run on three machines.**
   - A principal with one secondary, one worker and one visitor on another
     machine's network.
   - Covers: rename and export, then import on a third machine; promote and
     demote seen by the worker; the principal offline while the secondary
-    admits; the old memberships shown as `rejoin_required` and re-joined;
+    admits and bans, and the ban reaching the principal when it returns; a
+    ban dropping the banned worker's pipeline connection at once; the old memberships shown as `rejoin_required` and re-joined;
     backup, wipe and restore of the principal, after which the members
     reconnect to the same network.
   - Recorded in `docs/reports/2026-12-xx-network-key-identity-live-run.md`.

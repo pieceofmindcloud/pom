@@ -221,10 +221,11 @@ boundary.
   (`parse_transported`, `fingerprint_matches`, `adopt_anchor`), the same ones
   `pom admin-anchor` uses: there is no second policy.
   `GET /api/ui/network/trust-share` serializes the local chain, including the
-  `setup` block signed by the wizard. If an old primary chain does not have
-  that block, the route recovers the data persisted in `pom.json`/`pom.db`, signs it with the
-  local principal and writes the chain before the download; a secondary authority cannot
-  fabricate that metadata.
+  signed `setup` block. Before the download, `trust::refresh_setup_block`
+  brings that block in line with the current settings in `pom.json`/`pom.db`
+  (or writes it on an old chain without one) and re-signs it, on the anchor's
+  principal while it is the primary; a secondary authority cannot fabricate
+  that metadata and exports its synced copy.
   `POST /api/ui/chat-key` is allowed to `node` because it only creates the local
   key `pom-<node_id>`, which stays on this node like every key (the secret in
   `local_secrets`, `PomDb::node_api_key`, swapped when it no longer matches an
@@ -431,9 +432,15 @@ boundary.
   coordinates and the discovery label are settings the principal changes at
   any time and advertises in the directory record. The block carries no IP: a joining node finds
   the principal by its key through pkarr (`main::spawn_pkarr_bootstrap`), and
-  setup copies `relay_hints` into its `relay_peers`. `ensure_setup_metadata` repairs only a missing setup block
-  from the local administrator configuration, and only when the local
-  principal is the current primary. Beside the chain lives the roster vouch
+  setup copies `relay_hints` into its `relay_peers`. The block follows the
+  network: `refresh_setup_metadata` re-signs it when the principal's saved
+  name, organization, listing, admission or relay hints differ from it
+  (`webui::trust::refresh_setup_block`, called on every settings save that
+  changes something and before an export), only when the local principal is
+  the anchor's and the current primary; the directory replicas signed at
+  creation are kept. The changed chain reaches the members through the chain
+  keeper (the principal's copy wins at equal counters). Before this, a renamed
+  network exported the machine name it was created with. Beside the chain lives the roster vouch
   ledger of phase C of the admin-hub routing (`vouches_path_for`:
   `<chain>.vouches.json`, `merge_vouches`, `vouched_role`): one
   `crate::membership::Vouch` per member - an admin's signature of the role

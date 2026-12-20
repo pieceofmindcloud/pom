@@ -169,6 +169,38 @@ pub(crate) async fn setup_metadata_from_local_configuration(
     }))
 }
 
+/// Brings the trust document's signed setup block in line with the network's
+/// current settings (name, organization, listing, admission, relay hints),
+/// re-signing it on the principal. The block is what an exported document
+/// tells whoever imports it, and it used to keep the name the network was
+/// created with - the machine's. The directory replicas signed at creation
+/// are kept. `Ok(false)` when nothing changed or this node may not sign it
+/// (not the anchor's principal, or no longer the primary).
+pub(crate) async fn refresh_setup_block(state: &GatewayState) -> anyhow::Result<bool> {
+    let document = state.admin_trust.document();
+    if !state.admin_trust.is_anchored()
+        || document.anchor.principal != state.authority_principal
+        || document.primary != state.authority_principal
+    {
+        return Ok(false);
+    }
+    let Some(mut setup) = setup_metadata_from_local_configuration(state).await? else {
+        return Ok(false);
+    };
+    if let Some(signed) = &document.setup {
+        setup.directory_replicas = signed.directory_replicas.clone();
+    }
+    let (_, changed) = state.admin_trust.refresh_setup_metadata(
+        setup,
+        &state.authority_signing_key,
+        &state.authority_principal,
+    )?;
+    if changed {
+        crate::admin::publish_chain_version(state);
+    }
+    Ok(changed)
+}
+
 pub(super) async fn trust_anchor(
     peer: Option<Extension<crate::serve::PeerAddr>>,
     State(state): State<GatewayState>,
@@ -277,43 +309,17 @@ pub(crate) async fn trust_share(State(state): State<GatewayState>) -> Response {
                 .filter(|key| !key.is_empty()),
         )
     };
-    let document = if state.admin_trust.document().setup.is_none() {
-        let setup = match setup_metadata_from_local_configuration(&state).await {
-            Ok(Some(setup)) => setup,
-            Ok(None) => {
-                return refusal(
-                    StatusCode::CONFLICT,
-                    "trust_setup_metadata_unavailable",
-                    "could not recover the initial network data for the trust root",
-                )
-            }
-            Err(error) => {
-                warn!("could not read the network configuration for the trust root: {error:#}");
-                return refusal(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "trust_setup_metadata_unavailable",
-                    "could not read the initial network data for the trust root",
-                );
-            }
-        };
-        match state.admin_trust.ensure_setup_metadata(
-            setup,
-            &state.authority_signing_key,
-            &state.authority_principal,
-        ) {
-            Ok(document) => document,
-            Err(error) => {
-                warn!("could not complete the trust root metadata: {error:#}");
-                return refusal(
-                    StatusCode::CONFLICT,
-                    "trust_setup_metadata_unavailable",
-                    "could not complete the initial network data in the trust root",
-                );
-            }
-        }
-    } else {
-        state.admin_trust.document()
-    };
+    if let Err(error) = refresh_setup_block(&state).await {
+        warn!("could not bring the trust root's network data up to date: {error:#}");
+    }
+    let document = state.admin_trust.document();
+    if document.setup.is_none() {
+        return refusal(
+            StatusCode::CONFLICT,
+            "trust_setup_metadata_unavailable",
+            "could not complete the initial network data in the trust root",
+        );
+    }
     let document = match serde_json::to_string_pretty(&document) {
         Ok(document) => document,
         Err(error) => {

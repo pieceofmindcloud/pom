@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   clearAdminAccessToken: vi.fn(),
   logsPluginActive: true,
   relayPolicy: "all" as "all" | "members" | "none",
+  lan: { lan_discovery: "off", lan_window_until: null } as { lan_discovery: string; lan_window_until: number | null },
   refetchNetwork: vi.fn(),
   passwordConfigured: false,
   node: {
@@ -51,7 +52,7 @@ vi.mock("../lib/queries", () => ({
   useLocalCa: () => ({ data: undefined, isError: true, refetch: mocks.invalidate }),
   useNode: () => ({ data: mocks.node }),
   useNetworkInfo: () => ({
-    data: { network: { relay_policy: mocks.relayPolicy }, can_edit: true },
+    data: { network: { relay_policy: mocks.relayPolicy, ...mocks.lan }, can_edit: true },
     refetch: mocks.refetchNetwork,
   }),
 }));
@@ -173,11 +174,45 @@ describe("Preferences", () => {
     });
   });
 
+  it("lets the principal open a LAN pairing window of the chosen length", async () => {
+    mocks.post.mockResolvedValue({ lan_discovery: "window", active: true });
+    mount(<Preferences administrative />);
+    expect(screen.getByTestId("lan-discovery-off").getAttribute("aria-checked")).toBe("true");
+    fireEvent.change(screen.getByTestId("lan-window-minutes"), { target: { value: "30" } });
+    fireEvent.click(screen.getByTestId("lan-discovery-window"));
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/lan-discovery", { mode: "window", minutes: 30 });
+    });
+  });
+
+  it("shows an open window with its end and closes it on request", async () => {
+    mocks.lan = { lan_discovery: "window", lan_window_until: Math.floor(Date.now() / 1000) + 600 };
+    mocks.post.mockResolvedValue({ lan_discovery: "off", active: false });
+    mount(<Preferences administrative />);
+    expect(screen.getByTestId("lan-discovery-window").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("lan-window-open").textContent).toMatch(/10 min/);
+    fireEvent.click(screen.getByTestId("lan-window-close"));
+    await waitFor(() => {
+      expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/lan-discovery", { mode: "off" });
+    });
+    mocks.lan = { lan_discovery: "off", lan_window_until: null };
+  });
+
+  it("reads a window that already closed as off", () => {
+    mocks.lan = { lan_discovery: "window", lan_window_until: Math.floor(Date.now() / 1000) - 60 };
+    mount(<Preferences administrative />);
+    expect(screen.getByTestId("lan-discovery-off").getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("lan-window-open")).toBeNull();
+    mocks.lan = { lan_discovery: "off", lan_window_until: null };
+  });
+
   it("keeps the relay choice read-only outside the principal", () => {
     mocks.node.quic_authority = false;
     mount(<Preferences administrative />);
     expect((screen.getByRole("radio", { name: /só relays desta rede/i }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/só o administrador principal da rede altera isto/i)).toBeTruthy();
+    // The relay panel and the LAN discovery panel each say so.
+    expect(screen.getAllByText(/só o administrador principal da rede altera isto/i).length).toBe(2);
+    expect((screen.getByTestId("lan-discovery-window") as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps local discovery off and allows enabling it through the administrative preference", async () => {

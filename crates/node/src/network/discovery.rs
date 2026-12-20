@@ -7,7 +7,8 @@
 //!   (directory spec 2026-12-13, phase 4); admission decides who enters the
 //!   table, and the admins push the rest over the membership feed.
 //! - **mDNS** resolves keys on the LAN, as one of the endpoint's address
-//!   lookups. An endpoint it finds is never an announce target.
+//!   lookups, only for a network whose principal turned it on
+//!   (`lan_discovery.rs`). An endpoint it finds is never an announce target.
 //! - **Relays**: n0's public relays (unless `--no-default-relays`), the
 //!   dedicated ones the operator configured (`relay_peers`), and the member
 //!   relays other nodes of the cluster announce. iroh holds the connection to
@@ -401,7 +402,7 @@ pub struct Discovery {
     /// endpoint, and dropping the server stops relaying.
     router: iroh::protocol::Router,
     _relay_server: Option<iroh_relay::server::Server>,
-    mdns: Option<iroh_mdns_address_lookup::MdnsAddressLookup>,
+    mdns: Arc<crate::lan_discovery::LanLookup>,
     dedicated_relays: Vec<RelayUrl>,
     /// n0's public relays this run may use (`--no-default-relays` empties it),
     /// added or removed by the network's relay policy.
@@ -495,29 +496,17 @@ impl Discovery {
             }
         }
 
-        // mDNS always listens: `advertise_addr` is a priority hint, not
-        // isolation, and the LAN is still the shortest path between two nodes
-        // on the same network. It advertises this machine only while it is
-        // in a network someone else on the LAN may be in: its own is not
-        // local, or it has a remote membership. A local machine with no
-        // membership puts nothing on the LAN (network privacy spec, 6.2);
-        // decided at startup, as the crate fixes it at build time.
-        let advertise = mdns_advertises(&network).await;
-        let mdns = match iroh_mdns_address_lookup::MdnsAddressLookup::builder()
-            .advertise(advertise)
-            .build(endpoint.id())
-        {
-            Ok(mdns) => {
-                if let Ok(services) = endpoint.address_lookup() {
-                    services.add(mdns.clone());
-                }
-                Some(mdns)
-            }
-            Err(error) => {
-                warn!("mDNS off: {error}");
-                None
-            }
-        };
+        // mDNS is off until a network's principal asks for it (LAN discovery
+        // spec, 2026-12-20): one switchable lookup for the endpoint's life,
+        // whose services the policy round builds and drops
+        // (`lan_discovery::reconcile`). An endpoint it finds is never an
+        // announce target (network privacy spec, 3.2).
+        let mdns = crate::lan_discovery::LanLookup::for_endpoint(endpoint.id());
+        if let Ok(services) = endpoint.address_lookup() {
+            services.add(mdns.clone());
+        }
+        crate::lan_discovery::install(mdns.clone());
+        crate::lan_discovery::reconcile(&network).await;
 
         let p2p = P2p::new(endpoint.clone(), book);
         let tracker = link_tracker(network.clone());
@@ -804,9 +793,8 @@ impl Discovery {
             anon,
         } = self;
         let endpoint = router.endpoint().clone();
-        // mDNS only resolves keys on the LAN (it is one of the endpoint's
-        // address lookups): an endpoint it finds is never an announce target
-        // (network privacy spec, 3.2). Held for the life of the loop.
+        // The LAN lookup the policy round switches: held for the life of the
+        // loop (the endpoint holds it too).
         let _mdns = mdns;
         let mut policy = PolicyState::default();
         // The first map already follows the policy (`new`).
@@ -866,6 +854,7 @@ impl Discovery {
                 }
                 _ = policy_tick.tick() => {
                     ctx.chat.purge_stale_threads();
+                    crate::lan_discovery::reconcile(&network).await;
                     if network.is_principal() {
                         for room_id in ctx.chat.take_closed_threads() {
                             let closed = network_chat::ChatAction::LobbyClosed {
@@ -1073,18 +1062,6 @@ struct PolicyState {
     public_off: bool,
     /// The dedicated relays were taken out of the map by the relay policy.
     dedicated_off: bool,
-}
-
-/// Whether mDNS advertises this machine on the LAN: its own network is not
-/// local (detached), or it is a member of another network.
-pub(crate) async fn mdns_advertises(network: &Network) -> bool {
-    if !network.is_detached() {
-        return true;
-    }
-    match network.admission_parts() {
-        Some((auth, _)) => !auth.read().await.memberships.remote.is_empty(),
-        None => false,
-    }
 }
 
 /// Keeps n0's public relays and the dedicated ones in the endpoint's relay
@@ -2440,35 +2417,34 @@ mod tests {
         peer
     }
 
-    /// A worker announces to its network's admins alone: not to a worker it
-    /// knows, not to an endpoint it only has an address hint for (an mDNS
-    /// find, another network's principal) - network privacy spec, 3.1.
-    /// A local machine with no membership advertises nothing over mDNS;
-    /// in a network, or with a membership, it does (network privacy spec, 6.2).
+    /// What mDNS asks of a context comes from its settings and its chain
+    /// (LAN discovery spec, 3.4).
     #[tokio::test]
-    async fn mdns_advertises_only_a_machine_in_a_network() {
+    async fn lan_discovery_reads_each_context_from_its_settings() {
         let auth: crate::auth::AuthState = Arc::new(tokio::sync::RwLock::new(
             serde_json::from_value(serde_json::json!({ "profile": "admin" })).unwrap(),
         ));
+        let trust = privacy_trust("n", 1);
+        let principal = trust.document().primary.node_id;
         let net = Network::testkit("n".into(), "n-pk".into(), vec![], None, None)
             .await
             .unwrap()
-            .with_admission(auth.clone(), privacy_trust("n", 1));
-        assert!(mdns_advertises(&net).await, "attached: in a network");
+            .with_admission(auth.clone(), trust);
+        let context = crate::lan_discovery::context_of(&net, true).await.unwrap();
+        assert_eq!(context.principal, principal);
+        assert_eq!(context.mode, crate::config::LanDiscovery::Off);
+        auth.write().await.network.lan_discovery = crate::config::LanDiscovery::Always;
+        let context = crate::lan_discovery::context_of(&net, true).await.unwrap();
+        assert_eq!(context.mode, crate::config::LanDiscovery::Always);
+        // A detached own network has nobody looking for it.
         net.detach().await;
-        assert!(!mdns_advertises(&net).await, "local, no membership");
-        auth.write().await.memberships.remote.push(
-            serde_json::from_value(serde_json::json!({
-                "network_id": "c-other",
-                "display_name": "other",
-                "role": "visitor",
-                "connection_key": "",
-            }))
-            .unwrap(),
-        );
-        assert!(mdns_advertises(&net).await, "a member elsewhere");
+        assert!(crate::lan_discovery::context_of(&net, true).await.is_none());
+        assert!(crate::lan_discovery::context_of(&net, false).await.is_some());
     }
 
+    /// A worker announces to its network's admins alone: not to a worker it
+    /// knows, not to an endpoint it only has an address hint for (an mDNS
+    /// find, another network's principal) - network privacy spec, 3.1.
     #[tokio::test]
     async fn a_worker_announces_to_its_admins_alone() {
         let own_trust = privacy_trust("own-net", 1);

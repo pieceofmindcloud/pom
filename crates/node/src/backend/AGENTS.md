@@ -553,6 +553,16 @@ boundary.
 - `webui/lobby.rs::network_info_from_cluster` (what a network publishes to
   the directory: models, machines, VRAM) leaves visitors out
   (`is_visitor_peer`): they are not part of the cluster.
+- LAN discovery (spec `2026-12-20-lan-discovery-design.md`): the principal's
+  switch is `webui/network.rs::save_lan_discovery`; `webui/lan_discovery.rs`
+  serves `GET /api/ui/lan-discovery` and `spawn_lan_address_keeper` (started
+  with the gateway companions), which saves each network's admins' LAN
+  addresses every minute and offers them to the endpoint at startup
+  (`registry::dial_hint`). `webui/lobby.rs` listens for a network when its
+  lobby is opened or admission asked (`lan_discovery::note_join`) and serves
+  `POST /api/ui/network-chat/lobby/lan-address`, a dial hint for the lobby
+  client (`network_lobby::LobbyClient::set_lan_hint`), which also falls back
+  on mDNS when pkarr finds nothing.
 - `network_journal.rs` - one timeline per network (`network_journal` in
   `pom.db`, schema created by `db.rs`): `note`/`note_in` write through a
   `GatewayState`'s database, `record` through the one `install`ed at startup;

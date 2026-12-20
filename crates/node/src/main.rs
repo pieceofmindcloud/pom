@@ -268,6 +268,8 @@ mod mcp_servers;
 mod web_tools;
 mod workspace_view;
 mod rag;
+#[path = "network/lan_discovery.rs"]
+mod lan_discovery;
 #[path = "network/registry.rs"]
 mod registry;
 #[path = "inference/relay.rs"]
@@ -2019,6 +2021,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::directory_hosts::spawn_directory_hosts(gw_state.clone());
     crate::pkarr_relays::spawn_pkarr_relay_keeper(gw_state.clone());
     crate::webui::spawn_admission_poller(gw_state.clone());
+    crate::webui::spawn_lan_address_keeper(gw_state.clone());
     crate::webui::spawn_member_list_keeper(gw_state.clone());
     crate::webui::spawn_membership_keeper(gw_state.clone());
     crate::home_statement::spawn_keeper(gw_state.clone());

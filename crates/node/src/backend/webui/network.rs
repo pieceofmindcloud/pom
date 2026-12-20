@@ -167,6 +167,9 @@ pub(crate) async fn save_network_settings(
         let saved = &state.auth.read().await.network;
         settings.relay_policy = saved.relay_policy;
         settings.worker_relays = saved.worker_relays;
+        // LAN discovery too (`save_lan_discovery`).
+        settings.lan_discovery = saved.lan_discovery;
+        settings.lan_window_until = saved.lan_window_until;
     }
 
     match apply_network_settings_with_key(&state, settings, true, None, None).await {
@@ -220,6 +223,69 @@ pub(crate) async fn save_relay_policy(
             Json(json!({
                 "relay_policy": request.relay_policy,
                 "worker_relays": worker_relays,
+                "synced_peers": synced_peers,
+            }))
+            .into_response()
+        }
+        Err(error) => network_error(StatusCode::BAD_REQUEST, "network_settings_invalid", &error),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct LanDiscoveryRequest {
+    pub mode: config::LanDiscovery,
+    /// How long a pairing window stays open; only read for `window`.
+    #[serde(default)]
+    pub minutes: Option<i64>,
+}
+
+/// The longest pairing window the principal may open, in minutes.
+const LAN_WINDOW_MAX_MINUTES: i64 = crate::lan_discovery::MAX_WINDOW_SECS / 60;
+/// A pairing window opened without a length.
+const LAN_WINDOW_DEFAULT_MINUTES: i64 = 10;
+
+/// `POST /api/ui/network/lan-discovery`: the principal decides whether the
+/// network's machines find each other over mDNS on the LAN (LAN discovery
+/// spec, 2026-12-20): `off`, a pairing `window` of 1 to 60 minutes, or
+/// `always`. The choice travels in `NetworkSettings` to the members.
+pub(crate) async fn save_lan_discovery(
+    _auth: ConnectionAuth,
+    State(state): State<GatewayState>,
+    Json(request): Json<LanDiscoveryRequest>,
+) -> Response {
+    if !super::local_is_primary(&state).await {
+        return network_error(
+            StatusCode::FORBIDDEN,
+            "admin_authority_required",
+            "only the principal admin decides whether the network uses the LAN",
+        );
+    }
+    let until = match request.mode {
+        config::LanDiscovery::Window => {
+            let minutes = request.minutes.unwrap_or(LAN_WINDOW_DEFAULT_MINUTES);
+            if !(1..=LAN_WINDOW_MAX_MINUTES).contains(&minutes) {
+                return network_error(
+                    StatusCode::BAD_REQUEST,
+                    "lan_window_invalid",
+                    "a pairing window lasts from 1 to 60 minutes",
+                );
+            }
+            Some(chrono::Utc::now().timestamp() + minutes * 60)
+        }
+        _ => None,
+    };
+    let mut settings = state.auth.read().await.network.clone();
+    settings.lan_discovery = request.mode;
+    settings.lan_window_until = until;
+    match apply_network_settings_with_key(&state, settings, true, None, None).await {
+        Ok(synced_peers) => {
+            info!(mode = ?request.mode, until, synced_peers, "LAN discovery set from the interface");
+            crate::lan_discovery::reconcile(&state.network).await;
+            let now = chrono::Utc::now().timestamp();
+            Json(json!({
+                "lan_discovery": request.mode,
+                "lan_window_until": until,
+                "active": crate::lan_discovery::lan_active(request.mode, until, now),
                 "synced_peers": synced_peers,
             }))
             .into_response()
@@ -335,6 +401,13 @@ pub(crate) fn settings_changes(before: &NetworkSettings, after: &NetworkSettings
     }
     if before.worker_relays != after.worker_relays {
         out.push(flag(after.worker_relays, "workers relay for the members", "only admins relay for the members"));
+    }
+    if before.lan_discovery != after.lan_discovery || before.lan_window_until != after.lan_window_until {
+        out.push(match after.lan_discovery {
+            config::LanDiscovery::Off => "LAN discovery turned off".to_string(),
+            config::LanDiscovery::Always => "LAN discovery always on".to_string(),
+            config::LanDiscovery::Window => "a LAN pairing window opened".to_string(),
+        });
     }
     for (name, old, new) in [
         ("description", &before.description, &after.description),
@@ -1376,6 +1449,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_principal_switches_lan_discovery_and_other_edits_keep_it() {
+        let state = state_with("eu", vec![]).await;
+        let lan = |mode: &str, minutes: Option<i64>| {
+            serde_json::from_value::<LanDiscoveryRequest>(json!({ "mode": mode, "minutes": minutes }))
+                .unwrap()
+        };
+        // Not the principal: refused.
+        let refused = save_lan_discovery(ConnectionAuth, State(state.clone()), Json(lan("always", None))).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+        state.auth.write().await.profile = crate::profile::NodeProfile::Admin;
+        let too_long =
+            save_lan_discovery(ConnectionAuth, State(state.clone()), Json(lan("window", Some(61)))).await;
+        assert_eq!(too_long.status(), StatusCode::BAD_REQUEST);
+
+        let window = save_lan_discovery(ConnectionAuth, State(state.clone()), Json(lan("window", None))).await;
+        assert_eq!(window.status(), StatusCode::OK);
+        let answer = crate::gateway::testkit::body_of(window).await;
+        assert_eq!(answer["lan_discovery"], "window");
+        assert_eq!(answer["active"], true);
+        let until = answer["lan_window_until"].as_i64().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert!((now + 590..=now + 610).contains(&until), "ten minutes by default");
+        assert_eq!(state.auth.read().await.network.lan_window_until, Some(until));
+
+        // A settings edit from a screen that does not know the field keeps it.
+        let name = state.auth.read().await.network.public_name.clone();
+        let saved = save_network_settings(
+            ConnectionAuth,
+            State(state.clone()),
+            Json(NetworkSettings {
+                public_name: if name.is_empty() { "lan".into() } else { name },
+                ..NetworkSettings::default()
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+        assert_eq!(state.auth.read().await.network.lan_discovery, config::LanDiscovery::Window);
+
+        let off = save_lan_discovery(ConnectionAuth, State(state.clone()), Json(lan("off", None))).await;
+        assert_eq!(crate::gateway::testkit::body_of(off).await["active"], false);
+        assert_eq!(state.auth.read().await.network.lan_window_until, None);
+    }
+
+    #[tokio::test]
     async fn a_pin_is_answered_with_the_cities_around_it() {
         let response = geo_nearest_response(GeoNearestQuery {
             latitude: -25.43,
@@ -1486,6 +1604,14 @@ mod settings_changes_tests {
         assert!(changes.contains(&"privacy turned off".to_string()));
         assert!(changes.contains(&"every deployment is now visible to workers and visitors".to_string()));
         assert!(changes.iter().any(|c| c.starts_with("workers may")));
+    }
+
+    #[test]
+    fn lan_discovery_is_named_in_the_timeline() {
+        let before = NetworkSettings::default();
+        let mut after = before.clone();
+        after.lan_discovery = crate::config::LanDiscovery::Always;
+        assert_eq!(settings_changes(&before, &after), vec!["LAN discovery always on".to_string()]);
     }
 
     #[test]

@@ -36,7 +36,7 @@ address, and an IP written into a document goes stale. Therefore:
 
 | Mechanism | Used for | Not used for |
 |---|---|---|
-| UDP + mDNS | the operator's `--bootstrap` nodes, mDNS addresses for the endpoint, and the wizard handshake | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
+| UDP + mDNS | the operator's `--bootstrap` nodes, mDNS addresses for the endpoint while a principal turned LAN discovery on, and the wizard handshake | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
 | pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the trust document's principal, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
 | iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
@@ -169,8 +169,8 @@ from an admin, and only what it needs.
   Each announce belongs to one network context, the one whose cluster it
   claims, and goes to that network's targets alone
   (`discovery::announce_targets`, network privacy spec 3.1): the chain's
-  principal and latest secondary, by key, so iroh resolves them through mDNS
-  or pkarr even before any address is known; and that context's
+  principal and latest secondary, by key, so iroh resolves them through pkarr
+  (or mDNS, while LAN discovery is on) even before any address is known; and that context's
   `alive_peers` - all of them on an admin, its admins alone on any other
   member. Addresses pkarr resolved are hints for a key that is already a
   target, never a target by themselves, so another network's admin or an
@@ -265,7 +265,7 @@ container's interfaces and the other network could not reach its
   revalidated before inserting an unknown peer or updating an existing one.
 
 A public stranger can still show up in the endpoint's events, because mDNS
-keeps resolving addresses on the LAN. It is
+resolves addresses on the LAN while LAN discovery is on. It is
 silently dropped at the application boundary, without logging credentials or
 answering with failure details, and does not show up in `/api/ui/cluster`, in
 the routes or in inference planning. The private probe has a short timeout and
@@ -640,7 +640,7 @@ the same for UDP and gossip - both read from the same `Network`):
 
 The operator's hint **is not exclusive**: `self_announce` and
 `self_addr_candidates` put it in front and keep items 2 to 4 behind it, and
-mDNS stays on. A dynamic IP that changed, or a DNS name that has not propagated
+mDNS (when the principal turned it on) keeps working. A dynamic IP that changed, or a DNS name that has not propagated
 yet, does not isolate the node. The hint also goes in front of
 `Network::endpoint_addrs` (same host on the endpoint port, `UDP + 10000`; only
 an IP literal, since iroh dials addresses and resolving a name there would
@@ -895,15 +895,27 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   The targets are the network's chain admins and the admitted peers of its
   context, filtered by role as section 2 says; pkarr resolutions (the
   `dial_tx` channel) only give addresses for them.
-- **mDNS** (`iroh-mdns-address-lookup`): resolves keys on the LAN, as one of
-  the endpoint's address lookups, which is how a member finds its principal
-  on a LAN without internet. An endpoint it finds is never an announce
-  target. Lookups are always on: `advertise_addr` is a priority hint, not
-  isolation, and the LAN is the shortest path between two nodes on the same
-  network. The machine advertises itself on the LAN only while it is in a
-  network someone else can reach - its own network not detached, or at least
-  one remote membership (`discovery::mdns_advertises`, decided at startup): a
-  machine alone tells the LAN nothing.
+- **mDNS, on demand** (`iroh-mdns-address-lookup`, `lan_discovery.rs`, spec
+  `2026-12-20-lan-discovery-design.md`): off by default. It is only needed
+  where machines share a LAN without internet; with internet, pkarr and the
+  relays find them. Each network's principal switches it in Administrative
+  preferences (`NetworkSettings.lan_discovery`: `off`, a pairing `window` of
+  1 to 60 minutes that closes by itself, or `always`), live, through
+  `POST /api/ui/network/lan-discovery`; members get it with the settings.
+  Every network has its own service name, a hash of its principal's node id,
+  so one network's machines never hear another's. Only the network's admins
+  advertise, and only LAN addresses (no relay URL, no public IP); members
+  and joiners listen, under a throwaway id. A machine opening a network's
+  lobby or asking to join it listens on that network's name for 10 minutes,
+  whatever the mode, and the lobby client tries mDNS when pkarr finds
+  nothing. Where neither works the candidate types the principal's LAN
+  address (`POST /api/ui/network-chat/lobby/lan-address`). Each member
+  remembers its admins' LAN addresses (`local_settings`
+  `lan_admin_addrs:<network>`) and offers them to the endpoint at startup,
+  so a LAN that loses its internet keeps its members with the switch off.
+  An endpoint mDNS finds is never an announce target. The service set is
+  reconciled on the discovery policy tick (5 s); `GET /api/ui/lan-discovery`
+  says, per network, whether this machine advertises or listens.
 - **Request/response protocols.** One ALPN per protocol, served by an
   `iroh::protocol::Router`: the inference tunnel (`/pom/infer-tunnel/1.0.0`),
   its streamed twin for gateway calls (`/pom/infer-tunnel-stream/1.0.0`),

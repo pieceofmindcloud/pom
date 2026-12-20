@@ -4,13 +4,13 @@
  * `NetworkSettings.tsx`, which shows the overall picture of the network.
  */
 import { MembershipsPanel } from "../components/MembershipsPanel";
-import { Check, LogIn, LogOut, Radio, Save } from "lucide-react";
+import { Check, LogIn, LogOut, Radio, Save, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, PanelHeader } from "../components/ui";
 import { api } from "../lib/api";
 import { useInvalidate, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import type { NodeInfo } from "../lib/types";
+import type { LanDiscoveryLine, NodeInfo } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 
 /** What `GET /api/ui/network/transport` answers: the saved switch, what this
@@ -26,6 +26,17 @@ function transportStateKey(view: TransportView): string {
   if (view.live) return "myMachine.transportStateDirect";
   if (view.no_iroh) return "myMachine.transportStatePending";
   return "myMachine.transportStateIroh";
+}
+
+/** What this machine does on the LAN for one network, in words. */
+function lanLineText(line: LanDiscoveryLine, t: (key: string, values?: Record<string, string | number>) => string): string {
+  if (!line.active) return t("myMachine.lanOff");
+  const time = line.mode === "window" && line.lan_window_until
+    ? new Date(line.lan_window_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
+  if (line.advertising) return time ? t("myMachine.lanAdvertisingUntil", { time }) : t("myMachine.lanAdvertising");
+  if (line.listening) return time ? t("myMachine.lanListeningUntil", { time }) : t("myMachine.lanListening");
+  return t("myMachine.lanNotStarted");
 }
 
 export function MyMachine() {
@@ -47,6 +58,9 @@ export function MyMachine() {
   const [transport, setTransport] = useState<TransportView | null>(null);
   const [transportSaving, setTransportSaving] = useState(false);
   const [delegationSaving, setDelegationSaving] = useState(false);
+  // What this machine does on the LAN for each network (LAN discovery spec,
+  // 3.7). `null` while unknown: the panel stays out.
+  const [lan, setLan] = useState<LanDiscoveryLine[] | null>(null);
 
   // Load once: re-syncing on every poll would fight the operator's typing.
   useEffect(() => {
@@ -70,6 +84,25 @@ export function MyMachine() {
       .catch(() => undefined);
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  // A pairing window opens and closes while the screen is open: read again
+  // every 30 s.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      void api
+        .get<{ networks: LanDiscoveryLine[] }>("/api/ui/lan-discovery")
+        .then((loaded) => {
+          if (!cancelled) setLan(loaded.networks ?? []);
+        })
+        .catch(() => undefined);
+    load();
+    const timer = window.setInterval(load, 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
     };
   }, []);
 
@@ -348,6 +381,20 @@ export function MyMachine() {
               {transport.restart_needed && (
                 <Footnote icon={<Radio className="h-3.5 w-3.5" />}>{t("myMachine.transportRestartNeeded")}</Footnote>
               )}
+            </div>
+          </Panel>
+        )}
+
+        {lan && lan.length > 0 && (
+          <Panel data-testid="lan-discovery">
+            <PanelHeader title={t("myMachine.lanTitle")} subtitle={t("myMachine.lanSubtitle")} />
+            <div className="space-y-2 px-5 py-4">
+              {lan.map((line) => (
+                <KeyValue key={line.network_id ?? line.name} label={line.name || t("myMachine.lanOwnNetwork")}>
+                  <span data-testid="lan-discovery-line">{lanLineText(line, t)}</span>
+                </KeyValue>
+              ))}
+              <Footnote icon={<Wifi className="h-3.5 w-3.5" />}>{t("myMachine.lanHint")}</Footnote>
             </div>
           </Panel>
         )}

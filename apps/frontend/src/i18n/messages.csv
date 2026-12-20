@@ -1990,6 +1990,12 @@ lobby.joinDetail,Joining adds this network beside yours: your own network keeps 
 lobby.joinFailed,Could not join the network,Não foi possível entrar na rede
 lobby.joinNow,Join now,Entrar agora
 lobby.joinTitle,Join {name}?,Entrar em {name}?
+lobby.lanAddressConnect,Connect,Conectar
+lobby.lanAddressFailed,Could not use that address.,Não foi possível usar esse endereço.
+lobby.lanAddressHint,"Not found. On a local network without internet, type the address of the network's principal on this LAN.","Não encontrada. Numa rede local sem internet, digite o endereço do principal da rede nesta rede local."
+lobby.lanAddressInvalid,That is not an address on a local network.,Esse não é um endereço de rede local.
+lobby.lanAddressLabel,The principal's address on this LAN,Endereço do principal nesta rede local
+lobby.lanAddressPlaceholder,192.168.0.10 or 192.168.0.10:52777,192.168.0.10 ou 192.168.0.10:52777
 lobby.latency,{value} ms,{value} ms
 lobby.member,member,membro
 lobby.messagesClosed,This network has its lobby conversation off. You can still ask to join it.,Esta rede está com a conversa do lobby desligada. Você ainda pode pedir para entrar.
@@ -2251,6 +2257,16 @@ myMachine.creditTotal,"Total across networks: {balance} left, {spent} spent.","T
 "myMachine.delegationWithdrawn","Delegation withdrawn","Delegação retirada"
 myMachine.earnings,Earned,Ganho
 myMachine.earningsUnknown,not recorded here,não registrado aqui
+myMachine.lanAdvertising,Advertising on this LAN,Anunciando nesta rede local
+myMachine.lanAdvertisingUntil,Advertising on this LAN until {time},Anunciando nesta rede local até {time}
+myMachine.lanHint,"Each network's principal decides it, in Administrative preferences.","O administrador principal de cada rede decide isso, nas Preferências administrativas."
+myMachine.lanListening,Listening on this LAN,Escutando nesta rede local
+myMachine.lanListeningUntil,Listening on this LAN until {time},Escutando nesta rede local até {time}
+myMachine.lanNotStarted,"On, but mDNS could not start on this machine","Ligado, mas o mDNS não pôde iniciar nesta máquina"
+myMachine.lanOff,Off: nothing on the LAN,Desligado: nada na rede local
+myMachine.lanOwnNetwork,This machine's network,Rede desta máquina
+myMachine.lanSubtitle,What this machine does on the LAN for each network.,O que esta máquina faz na rede local para cada rede.
+myMachine.lanTitle,On the local network,Na rede local
 myMachine.membershipDelegated,Let this network's admins manage this machine,Deixar os admins desta rede gerenciarem esta máquina
 myMachine.membershipSave,Save,Salvar
 myMachine.membershipSaveFailed,Could not save the network's limits,Não deu para salvar os limites da rede
@@ -2472,6 +2488,23 @@ network.infoSaved,Network details saved,Detalhes da rede salvos
 network.infoSavedDetail,Peers will receive the new information and public discovery will be refreshed.,Os peers receberão as novas informações e a descoberta pública será atualizada.
 network.knownCount,"{count}{count, plural, =1 { known node} other { known nodes}}","{count}{count, plural, =1 { nó conhecido} other { nós conhecidos}}"
 network.knownDetail,Blocking a node applies to this process. It is no longer accepted in the handshake.,Bloquear um nó vale para este processo: ele deixa de ser aceito no handshake.
+network.lanDiscoveryTitle,Find each other on the LAN,Encontrar-se na rede local
+network.lanDiscoverySubtitle,Whether the network's machines look for each other over mDNS on the local network.,Se as máquinas da rede se procuram por mDNS na rede local.
+network.lanDiscovery.off,Off,Desligado
+network.lanDiscovery.offDetail,Nothing goes out on the LAN. With internet the machines already find each other.,Nada sai na rede local. Com internet as máquinas já se encontram.
+network.lanDiscovery.window,Pairing window,Janela de pareamento
+network.lanDiscovery.windowDetail,"On for a few minutes, to bring machines in, then off by itself.","Ligado por alguns minutos, para trazer máquinas, e depois desliga sozinho."
+network.lanDiscovery.always,Always on,Sempre ligado
+network.lanDiscovery.alwaysDetail,For machines on a local network without internet.,Para máquinas numa rede local sem internet.
+network.lanDiscoveryFailed,Could not change LAN discovery,Não foi possível mudar a descoberta na rede local
+network.lanDiscoveryHowItWorks,"Only for machines on the same local network without internet: with internet they already find each other. While it is on, only the network's admins announce themselves on the LAN, under a name of this network's own; the other machines only listen. Anyone listening on that LAN can see the admins' keys while it is on, so keep the window short.","Só para máquinas na mesma rede local sem internet: com internet elas já se encontram. Enquanto está ligado, só os administradores da rede se anunciam na rede local, sob um nome próprio desta rede; as outras máquinas só escutam. Quem escutar nessa rede local vê as chaves dos administradores enquanto está ligado, então mantenha a janela curta."
+network.lanDiscoverySaved.always,LAN discovery always on,Descoberta na rede local sempre ligada
+network.lanDiscoverySaved.off,LAN discovery turned off,Descoberta na rede local desligada
+network.lanDiscoverySaved.window,Pairing window opened,Janela de pareamento aberta
+network.lanWindowClose,Close now,Fechar agora
+network.lanWindowLength,Window length,Duração da janela
+network.lanWindowMinutes,{count} minutes,{count} minutos
+network.lanWindowOpenUntil,Open until {time} ({count} min left),Aberta até {time} (faltam {count} min)
 network.leave,Leave network,Sair da rede
 network.listFailed,Could not load the node list,A lista de nós não veio
 network.location,Location,Localização

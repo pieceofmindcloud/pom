@@ -402,6 +402,14 @@ pub(crate) fn install_dialer(
     let _ = DIALER.set((node, dial));
 }
 
+/// Hands `addr` to the endpoint as a dial hint, as a pkarr resolution is
+/// (the discovery loop learns it and dials). No-op before the dialer exists.
+pub(crate) fn dial_hint(addr: crate::p2p::EndpointAddr) {
+    if let Some((_, dial)) = DIALER.get() {
+        let _ = dial.try_send(addr);
+    }
+}
+
 pub(crate) fn install(registry: Arc<NetworkRegistry>) {
     let _ = REGISTRY.set(registry);
 }

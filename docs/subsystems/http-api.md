@@ -185,7 +185,13 @@ last):
   when the approval was not asked for now (the machine was admitted before),
   and `retry_at` (Unix seconds on this node's clock) when it was declined and
   must still wait before asking again. None of them ever
-  returns the grant. `POST /api/ui/network/join` (`{key}`) joins a network that
+  returns the grant. `POST /api/ui/network-chat/lobby/lan-address` (`{key, address}`,
+  `LocalOnly`) gives the lobby client the principal's address on this LAN
+  (`ip` or `ip:port`, the endpoint port by default) for a network pkarr and
+  mDNS did not find; a public address is 400 `not_a_lan_address`, an empty
+  one forgets the hint, and the dial still checks the key. Opening a lobby
+  or asking admission makes this node listen on that network's mDNS name for
+  10 minutes. `POST /api/ui/network/join` (`{key}`) joins a network that
   approved this machine. The own network stays as it is: the grant becomes a
   remote membership in `pom.json` (`memberships.remote`), its trust chain is
   kept in `networks/<id>/trust.json` and its context starts beside the own
@@ -2236,6 +2242,19 @@ read in `GET /api/ui/network/info` (`network.relay_policy`,
 `network.worker_relays`). `POST
 /api/ui/network/settings` never changes it: it keeps the value already saved,
 so a screen that does not know the field cannot reset it.
+
+**`POST /api/ui/network/lan-discovery`** - body `{ mode: "off" | "window" |
+"always", minutes?: 1..=60 }` (10 when a window names none), `PrincipalOnly`:
+whether the network's machines look for each other over mDNS
+(`p2p-network.md`, "mDNS, on demand"). A window outside 1 to 60 minutes is
+400 `lan_window_invalid`. It saves `lan_discovery` and `lan_window_until` in
+the principal's `NetworkSettings`, sends the document to the members and
+reconciles this node's services at once; the answer is `{ lan_discovery,
+lan_window_until, active, synced_peers }`. `GET /api/ui/network/info` reads
+both; `POST /api/ui/network/settings` keeps the saved values.
+**`GET /api/ui/lan-discovery`** (`LocalOnly`) answers `{ networks: [{
+network_id, name, own, mode, lan_window_until, active, admin, advertising,
+listening }], services }`: what this machine does on the LAN for each network.
 
 **`POST /api/ui/network/quic`** - body `{ quic_enabled: bool }`, turns the
 HTTP/3-over-QUIC preference for new inference hops on or off. Only the

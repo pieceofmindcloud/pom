@@ -1108,6 +1108,8 @@ fn dial_override_from(table: &str, key: &str) -> Option<EndpointAddr> {
 /// How long a resolved publisher address is reused before asking pkarr again.
 const DIAL_CACHE_TTL: Duration = Duration::from_secs(60);
 const RESOLVE_TIMEOUT: Duration = Duration::from_secs(8);
+/// How long the lobby waits for mDNS after pkarr gave nothing.
+const LAN_RESOLVE_WAIT: Duration = Duration::from_secs(3);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Dial-only endpoint that reaches a network's principal by its key.
@@ -1118,6 +1120,9 @@ pub struct LobbyClient {
     endpoint: iroh::Endpoint,
     pkarr: crate::pkarr_node::PkarrNode,
     dial_cache: Mutex<HashMap<String, (Instant, EndpointAddr)>>,
+    /// Addresses the operator typed for a principal on this LAN, by key
+    /// (LAN discovery spec, 3.7): tried before anything else.
+    lan_hints: Mutex<HashMap<String, std::net::SocketAddr>>,
     node_id: String,
     proof: LobbyIdentity,
 }
@@ -1153,6 +1158,7 @@ impl LobbyClient {
             endpoint,
             pkarr,
             dial_cache: Mutex::new(HashMap::new()),
+            lan_hints: Mutex::new(HashMap::new()),
             node_id: identity.node_id.0.clone(),
             proof,
         }))
@@ -1168,7 +1174,34 @@ impl LobbyClient {
         &self.node_id
     }
 
+    /// Sets or forgets the LAN address the operator typed for `key`.
+    pub fn set_lan_hint(&self, key: &str, address: Option<std::net::SocketAddr>) {
+        let mut hints = self.lan_hints.lock().expect("lobby lan hints lock");
+        match address {
+            Some(address) => {
+                hints.insert(key.to_string(), address);
+            }
+            None => {
+                hints.remove(key);
+            }
+        }
+        self.dial_cache
+            .lock()
+            .expect("lobby dial cache lock")
+            .remove(key);
+    }
+
     async fn dial_address(&self, key: &str) -> Option<EndpointAddr> {
+        let hint = self
+            .lan_hints
+            .lock()
+            .expect("lobby lan hints lock")
+            .get(key)
+            .copied();
+        if let Some(address) = hint {
+            let id = crate::pkarr_node::endpoint_id_from_uri(key)?;
+            return Some(crate::p2p::endpoint_addr(id, &[address.to_string()]));
+        }
         if let Some(address) = dev_dial_override(key) {
             return Some(address);
         }
@@ -1183,10 +1216,24 @@ impl LobbyClient {
                 return Some(address);
             }
         }
-        let address = tokio::time::timeout(RESOLVE_TIMEOUT, self.pkarr.resolve_dial_addr(key))
+        let resolved = tokio::time::timeout(RESOLVE_TIMEOUT, self.pkarr.resolve_dial_addr(key))
             .await
             .ok()
-            .flatten()?;
+            .flatten();
+        // pkarr did not answer (a LAN without internet): what mDNS heard,
+        // when this machine listens for that network (LAN discovery spec).
+        let address = match resolved {
+            Some(address) => address,
+            None => {
+                let lan = crate::lan_discovery::resolve_key(key, LAN_RESOLVE_WAIT).await;
+                if lan.is_empty() {
+                    return None;
+                }
+                let id = crate::pkarr_node::endpoint_id_from_uri(key)?;
+                let texts: Vec<String> = lan.iter().map(|a| a.to_string()).collect();
+                crate::p2p::endpoint_addr(id, &texts)
+            }
+        };
         for url in address.relay_urls() {
             self.endpoint
                 .insert_relay(url.clone(), crate::discovery::relay_config(url))

@@ -229,11 +229,11 @@ Notable pairs:
   that needs it, falling back to pkarr relays that directory hosts run when
   the DHT is unreachable, public roles and relaying on admins, `members` as
   the relay default and no built-in third-party relay.
-- `2026-12-20-lan-discovery-design.md` - proposed: mDNS off by default and
-  switched per network by the principal (off, a time-boxed pairing window,
-  always), live; only admins advertise, under a service name derived from
-  the network id, members and joiners only listen; joining by LAN address as
-  the fallback.
+- `2026-12-20-lan-discovery-design.md` - shipped (section 8 lists the
+  differences): mDNS off by default and switched per network by the
+  principal (off, a time-boxed pairing window, always), live; only admins
+  advertise, under a service name derived from the principal's key, members
+  and joiners only listen; joining by LAN address as the fallback.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

@@ -141,9 +141,10 @@ dedicated or member, with iroh's hole punching), are in
   policy".
 - `discovery.rs` - the iroh endpoint and everything on it: the endpoint under the
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
-  dedicated `relay_peers` URLs, member relays added live), mDNS (an address
-  lookup; the machine advertises itself only while it is in a network someone
-  else can reach, `mdns_advertises`), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
+  dedicated `relay_peers` URLs, member relays added live), mDNS (a `lan_discovery::LanLookup`
+  added as an address lookup and switched by `lan_discovery::reconcile` on
+  every policy tick: one service per network whose principal turned LAN
+  discovery on, advertising on its admins only), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
   each announce to its own network context's targets, `announce_targets` -
   that network's chain admins by key, plus its live peers on an admin or its
   admins alone on any other member; sealed with the node key's signature;
@@ -596,11 +597,29 @@ dedicated or member, with iroh's hole punching), are in
   `PeerInfo::is_tp_worker` is the predicate the planner uses to exclude workers from
   the chain.
 
+`lan_discovery.rs` (LAN discovery spec `2026-12-20-lan-discovery-design.md`):
+- `NetworkSettings.lan_discovery` (`off` default, `window` with
+  `lan_window_until`, `always`) is the principal's switch per network;
+  `lan_active` reads a window with `LAN_SKEW` (120 s) and refuses one longer
+  than `MAX_WINDOW_SECS`.
+- `service_name` - the mDNS service name of a network: the slug's letters and a
+  hash of the principal's node id (15 characters), so a joiner computes it from
+  the `pk:` key it holds and a stranger cannot tell two networks apart by name.
+- `wanted` - per service: advertise only on an admin of that network (and
+  never for a pending join), listen otherwise; a join (`note_join`, for
+  `JOIN_LISTEN_SECS` after the lobby is opened or an admission asked) listens
+  whatever the mode.
+- `LanLookup` - the endpoint's one mDNS address lookup: `reconcile` builds,
+  drops and rebuilds the services (iroh fixes `advertise` at build), a listener
+  uses a throwaway id; `publish` sends only LAN addresses (`lan_only`: no relay
+  URL, no user data, no public IP). `resolve_key` is what the lobby client falls
+  back on when pkarr finds nothing.
+
 `discovery.rs`:
 - `Discovery::new` - binds the endpoint under the node key on UDP `p2p_port + 10000`
   (both stacks, IPv4 alone as fallback; `presets::Minimal`, the relay map with n0's
   relays unless `--no-default-relays` plus the dedicated `relay_peers` URLs), adds the
-  operator's pinned IP as an external address, starts mDNS and the embedded relay
+  operator's pinned IP as an external address, installs the LAN lookup (`lan_discovery.rs`) and starts the embedded relay
   server, and spawns the `Router`. iroh's own pkarr
   publisher is not used: our `_pom` record lives under the same key.
 - `handle_announce` - a direct announce: drops it when the node is detached, when it

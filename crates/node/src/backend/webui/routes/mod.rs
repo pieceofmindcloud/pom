@@ -625,6 +625,18 @@ const ROUTE_RULES: &[RouteRule] = &[
         scope: RouteScope::PrincipalOnly,
     },
     RouteRule {
+        prefix: "/api/ui/network/lan-discovery",
+        method: None,
+        scope: RouteScope::PrincipalOnly,
+    },
+    // What this machine does on the LAN, per network: every profile reads
+    // its own (LAN discovery spec, 3.7).
+    RouteRule {
+        prefix: "/api/ui/lan-discovery",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
+    RouteRule {
         prefix: "/api/ui/network/logs",
         method: None,
         // Every admin decides it; a secondary's request is passed on to the

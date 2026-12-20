@@ -87,6 +87,22 @@ pub enum RelayPolicy {
     None,
 }
 
+/// Whether the network's machines look for each other over mDNS on the LAN,
+/// decided by the principal (LAN discovery spec, 2026-12-20). Only useful for
+/// machines on the same local network without internet: with internet they
+/// already find each other's LAN addresses. Absent reads as `off`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LanDiscovery {
+    /// No mDNS for this network: nothing advertised, nothing asked.
+    #[default]
+    Off,
+    /// On until `NetworkSettings::lan_window_until`, then off by itself.
+    Window,
+    /// On for good: a LAN without internet.
+    Always,
+}
+
 impl RelayPolicy {
     pub fn as_u8(self) -> u8 {
         match self {
@@ -289,6 +305,15 @@ pub struct NetworkSettings {
     /// the principal; absent reads as off.
     #[serde(default)]
     pub worker_relays: bool,
+    /// Whether the machines find each other over mDNS on the LAN
+    /// (`LanDiscovery`). Changed only through
+    /// `POST /api/ui/network/lan-discovery`; absent reads as `off`.
+    #[serde(default)]
+    pub lan_discovery: LanDiscovery,
+    /// The end of a pairing window (unix seconds), read only while
+    /// `lan_discovery` is `window`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lan_window_until: Option<i64>,
     /// How much of `location` is published; applied before it is stored.
     #[serde(default)]
     pub location_precision: LocationPrecision,
@@ -335,6 +360,8 @@ impl Default for NetworkSettings {
             demo_mode_active: false,
             relay_policy: RelayPolicy::default(),
             worker_relays: false,
+            lan_discovery: LanDiscovery::Off,
+            lan_window_until: None,
             location_precision: LocationPrecision::default(),
             location: None,
             metering: MeteringSettings::default(),

@@ -2,7 +2,7 @@
  * Local preferences of this node: administrative boundary, TLS between nodes,
  * thermal protection and optional credential for the Hugging Face provider.
  */
-import { Ban, KeyRound, Lock, MessagesSquare, RadioTower, Route, ScrollText, ShieldCheck, Thermometer, TriangleAlert, Zap } from "lucide-react";
+import { Ban, KeyRound, Lock, MessagesSquare, RadioTower, Route, ScrollText, ShieldCheck, Thermometer, TriangleAlert, Wifi, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { HttpsCertificatePanel } from "../components/HttpsCertificatePanel";
@@ -22,7 +22,7 @@ import { api, clearAdminAccessToken } from "../lib/api";
 import { useAdminAccess, useAdminAccessInfo, useInvalidate, useNetworkInfo, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useProfile } from "../lib/profile";
-import { RELAY_POLICIES, type AdminAccessInfo, type AdminExposure, type RelayPolicy, type ThermalPolicy } from "../lib/types";
+import { LAN_DISCOVERY_MODES, LAN_WINDOW_MINUTES, RELAY_POLICIES, type AdminAccessInfo, type AdminExposure, type LanDiscovery, type RelayPolicy, type ThermalPolicy } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 
 const DEFAULT_THERMAL_POLICY: ThermalPolicy = {
@@ -251,6 +251,111 @@ export function RelayPolicyPanel({
           <Footnote icon={<TriangleAlert className="h-3.5 w-3.5" />}>{t("network.relayPolicyNoneWarning")}</Footnote>
         )}
         <Footnote icon={<Route className="h-3.5 w-3.5" />}>{t("network.relayPolicyHowItWorks")}</Footnote>
+        {!authority && <Footnote icon={<Ban className="h-3.5 w-3.5" />}>{t("network.relayPolicyNotAuthority")}</Footnote>}
+      </div>
+    </Panel>
+  );
+}
+
+/** The time a pairing window closes, and the whole minutes left, at `now` (ms). */
+export function lanWindowLeft(until: number | null | undefined, now: number): { time: string; minutes: number } | null {
+  if (!until || until * 1000 <= now) return null;
+  const time = new Date(until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return { time, minutes: Math.max(1, Math.ceil((until * 1000 - now) / 60000)) };
+}
+
+/**
+ * Whether the network's machines find each other over mDNS on the LAN: off,
+ * a pairing window that closes by itself, or always (a LAN without internet).
+ * The principal decides; while it is on, only the admins advertise and the
+ * other machines listen (LAN discovery spec, 2026-12-20).
+ */
+export function LanDiscoveryPanel({
+  mode,
+  until,
+  authority,
+  busy = false,
+  onChange,
+}: {
+  mode: LanDiscovery;
+  until?: number | null;
+  authority: boolean;
+  busy?: boolean;
+  onChange?: (next: LanDiscovery, minutes?: number) => void;
+}) {
+  const { t } = useI18n();
+  const [minutes, setMinutes] = useState(10);
+  const [now, setNow] = useState(() => Date.now());
+  const left = mode === "window" ? lanWindowLeft(until, now) : null;
+  // A window that closed reads as off.
+  const effective: LanDiscovery = mode === "window" && !left ? "off" : mode;
+  useEffect(() => {
+    if (mode !== "window") return;
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
+  return (
+    <Panel>
+      <PanelHeader title={t("network.lanDiscoveryTitle")} subtitle={t("network.lanDiscoverySubtitle")} />
+      <div className="space-y-3 px-5 py-4">
+        <div role="radiogroup" aria-label={t("network.lanDiscoveryTitle")} className="grid gap-2 sm:grid-cols-3">
+          {LAN_DISCOVERY_MODES.map((option) => {
+            const checked = option === effective;
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                data-testid={`lan-discovery-${option}`}
+                disabled={!authority || busy}
+                onClick={() => {
+                  if (option === "window") onChange?.(option, minutes);
+                  else if (!checked) onChange?.(option);
+                }}
+                className={`rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  checked ? "border-iris/60 bg-iris/10" : "border-line hover:border-line-strong"
+                }`}
+              >
+                <span className="block text-sm font-medium text-fg">{t(`network.lanDiscovery.${option}`)}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-muted">{t(`network.lanDiscovery.${option}Detail`)}</span>
+              </button>
+            );
+          })}
+        </div>
+        {authority && effective !== "window" && (
+          <label className="flex items-center gap-2 text-xs text-muted">
+            {t("network.lanWindowLength")}
+            <select
+              data-testid="lan-window-minutes"
+              className="rounded border border-line bg-transparent px-2 py-1 text-xs text-fg"
+              value={minutes}
+              disabled={busy}
+              onChange={(e) => setMinutes(Number(e.target.value))}
+            >
+              {LAN_WINDOW_MINUTES.map((value) => (
+                <option key={value} value={value}>{t("network.lanWindowMinutes", { count: value })}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {left && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line px-3 py-2.5" data-testid="lan-window-open">
+            <span className="text-sm text-fg">{t("network.lanWindowOpenUntil", { time: left.time, count: left.minutes })}</span>
+            {authority && (
+              <button
+                type="button"
+                className="text-xs font-medium text-iris hover:underline disabled:opacity-60"
+                data-testid="lan-window-close"
+                disabled={busy}
+                onClick={() => onChange?.("off")}
+              >
+                {t("network.lanWindowClose")}
+              </button>
+            )}
+          </div>
+        )}
+        <Footnote icon={<Wifi className="h-3.5 w-3.5" />}>{t("network.lanDiscoveryHowItWorks")}</Footnote>
         {!authority && <Footnote icon={<Ban className="h-3.5 w-3.5" />}>{t("network.relayPolicyNotAuthority")}</Footnote>}
       </div>
     </Panel>
@@ -575,6 +680,9 @@ export function Preferences({ administrative = false }: { administrative?: boole
   const [relayPolicySaving, setRelayPolicySaving] = useState(false);
   const relayPolicy: RelayPolicy = networkInfo.data?.network?.relay_policy ?? "all";
   const workerRelays = networkInfo.data?.network?.worker_relays ?? false;
+  const [lanSaving, setLanSaving] = useState(false);
+  const lanMode: LanDiscovery = networkInfo.data?.network?.lan_discovery ?? "off";
+  const lanUntil = networkInfo.data?.network?.lan_window_until ?? null;
 
   useEffect(() => {
     if (!administrative || autoDiscoveryLoaded) return;
@@ -673,6 +781,20 @@ export function Preferences({ administrative = false }: { administrative?: boole
     }
   }
 
+  async function saveLanDiscovery(next: LanDiscovery, minutes?: number) {
+    setLanSaving(true);
+    try {
+      await api.post("/api/ui/network/lan-discovery", next === "window" ? { mode: next, minutes } : { mode: next });
+      toast.success(t(`network.lanDiscoverySaved.${next}`), t("network.relayPolicyPropagates"));
+      invalidate();
+      void networkInfo.refetch();
+    } catch (error) {
+      toast.fromError(t("network.lanDiscoveryFailed"), error);
+    } finally {
+      setLanSaving(false);
+    }
+  }
+
   async function toggleAutoDiscovery(next: boolean) {
     setAutoDiscoverySaving(true);
     try {
@@ -704,6 +826,7 @@ export function Preferences({ administrative = false }: { administrative?: boole
           {<ClusterLogsPanel enabled={node.data?.cluster_logs_enabled ?? false} authority={node.data?.cluster_logs_authority ?? false} busy={logsSaving} onToggle={(next) => void toggleLogs(next)} />}
           <NetworkChatPanel enabled={node.data?.network_chat_enabled ?? false} authority={node.data?.network_chat_authority ?? false} busy={networkChatSaving} onToggle={(next) => void toggleNetworkChat(next)} />
           {networkInfo.data && <RelayPolicyPanel policy={relayPolicy} workerRelays={workerRelays} authority={node.data?.quic_authority ?? false} busy={relayPolicySaving} onChange={(next) => void saveRelayPolicy(next)} onWorkerRelaysChange={(next) => void saveRelayPolicy(relayPolicy, next)} />}
+          {networkInfo.data && <LanDiscoveryPanel mode={lanMode} until={lanUntil} authority={node.data?.quic_authority ?? false} busy={lanSaving} onChange={(next, minutes) => void saveLanDiscovery(next, minutes)} />}
           {autoDiscoveryLoaded && <AutoDiscoveryPanel status={autoDiscovery} authority={node.data?.quic_authority ?? false} busy={autoDiscoverySaving} onToggle={(next) => void toggleAutoDiscovery(next)} />}
         </> : <>
           <PasswordPanel />

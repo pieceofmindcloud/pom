@@ -329,6 +329,15 @@ Per-file list:
   works for another network, `components/DeployTabs.tsx` shows a notice in
   place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
   second confirmation before a worker join unloads the own slice.
+- `MyMachine.tsx` LAN panel (`lan-discovery`): reads
+  `GET /api/ui/lan-discovery` every 30 s and says, per network with a mode
+  on, whether this machine advertises or listens on the LAN and until when.
+  `Preferences.tsx` `LanDiscoveryPanel` (Administrative preferences, after the
+  relay policy): off, a pairing window (5 to 60 minutes, with its end and
+  "Close now") or always on, posted to `/api/ui/network/lan-discovery`; a
+  window that ended reads as off; read-only outside the principal.
+  `components/LobbyChat.tsx` offers the principal's LAN address
+  (`lobby-lan-address`) when the lobby cannot reach the network.
 - `MyMachine.tsx` - "My Machine" (route `/config/my-machine`, its own
   entry in the Network menu, also accessible to `visitor`). It contains exactly what
   left `NetworkSettings.tsx`: the "This machine" panel (hostname, `node_id`,

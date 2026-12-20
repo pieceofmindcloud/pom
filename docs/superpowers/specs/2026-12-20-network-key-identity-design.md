@@ -92,10 +92,18 @@ key every node knows.
    `Option`/fallback on the document's `setup` goes away.
 8. **No migration code** (the operator's rule for this line). What survives a
    build change and what is lost is listed in section 6.
-9. **Recovery is the key file.** This spec adds no key backup feature. The
-   guides (`docs/guides/concepts/`, the My Machine screen's guide) state that
-   `.pom-node.key` *is* the machine and its network, and that losing it loses
-   the network. A backup and restore feature, if wanted, is its own spec.
+9. **Recovery is a machine backup.** The node key file *is* the machine and
+   its network. This spec adds a passphrase-encrypted backup of it, plus the
+   network's authority state, on My Machine, and a restore at first run
+   (section 4.4). The guides say that losing both the machine and its backup
+   loses the network.
+
+Decisions 3 and 8 and section 6 were confirmed by the operator on
+2026-12-20:
+- memberships are re-joined;
+- secondary admins are promoted again;
+- the change ships inside protocol 4;
+- a backup feature is part of this spec.
 
 ## 4. Design
 
@@ -245,12 +253,64 @@ pub(crate) struct NetworkCard {
   - `docs/guides/screens/{networks,administration,sharing}.md` and
     `concepts/profiles.md`.
 
+### 4.4 Machine backup and restore
+
+The backup holds what makes this machine itself and what makes it the
+principal of its network:
+- `.pom-node.key`;
+- the signed card and roster;
+- the admission list and its ban records;
+- the revocation ledger;
+- the connection key;
+- the network settings (`NetworkSettings` as saved in `pom.db`);
+- the machine name.
+
+It holds no models, no API keys (an API key never leaves its node), no
+provider secrets, no conversation history and no remote memberships, which
+the restored machine re-joins.
+
+- **Format.** One JSON file, `<slug>-machine-backup.json`:
+  `{version: 1, kdf: {alg: "argon2id", m, t, p, salt}, nonce, ciphertext}`.
+  The payload is serialized JSON sealed with XChaCha20-Poly1305 under a key
+  Argon2id derives from the passphrase. Both crates are already
+  dependencies. The passphrase has at least 12 characters, and it is never
+  stored or logged.
+- **Making it.** `POST /api/ui/machine/backup {passphrase, password}`
+  (`LocalOnly`) re-checks the operator's human password, because the session
+  cookie alone must not be enough to take the machine's identity away. It
+  answers the file as a download. My Machine gets a "Back up this machine"
+  card that says:
+  - what the file restores;
+  - that the file plus its passphrase are the network;
+  - that a restore must never run while the old machine still runs.
+- **Restoring.** The first run wizard offers "Restore from a backup" beside
+  naming the machine. `POST /api/ui/machine/restore` (multipart: the file
+  and the passphrase) is accepted only while no `pom.json` exists, and only
+  from loopback (`serve::PeerAddr`, never `admin_exposure` or
+  `X-Forwarded-For`). It does three things:
+  1. writes `.pom-node.key` and the state;
+  2. signs a new card with `seq + 1`, so members prefer the restored copy;
+  3. restarts the node the way the wizard's save does.
+
+  A wrong passphrase or a damaged file is `400 backup_unreadable`, with no
+  detail of which.
+- **Two copies of one key.** If the old machine comes back, two endpoints
+  hold one iroh id, which breaks dialing for both. The restore screen and the
+  guide say to wipe or retire the old machine first. Detection is out of
+  scope.
+- **When the backup goes stale.** Admissions, bans and roster changes made
+  after a backup are not in it. My Machine shows the date of the last backup,
+  and a dot when the roster or admission list changed since then. That needs
+  a `last_backup_at` in `local_settings` and a comparison of the card and
+  roster `seq` with the values saved at backup time.
+
 ## 5. What this gives up (the gaps, accepted)
 
 1. **A change of owner that revokes the old owner.** Not possible: the old
    owner keeps the key. The answer is a new network.
-2. **A lost principal key loses the network.** That is true today too: a
-   transfer needs the old key. It is now stated in the guides.
+2. **A lost principal key loses the network** when there is no backup. That
+   is true today too: a transfer needs the old key. The backup (4.4) covers a
+   dead machine, and its passphrase is one more secret the operator keeps.
 3. **Freshness by counter, without history.** A node that missed a roster
    change keeps trusting a demoted admin until it hears a newer `seq`. That is
    the same window as today's chain. It cannot be rolled back, because
@@ -273,10 +333,11 @@ network move together. No code reads the old files.
 | Imported networks (`custom_networks`) | Dropped; import a fresh card |
 | A network that was transferred | Its id changes (it was the anchor's); its members re-join |
 
-The re-join of remote memberships is the costliest line. The alternative is a
-one-time reader that takes `primary.pubkey` from the old membership file. It
-is about 30 lines, and the next break removes it. Decision 8 says no. The
-release notes must say every membership is re-joined.
+Re-joining remote memberships is the costliest line. A one-time reader that
+takes `primary.pubkey` from each old membership file would have kept them
+working, at about 30 lines. The operator chose re-joining. The release notes
+must say every membership is re-joined and every secondary admin promoted
+again.
 
 Note: `network::NETWORK_PROTOCOL` stays 4. A protocol-4 build from before this
 change never shipped.
@@ -306,10 +367,23 @@ change never shipped.
      card. Then `npx tsc -b`, vitest and `npm run build`.
    - Docs: every file in 4.3, plus the protocol 4 release notes (section 6
      table).
+5. **Machine backup and restore (4.4).**
+   - Backend: the sealed format, the two routes and their guards.
+   - Tests:
+     - a backup round-trips the key and the state;
+     - a wrong passphrase is refused;
+     - restore is refused once `pom.json` exists, and refused off loopback;
+     - the restored card's `seq` is higher.
+   - Frontend: the My Machine card, the wizard's restore step, and the
+     "changed since the last backup" dot.
+   - Guides: `docs/guides/screens/my-machine*.md`, the first run guide and
+     `concepts/`.
 
 ## 8. Out of scope
 
-- A node key backup and restore feature (decision 9).
+- Detecting two running copies of one machine key.
+- Backing up models, API keys, provider secrets, conversations or remote
+  memberships.
 - Several principals or threshold signatures.
 - Changing workers' and visitors' vouches beyond the `net` field.
 - Hiding the principal's key from public listings: the `pk:` key is how a

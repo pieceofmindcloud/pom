@@ -21,14 +21,9 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/api/ui/network/trust-share", get(trust_share))
         .route("/api/ui/network/quic", post(save_quic))
-        .route("/api/ui/network/relay-policy", post(save_relay_policy))
-        .route("/api/ui/network/lan-discovery", post(save_lan_discovery))
+        .route("/api/ui/network/lan-window", post(save_lan_window))
         .route("/api/ui/network/logs", post(save_cluster_logs))
         .route("/api/ui/network/chat", post(save_network_chat))
-        .route(
-            "/api/ui/network/auto-discovery",
-            get(auto_discovery_status).post(save_auto_discovery),
-        )
         .route("/api/ui/cluster-logs", get(cluster_logs))
         .route("/api/ui/cluster-console", get(cluster_console))
         .route(

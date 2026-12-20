@@ -150,8 +150,9 @@ describe("MyMachine", () => {
       if (path === "/api/ui/lan-discovery") {
         return {
           networks: [
-            { network_id: "a", name: "Laboratório", own: true, mode: "always", lan_window_until: null, active: true, admin: true, advertising: true, listening: true },
-            { network_id: "b", name: "Vizinhos", own: false, mode: "off", lan_window_until: null, active: false, admin: false, advertising: false, listening: false },
+            { network_id: "a", name: "Laboratório", own: true, listing: "hidden", lan_window_until: null, listed: true, admin: true, advertising: true, listed_here: true, listening: false },
+            { network_id: "b", name: "Vizinhos", own: false, listing: "private", lan_window_until: null, listed: false, admin: false, advertising: false, listed_here: false, listening: true },
+            { network_id: "c", name: "Casa", own: false, listing: "private", lan_window_until: null, listed: false, admin: true, advertising: true, listed_here: false, listening: false },
           ],
         };
       }
@@ -160,6 +161,6 @@ describe("MyMachine", () => {
     mount();
     await screen.findByTestId("lan-discovery");
     const lines = screen.getAllByTestId("lan-discovery-line").map((line) => line.textContent);
-    expect(lines).toEqual(["Anunciando nesta rede local", "Desligado: nada na rede local"]);
+    expect(lines).toEqual(["Anunciando, e listada nesta rede local", "Escutando nesta rede local", "Anunciando para os membros nesta rede local"]);
   });
 });

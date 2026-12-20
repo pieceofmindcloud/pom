@@ -2212,7 +2212,7 @@ mod tests {
         {
             let mut config = state.auth.write().await;
             config.profile = NodeProfile::Admin;
-            config.network.visibility = crate::config::NetworkVisibility::Public;
+            config.network.listing = crate::config::NetworkListing::Public;
             config.connection_key = "local-admin-credential".into();
         }
         let response = admin_routes()

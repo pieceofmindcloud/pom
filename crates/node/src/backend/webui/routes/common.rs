@@ -245,6 +245,7 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/api/ui/network-chat/lobby/info", get(lobby_info))
         .route("/api/ui/lan-discovery", get(lan_discovery_status))
+        .route("/api/ui/lan-networks", get(lan_networks))
         .route(
             "/api/ui/network-chat/lobby/lan-address",
             post(lobby_lan_address),

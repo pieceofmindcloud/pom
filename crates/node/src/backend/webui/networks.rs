@@ -18,8 +18,8 @@ const TRUST_DOCUMENT_MAX_BYTES: usize = 256 * 1024;
 #[derive(Debug, Serialize)]
 pub struct PinnedNetwork {
     pub network: PublicNetworkView,
-    /// `local`, `private` or `public`, as the network declares it.
-    pub visibility: crate::config::NetworkVisibility,
+    /// Who can see the network, as its trust document declares it.
+    pub listing: crate::config::NetworkListing,
 }
 
 #[derive(Debug, Deserialize)]
@@ -42,9 +42,9 @@ pub(crate) fn network_from_trust_document(content: &str) -> anyhow::Result<Pinne
         .unwrap_or(&document.anchor.cluster_id)
         .to_string();
     Ok(PinnedNetwork {
-        visibility: setup
-            .map(|setup| setup.visibility)
-            .unwrap_or(crate::config::NetworkVisibility::Private),
+        listing: setup
+            .map(|setup| crate::config::NetworkListing::parse(&setup.visibility))
+            .unwrap_or_default(),
         network: PublicNetworkView {
             protocol: crate::network::NETWORK_PROTOCOL,
             cluster_id: document.anchor.cluster_id.clone(),
@@ -66,7 +66,9 @@ pub(crate) fn network_from_trust_document(content: &str) -> anyhow::Result<Pinne
             state: String::new(),
             city: String::new(),
             geo_label: String::new(),
-            access_policy: setup.map(|setup| setup.access_policy).unwrap_or_default(),
+            admission: setup
+                .map(|setup| crate::config::Admission::parse(&setup.access_policy))
+                .unwrap_or_default(),
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,
@@ -109,18 +111,15 @@ fn refusal(status: StatusCode, reason: &str, message: impl Into<String>) -> Resp
 }
 
 /// `GET /api/ui/networks/pinned` - this machine's network, whatever its
-/// visibility, and the imported ones.
+/// listing, and the imported ones.
 pub(super) async fn pinned_networks(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
 ) -> Response {
-    let visibility = state.auth.read().await.network.visibility;
+    let listing = state.auth.read().await.network.listing;
     let own = crate::gateway::local_network_view(&state)
         .await
-        .map(|network| PinnedNetwork {
-            network,
-            visibility,
-        });
+        .map(|network| PinnedNetwork { network, listing });
     let own_fingerprint = own.as_ref().map(|own| own.network.fingerprint.clone());
     let mut custom = custom_networks(&state.database);
     custom.retain(|entry| Some(&entry.network.fingerprint) != own_fingerprint.as_ref());

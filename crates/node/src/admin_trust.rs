@@ -148,8 +148,12 @@ pub(crate) struct TrustNetworkMetadata {
     pub(crate) public_name: String,
     #[serde(default)]
     pub(crate) organization: String,
-    pub(crate) visibility: crate::config::NetworkVisibility,
-    pub(crate) access_policy: crate::config::NetworkAccessPolicy,
+    /// `NetworkListing` as written (`as_str`), signed as it is: a chain
+    /// written by an earlier build keeps its words, and a value this build
+    /// does not know reads as the default (`NetworkListing::parse`).
+    pub(crate) visibility: String,
+    /// `Admission` as written, read the same way (`Admission::parse`).
+    pub(crate) access_policy: String,
     /// `pk:` keys of the dedicated relays the network uses. A key, never an
     /// address: the document carries nobody's IP. A joining node resolves the
     /// principal (and these relays) through pkarr at dial time.
@@ -435,8 +439,7 @@ impl AdminTrust {
 
     /// Identifier of the endpoint that this machine accepted out of band.
     ///
-    /// The value only serves to select the local chain. Admission still
-    /// requires the principal's full tuple in `admits_participant`.
+    /// The value only serves to select the local chain.
     pub(crate) fn cluster_id(&self) -> Option<String> {
         let document = self.document();
         validate_document(&document)
@@ -444,46 +447,11 @@ impl AdminTrust {
             .then(|| document.anchor.cluster_id)
     }
 
-    /// Is there a valid local chain anchored exactly at this `cluster_id`?
-    ///
-    /// Unlike [`Self::admits_participant`], it does not require the peer to have
-    /// a primary or secondary authority grant. It is the proof of
-    /// participation of `access_policy = anyone_with_anchor`: under that policy the
-    /// operator declared that holding the matching anchor is already the proof
-    /// of belonging, so an ordinary worker node that never received a grant
-    /// remains a legitimate participant. The peer's identity (node <-> key <->
-    /// endpoint id, and the Announce signed by that endpoint id) is checked separately by
-    /// the caller.
+    /// Is there a valid local chain anchored exactly at this `cluster_id`? A
+    /// peer announcing another network is no member, whatever it holds.
     pub(crate) fn anchors_cluster(&self, cluster_id: &str) -> bool {
         let document = self.document();
         validate_document(&document).is_ok() && document.anchor.cluster_id == cluster_id
-    }
-
-    /// Checks a participation proof against the already-validated chain.
-    ///
-    /// In the current format, the chain only has primary and secondary authority
-    /// grants. They are also the participation grants available
-    /// for discovery: the announced `profile` never replaces this proof.
-    pub(crate) fn admits_participant(
-        &self,
-        cluster_id: &str,
-        subject: &AuthorityPrincipal,
-    ) -> bool {
-        let document = self.document();
-        if validate_document(&document).is_err() || document.anchor.cluster_id != cluster_id {
-            return false;
-        }
-        if subject == &document.primary {
-            return true;
-        }
-        document.grants.iter().any(|grant| {
-            grant.subject == *subject
-                && grant.level == AdminLevel::Secondary
-                && !document.demotions.iter().any(|demotion| {
-                    demotion.subject == *subject
-                        && demotion.target_grant_hash == grant_hash(grant).unwrap_or_default()
-                })
-        })
     }
 
     /// Whether a trust file already exists on disk, even if unreadable. An unreadable
@@ -2305,8 +2273,8 @@ mod tests {
         document.setup = Some(TrustNetworkMetadata {
             public_name: "POM-ABCDE".into(),
             organization: String::new(),
-            visibility: crate::config::NetworkVisibility::Private,
-            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            visibility: "private".into(),
+            access_policy: "automatic".into(),
             relay_hints: Vec::new(),
             directory_replicas: Vec::new(),
         });
@@ -2322,17 +2290,6 @@ mod tests {
         let trust = AdminTrust::empty();
         let local = principal(1, "node", "peer");
         assert_eq!(trust.effective_authority(&local, NodeProfile::Admin), None);
-    }
-
-    #[test]
-    fn admission_requires_the_anchored_cluster_and_an_active_principal() {
-        let dir = TempDir::new();
-        let (trust, _, root) = boot(&dir.path().join("trust.json"));
-
-        assert!(trust.admits_participant("cluster", &root));
-        assert!(!trust.admits_participant("outro-cluster", &root));
-        assert!(!trust.admits_participant("cluster", &principal(2, "attacker", "peer-attacker")));
-        assert!(!AdminTrust::empty().admits_participant("cluster", &root));
     }
 
     #[test]

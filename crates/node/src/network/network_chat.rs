@@ -985,17 +985,17 @@ impl NetworkChat {
     pub async fn public_stats_enabled(&self) -> bool {
         let config = self.auth.read().await;
         config.network.public_stats
-            && config.network.visibility == crate::config::NetworkVisibility::Public
+            && config.network.listing == crate::config::NetworkListing::Public
     }
 
-    /// Whether this network has a lobby for non-members: discovery not off.
-    /// There is no switch, because the lobby is the only way in. A hidden
-    /// (private) network answers too: nobody lists it, and whoever was handed
-    /// its trust document reaches the principal by key. It does not depend on
-    /// the network Chat: with the Chat off the lobby still takes admission
-    /// requests, and only its conversation is closed (`enabled`).
+    /// Whether this network has a lobby for non-members: any admission but
+    /// Closed. A private network answers too: nobody lists it, and whoever
+    /// was handed its trust document reaches the principal by key. It does
+    /// not depend on the network Chat: with the Chat off the lobby still
+    /// takes admission requests, and only its conversation is closed
+    /// (`enabled`).
     pub async fn lobby_enabled(&self) -> bool {
-        self.auth.read().await.network.visibility != crate::config::NetworkVisibility::Local
+        self.auth.read().await.network.admission != crate::config::Admission::Closed
     }
 
     /// Whether visitors take part in the network Chat
@@ -1005,10 +1005,10 @@ impl NetworkChat {
     }
 
     /// Whether an admission request is approved on arrival, with no admin
-    /// deciding it (`NetworkAccessPolicy::AutoApprove`).
+    /// deciding it (`Admission::Automatic`).
     pub async fn auto_approves(&self) -> bool {
-        self.auth.read().await.network.access_policy
-            == crate::config::NetworkAccessPolicy::AutoApprove
+        self.auth.read().await.network.admission
+            == crate::config::Admission::Automatic
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ChatEvent> {

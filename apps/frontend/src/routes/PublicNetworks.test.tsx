@@ -8,6 +8,7 @@ import { resetPublicStatsCache } from "../lib/publicStats";
 import { latencyBand, PublicNetworks } from "./PublicNetworks";
 
 const mocks = vi.hoisted(() => ({
+  lanNetworks: [] as Array<{ key: string; name: string; admins: Record<string, string[]>; member: boolean }>,
   memberships: undefined as unknown,
   chatOpen: false as boolean,
   chatUnread: 0,
@@ -85,6 +86,7 @@ vi.mock("../lib/queries", () => ({
   useNetworkInfo: () => mocks.networkInfo,
   useInvalidate: () => () => undefined,
   useMemberships: () => ({ data: mocks.memberships }),
+  useLanNetworks: () => ({ data: mocks.lanNetworks }),
 }));
 // The network Chat tab: its screen, the address and the unread counts.
 vi.mock("./NetworkChat", () => ({ NetworkChat: () => <p>network chat screen</p> }));
@@ -116,7 +118,7 @@ const networks = [
     country_name: "Brasil",
     city: "Curitiba",
     geo_label: "br.curitiba",
-    access_policy: "authorized" as const,
+    admission: "ask" as const,
     location: { latitude: -25.43, longitude: -49.27 },
     discovered_via: "pkarr",
   },
@@ -135,7 +137,7 @@ const networks = [
     country_name: "Brasil",
     city: "São Paulo",
     geo_label: "br.sao-paulo",
-    access_policy: "authorized" as const,
+    admission: "ask" as const,
     location: null,
     discovered_via: "pkarr",
   },
@@ -154,7 +156,7 @@ const networks = [
     country_name: "Portugal",
     city: "Lisboa",
     geo_label: "pt.lisboa",
-    access_policy: "authorized" as const,
+    admission: "ask" as const,
     location: null,
     discovered_via: "pkarr",
   },
@@ -469,11 +471,11 @@ describe("PublicNetworks", () => {
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
-      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", visibility: "local", access_policy: "local_only", accepted_enrollments: [], public_stats: false, location: null },
+      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "private", admission: "closed", connections: "own_relays", accepted_enrollments: [], public_stats: false, location: null },
     } as never;
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "local" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "private" }, custom: [] });
       return Promise.reject(new Error("no local network"));
     });
     mocks.post.mockImplementation((_path: string, body: unknown) => Promise.resolve({ can_edit: true, network: body }));
@@ -499,21 +501,25 @@ describe("PublicNetworks", () => {
     fireEvent.click(await screen.findByTestId("network-quick-setup-row"));
     const wizard = await screen.findByTestId("network-quick-setup");
     // Publishing is the suggestion.
-    expect(within(wizard).getByRole("radio", { name: /Pública/ }).getAttribute("aria-checked")).toBe("true");
+    expect(within(wizard).getByTestId("listing-public").getAttribute("aria-checked")).toBe("true");
     // Hidden needs neither the place nor the stats.
-    fireEvent.click(within(wizard).getByRole("radio", { name: /Oculta/ }));
+    fireEvent.click(within(wizard).getByTestId("listing-hidden"));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     fireEvent.change(within(wizard).getByLabelText(/^Descrição/), { target: { value: "Rede da casa" } });
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    expect(within(wizard).getByRole("radio", { name: /Aprovados por um administrador/ }).getAttribute("aria-checked")).toBe("true");
+    // A network that stood alone starts asking an admin.
+    expect(within(wizard).getByTestId("admission-ask").getAttribute("aria-checked")).toBe("true");
     expect(within(wizard).queryByText(/Publicar modelos servidos/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    expect(within(wizard).getByTestId("connections-own_relays").getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     expect(within(wizard).getByTestId("quick-setup-review").textContent).toContain("Oculta");
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
 
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/settings", expect.objectContaining({
-      visibility: "private",
-      access_policy: "authorized",
+      listing: "hidden",
+      admission: "ask",
+      connections: "own_relays",
       accepted_enrollments: ["worker", "visitor"],
       description: "Rede da casa",
     })));
@@ -525,12 +531,12 @@ describe("PublicNetworks", () => {
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
-      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", visibility: "local", access_policy: "local_only", accepted_enrollments: [], public_stats: false, location: null },
+      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "private", admission: "closed", connections: "own_relays", accepted_enrollments: [], public_stats: false, location: null },
     } as never;
     const relay = { everyone: false, cluster: true, transfers: true, fixed: { everyone: false, no_cluster: false, no_transfers: false }, reachable: true, serving: true };
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "local" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "private" }, custom: [] });
       if (path === "/api/ui/network/relay") return Promise.resolve(relay);
       return Promise.reject(new Error("no local network"));
     });
@@ -539,10 +545,9 @@ describe("PublicNetworks", () => {
 
     fireEvent.click(await screen.findByTestId("network-quick-setup-row"));
     const wizard = await screen.findByTestId("network-quick-setup");
-    fireEvent.click(within(wizard).getByRole("radio", { name: /Desligada/ }));
-    await waitFor(() => expect(within(wizard).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1Descoberta", "2Informações", "3Relé", "4Revisão"]));
-    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    fireEvent.click(within(wizard).getByTestId("listing-private"));
+    await waitFor(() => expect(within(wizard).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1Visibilidade", "2Informações", "3Quem pode entrar", "4Conexões", "5Relé", "6Revisão"]));
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     // Relaying for any network is a public network's role: a network with
     // discovery off neither gets it suggested nor may pick it.
     const everyone = within(wizard).getByTestId("relay-everyone") as HTMLInputElement;
@@ -563,11 +568,11 @@ describe("PublicNetworks", () => {
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
-      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", visibility: "local", access_policy: "local_only", accepted_enrollments: [], public_stats: false, location: null },
+      network: { public_name: "Minha rede", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "private", admission: "closed", connections: "own_relays", accepted_enrollments: [], public_stats: false, location: null },
     } as never;
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "local" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "private" }, custom: [] });
       if (path === "/api/ui/network/relay") return Promise.resolve({ everyone: false, cluster: true, transfers: true, fixed: { everyone: false, no_cluster: false, no_transfers: false }, reachable: false, serving: false });
       return Promise.reject(new Error("no local network"));
     });
@@ -576,11 +581,10 @@ describe("PublicNetworks", () => {
 
     fireEvent.click(await screen.findByTestId("network-quick-setup-row"));
     const wizard = await screen.findByTestId("network-quick-setup");
-    fireEvent.click(within(wizard).getByRole("radio", { name: /Desligada/ }));
+    fireEvent.click(within(wizard).getByTestId("listing-private"));
     await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("/api/ui/network/relay", undefined));
-    expect(within(wizard).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1Descoberta", "2Informações", "3Revisão"]);
-    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    expect(within(wizard).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1Visibilidade", "2Informações", "3Quem pode entrar", "4Conexões", "5Revisão"]);
+    for (let step = 0; step < 4; step += 1) fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     expect(within(wizard).getByTestId("quick-setup-review").textContent).not.toContain("Relé");
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/settings", expect.anything()));
@@ -592,11 +596,11 @@ describe("PublicNetworks", () => {
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
-      network: { public_name: "", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", visibility: "private", access_policy: "authorized", accepted_enrollments: ["worker"], public_stats: false, location: null },
+      network: { public_name: "", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "hidden", admission: "ask", connections: "own_relays", accepted_enrollments: ["worker"], public_stats: false, location: null },
     } as never;
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "private" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "hidden" }, custom: [] });
       return Promise.reject(new Error("no local network"));
     });
     render(<LocaleProvider initialLocale="pt-BR"><PublicNetworks /></LocaleProvider>);
@@ -604,8 +608,8 @@ describe("PublicNetworks", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Configuração rápida", hidden: false }));
     const wizard = await screen.findByTestId("network-quick-setup");
     // A hidden network keeps its choice; going public is one click.
-    expect(within(wizard).getByRole("radio", { name: /Oculta/ }).getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(wizard).getByRole("radio", { name: /Pública/ }));
+    expect(within(wizard).getByTestId("listing-hidden").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(within(wizard).getByTestId("listing-public"));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     const next = screen.getByRole("button", { name: "Próxima" }) as HTMLButtonElement;
     expect(next.disabled).toBe(true);
@@ -615,6 +619,7 @@ describe("PublicNetworks", () => {
     // The role kept from before stays the only one.
     expect((within(wizard).getByRole("checkbox", { name: /^Visitante\s*Usam/ }) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     expect(within(wizard).getByTestId("location-editor")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Próxima" }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -622,10 +627,10 @@ describe("PublicNetworks", () => {
   it("offers no quick setup on a published network or to a member that is not its principal", async () => {
     const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own" };
     mocks.node.data = { authority_level: "secondary" };
-    mocks.networkInfo.data = { can_edit: false, network: { visibility: "local", accepted_enrollments: [] } } as never;
+    mocks.networkInfo.data = { can_edit: false, network: { listing: "private", accepted_enrollments: [] } } as never;
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "local" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "private" }, custom: [] });
       return Promise.reject(new Error("no local network"));
     });
     render(<LocaleProvider initialLocale="pt-BR"><PublicNetworks /></LocaleProvider>);
@@ -653,7 +658,7 @@ describe("PublicNetworks", () => {
     const own = { ...networks[0], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own" };
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve(many);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, visibility: "public" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "public" }, custom: [] });
       if (path.startsWith("/api/public/networks/locate?")) return Promise.resolve({ reachability: "direct", relays: 0 });
       return Promise.reject(new Error("no local network"));
     });
@@ -964,7 +969,7 @@ describe("PublicNetworks", () => {
   it("keeps this machine's network and the imported ones on top, apart from the public ones", async () => {
     const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own", trust_document: "{\"own\":true}" };
     const custom = { ...networks[1], fingerprint: "fingerprint-custom", name: "Rede privada", publisher_key: "pk:custom", discovered_via: "custom", trust_document: "{\"custom\":true}" };
-    let pinned = { own: { network: own, visibility: "local" }, custom: [{ network: custom, visibility: "private" }] };
+    let pinned = { own: { network: own, listing: "private" }, custom: [{ network: custom, listing: "private" }] };
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve(networks);
       if (path === "/api/ui/networks/pinned") return Promise.resolve(pinned);
@@ -982,7 +987,7 @@ describe("PublicNetworks", () => {
     expect(kinds).toEqual(["own", "custom", "public", "public", "public"]);
     // Before each name, the discovery icon of Network settings.
     const visibilities = screen.getAllByTestId("network-visibility-icon").map((icon) => icon.getAttribute("data-visibility"));
-    expect(visibilities).toEqual(["local", "private", "public", "public", "public"]);
+    expect(visibilities).toEqual(["private", "private", "public", "public", "public"]);
     const ownRow = screen.getByTestId("network-row-fingerprint-own");
     expect(within(ownRow).getByText("Your network")).toBeTruthy();
     // The machine's own network offers neither joining nor removal.
@@ -1030,7 +1035,7 @@ describe("PublicNetworks", () => {
 
   it("adds a private network from a trust document file", async () => {
     const custom = { ...networks[1], fingerprint: "fingerprint-custom", name: "Rede privada", publisher_key: "pk:custom", discovered_via: "custom" };
-    let pinned: { own: null; custom: { network: typeof custom; visibility: string }[] } = { own: null, custom: [] };
+    let pinned: { own: null; custom: { network: typeof custom; listing: string }[] } = { own: null, custom: [] };
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
       if (path === "/api/ui/networks/pinned") return Promise.resolve(pinned);
@@ -1038,7 +1043,7 @@ describe("PublicNetworks", () => {
       return Promise.reject(new Error("no local network"));
     });
     mocks.post.mockImplementation(() => {
-      pinned = { own: null, custom: [{ network: custom, visibility: "private" }] };
+      pinned = { own: null, custom: [{ network: custom, listing: "private" }] };
       return Promise.resolve(pinned.custom[0]);
     });
     render(<LocaleProvider initialLocale="en"><PublicNetworks /></LocaleProvider>);
@@ -1050,6 +1055,31 @@ describe("PublicNetworks", () => {
     fireEvent.change(screen.getByTestId("network-import-file"), { target: { files: [file] } });
     await screen.findByText("Rede privada");
     expect(mocks.post).toHaveBeenCalledWith("/api/ui/networks/custom", { trust_document: "{\"anchor\":{}}" });
+  });
+
+  it("lists the networks on this LAN apart and opens a lobby with the one picked", async () => {
+    mocks.lanNetworks = [
+      { key: "pk:lab", name: "Laboratório", admins: { "pk:lab": ["192.168.1.20:42778"] }, member: false },
+      { key: "pk:mine", name: "Já sou membro", admins: { "pk:mine": [] }, member: true },
+    ];
+    mocks.get.mockImplementation((path: string) => {
+      if (path === "/api/public/networks") return Promise.resolve(networks);
+      if (path.startsWith("/api/public/networks/locate?")) return Promise.resolve({ reachability: "direct", relays: 0 });
+      if (path.startsWith("/api/ui/network-chat/lobby?")) {
+        return Promise.resolve({ accepted: true, error: null, node_id: "me", card: { hostname: "eu", os: "linux", arch: "x86_64", cpu_count: 4, ram_total_mb: 8192, gpus: [] }, messages: [], admission: null });
+      }
+      return Promise.reject(new Error("no local network"));
+    });
+    render(<LocaleProvider initialLocale="pt-BR"><PublicNetworks /></LocaleProvider>);
+
+    const section = await screen.findByTestId("lan-networks");
+    // A network this machine already belongs to is not offered.
+    expect(within(section).getAllByTestId("lan-network").map((row) => row.textContent)).toEqual([expect.stringContaining("Laboratório")]);
+    expect(within(section).getByText(/192\.168\.1\.20/)).toBeTruthy();
+    fireEvent.click(within(section).getByTestId("lan-network-talk"));
+    await screen.findByRole("region", { name: "Lobby de Laboratório" });
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("/api/ui/network-chat/lobby?key=pk%3Alab", { auth: true }));
+    mocks.lanNetworks = [];
   });
 
   it("opens lobbies in place of the list, keeps them open in tabs and goes back to the networks", async () => {

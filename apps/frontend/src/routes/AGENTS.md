@@ -32,12 +32,10 @@ Per-file list:
   gate (a dark panel with the mark and the animated step trail like the site's
   nodes). Three steps for the administrator (Start, Network, Invitation) and two
   for node and inference (Start, Join), defined in `setupWizardFlow.ts`.
-  It only asks for the role, the machine name, the network's name and visibility (private or
-  public; the location, through `LocationEditor`, only on the public one) and, for whoever joins, the root and the key -
-  brought by the local discovery (`LocalDiscoveryPanel`) or pasted in
-  `TrustFields`, which only mounts when the manual block is opened. In the invitation, every
-  computer looking for the network appears in `DiscoveredMachineCard` with name,
-  system, IP (from the LAN, only in the local wizard), CPU, RAM and GPU. The admin's
+  It only asks for the role, the machine name, the network's name and listing (private or
+  public; the location, through `LocationEditor`, only on the public one) and, for whoever joins, the root and the key,
+  pasted in `TrustFields`, which only mounts when the manual block is opened
+  (its LAN handshake was deleted with protocol 4). The admin's
   preferred address is optional and never pre-filled: the network is found by
   the principal's key, and neither the trust root nor joining from Public
   networks brings an IP bootstrap. When the wizard was opened from Public
@@ -167,32 +165,29 @@ Per-file list:
   local preferences **and** from this machine's identity, which lives in
   `MyMachine.tsx` (route `/config/my-machine`). Node and infer get a
   read-only read with the name, description, rules, organization, channels,
-  visibility and location; an authorized administrator may edit the whole
+  the three answers and location; an authorized administrator may edit the whole
   block. Editing writes on the node, propagates the signed envelope to the peers and
   updates the public discovery. The editable block asks the questions of the
   Networks screen's quick setup, in the same order and drawing, with the
   components `../components/NetworkQuickSetup.tsx` exports (`SetupSection`,
-  `DiscoveryChoices`, `InfoFields`, `AccessFields` with `full`, then
-  `LocationEditor`): discovery, information, who can join, location, and
-  last this machine's relay (`RelayOptions` with `section`, saved at once,
-  not by the Save button), only when the internet reaches this machine. Who
-  cannot edit the network gets the relay as a panel below the read-only
-  block, under the same condition. It
-  includes "Accepting new members", one card per `EnrollmentRole`
-  (`ENROLLMENT_ROLES` in `lib/types.ts`) with its icon; unchecking all of them
-  advertises the network as closed. "Visitors can use the network Chat"
-  (`chat_visitors`, off by default) sits beside it.
-  There is no lobby option: the lobby follows discovery. "Who can join"
-  (`access_policy`) and "Accepting new members" are shown only with discovery
-  on or hidden, and the published stats only on a public network; with
-  discovery off they are not rendered at all. The location editor and the
-  geographic label are rendered only on a public network, the only kind the
-  directory places on a map. "Who can join" offers "Approved
-  by an admin", "Anyone without approval" (`auto_approve`, its warning is the
-  choice's own text) and "This machine only"; a network still on the legacy
-  open mode sees it as a fourth choice. Discovery offers
-  "Hidden" (`private`) again: no relay lists the network, and another machine
-  reaches it by importing its trust document on the Networks screen. The leave
+  `DiscoveryChoices`, `InfoFields`, `AccessFields`, `ConnectionsChoices`,
+  then `LocationEditor`): who sees it (private, hidden - listed on the LAN -,
+  public; under a network saved as private, `components/LanWindowControl.tsx`
+  "Show on this LAN for N minutes", the pairing window, posted at once to
+  `/api/ui/network/lan-window`), information, who can join (closed, ask an
+  admin, automatic - its warning is the choice's own text), how machines
+  connect (direct only with its NAT warning, this network's relays with
+  "Workers relay for the members too", any relay), location (public only),
+  and last this machine's relay (`RelayOptions` with `section`, saved at
+  once, not by the Save button), only when the internet reaches this
+  machine. Who cannot edit the network gets the relay as a panel below the
+  read-only block, under the same condition. It includes "Accepting new
+  members", one card per `EnrollmentRole` (`ENROLLMENT_ROLES` in
+  `lib/types.ts`) with its icon, hidden on a closed network; unchecking all
+  of them advertises the network as closed. "Visitors can use the network
+  Chat" (`chat_visitors`, off by default) sits beside it. The published
+  stats, the location editor and the geographic label are rendered only on a
+  public network, the only kind the directory places on a map. The leave
   action ("Return to my own network", `POST /api/ui/network/leave`) is not
   drawn on the machine's own network (`NodeInfo.own_network`;
   `standby_network` is always `null` since standby was retired): that network
@@ -330,14 +325,12 @@ Per-file list:
   place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
   second confirmation before a worker join unloads the own slice.
 - `MyMachine.tsx` LAN panel (`lan-discovery`): reads
-  `GET /api/ui/lan-discovery` every 30 s and says, per network with a mode
-  on, whether this machine advertises or listens on the LAN and until when.
-  `Preferences.tsx` `LanDiscoveryPanel` (Administrative preferences, after the
-  relay policy): off, a pairing window (5 to 60 minutes, with its end and
-  "Close now") or always on, posted to `/api/ui/network/lan-discovery`; a
-  window that ended reads as off; read-only outside the principal.
-  `components/LobbyChat.tsx` offers the principal's LAN address
-  (`lobby-lan-address`) when the lobby cannot reach the network.
+  `GET /api/ui/lan-discovery` every 30 s and says, per network, whether this
+  machine advertises to the members, is also listed on the LAN (and until
+  when, for a pairing window) or listens. `components/LobbyChat.tsx` offers
+  the principal's LAN address (`lobby-lan-address`) when the lobby cannot
+  reach the network. The Networks screen's "On this LAN" section is
+  `components/LanNetworks.tsx` (`useLanNetworks`, `lib/lanNetworks.ts`).
 - `MyMachine.tsx` - "My Machine" (route `/config/my-machine`, its own
   entry in the Network menu, also accessible to `visitor`). It contains exactly what
   left `NetworkSettings.tsx`: the "This machine" panel (hostname, `node_id`,
@@ -1011,14 +1004,10 @@ other Chat test files mock `McpClient.connect` to fail at once.
   toggles the HTTP/3 preference in `POST /api/ui/network/quic` with the same
   authority control. The access password is a human credential and is not the
   cluster `connection_key`. The route `/config/preferences/admin` renders
-  only QUIC, process logs between nodes, the network chat, the relay policy
-  (`RelayPolicyPanel`: all / only this network's / none, plus the
-  "Workers relay for the members too" switch (`worker_relays`, hidden on
-  "none"), read from `useNetworkInfo`, saved together through
-  `POST /api/ui/network/relay-policy`, editable by the principal only, with
-  the NAT warning on "none") and the
-  local discovery switch, off by default; the normal route keeps
-  exposure and thermal protection; Storage only has a menu entry.
+  only QUIC, process logs between nodes and the network chat (the relay
+  policy and the LAN switches became Network settings' connections and
+  listing questions); the normal route keeps exposure and thermal
+  protection; Storage only has a menu entry.
 - `NotFound.tsx` - 404 fallback with a link back to `/`.
 - `Forbidden.tsx` - the screen the active profile does not open. It is not `NotFound`: the
   address exists, what is missing is the profile, so the text names the active profile and

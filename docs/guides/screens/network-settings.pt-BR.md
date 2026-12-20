@@ -1,25 +1,27 @@
 ---
 id: screen-network-settings
 label: Informações da rede
-summary: Como os outros acham a sua rede, quem pode entrar e onde ela fica
+summary: Quem vê a sua rede, quem pode entrar, como as máquinas se conectam e onde ela fica
 title: Informações da rede
 route: /config/network
 order: 220
 ---
 
 :::lead
-Esta tela é o retrato da rede em que esta máquina está: como outras máquinas a encontram, o que ela diz a elas, quem pode entrar e em que papel, e onde ela fica. Um administrador autorizado edita; os demais leem.
+Esta tela é o retrato da rede em que esta máquina está: quem a vê, o que ela diz a eles, quem pode entrar e em que papel, como as máquinas se conectam, e onde ela fica. Um administrador autorizado edita; os demais leem.
 :::
 
-![Informações da rede: a escolha de descoberta e o nome público, a organização e a descrição da rede.](../images/pt-BR/network-settings.webp)
+![Informações da rede: quem vê a rede e o nome público, a organização e a descrição dela.](../images/pt-BR/network-settings.webp)
 
 :::steps
-### Como os outros acham esta rede
-**Pública** lista a rede no diretório público, onde outros a encontram e pedem para entrar. **Oculta** deixa fora das listas: só uma máquina que importa o arquivo de confiança dela pode pedir. **Desligada** a mantém só nesta máquina. Uma instalação nova começa com a descoberta desligada.
+### Quem vê esta rede
+**Privada** não aparece em lugar nenhum: uma máquina nova entra com um convite ou o arquivo de confiança. Serve para o cluster de uma equipe ou empresa, ou uma máquina sozinha, e é como uma instalação nova começa. **Oculta - listada nesta rede local** aparece na tela Redes de toda máquina da mesma rede local, que então fala direto com os administradores, sem nada ir para a internet: um laboratório, um escritório, uma casa. **Pública** é listada na rede local e no diretório público, onde qualquer máquina POM a encontra. Numa rede privada, **Mostrar nesta rede local por N minutos** abre uma janela de pareamento: a rede fica listada na rede local até a janela fechar sozinha, tempo para trazer uma máquina.
 ### Conte sobre a sua rede
 O nome público, a organização, a descrição e as regras são o que os outros leem antes de pedir para entrar. Descrição e regras aceitam Markdown.
 ### Quem pode entrar
-Aprovado por um administrador, qualquer um sem aprovação, ou só esta máquina - e quais papéis são aceitos: worker, visitante, administrador. Desmarcar todos os papéis anuncia a rede como fechada.
+**Fechada**: ninguém novo, e os membros atuais continuam funcionando. **Perguntar a um administrador**: cada pedido espera um administrador aprovar. **Automática**: todo pedido para um papel aceito é aprovado ao chegar, sem um administrador olhar - para uma rede oculta numa rede local confiável. Depois, quais papéis são aceitos: worker, visitante, administrador. Desmarcar todos os papéis anuncia a rede como fechada.
+### Como as máquinas se conectam
+O direto é sempre tentado primeiro; isto diz o que vem depois. **Só direto** usa a rede local, uma VPN, um endereço público ou uma porta aberta, e nenhum terceiro vê o tráfego, mas uma máquina atrás de NAT não entra de fora. **Os relays desta rede** (o padrão) deixa só os administradores, os relays dedicados e, se você permitir, os workers fazerem relay. **Qualquer relay** inclui os relays públicos, para máquinas atrás de NATs difíceis. Um relay não lê o tráfego, mas vê quais máquinas falam, quando e quanto.
 ### Onde ela fica
 Numa rede pública, a localização num mapa, que o diretório usa para a distância entre redes.
 :::
@@ -42,7 +44,7 @@ Uma mudança é escrita neste nó, assinada, enviada a cada peer e publicada no 
 :::
 
 :::deep docs/subsystems/p2p-network.md
-Descoberta, relés e travessia de NAT
+Listagem, relés e travessia de NAT
 :::
 
 :::deep docs/subsystems/security-model.md

@@ -377,7 +377,7 @@ mod tests {
             state: String::new(),
             city: city.to_string(),
             geo_label: String::new(),
-            access_policy: Default::default(),
+            admission: Default::default(),
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,

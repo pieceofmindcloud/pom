@@ -4381,7 +4381,7 @@ mod replicated_admin_logs_tests {
             "country_name": "Brasil",
             "city": "Curitiba",
             "geo_label": "br.curitiba",
-            "access_policy": "anyone_with_anchor",
+            "admission": "automatic",
             "location": null,
             "discovered_via": "node",
         }))
@@ -4416,7 +4416,7 @@ mod replicated_admin_logs_tests {
                 "country_name": "Japan",
                 "city": "Tokyo",
                 "geo_label": "com.jp.tokyo.node",
-                "access_policy": "anyone_with_anchor",
+                "admission": "automatic",
                 "location": location.map(|(latitude, longitude)| serde_json::json!({
                     "latitude": latitude,
                     "longitude": longitude,
@@ -4458,7 +4458,7 @@ mod replicated_admin_logs_tests {
             state: String::new(),
             city: "Curitiba".into(),
             geo_label: "br.curitiba".into(),
-            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            admission: crate::config::Admission::Automatic,
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,
@@ -4495,7 +4495,7 @@ mod replicated_admin_logs_tests {
     #[tokio::test]
     async fn private_node_lists_a_federated_record_without_private_p2p_candidates() {
         let state = testkit::state_with("private-node", vec![]).await;
-        state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+        state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
         let trust_document = serde_json::to_string(&state.admin_trust.document())
             .expect("test document must serialize");
         let network = crate::public_directory::PublicDirectoryNetwork {
@@ -4513,7 +4513,7 @@ mod replicated_admin_logs_tests {
             country_name: "Brasil".into(),
             city: "Curitiba".into(),
             geo_label: "br.curitiba".into(),
-            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            admission: crate::config::Admission::Automatic,
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,
@@ -4595,7 +4595,7 @@ mod replicated_admin_logs_tests {
     #[tokio::test]
     async fn a_withdrawal_takes_the_network_out_of_the_listing() {
         let state = testkit::state_with("host", vec![]).await;
-        state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+        state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
         let document = state.admin_trust.document();
         let network = crate::public_directory::PublicDirectoryNetwork {
             withdrawn: false,
@@ -4612,7 +4612,7 @@ mod replicated_admin_logs_tests {
             country_name: String::new(),
             city: String::new(),
             geo_label: String::new(),
-            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            admission: crate::config::Admission::Automatic,
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,
@@ -4856,7 +4856,6 @@ pub(crate) mod testkit {
             cache_type_v: crate::config::KvCacheType::F16,
             profile: crate::profile::NodeProfile::Worker,
             setup_pending: false,
-            local_auto_discovery: false,
             quic_enabled: false,
             cluster_logs_enabled: false,
             network_chat_enabled: false,

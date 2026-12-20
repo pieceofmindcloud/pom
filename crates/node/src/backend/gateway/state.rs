@@ -251,7 +251,7 @@ impl PkarrPublishHandle {
     async fn own_network_is_public(&self) -> bool {
         match self.network.admission_parts() {
             Some((auth, _)) => {
-                auth.read().await.network.visibility == crate::config::NetworkVisibility::Public
+                auth.read().await.network.listing == crate::config::NetworkListing::Public
             }
             None => false,
         }
@@ -1179,7 +1179,6 @@ pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo)
             .admin_trust
             .vouched_role(&peer.node_id, chrono::Utc::now().timestamp())
             == Some(EnrollmentRole::Worker)
-        || state.auth.read().await.network.open_admission()
 }
 
 /// Whether `peer` may consume this network's models: a visitor, or a worker
@@ -1187,19 +1186,12 @@ pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo)
 /// need-to-know workers spec, 12.3). A worker membership alone only serves.
 /// The entry node reads the setting it holds (the principal's, synced to the
 /// network); the newest roster vouch carries the same grant, re-signed when the
-/// setting changes. A network open to anyone with the anchor lets every member
-/// consume.
+/// setting changes.
 pub(crate) async fn peer_may_consume(state: &GatewayState, peer: &PeerInfo) -> bool {
     if peer_is_visitor(state, peer) {
         return true;
     }
-    let (open, workers_consume) = {
-        let auth = state.auth.read().await;
-        (auth.network.open_admission(), auth.network.workers_consume)
-    };
-    if open {
-        return true;
-    }
+    let workers_consume = state.auth.read().await.network.workers_consume;
     let now = chrono::Utc::now().timestamp();
     let roster_worker = state.network_chat.admitted_role(
         &peer.node_id,
@@ -2429,7 +2421,7 @@ mod pkarr_record_tests {
                     std::sync::Arc::new(tokio::sync::RwLock::new(
                         serde_json::from_value(serde_json::json!({
                             "profile": "admin",
-                            "network": {"visibility": visibility}
+                            "network": {"listing": visibility}
                         }))
                         .unwrap(),
                     )),
@@ -2485,11 +2477,11 @@ mod pkarr_record_tests {
         );
     }
 
-    /// A machine whose own network is local (discovery off) publishes no
+    /// A machine whose own network stands alone (detached) publishes no
     /// record, whatever it is a member of elsewhere.
     #[tokio::test]
-    async fn a_local_own_network_publishes_nothing() {
-        let local = handle("local", true).await;
+    async fn an_own_network_that_stands_alone_publishes_nothing() {
+        let local = handle("private", true).await;
         assert!(!local.publish_if_changed().await.unwrap());
     }
 

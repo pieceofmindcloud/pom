@@ -157,11 +157,6 @@ mod link;
 mod link_lab;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 mod linux_window;
-#[path = "network/local_discovery.rs"]
-mod local_discovery;
-#[cfg(test)]
-#[path = "network/local_discovery_tests.rs"]
-mod local_discovery_tests;
 #[cfg(target_os = "macos")]
 mod macos_status;
 mod mcp;
@@ -1327,7 +1322,6 @@ fn blank_config(gateway_port: u16, p2p_port: u16) -> config::Config {
         saved_at: None,
         profile: crate::profile::NodeProfile::Admin,
         setup_pending: true,
-        local_auto_discovery: false,
         // On from the start: a new network uses QUIC between its nodes and has
         // its Chat, and the principal can turn either off in the preferences.
         quic_enabled: true,
@@ -1403,23 +1397,6 @@ async fn start_setup_mode(
         preserved.unwrap_or_else(|| blank_config(gateway_port, setup_p2p_port)),
     ));
 
-    let setup_p2p_port = config.read().await.p2p_port;
-    let setup_socket =
-        tokio::net::UdpSocket::bind(SocketAddr::from(([0, 0, 0, 0], setup_p2p_port)))
-            .await
-            .with_context(|| format!("could not open local discovery on port {setup_p2p_port}"))?;
-    setup_socket.set_broadcast(true)?;
-    let local_discovery = crate::local_discovery::LocalDiscoveryRuntime::new(
-        Arc::new(setup_socket),
-        SocketAddr::from(([255, 255, 255, 255], setup_p2p_port)),
-    );
-    {
-        let discovery = local_discovery.clone();
-        tokio::spawn(async move {
-            discovery.run_receive_loop().await;
-        });
-    }
-
     // The same interface the configured node serves, so setup is not a second
     // look-and-feel to maintain. The app notices it is in setup mode because
     // `/api/ui/node` is not among the routes here.
@@ -1444,18 +1421,6 @@ async fn start_setup_mode(
             "/api/setup/health",
             axum::routing::post(webui::get_setup_health),
         )
-        .route(
-            "/api/setup/auto-discovery/status",
-            get(webui::get_setup_auto_discovery_status),
-        )
-        .route(
-            "/api/setup/auto-discovery/start",
-            axum::routing::post(webui::start_setup_auto_discovery),
-        )
-        .route(
-            "/api/setup/auto-discovery/search",
-            axum::routing::post(webui::search_setup_auto_discovery),
-        )
         .route("/api/setup/save", axum::routing::post(webui::save_setup))
         .route(
             "/api/setup/public-networks",
@@ -1467,11 +1432,7 @@ async fn start_setup_mode(
         )
         .route("/api/setup/lobby/info", get(webui::setup_lobby_info))
         .merge(crate::webapp::routes())
-        .with_state(webui::SetupState {
-            config,
-            database,
-            local_discovery,
-        })
+        .with_state(webui::SetupState { config, database })
         .layer(tower_http::compression::CompressionLayer::new());
 
     let addr = SocketAddr::new(bind_ip, gateway_port);
@@ -1646,7 +1607,6 @@ struct P2pStackArgs {
     primary_authority_pubkey: String,
     cluster_logs_enabled: bool,
     network_chat_enabled: bool,
-    local_auto_discovery: bool,
     auth: Arc<RwLock<config::Config>>,
     admin_trust: Arc<crate::admin_trust::AdminTrust>,
     database: Arc<db::PomDb>,
@@ -1789,7 +1749,7 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
     // The network's relay policy holds from the first relay map on.
     {
         let settings = &args.auth.read().await.network;
-        net.relay_gate().set_policy(settings.relay_policy);
+        net.relay_gate().set_policy(settings.connections);
         net.relay_gate().set_worker_relays(settings.worker_relays);
     }
     net.set_policy_principal_pubkey(primary_authority_pubkey);
@@ -1798,16 +1758,15 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
     net.set_tls(true);
     net.set_cluster_logs_enabled(args.cluster_logs_enabled);
     net.set_network_chat_enabled(args.network_chat_enabled);
-    // Discovery off: the node announces nothing and listens to nobody. It is
-    // the same state as a machine taken off the network by its operator, and
-    // turning discovery on in Network settings brings it back.
-    if args.auth.read().await.network.visibility == config::NetworkVisibility::Local {
+    // A network that stands alone (Private, Closed, no member) announces
+    // nothing and listens to nobody, the same state as a machine taken off
+    // the network by its operator; another choice in Network settings, or a
+    // member, brings it back (`NetworkSettings::stands_alone`).
+    let has_members = args
+        .admin_trust
+        .has_vouched_members(chrono::Utc::now().timestamp());
+    if args.auth.read().await.network.stands_alone(has_members) {
         net.detach().await;
-    }
-    if args.local_auto_discovery {
-        if let Err(error) = net.set_local_auto_discovery(true).await {
-            warn!("local discovery could not be enabled at startup: {error:#}");
-        }
     }
 
     if args.no_discovery {
@@ -2127,7 +2086,6 @@ async fn start_node(
         primary_authority_pubkey: admin_trust.current_primary().pubkey.clone(),
         cluster_logs_enabled: app_config.cluster_logs_enabled,
         network_chat_enabled: app_config.network_chat_enabled,
-        local_auto_discovery: app_config.local_auto_discovery,
         auth: auth_state.clone(),
         admin_trust: admin_trust.clone(),
         database: database.clone(),

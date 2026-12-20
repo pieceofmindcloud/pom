@@ -1,17 +1,18 @@
 /**
  * Quick setup of this machine's own network, opened from the Networks screen.
  *
- * A new installation starts with discovery off, and the full Network settings
+ * A new installation starts private and closed, and the full Network settings
  * screen asks everything at once. This window walks the principal through the
- * few choices that publish the network - discovery, what people read about
- * it, who may join and where it is - one step at a time, and saves through the
+ * three questions of a network - who sees it, who joins, how its machines
+ * connect - plus what people read about it and where it is, one step at a
+ * time, and saves through the
  * same `POST /api/ui/network/settings` the settings screen uses. The node
  * stays the authority: it validates the place and refuses a caller that is
  * not the principal. Its relay step is this machine's own setting
  * (`/api/ui/network/relay`), asked here to encourage relaying for any
  * network; it is saved after the network, and only when it changed.
  */
-import { Check, ChevronLeft, ChevronRight, EyeOff, Globe2, Monitor, MapPin, MessagesSquare, Rocket, Server, ShieldAlert, ShieldQuestion, Users, WifiOff } from "lucide-react";
+import { Ban, Cable, Check, ChevronLeft, ChevronRight, EyeOff, Globe2, MapPin, MessagesSquare, RadioTower, Rocket, Route, Server, ShieldAlert, TriangleAlert, Users, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Modal } from "./Confirm";
@@ -21,24 +22,38 @@ import { Button, Field, Input } from "./ui";
 import { api } from "../lib/api";
 import { NETWORK_GEO, placeLabel } from "../lib/geo";
 import { ENROLLMENT_ROLES } from "../lib/types";
-import type { EnrollmentRole, NetworkInfoView, NetworkSettings } from "../lib/types";
+import type { Admission, Connections, EnrollmentRole, NetworkInfoView, NetworkListing, NetworkSettings } from "../lib/types";
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
-type Step = "discovery" | "info" | "access" | "location" | "relay" | "review";
+type Step = "discovery" | "info" | "access" | "connections" | "location" | "relay" | "review";
 type Update = (patch: Partial<NetworkSettings>) => void;
 
-/** The icon of each discovery choice, the same on the Networks screen and in Network settings. */
-export const VISIBILITY_ICONS: Record<NetworkSettings["visibility"], typeof Globe2> = {
-  public: Globe2,
+/** The icon of each listing, the same on the Networks screen and in Network settings. */
+export const LISTING_ICONS: Record<NetworkListing, typeof Globe2> = {
   private: EyeOff,
-  local: WifiOff,
+  hidden: Wifi,
+  public: Globe2,
 };
 
-/** The short name of each discovery choice. */
-export const VISIBILITY_LABELS: Record<NetworkSettings["visibility"], string> = {
-  public: "quickSetup.discoveryPublic",
-  private: "quickSetup.discoveryHidden",
-  local: "quickSetup.discoveryOff",
+/** The short name of each listing. */
+export const LISTING_LABELS: Record<NetworkListing, string> = {
+  private: "quickSetup.listing.private",
+  hidden: "quickSetup.listing.hidden",
+  public: "quickSetup.listing.public",
+};
+
+/** The short name of each admission. */
+export const ADMISSION_LABELS: Record<Admission, string> = {
+  closed: "quickSetup.admission.closed",
+  ask: "quickSetup.admission.ask",
+  automatic: "quickSetup.admission.automatic",
+};
+
+/** The short name of each way of connecting. */
+export const CONNECTIONS_LABELS: Record<Connections, string> = {
+  direct: "quickSetup.connections.direct",
+  own_relays: "quickSetup.connections.own_relays",
+  any_relay: "quickSetup.connections.any_relay",
 };
 
 /** The icon of each role a machine can ask to join with. */
@@ -48,16 +63,12 @@ export const ENROLLMENT_ICONS: Record<EnrollmentRole, typeof Server> = {
 };
 
 /**
- * The steps a draft goes through: a network nobody can reach skips who may
- * join and where it is. The relay step only shows on a machine the internet
- * reaches: behind a NAT it cannot relay for anyone.
+ * The steps a draft goes through: only a public network is placed on the
+ * map, so only it asks where it is. The relay step only shows on a machine
+ * the internet reaches: behind a NAT it cannot relay for anyone.
  */
-export function quickSetupSteps(visibility: NetworkSettings["visibility"], relay = true): Step[] {
-  const steps: Step[] = visibility === "local"
-    ? ["discovery", "info"]
-    : visibility === "private"
-      ? ["discovery", "info", "access"]
-      : ["discovery", "info", "access", "location"];
+export function quickSetupSteps(listing: NetworkListing, relay = true): Step[] {
+  const steps: Step[] = ["discovery", "info", "access", "connections", ...(listing === "public" ? ["location" as const] : [])];
   return [...steps, ...(relay ? ["relay" as const] : []), "review"];
 }
 
@@ -91,13 +102,14 @@ export function NetworkQuickSetup({ open, network, onClose, onSaved, t, readOnly
   const [relay, setRelay] = useState<RelayChoice | null>(null);
 
   // Every opening starts over from what the node has, suggesting the public
-  // directory: publishing is what this window is for.
+  // directory and asking an admin: opening the network is what this window
+  // is for.
   useEffect(() => {
     if (!open || !network) return;
     setDraft({
       ...network,
-      visibility: network.visibility === "local" ? "public" : network.visibility,
-      access_policy: network.access_policy === "local_only" ? "authorized" : network.access_policy,
+      listing: network.listing === "private" ? "public" : network.listing,
+      admission: network.admission === "closed" ? "ask" : network.admission,
       accepted_enrollments: network.accepted_enrollments.length ? network.accepted_enrollments : [...ENROLLMENT_ROLES],
     });
     setStep("discovery");
@@ -105,15 +117,15 @@ export function NetworkQuickSetup({ open, network, onClose, onSaved, t, readOnly
   }, [open, network]);
 
   useEffect(() => {
-    setRelay(open && canRelay(relayStatus) ? suggestedRelay(relayStatus, draft?.visibility === "public") : null);
-  }, [open, relayStatus, draft?.visibility]);
+    setRelay(open && canRelay(relayStatus) ? suggestedRelay(relayStatus, draft?.listing === "public") : null);
+  }, [open, relayStatus, draft?.listing]);
 
   if (!open || !draft) return null;
   const update = (patch: Partial<NetworkSettings>) => setDraft({ ...draft, ...patch });
-  const steps = quickSetupSteps(draft.visibility, Boolean(relayStatus && relay));
+  const steps = quickSetupSteps(draft.listing, Boolean(relayStatus && relay));
   const index = Math.max(0, steps.indexOf(step));
   const last = index === steps.length - 1;
-  const publicNetwork = draft.visibility === "public";
+  const publicNetwork = draft.listing === "public";
   const blocked = step === "info" && publicNetwork && !draft.public_name.trim()
     ? t("quickSetup.nameRequired")
     : step === "location" && draft.city_id == null
@@ -173,21 +185,23 @@ export function NetworkQuickSetup({ open, network, onClose, onSaved, t, readOnly
         {step === "discovery" && <DiscoveryChoices draft={draft} update={update} t={t} />}
         {step === "info" && <InfoFields draft={draft} update={update} t={t} autoFocus />}
         {step === "access" && <AccessFields draft={draft} update={update} t={t} />}
+        {step === "connections" && <ConnectionsChoices draft={draft} update={update} t={t} />}
         {step === "location" && <LocationEditor value={draft} source={NETWORK_GEO} required t={t} onChange={(place) => update(place)} />}
         {step === "relay" && relayStatus && relay && <RelayChoices value={relay} status={relayStatus} publicRole={publicNetwork} onChange={(option, checked) => setRelay({ ...relay, [option]: checked })} t={t} />}
         {step === "review" && (
           <dl className="grid gap-x-6 gap-y-3 rounded-lg border border-line bg-raised/40 p-4 sm:grid-cols-2" data-testid="quick-setup-review">
-            <Summary label={t("network.visibility")}>{t(VISIBILITY_LABELS[draft.visibility])}</Summary>
+            <Summary label={t("network.listing")}>{t(LISTING_LABELS[draft.listing])}</Summary>
             <Summary label={t("network.publicName")}>{draft.public_name || t("network.notProvided")}</Summary>
             <Summary label={t("network.organization")}>{draft.organization || t("network.notProvided")}</Summary>
-            {draft.visibility !== "local" && <Summary label={t("network.accessPolicy")}>{t(draft.access_policy === "auto_approve" ? "network.accessAutoApprove" : draft.access_policy === "local_only" ? "network.accessLocalOnly" : "network.accessAuthorized")}</Summary>}
-            {draft.visibility !== "local" && (
+            <Summary label={t("network.admission")}>{t(ADMISSION_LABELS[draft.admission])}</Summary>
+            {draft.admission !== "closed" && (
               <Summary label={t("network.acceptedEnrollments")}>
                 {draft.accepted_enrollments.length === 0
                   ? t("network.enrollmentClosed")
                   : <span className="flex flex-wrap gap-x-3 gap-y-1">{draft.accepted_enrollments.map((role) => { const Icon = ENROLLMENT_ICONS[role]; return <span key={role} className="flex items-center gap-1"><Icon className="h-3.5 w-3.5 text-lime" />{t(`network.enrollment.${role}`)}</span>; })}</span>}
               </Summary>
             )}
+            <Summary label={t("network.connections")}>{t(CONNECTIONS_LABELS[draft.connections])}</Summary>
             {publicNetwork && <Summary label={t("location.title")}><span className="flex items-center gap-1"><MapPin className="h-3.5 w-3.5 text-faint" />{placeLabel(draft) || t("network.notProvided")}</span></Summary>}
             {publicNetwork && <Summary label={t("network.publicStats")}>{t(draft.public_stats ? "network.publicStatsOn" : "network.publicStatsOff")}</Summary>}
             {relayStatus && relay && <Summary label={t("network.relayTitle")}>{t(relayStateKey({ ...relayStatus, ...relay }))}</Summary>}
@@ -217,18 +231,46 @@ export function SetupSection({ step, number, t, children }: { step: Exclude<Step
   );
 }
 
-export function DiscoveryChoices({ draft, update, t }: { draft: NetworkSettings; update: Update; t: Translate }) {
+/** Who can see the network: private, hidden (listed on this LAN) or public. */
+export function DiscoveryChoices({ draft, update, t, extra }: { draft: NetworkSettings; update: Update; t: Translate; extra?: ReactNode }) {
   return (
-    <div className="grid gap-2" role="radiogroup" aria-label={t("network.visibility")}>
-      <Choice selected={draft.visibility === "public"} onSelect={() => update({ visibility: "public" })} icon={<Globe2 className="h-5 w-5" />} title={t("quickSetup.discoveryPublic")} detail={t("quickSetup.discoveryPublicDetail")} badge={t("quickSetup.recommended")} />
-      <Choice selected={draft.visibility === "private"} onSelect={() => update({ visibility: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.discoveryHidden")} detail={t("quickSetup.discoveryHiddenDetail")} />
-      <Choice selected={draft.visibility === "local"} onSelect={() => update({ visibility: "local" })} icon={<WifiOff className="h-5 w-5" />} title={t("quickSetup.discoveryOff")} detail={t("quickSetup.discoveryOffDetail")} />
+    <div className="grid gap-2" role="radiogroup" aria-label={t("network.listing")}>
+      <Choice testId="listing-private" selected={draft.listing === "private"} onSelect={() => update({ listing: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.listing.private")} detail={t("quickSetup.listing.privateDetail")} />
+      {draft.listing === "private" && extra}
+      <Choice testId="listing-hidden" selected={draft.listing === "hidden"} onSelect={() => update({ listing: "hidden" })} icon={<Wifi className="h-5 w-5" />} title={t("quickSetup.listing.hidden")} detail={t("quickSetup.listing.hiddenDetail")} />
+      <Choice testId="listing-public" selected={draft.listing === "public"} onSelect={() => update({ listing: "public" })} icon={<Globe2 className="h-5 w-5" />} title={t("quickSetup.listing.public")} detail={t("quickSetup.listing.publicDetail")} badge={t("quickSetup.recommended")} />
+    </div>
+  );
+}
+
+/** How the network's machines connect: direct only, then its own relays, then any relay. */
+export function ConnectionsChoices({ draft, update, t, disabled = false }: { draft: NetworkSettings; update: Update; t: Translate; disabled?: boolean }) {
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-2" role="radiogroup" aria-label={t("network.connections")}>
+        <Choice testId="connections-direct" disabled={disabled} selected={draft.connections === "direct"} onSelect={() => update({ connections: "direct" })} icon={<Cable className="h-5 w-5" />} title={t("quickSetup.connections.direct")} detail={t("quickSetup.connections.directDetail")} />
+        <Choice testId="connections-own_relays" disabled={disabled} selected={draft.connections === "own_relays"} onSelect={() => update({ connections: "own_relays" })} icon={<Route className="h-5 w-5" />} title={t("quickSetup.connections.own_relays")} detail={t("quickSetup.connections.own_relaysDetail")} badge={t("quickSetup.recommended")} />
+        <Choice testId="connections-any_relay" disabled={disabled} selected={draft.connections === "any_relay"} onSelect={() => update({ connections: "any_relay" })} icon={<RadioTower className="h-5 w-5" />} title={t("quickSetup.connections.any_relay")} detail={t("quickSetup.connections.any_relayDetail")} />
+      </div>
+      {draft.connections !== "direct" && (
+        <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+          <input type="checkbox" className="mt-1" data-testid="worker-relays" disabled={disabled} checked={Boolean(draft.worker_relays)} onChange={(event) => update({ worker_relays: event.target.checked })} />
+          <span>
+            <span className="block text-sm text-fg">{t("network.workerRelays")}</span>
+            <span className="block text-xs text-faint">{t("network.workerRelaysHint")}</span>
+          </span>
+        </label>
+      )}
+      {draft.connections === "direct" && (
+        <p data-testid="connections-direct-warning" className="flex items-start gap-2 text-xs text-amber"><TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />{t("network.connectionsDirectWarning")}</p>
+      )}
+      <p className="text-xs text-faint">{t("network.connectionsHowItWorks")}</p>
     </div>
   );
 }
 
 export function InfoFields({ draft, update, t, autoFocus = false }: { draft: NetworkSettings; update: Update; t: Translate; autoFocus?: boolean }) {
-  const publicNetwork = draft.visibility === "public";
+  const publicNetwork = draft.listing === "public";
   return (
     <div className="grid gap-4 md:grid-cols-2">
       <Field label={t("network.publicName")} hint={publicNetwork ? t("network.publicNameRequired") : undefined}>
@@ -250,22 +292,18 @@ export function InfoFields({ draft, update, t, autoFocus = false }: { draft: Net
   );
 }
 
-/**
- * Who may join and with which roles. `full` also offers "This machine only"
- * and keeps the legacy open mode visible on a network already on it, so
- * saving another field never changes the policy behind the operator's back.
- */
-export function AccessFields({ draft, update, t, full = false }: { draft: NetworkSettings; update: Update; t: Translate; full?: boolean }) {
-  const publicNetwork = draft.visibility === "public";
+/** Who may join, and with which roles: closed, an admin asks, or automatic. */
+export function AccessFields({ draft, update, t }: { draft: NetworkSettings; update: Update; t: Translate }) {
+  const publicNetwork = draft.listing === "public";
+  const open = draft.admission !== "closed";
   return (
     <div className="space-y-5">
-      <div className="grid gap-2" role="radiogroup" aria-label={t("network.accessPolicy")}>
-        <Choice selected={draft.access_policy === "authorized"} onSelect={() => update({ access_policy: "authorized" })} icon={<Users className="h-5 w-5" />} title={t("network.accessAuthorized")} detail={t("quickSetup.accessAuthorizedDetail")} badge={t("quickSetup.recommended")} />
-        <Choice selected={draft.access_policy === "auto_approve"} onSelect={() => update({ access_policy: "auto_approve" })} icon={<ShieldAlert className="h-5 w-5" />} title={t("network.accessAutoApprove")} detail={t("network.accessAutoApproveWarning")} warning />
-        {full && <Choice selected={draft.access_policy === "local_only"} onSelect={() => update({ access_policy: "local_only" })} icon={<Monitor className="h-5 w-5" />} title={t("network.accessLocalOnly")} detail={t("quickSetup.accessLocalOnlyDetail")} />}
-        {full && draft.access_policy === "anyone_with_anchor" && <Choice selected onSelect={() => undefined} icon={<ShieldQuestion className="h-5 w-5" />} title={t("network.accessAnyoneWithAnchor")} detail={t("quickSetup.accessLegacyDetail")} warning />}
+      <div className="grid gap-2" role="radiogroup" aria-label={t("network.admission")}>
+        <Choice testId="admission-closed" selected={draft.admission === "closed"} onSelect={() => update({ admission: "closed" })} icon={<Ban className="h-5 w-5" />} title={t("quickSetup.admission.closed")} detail={t("quickSetup.admission.closedDetail")} />
+        <Choice testId="admission-ask" selected={draft.admission === "ask"} onSelect={() => update({ admission: "ask" })} icon={<Users className="h-5 w-5" />} title={t("quickSetup.admission.ask")} detail={t("quickSetup.admission.askDetail")} badge={t("quickSetup.recommended")} />
+        <Choice testId="admission-automatic" selected={draft.admission === "automatic"} onSelect={() => update({ admission: "automatic" })} icon={<ShieldAlert className="h-5 w-5" />} title={t("quickSetup.admission.automatic")} detail={t("quickSetup.admission.automaticDetail")} warning />
       </div>
-      <section>
+      {open && <section>
         <p className="eyebrow mb-1.5">{t("network.acceptedEnrollments")}</p>
         <div className="grid gap-2 sm:grid-cols-2">
           {ENROLLMENT_ROLES.map((role) => {
@@ -284,7 +322,7 @@ export function AccessFields({ draft, update, t, full = false }: { draft: Networ
           })}
         </div>
         <p className="mt-1.5 text-xs text-faint">{t("network.acceptedEnrollmentsHint")}</p>
-      </section>
+      </section>}
       <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
         <input type="checkbox" className="mt-1" data-testid="chat-visitors" checked={Boolean(draft.chat_visitors)} onChange={(event) => update({ chat_visitors: event.target.checked })} />
         <span>
@@ -337,10 +375,10 @@ export function AccessFields({ draft, update, t, full = false }: { draft: Networ
   );
 }
 
-function Choice({ selected, onSelect, icon, title, detail, badge, warning = false }: { selected: boolean; onSelect: () => void; icon: ReactNode; title: string; detail: string; badge?: string; warning?: boolean }) {
+function Choice({ selected, onSelect, icon, title, detail, badge, warning = false, disabled = false, testId }: { selected: boolean; onSelect: () => void; icon: ReactNode; title: string; detail: string; badge?: string; warning?: boolean; disabled?: boolean; testId?: string }) {
   const tone = selected ? (warning ? "border-amber/50 bg-amber/[0.07]" : "border-iris/50 bg-iris/[0.08]") : "border-line hover:border-line-strong";
   return (
-    <button type="button" role="radio" aria-checked={selected} onClick={onSelect} className={`flex w-full items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors ${tone}`}>
+    <button type="button" role="radio" aria-checked={selected} data-testid={testId} disabled={disabled} onClick={onSelect} className={`flex w-full items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${tone}`}>
       <span className={`mt-0.5 shrink-0 ${selected ? (warning ? "text-amber" : "text-iris") : "text-faint"}`}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">{title}{badge && <span className="rounded-full border border-lime/40 px-1.5 py-px text-[0.62rem] font-normal text-lime">{badge}</span>}</span>

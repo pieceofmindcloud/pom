@@ -1205,6 +1205,15 @@ impl LobbyClient {
         if let Some(address) = dev_dial_override(key) {
             return Some(address);
         }
+        // Heard on the LAN listing (a hidden or public network, or an open
+        // pairing window): the LAN address, with no internet lookup and no
+        // relay. The key is still what the connection checks.
+        let heard = crate::lan_discovery::heard_addrs(key);
+        if !heard.is_empty() {
+            let id = crate::pkarr_node::endpoint_id_from_uri(key)?;
+            let texts: Vec<String> = heard.iter().map(|a| a.to_string()).collect();
+            return Some(crate::p2p::endpoint_addr(id, &texts));
+        }
         if let Some((at, address)) = self
             .dial_cache
             .lock()
@@ -1220,8 +1229,8 @@ impl LobbyClient {
             .await
             .ok()
             .flatten();
-        // pkarr did not answer (a LAN without internet): what mDNS heard,
-        // when this machine listens for that network (LAN discovery spec).
+        // pkarr did not answer (a LAN without internet): what mDNS heard
+        // under the network's own name, which an open lobby listens on.
         let address = match resolved {
             Some(address) => address,
             None => {
@@ -1575,7 +1584,7 @@ mod tests {
             "country_name": "Brasil",
             "city": "Curitiba",
             "geo_label": "br.curitiba",
-            "access_policy": "anyone_with_anchor",
+            "admission": "automatic",
             "location": null,
             "discovered_via": "pkarr",
         }))

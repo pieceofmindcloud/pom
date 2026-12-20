@@ -13,7 +13,6 @@ import {
   formatAdvertiseAddress,
   isReadyToSave,
   JoinScreen,
-  LocalDiscoveryPanel,
   NetworkScreen,
   PublicDirectoryPanel,
   StartScreen,
@@ -213,70 +212,6 @@ describe("PublicDirectoryPanel", () => {
     expect(onAddress).toHaveBeenCalledWith("http://192.0.2.10:8080");
     fireEvent.keyDown(address, { key: "Enter" });
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-  });
-});
-
-describe("local discovery", () => {
-  it("shows each computer that searches the network with its name, system, IP, RAM and GPU", async () => {
-    vi.spyOn(api, "post").mockResolvedValue({} as never);
-    vi.spyOn(api, "get").mockResolvedValue({
-      enabled: true,
-      active: false,
-      searching: false,
-      found: false,
-      port: 42778,
-      peers: [
-        {
-          request_id: "r1",
-          address: "192.168.1.42:42778",
-          joined: false,
-          machine: { hostname: "salem", os: "linux", arch: "x86_64", cpu_count: 16, ram_mb: 65536, gpus: [{ name: "RTX 3060", vram_mb: 12288 }] },
-        },
-        { request_id: "r2", address: "192.168.1.50:42778", joined: true, machine: { hostname: "macbook", os: "macos", arch: "aarch64", ram_mb: 16384, gpus: [] } },
-      ],
-    } as never);
-
-    wrap(<LocalDiscoveryPanel mode="admin" setup={{ ...base, profile: "admin", trustDocument: "trust", connectionKey: "secret" }} t={t} />);
-
-    await waitFor(() => expect(screen.getAllByTestId("discovered-machine")).toHaveLength(2));
-    const [salem, mac] = screen.getAllByTestId("discovered-machine");
-    expect(salem.textContent).toContain("salem");
-    expect(salem.textContent).toContain("linux · x86_64");
-    expect(salem.textContent).toContain("192.168.1.42");
-    expect(salem.textContent).toContain("64 GB");
-    expect(salem.textContent).toContain("RTX 3060 (12 GB)");
-    expect(salem.textContent).toContain("firstRun.machineJoining");
-    expect(mac.textContent).toContain("firstRun.machineJoined");
-    expect(mac.textContent).toContain("setupWizard.noGpu");
-  });
-
-  it("fills the trust and the key when the administrator answers", async () => {
-    const document = JSON.stringify({ anchor: { cluster_id: "POM-ABCDE" }, setup: { public_name: "Casa", visibility: "private" } });
-    const post = vi.spyOn(api, "post").mockResolvedValue({} as never);
-    vi.spyOn(api, "get").mockResolvedValue({
-      enabled: true,
-      active: false,
-      searching: false,
-      found: true,
-      port: 42778,
-      peers: [],
-      result: { request_id: "r1", trust_document: document, trust_fingerprint: "ab".repeat(32), connection_key: "secret" },
-    } as never);
-
-    function Harness() {
-      const [setup, setSetup] = useState<SetupState>({ ...base, profile: "worker", nodeName: "salem" });
-      return (
-        <>
-          <JoinScreen setup={setup} update={(patch) => setSetup((current) => ({ ...current, ...patch }))} updateNetwork={(patch) => setSetup((current) => ({ ...current, network: { ...current.network, ...patch } }))} t={t} />
-          <span data-testid="ready">{String(isReadyToSave(setup))}</span>
-        </>
-      );
-    }
-    wrap(<Harness />);
-
-    await waitFor(() => expect(screen.getByTestId("join-network").textContent).toContain("Casa"));
-    expect(post).toHaveBeenCalledWith("/api/setup/auto-discovery/search", { node_name: "salem" }, { auth: false });
-    expect(screen.getByTestId("ready").textContent).toBe("true");
   });
 });
 

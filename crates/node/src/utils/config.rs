@@ -53,112 +53,132 @@ impl AdminExposure {
     }
 }
 
-/// Visibility chosen during first access. It describes the operator's intent
-/// for the network and does not replace the transport or administrator trust
-/// policy.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+/// Who can see the network (network settings remodel spec, 3.2). Seeing is
+/// not joining: that is `Admission`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum NetworkVisibility {
-    Local,
+pub enum NetworkListing {
+    /// Listed nowhere. Members find their admins on the LAN under the
+    /// network's own mDNS name; new machines come with an invite or the
+    /// trust document. A pairing window (`lan_window_until`) lists it on the
+    /// LAN for a few minutes.
+    #[default]
     Private,
+    /// Listed on the local network only: every POM machine on the LAN sees
+    /// it and connects to its admins' LAN addresses directly.
+    Hidden,
+    /// Listed on the LAN and in the public directory.
     Public,
 }
 
-impl Default for NetworkVisibility {
-    fn default() -> Self {
-        Self::Local
+impl NetworkListing {
+    /// The value as it is written (the trust document's setup block).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Hidden => "hidden",
+            Self::Public => "public",
+        }
+    }
+
+    /// Reads a written value; anything else is the default.
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "hidden" => Self::Hidden,
+            "public" => Self::Public,
+            _ => Self::Private,
+        }
     }
 }
 
-/// Which iroh relays the network's machines may use, decided by the
-/// principal. A relay only carries end-to-end encrypted QUIC, but it sees who
-/// talks to whom, when and how much; a company may want no third party there.
+/// Who can join the network (network settings remodel spec, 3.3).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum RelayPolicy {
-    /// n0's public relays, the dedicated ones and member relays.
+pub enum Admission {
+    /// Nobody new: admission requests are refused. Members keep working.
+    Closed,
+    /// An admin decides each admission request.
     #[default]
-    All,
-    /// Only the network's own relays: the dedicated ones (`relay_peers`) and
-    /// member relays. n0's public relays leave every machine's relay map.
-    Members,
-    /// No relay at all: only direct connections (LAN, public address, an
-    /// open port). Machines behind NAT without an open port cannot connect.
-    None,
+    Ask,
+    /// Every request is approved on arrival for a role the network accepts;
+    /// a blocked or recently rejected machine is still refused.
+    Automatic,
 }
 
-/// Whether the network's machines look for each other over mDNS on the LAN,
-/// decided by the principal (LAN discovery spec, 2026-12-20). Only useful for
-/// machines on the same local network without internet: with internet they
-/// already find each other's LAN addresses. Absent reads as `off`.
+impl Admission {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Closed => "closed",
+            Self::Ask => "ask",
+            Self::Automatic => "automatic",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "closed" => Self::Closed,
+            "automatic" => Self::Automatic,
+            _ => Self::Ask,
+        }
+    }
+}
+
+/// How the network's machines connect (network settings remodel spec, 3.4).
+/// Direct paths are always tried first; this says what may come after. A
+/// relay only carries end-to-end encrypted QUIC, but it sees who talks to
+/// whom, when and how much.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
-pub enum LanDiscovery {
-    /// No mDNS for this network: nothing advertised, nothing asked.
+pub enum Connections {
+    /// Direct, then any relay: n0's public ones, the dedicated ones and
+    /// member relays.
+    AnyRelay,
+    /// Direct, then only the network's own relays: the dedicated ones
+    /// (`relay_peers`) and member relays.
     #[default]
-    Off,
-    /// On until `NetworkSettings::lan_window_until`, then off by itself.
-    Window,
-    /// On for good: a LAN without internet.
-    Always,
+    OwnRelays,
+    /// Direct only (LAN, VPN, public address, an open port). Machines behind
+    /// NAT without an open port cannot connect.
+    Direct,
 }
 
-impl RelayPolicy {
+impl Connections {
     pub fn as_u8(self) -> u8 {
         match self {
-            Self::All => 0,
-            Self::Members => 1,
-            Self::None => 2,
+            Self::AnyRelay => 0,
+            Self::OwnRelays => 1,
+            Self::Direct => 2,
         }
     }
 
     pub fn from_u8(value: u8) -> Self {
         match value {
-            1 => Self::Members,
-            2 => Self::None,
-            _ => Self::All,
+            1 => Self::OwnRelays,
+            2 => Self::Direct,
+            _ => Self::AnyRelay,
         }
     }
 
     /// n0's public relays are allowed.
     pub fn allows_public(self) -> bool {
-        self == Self::All
+        self == Self::AnyRelay
     }
 
     /// Any relay is allowed.
     pub fn allows_any(self) -> bool {
-        self != Self::None
+        self != Self::Direct
     }
 
     /// The relays one endpoint must keep in its map when it serves several
-    /// networks: the most permissive of their policies (spec 2026-11-28,
+    /// networks: the most permissive of their settings (spec 2026-11-28,
     /// section 6). Each connection is still held to its own network's policy
-    /// (`Network::path_allowed_by_relay_policy`).
+    /// (`Network::path_allowed_by_connections`).
     pub fn most_permissive(self, other: Self) -> Self {
         if self.as_u8() <= other.as_u8() {
             self
         } else {
             other
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum NetworkAccessPolicy {
-    /// An admin decides each admission request.
-    Authorized,
-    /// The principal approves every admission request on arrival, for a role
-    /// the network accepts. A blocked or recently rejected machine is still
-    /// refused.
-    AutoApprove,
-    AnyoneWithAnchor,
-    LocalOnly,
-}
-
-impl Default for NetworkAccessPolicy {
-    fn default() -> Self {
-        Self::Authorized
     }
 }
 
@@ -251,10 +271,12 @@ pub struct NetworkSettings {
     /// the pkarr public key itself.
     #[serde(default)]
     pub geo_label: String,
+    /// Who can see the network (`NetworkListing`).
     #[serde(default)]
-    pub visibility: NetworkVisibility,
+    pub listing: NetworkListing,
+    /// Who can join it (`Admission`).
     #[serde(default)]
-    pub access_policy: NetworkAccessPolicy,
+    pub admission: Admission,
     /// Which enrollment roles the network advertises as open right now.
     #[serde(default)]
     pub accepted_enrollments: AcceptedEnrollments,
@@ -293,11 +315,9 @@ pub struct NetworkSettings {
     /// Absent (an older principal) reads as false: no demonstration.
     #[serde(default)]
     pub demo_mode_active: bool,
-    /// Which relays the machines may use (`RelayPolicy`). Changed only
-    /// through `POST /api/ui/network/relay-policy`; absent (an older
-    /// principal) reads as `all`, today's behavior.
+    /// How the machines connect (`Connections`).
     #[serde(default)]
-    pub relay_policy: RelayPolicy,
+    pub connections: Connections,
     /// Whether a worker relays for the network's members (the member relay
     /// of `cluster_relay`). Off: only the network's admins relay, so a
     /// worker's machine carries no other member's traffic (network privacy
@@ -305,13 +325,8 @@ pub struct NetworkSettings {
     /// the principal; absent reads as off.
     #[serde(default)]
     pub worker_relays: bool,
-    /// Whether the machines find each other over mDNS on the LAN
-    /// (`LanDiscovery`). Changed only through
-    /// `POST /api/ui/network/lan-discovery`; absent reads as `off`.
-    #[serde(default)]
-    pub lan_discovery: LanDiscovery,
-    /// The end of a pairing window (unix seconds), read only while
-    /// `lan_discovery` is `window`.
+    /// The end of a pairing window (unix seconds): a Private network is
+    /// listed on the LAN until then. Ignored on the other listings.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_window_until: Option<i64>,
     /// How much of `location` is published; applied before it is stored.
@@ -349,8 +364,8 @@ impl Default for NetworkSettings {
             state: String::new(),
             city: String::new(),
             geo_label: String::new(),
-            visibility: NetworkVisibility::default(),
-            access_policy: NetworkAccessPolicy::default(),
+            listing: NetworkListing::default(),
+            admission: Admission::default(),
             accepted_enrollments: AcceptedEnrollments::default(),
             public_stats: false,
             chat_visitors: false,
@@ -358,9 +373,8 @@ impl Default for NetworkSettings {
             privacy: true,
             deployments_visible_to: Vec::new(),
             demo_mode_active: false,
-            relay_policy: RelayPolicy::default(),
+            connections: Connections::default(),
             worker_relays: false,
-            lan_discovery: LanDiscovery::Off,
             lan_window_until: None,
             location_precision: LocationPrecision::default(),
             location: None,
@@ -393,16 +407,12 @@ pub struct ModelPrice {
 pub use metering_core::settings::MeteringSettings;
 
 impl NetworkSettings {
-    /// Whether membership is open to anyone holding the trust document, with
-    /// no connection key: a public network left on `anyone_with_anchor`.
-    ///
-    /// Every other network is gated by the connection key, which an admin
-    /// hands over by approving an admission request (`network_lobby.rs`). The
-    /// open mode is what networks created before admission requests use; the
-    /// interface no longer offers it.
-    pub fn open_admission(&self) -> bool {
-        self.visibility == NetworkVisibility::Public
-            && self.access_policy == NetworkAccessPolicy::AnyoneWithAnchor
+    /// The own network stands alone (`Network::detach`): Private, Closed and
+    /// with no member. It announces nothing and listens to nobody, which is
+    /// what a machine on its own is; any other choice, or a member, brings it
+    /// back on the network.
+    pub fn stands_alone(&self, has_members: bool) -> bool {
+        self.listing == NetworkListing::Private && self.admission == Admission::Closed && !has_members
     }
 }
 
@@ -410,7 +420,7 @@ impl NetworkSettings {
 /// Public networks need the coarse geographic key because discovery groups by
 /// country and city before measuring peer latency.
 pub fn validate_network_settings(settings: &NetworkSettings) -> Result<()> {
-    if settings.visibility == NetworkVisibility::Public {
+    if settings.listing == NetworkListing::Public {
         if settings.public_name.trim().is_empty() {
             anyhow::bail!("public networks need a public name");
         }
@@ -577,10 +587,6 @@ pub struct Config {
     /// without booting the old network.
     #[serde(default)]
     pub setup_pending: bool,
-    /// Local bootstrap responder. The wizard uses a transient listener; after
-    /// setup this preference stays off until the admin turns it on.
-    #[serde(default)]
-    pub local_auto_discovery: bool,
     #[serde(default)]
     pub connection_key: String,
     #[serde(default = "default_gateway_port")]
@@ -1533,8 +1539,21 @@ fn bundled_ui_dist() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// Keys the node no longer has, dropped before the strict parse so a saved
+/// `pom.json` still loads (network settings remodel spec, 6). Nothing reads
+/// them; the next save writes the file without them.
+const RETIRED_KEYS: &[&str] = &["local_auto_discovery"];
+
 fn parse_config(content: &str, path: &Path) -> Result<Config> {
-    serde_json::from_str(content).map_err(|error| {
+    let parsed = serde_json::from_str::<serde_json::Value>(content).and_then(|mut value| {
+        if let Some(object) = value.as_object_mut() {
+            for key in RETIRED_KEYS {
+                object.remove(*key);
+            }
+        }
+        serde_json::from_value(value)
+    });
+    parsed.map_err(|error| {
         let role_hint = serde_json::from_str::<serde_json::Value>(content)
             .ok()
             .filter(|value| value.get("role").is_some())
@@ -1601,37 +1620,67 @@ mod tests {
         assert_eq!(back["connection_key"], "own-key");
     }
 
-    /// A new network uses its own relays only; a saved one keeps its policy
-    /// (network privacy spec, 6.5).
+    /// A new network is private, closed and on its own relays, and stands
+    /// alone until it has a member or another choice.
     #[test]
-    fn a_new_network_starts_on_its_own_relays_and_a_saved_one_keeps_its_policy() {
-        use super::RelayPolicy;
+    fn a_new_network_is_private_closed_and_on_its_own_relays() {
+        use super::{Admission, Connections, NetworkListing};
         let fresh = crate::webui::new_local_network_settings("machine");
-        assert_eq!(fresh.relay_policy, RelayPolicy::Members);
+        assert_eq!(fresh.listing, NetworkListing::Private);
+        assert_eq!(fresh.admission, Admission::Closed);
+        assert_eq!(fresh.connections, Connections::OwnRelays);
         assert!(!fresh.worker_relays);
-        let saved: NetworkSettings =
-            serde_json::from_value(serde_json::json!({ "relay_policy": "all" })).unwrap();
-        assert_eq!(saved.relay_policy, RelayPolicy::All);
-        assert!(!saved.worker_relays, "absent reads as off");
+        assert!(fresh.stands_alone(false));
+        assert!(!fresh.stands_alone(true), "a member keeps it on the network");
+        let mut hidden = fresh.clone();
+        hidden.listing = NetworkListing::Hidden;
+        assert!(!hidden.stands_alone(false));
     }
 
     #[test]
-    fn network_settings_from_an_older_principal_allow_every_relay() {
-        use super::RelayPolicy;
-        let settings: NetworkSettings = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(settings.relay_policy, RelayPolicy::All);
-        for (text, policy) in [
-            ("members", RelayPolicy::Members),
-            ("none", RelayPolicy::None),
+    fn the_old_network_fields_are_not_read() {
+        use super::{Admission, Connections, NetworkListing};
+        let settings: NetworkSettings = serde_json::from_value(serde_json::json!({
+            "visibility": "public",
+            "access_policy": "auto_approve",
+            "relay_policy": "none",
+            "lan_discovery": "always",
+        }))
+        .unwrap();
+        assert_eq!(settings.listing, NetworkListing::Private);
+        assert_eq!(settings.admission, Admission::Ask);
+        assert_eq!(settings.connections, Connections::OwnRelays);
+    }
+
+    #[test]
+    fn connections_read_and_order_as_written() {
+        use super::Connections;
+        for (text, value) in [
+            ("any_relay", Connections::AnyRelay),
+            ("own_relays", Connections::OwnRelays),
+            ("direct", Connections::Direct),
         ] {
             let settings: NetworkSettings =
-                serde_json::from_value(serde_json::json!({ "relay_policy": text })).unwrap();
-            assert_eq!(settings.relay_policy, policy);
-            assert_eq!(RelayPolicy::from_u8(policy.as_u8()), policy);
+                serde_json::from_value(serde_json::json!({ "connections": text })).unwrap();
+            assert_eq!(settings.connections, value);
+            assert_eq!(Connections::from_u8(value.as_u8()), value);
         }
-        assert!(RelayPolicy::All.allows_public() && RelayPolicy::All.allows_any());
-        assert!(!RelayPolicy::Members.allows_public() && RelayPolicy::Members.allows_any());
-        assert!(!RelayPolicy::None.allows_public() && !RelayPolicy::None.allows_any());
+        assert!(Connections::AnyRelay.allows_public() && Connections::AnyRelay.allows_any());
+        assert!(!Connections::OwnRelays.allows_public() && Connections::OwnRelays.allows_any());
+        assert!(!Connections::Direct.allows_public() && !Connections::Direct.allows_any());
+    }
+
+    #[test]
+    fn listing_and_admission_read_their_written_form() {
+        use super::{Admission, NetworkListing};
+        for value in [NetworkListing::Private, NetworkListing::Hidden, NetworkListing::Public] {
+            assert_eq!(NetworkListing::parse(value.as_str()), value);
+        }
+        for value in [Admission::Closed, Admission::Ask, Admission::Automatic] {
+            assert_eq!(Admission::parse(value.as_str()), value);
+        }
+        assert_eq!(NetworkListing::parse("local"), NetworkListing::Private);
+        assert_eq!(Admission::parse("anyone_with_anchor"), Admission::Ask);
     }
 
     #[test]
@@ -1848,7 +1897,6 @@ mod tests {
             cache_type_v: KvCacheType::F16,
             profile: crate::profile::NodeProfile::Admin,
             setup_pending: false,
-            local_auto_discovery: false,
             quic_enabled: false,
             cluster_logs_enabled: false,
             network_chat_enabled: false,
@@ -1943,9 +1991,12 @@ mod tests {
     }
 
     #[test]
-    fn local_discovery_is_off_by_default() {
-        let config: Config = serde_json::from_str(r#"{"profile":"admin"}"#).unwrap();
-        assert!(!config.local_auto_discovery);
+    fn a_saved_config_with_a_retired_key_still_loads() {
+        let config = parse_config(
+            r#"{"profile":"admin","local_auto_discovery":true}"#,
+            Path::new("pom.json"),
+        );
+        assert!(config.is_ok(), "{:?}", config.err());
     }
 
     #[test]
@@ -1966,7 +2017,6 @@ mod tests {
             cache_type_v: KvCacheType::F16,
             profile: crate::profile::NodeProfile::Worker,
             setup_pending: false,
-            local_auto_discovery: false,
             quic_enabled: false,
             cluster_logs_enabled: false,
             network_chat_enabled: false,
@@ -2146,7 +2196,7 @@ mod tests {
     fn public_network_settings_require_country_and_city() {
         let settings = NetworkSettings {
             public_name: "Rede aberta".into(),
-            visibility: NetworkVisibility::Public,
+            listing: NetworkListing::Public,
             ..Default::default()
         };
 
@@ -2230,7 +2280,6 @@ mod tests {
             saved_at: None,
             profile: crate::profile::NodeProfile::Worker,
             setup_pending: false,
-            local_auto_discovery: false,
             connection_key: String::new(),
             gateway_port: 8080,
             admin_exposure: AdminExposure::Localhost,
@@ -2449,7 +2498,6 @@ mod tests {
             cache_type_v: KvCacheType::F16,
             profile: crate::profile::NodeProfile::Admin,
             setup_pending: false,
-            local_auto_discovery: false,
             quic_enabled: false,
             cluster_logs_enabled: false,
             network_chat_enabled: false,
@@ -2524,7 +2572,7 @@ mod tests {
             "network": {
                 "public_name": "Rede antiga",
                 "organization": "Equipe antiga",
-                "visibility": "private"
+                "listing": "private"
             },
             "api_keys": [{
                 "id": "key-id",

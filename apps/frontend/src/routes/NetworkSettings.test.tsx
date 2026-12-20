@@ -45,8 +45,9 @@ const queryMocks = vi.hoisted(() => ({
         country_name: "Brasil",
         city: "Curitiba",
         geo_label: "com.br.curitiba.node",
-        visibility: "private",
-        access_policy: "authorized",
+        listing: "hidden",
+        admission: "ask",
+        connections: "own_relays",
         accepted_enrollments: ["worker", "visitor"],
         location: { latitude: -25.4, longitude: -49.2 },
       },
@@ -59,7 +60,7 @@ const queryMocks = vi.hoisted(() => ({
     filename: ".pom-admin-trust.json",
     document: '{"anchor":{}}',
     connection_key: "secret",
-    visibility: "private",
+    listing: "private",
   },
   firewall: {
     data: null as any,
@@ -219,21 +220,44 @@ describe("NetworkSettings", () => {
     // Hidden: no place, since only the public directory places a network.
     // This machine's relay closes the form once the node answered.
     await screen.findByTestId("network-section-relay");
-    expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-access", "network-section-relay"]);
-    expect(screen.getByRole("radio", { name: /Oculta/ }).getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByRole("radio", { name: /Aprovados por um administrador/ }).getAttribute("aria-checked")).toBe("true");
+    expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-access", "network-section-connections", "network-section-relay"]);
+    expect(screen.getByTestId("listing-hidden").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("admission-ask").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("connections-own_relays").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("Aceitando novos membros")).toBeTruthy();
-    expect(screen.queryByText("Lobby")).toBeNull();
-    // Joining without approval carries its warning in the choice itself.
-    fireEvent.click(screen.getByRole("radio", { name: /Qualquer um sem aprovação/ }));
-    expect(screen.getByRole("radio", { name: /Qualquer um sem aprovação/ }).textContent).toContain("sem um administrador olhar");
-
-    fireEvent.click(screen.getByRole("radio", { name: /Pública/ }));
-    expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-access", "network-section-location", "network-section-relay"]);
-    expect(screen.getByText("Rótulo de descoberta")).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: /Desligada/ }));
-    expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-relay"]);
+    // The pairing window belongs to a private network only.
+    expect(screen.queryByTestId("lan-window")).toBeNull();
+    // Automatic admission carries its warning in the choice itself.
+    fireEvent.click(screen.getByTestId("admission-automatic"));
+    expect(screen.getByTestId("admission-automatic").textContent).toContain("sem um administrador olhar");
+    // Closed: nobody new, so no roles to pick.
+    fireEvent.click(screen.getByTestId("admission-closed"));
     expect(screen.queryByText("Aceitando novos membros")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("listing-public"));
+    expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-access", "network-section-connections", "network-section-location", "network-section-relay"]);
+    expect(screen.getByText("Rótulo de descoberta")).toBeTruthy();
+    // Direct only warns that a machine behind NAT cannot join from outside.
+    expect(screen.queryByTestId("connections-direct-warning")).toBeNull();
+    fireEvent.click(screen.getByTestId("connections-direct"));
+    expect(screen.getByTestId("connections-direct-warning").textContent).toContain("o relay anônimo dos visitantes para");
+  });
+
+  it("offers a pairing window on a private network saved as private", async () => {
+    queryMocks.node.data.profile = "admin";
+    queryMocks.node.data.authority_level = "primary";
+    queryMocks.networkInfo.data.can_edit = true;
+    queryMocks.networkInfo.data.network.listing = "private";
+    vi.mocked(api.post).mockResolvedValue({ lan_window_until: 1 } as never);
+    render(
+      <LocaleProvider initialLocale="pt-BR">
+        <NetworkSettings />
+      </LocaleProvider>,
+    );
+    expect(screen.getByTestId("lan-window")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("lan-window-open-button"));
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
+    queryMocks.networkInfo.data.network.listing = "hidden";
   });
 
   it("asks nothing about relaying behind a NAT", async () => {

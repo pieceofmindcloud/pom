@@ -528,7 +528,7 @@ pub(crate) fn spawn_admission_poller(state: GatewayState) {
 /// Whether the own network has members besides this machine: a live peer,
 /// or a member its admins vouched for whose vouch still holds (records kept
 /// from another network, or nobody renews, are no member).
-async fn own_network_has_members(state: &GatewayState) -> bool {
+pub(crate) async fn own_network_has_members(state: &GatewayState) -> bool {
     state.network.peer_count().await > 0
         || state
             .admin_trust
@@ -608,7 +608,7 @@ pub(super) async fn join_network(
     let metadata = document.setup.clone();
     // The settings in the grant are the network's current ones; the copy in
     // the trust document dates from when the network was created.
-    let Some(mut network) = grant.network.clone().or_else(|| {
+    let Some(network) = grant.network.clone().or_else(|| {
         metadata
             .as_ref()
             .map(super::setup::network_from_trust_metadata)
@@ -619,10 +619,6 @@ pub(super) async fn join_network(
             "the grant carries no network settings".into(),
         );
     };
-    // A member of a network is never off the network, whatever was granted.
-    if network.visibility == crate::config::NetworkVisibility::Local {
-        network.visibility = crate::config::NetworkVisibility::Private;
-    }
     if grant.connection_key.trim().is_empty() {
         return refuse(
             StatusCode::BAD_GATEWAY,

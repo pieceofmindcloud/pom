@@ -1109,7 +1109,7 @@ pub(super) async fn require_inference_auth(
     }
     let public_transport = {
         let cfg = config.read().await;
-        cfg.network.visibility == crate::config::NetworkVisibility::Public
+        cfg.network.listing == crate::config::NetworkListing::Public
             && parts
                 .extensions
                 .get::<crate::serve::TransportSecurity>()
@@ -1257,7 +1257,7 @@ mod internal_auth_tests {
         {
             let mut config = state.auth.write().await;
             config.connection_key = "local-admin-credential".into();
-            config.network.visibility = crate::config::NetworkVisibility::Public;
+            config.network.listing = crate::config::NetworkListing::Public;
         }
         let app = Router::new()
             .route("/v1/prefill", post(|| async { StatusCode::OK }))

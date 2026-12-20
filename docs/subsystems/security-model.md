@@ -80,15 +80,16 @@ are either workers or visitors.
   way. The deployment and coordination routes are `ServingMember`, which
   refuses a visitor caller (`visitor_caller`) and admits an attested worker,
   validators included.
-- The principal decides which iroh relays the network uses
-  (`NetworkSettings.relay_policy`: `all`, `members` for only the network's own
-  dedicated and member relays, `none` for direct connections only). A relay
+- The principal decides how the network's machines connect
+  (`NetworkSettings.connections`: `any_relay`, `own_relays` for only the
+  network's own dedicated and member relays, `direct` for direct connections
+  only). A relay
   never reads the end-to-end encrypted QUIC it carries, but it sees which
   endpoints talk, when and how much; the policy keeps third parties out of
   that. Each machine enforces it on its own side by keeping a disallowed relay
-  out of its relay map, so a machine that ignores the policy still cannot reach
+  out of its relay map, so a machine that ignores the setting still cannot reach
   a compliant one through such a relay (`p2p-network.md`). A new network starts
-  on `members`. Inside the network only admins relay for the members unless
+  on `own_relays`. Inside the network only admins relay for the members unless
   the principal lets workers too (`NetworkSettings.worker_relays`), so a
   worker does not see who talks to whom. The public roles - relaying for
   everyone, hosting the public directory and its pkarr relay - are honoured

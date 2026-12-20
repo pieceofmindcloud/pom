@@ -534,8 +534,15 @@ export interface NodeInfo {
   thermal: ThermalPolicy;
 }
 
-export type NetworkVisibility = "local" | "private" | "public";
-export type NetworkAccessPolicy = "authorized" | "auto_approve" | "anyone_with_anchor" | "local_only";
+/** Who can see the network: listed nowhere, on this LAN, or on the LAN and in the public directory. */
+export type NetworkListing = "private" | "hidden" | "public";
+export const NETWORK_LISTINGS: readonly NetworkListing[] = ["private", "hidden", "public"];
+/** Who can join: nobody new, an admin decides each request, or every request is approved. */
+export type Admission = "closed" | "ask" | "automatic";
+export const ADMISSIONS: readonly Admission[] = ["closed", "ask", "automatic"];
+/** How machines connect: direct only, then the network's own relays, then any relay. */
+export type Connections = "direct" | "own_relays" | "any_relay";
+export const CONNECTIONS: readonly Connections[] = ["direct", "own_relays", "any_relay"];
 
 /** A role a new machine can enroll with; `admin` is never an enrollment. */
 export type EnrollmentRole = "worker" | "visitor";
@@ -562,8 +569,8 @@ export interface NetworkSettings {
   geo_label: string;
   /** How much of the placed point the network publishes. */
   location_precision?: "exact" | "approximate" | "city";
-  visibility: NetworkVisibility;
-  access_policy: NetworkAccessPolicy;
+  listing: NetworkListing;
+  admission: Admission;
   /** Roles the network advertises as open to new members; empty means closed. */
   accepted_enrollments: EnrollmentRole[];
   /** Opens the lobby room of the network Chat to machines that are not members. */
@@ -577,13 +584,10 @@ export interface NetworkSettings {
   privacy?: boolean;
   /** Roles that see the full deployed model list while `privacy` is off. */
   deployments_visible_to?: EnrollmentRole[];
-  /** Which relays the machines may use; absent reads as `all`. */
-  relay_policy?: RelayPolicy;
+  connections: Connections;
   /** Workers relay for the members too; absent or off, only the admins do. */
   worker_relays?: boolean;
-  /** Whether the machines find each other over mDNS on the LAN; absent reads as `off`. */
-  lan_discovery?: LanDiscovery;
-  /** The end of a pairing window (unix seconds), read only while `lan_discovery` is `window`. */
+  /** Private only: listed on this LAN until this time (unix seconds). Opened by `POST /api/ui/network/lan-window`. */
   lan_window_until?: number | null;
   location: NetworkLocation | null;
   /** GPU work metering; absent from an older node. */
@@ -635,7 +639,7 @@ export interface TrustShareView {
   filename: string;
   document: string;
   connection_key: string | null;
-  visibility: NetworkVisibility;
+  listing: NetworkListing;
 }
 
 export type NetworkChatKind = "text" | "file" | "typing" | "typing_stopped" | "plugin_notice";
@@ -2800,13 +2804,6 @@ export interface PlannedCopy {
   target_host: string;
 }
 
-/** The network's relay policy (`NetworkSettings.relay_policy`), decided by the principal. */
-export type RelayPolicy = "all" | "members" | "none";
-export const RELAY_POLICIES: readonly RelayPolicy[] = ["all", "members", "none"];
-
-/** LAN discovery (`NetworkSettings.lan_discovery`), decided by the principal. */
-export type LanDiscovery = "off" | "window" | "always";
-export const LAN_DISCOVERY_MODES: readonly LanDiscovery[] = ["off", "window", "always"];
 /** The lengths offered for a pairing window, in minutes (the node takes 1 to 60). */
 export const LAN_WINDOW_MINUTES: readonly number[] = [5, 10, 30, 60];
 
@@ -2815,12 +2812,28 @@ export interface LanDiscoveryLine {
   network_id: string | null;
   name: string;
   own: boolean;
-  mode: LanDiscovery;
+  listing: NetworkListing;
   lan_window_until: number | null;
-  active: boolean;
+  /** Listed on the LAN now: Hidden, Public, or Private with an open pairing window. */
+  listed: boolean;
   admin: boolean;
+  /** Advertising under the network's own name (an admin). */
   advertising: boolean;
+  /** Advertising on the LAN listing too. */
+  listed_here: boolean;
+  /** Listening for the network's admins (a member). */
   listening: boolean;
+}
+
+/** One network listed on this LAN (`GET /api/ui/lan-networks`). */
+export interface LanNetwork {
+  /** The principal's `pk:` key: what the lobby dials. */
+  key: string;
+  name: string;
+  /** The admins heard for it: `pk:` key -> LAN addresses. */
+  admins: Record<string, string[]>;
+  /** This machine already belongs to it. */
+  member: boolean;
 }
 
 /** An ACP agent a plugin of this machine serves (`GET /api/ui/chat/agents`). */

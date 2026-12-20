@@ -65,6 +65,7 @@ import type {
   GithubRepository,
   DevelopmentPluginSources,
   PomCoreUpdateStatus,
+  LanNetwork,
 } from "./types";
 import { formatMessage, getActiveLocale } from "../i18n/locales";
 
@@ -800,6 +801,21 @@ export function useTrustAnchor() {
   return useQuery({
     queryKey: keys.trustAnchor,
     queryFn: () => api.get<TrustAnchorView>("/api/ui/network/trust-anchor"),
+  });
+}
+
+/**
+ * The networks listed on this LAN (`GET /api/ui/lan-networks`). Each read
+ * keeps the node browsing the LAN listing for a minute, so the Networks
+ * screen polls it only while it is open and the browse stops after it closes.
+ */
+export function useLanNetworks(enabled = true) {
+  return useQuery<LanNetwork[]>({
+    queryKey: ["lan-networks"],
+    queryFn: async () => (await api.get<{ networks: LanNetwork[] }>("/api/ui/lan-networks")).networks ?? [],
+    enabled,
+    refetchInterval: 10_000,
+    retry: false,
   });
 }
 

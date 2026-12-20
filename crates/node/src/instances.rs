@@ -221,7 +221,6 @@ fn instance_config(
     cfg.profile = crate::profile::NodeProfile::Worker;
     cfg.validator = false;
     cfg.setup_pending = false;
-    cfg.local_auto_discovery = false;
     cfg.gpus = None;
     cfg.node_name = Some(format!("{host_name} · instance {n}"));
     let mut bootstrap = vec![format!("127.0.0.1:{}", host.p2p_port)];

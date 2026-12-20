@@ -104,7 +104,7 @@ pub(crate) struct PublicDirectoryNetwork {
     pub country_name: String,
     pub city: String,
     pub geo_label: String,
-    pub access_policy: crate::config::NetworkAccessPolicy,
+    pub admission: crate::config::Admission,
     /// Enrollment roles the publisher advertises as open; empty means closed.
     #[serde(default)]
     pub accepted_enrollments: crate::config::AcceptedEnrollments,
@@ -382,7 +382,7 @@ impl PublicDirectoryNetwork {
             country_name: "Brasil".to_string(),
             city: "Curitiba".to_string(),
             geo_label: "br.curitiba".to_string(),
-            access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+            admission: crate::config::Admission::Automatic,
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,

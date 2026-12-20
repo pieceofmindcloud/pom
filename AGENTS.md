@@ -324,8 +324,13 @@ breaks the whole product.
   gossip topic is the third, dated 2026-12-14** (protocol 3): announces go
   direct, the admins push the member directory over the membership feed and
   public networks come from directory hosts
-  (`docs/reports/2026-12-14-directory-release-notes.md`). Raise it with the
-  next break. `frame/v1-batch` is the official inference contract; the v1/v2 frames
+  (`docs/reports/2026-12-14-directory-release-notes.md`). **The network
+  settings remodel is the fourth, dated 2026-12-20** (protocol 4): three
+  questions (listing, admission, connections) replace visibility, access
+  policy, relay policy and the LAN switches, the UDP auto-discovery and the
+  open admission mode are deleted, and old fields are ignored on load
+  (`docs/reports/2026-12-20-network-settings-release-notes.md`). Raise it
+  with the next break. `frame/v1-batch` is the official inference contract; the v1/v2 frames
   from before the launch never shipped and still get no compatibility code.
   → `inference.md`
 - **The deployment's `max_new_tokens` bounds one generation, not the request.**

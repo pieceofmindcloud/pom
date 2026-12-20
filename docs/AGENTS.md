@@ -249,7 +249,8 @@ Notable pairs:
   principal's node key; the trust document, `cluster_id`, principal transfer
   and manual anchoring are deleted; admins are one `AdminRoster` the
   principal signs (members only), the public settings one signed
-  `NetworkCard`; ships inside protocol 4, remote memberships re-joined.
+  `NetworkCard`; a passphrase-sealed machine backup on My Machine with a
+  restore at first run; ships inside protocol 4, remote memberships re-joined.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

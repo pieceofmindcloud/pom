@@ -2501,11 +2501,13 @@ The node's local CA (`network/web_ca.rs`, `webui/https.rs`), `LocalOnly`:
 returns the root document with the real file name for download and includes
 the `connection_key` only when the network is local or private. The root can be
 shared on any network; public networks distribute no secret. The document is
-the local signed chain, with the `setup` metadata captured in the wizard. For
-an old primary chain without that block, the route recovers the network fields
-from `pom.json` and the directory ingresses from `pom.db`, signs and persists
-the block before returning it. If the local authority cannot rebuild the data,
-the download fails instead of delivering an incomplete root.
+the local signed chain with its `setup` metadata, which the principal keeps in
+line with the network's current name, organization, listing, admission and
+relay hints: re-signed on each settings save that changes them and again
+before the export (an old chain without the block gets one). A node that
+imports the file lists the network under that name. If the local authority
+cannot rebuild the data, the download fails instead of delivering an
+incomplete root.
 
 ### What a member sees of the network's deployments
 

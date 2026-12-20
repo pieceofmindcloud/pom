@@ -536,22 +536,26 @@ impl AdminTrust {
             .clone()
     }
 
-    /// Completes an old primary chain with the metadata that the wizard already
-    /// persisted in the local configuration. The operation is only allowed to the
-    /// current principal of the chain itself, since this data becomes
-    /// part of the signed document that will be carried to new nodes.
-    pub(crate) fn ensure_setup_metadata(
+    /// Writes the network's current metadata into the signed setup block,
+    /// re-signing it, when it differs from what the block holds (or the block
+    /// is missing, on an old chain). The block is what an exported trust
+    /// document tells whoever imports it, so a renamed network must not keep
+    /// the name it was created with. Only the anchor's principal signs it
+    /// (`validate_document` checks the block against the anchor's key), and
+    /// only while it is still the chain's primary. Answers the document and
+    /// whether it changed.
+    pub(crate) fn refresh_setup_metadata(
         &self,
         setup: TrustNetworkMetadata,
         signing_key: &SigningKey,
         principal: &AuthorityPrincipal,
-    ) -> Result<AdminTrustDocument> {
+    ) -> Result<(AdminTrustDocument, bool)> {
         let mut current = self.state.lock().expect("admin trust lock poisoned");
-        if current.setup.is_some() {
-            return Ok(current.clone());
+        if current.setup.as_ref() == Some(&setup) {
+            return Ok((current.clone(), false));
         }
         if current.anchor.principal != *principal || current.primary != *principal {
-            bail!("only the current principal can complete the network metadata");
+            bail!("only the current principal can change the network metadata");
         }
         if principal.verifying_key()? != signing_key.verifying_key() {
             bail!("the local key does not match the current principal");
@@ -560,7 +564,7 @@ impl AdminTrust {
         document.setup = Some(setup);
         document.setup_signature = sign_bytes(signing_key, &setup_message(&document));
         self.commit(&mut current, document)?;
-        Ok(current.clone())
+        Ok((current.clone(), true))
     }
 
     /// Consume a signed control command before its handler mutates anything.
@@ -2283,6 +2287,55 @@ mod tests {
 
         document.setup.as_mut().unwrap().public_name = "forged".into();
         assert!(validate_document(&document).is_err());
+    }
+
+    /// A renamed network re-signs its setup block, so an exported document
+    /// carries the current name; nothing changes when the block already
+    /// matches, and nobody but the principal can sign it.
+    #[test]
+    fn the_principal_refreshes_the_setup_block_and_nobody_else_can() {
+        let dir = TempDir::new();
+        let path = dir.path().join("trust.json");
+        let (trust, signing_key, root) = boot(&path);
+        let metadata = |name: &str| TrustNetworkMetadata {
+            public_name: name.into(),
+            organization: String::new(),
+            visibility: "hidden".into(),
+            access_policy: "ask".into(),
+            relay_hints: Vec::new(),
+            directory_replicas: Vec::new(),
+        };
+        let (document, changed) = trust
+            .refresh_setup_metadata(metadata("host-a"), &signing_key, &root)
+            .unwrap();
+        assert!(changed, "a missing block is written");
+        validate_document(&document).unwrap();
+
+        let version = trust.chain_version();
+        let (_, changed) = trust
+            .refresh_setup_metadata(metadata("host-a"), &signing_key, &root)
+            .unwrap();
+        assert!(!changed, "an equal block is left as it is");
+        assert_eq!(trust.chain_version(), version);
+
+        let (document, changed) = trust
+            .refresh_setup_metadata(metadata("Lab cluster"), &signing_key, &root)
+            .unwrap();
+        assert!(changed);
+        validate_document(&document).unwrap();
+        assert_eq!(document.setup.unwrap().public_name, "Lab cluster");
+        let saved: AdminTrustDocument =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved.setup.unwrap().public_name, "Lab cluster", "persisted");
+
+        let stranger = principal(2, "other", "peer-other");
+        assert!(trust
+            .refresh_setup_metadata(metadata("forged"), &key(2), &stranger)
+            .is_err());
+        assert!(trust
+            .refresh_setup_metadata(metadata("forged"), &key(2), &root)
+            .is_err());
+        assert_eq!(trust.document().setup.unwrap().public_name, "Lab cluster");
     }
 
     #[test]

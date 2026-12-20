@@ -473,8 +473,16 @@ async fn apply_network_settings_with_key(
         tokio::spawn(async move { super::membership::publish_vouches(&state).await });
     }
 
-    // Discovery is the difference between `local` and the other two: off, the
-    // node announces nothing and no key lookup finds it; on, it goes looking
+    // The signed copy in the trust document follows the principal's edit, so
+    // an exported document names the network as it is now.
+    if !changes.is_empty() {
+        if let Err(error) = super::trust::refresh_setup_block(state).await {
+            warn!("could not update the trust document's network data: {error:#}");
+        }
+    }
+
+    // A network that stands alone (`NetworkSettings::stands_alone`) announces
+    // nothing and no key lookup finds it; once it is opened, it goes looking
     // for the network again.
     if discovery_before && !discovery_after {
         state.network.detach().await;
@@ -1458,6 +1466,77 @@ mod tests {
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(body["cities"][0]["name"], "Curitiba");
+    }
+
+    /// The exported trust document names the network as its principal last
+    /// saved it, not the machine name it was created with: that is what a
+    /// node importing the file shows in its network list.
+    #[tokio::test]
+    async fn an_exported_document_carries_the_saved_name() {
+        let _env_lock = crate::config::TEST_ENVIRONMENT_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = state_with("host-a", vec![]).await;
+        state.auth.write().await.profile = crate::profile::NodeProfile::Admin;
+        struct RestoreConfig(Option<std::ffi::OsString>);
+        impl Drop for RestoreConfig {
+            fn drop(&mut self) {
+                match self.0.take() {
+                    Some(value) => std::env::set_var("POM_CONFIG", value),
+                    None => std::env::remove_var("POM_CONFIG"),
+                }
+            }
+        }
+        let _restore_config = RestoreConfig(std::env::var_os("POM_CONFIG"));
+        let config_path = std::env::temp_dir().join(format!(
+            "pom-network-export-{}-{}.json",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::env::set_var("POM_CONFIG", &config_path);
+
+        let exported_name = |state: GatewayState| async move {
+            let body = body_of(super::super::trust::trust_share(State(state)).await).await;
+            let document = body["document"].as_str().unwrap_or_else(|| panic!("the exported document: {body}"));
+            super::super::networks::network_from_trust_document(document)
+                .expect("the exported document imports")
+                .network
+                .name
+        };
+        apply_network_settings_with_key(
+            &state,
+            NetworkSettings {
+                public_name: "host-a".into(),
+                ..NetworkSettings::default()
+            },
+            false,
+            None,
+            None,
+        )
+        .await
+        .expect("the first name");
+        assert_eq!(exported_name(state.clone()).await, "host-a");
+
+        apply_network_settings_with_key(
+            &state,
+            NetworkSettings {
+                public_name: "Lab cluster".into(),
+                organization: "Lab".into(),
+                listing: NetworkListing::Hidden,
+                ..NetworkSettings::default()
+            },
+            false,
+            None,
+            None,
+        )
+        .await
+        .expect("the rename");
+        let setup = state.admin_trust.document().setup.expect("a signed setup block");
+        assert_eq!(setup.public_name, "Lab cluster", "re-signed on save");
+        assert_eq!(setup.organization, "Lab");
+        assert_eq!(setup.visibility, "hidden");
+        assert_eq!(exported_name(state.clone()).await, "Lab cluster");
+        let _ = std::fs::remove_file(&config_path);
     }
 
     #[tokio::test]

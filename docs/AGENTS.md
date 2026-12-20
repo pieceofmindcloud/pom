@@ -245,6 +245,11 @@ Notable pairs:
   hidden networks, the UDP auto-discovery and the old fields deleted with
   no compatibility (protocol 4). Replaces the LAN discovery spec's setting
   and screens.
+- `2026-12-20-network-key-identity-design.md` - proposed: the network is its
+  principal's node key; the trust document, `cluster_id`, principal transfer
+  and manual anchoring are deleted; admins are one `AdminRoster` the
+  principal signs (members only), the public settings one signed
+  `NetworkCard`; ships inside protocol 4, remote memberships re-joined.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

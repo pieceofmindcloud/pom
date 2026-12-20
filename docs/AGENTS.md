@@ -251,6 +251,7 @@ Notable pairs:
   principal signs (members only), the public settings one signed
   `NetworkCard`; a passphrase-sealed machine backup on My Machine with a
   restore at first run; ships inside protocol 4, remote memberships re-joined.
+  Its plan: `plans/2026-12-20-network-key-identity.md`.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`
 tracing and the native `/health` boundaries),

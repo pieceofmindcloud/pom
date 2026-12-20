@@ -246,11 +246,14 @@ Notable pairs:
   no compatibility (protocol 4). Replaces the LAN discovery spec's setting
   and screens.
 - `2026-12-20-network-key-identity-design.md` - proposed: the network is its
-  principal's node key; the trust document, `cluster_id`, principal transfer
-  and manual anchoring are deleted; admins are one `AdminRoster` the
-  principal signs (members only), the public settings one signed
-  `NetworkCard`; a passphrase-sealed machine backup on My Machine with a
-  restore at first run; ships inside protocol 4, remote memberships re-joined.
+  principal's node key; the trust document, `cluster_id`, principal transfer,
+  manual anchoring, vouches and members' revocation ledgers are deleted;
+  admins are one `AdminRoster` the principal signs, the public settings one
+  signed `NetworkCard`; members ask an admin whether a caller is a member,
+  once per connection; what admins share is one SQLite file per network
+  synced by the node with signed rows (why not LiteSync and the like is in
+  4.6); a passphrase-sealed machine backup with a restore at first run;
+  ships inside protocol 4, remote memberships re-joined.
   Its plan: `plans/2026-12-20-network-key-identity.md`.
 
 Plans worth knowing: `2026-09-12-windows-crash-root-cause.md` (`model_loaded`

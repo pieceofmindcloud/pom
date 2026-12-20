@@ -53,8 +53,12 @@ key every node knows.
 ## 2. Goals
 
 - A network's identity is its principal's node key. Nothing else.
-- Admins are named by one list the principal signs. Workers and visitors stay
-  as they are (vouches and revocations).
+- Admins are named by one list the principal signs.
+- Members keep no list of other members: a member asks an admin whether a
+  machine that calls it is still a member. Vouches and the members'
+  revocation ledgers go away.
+- What the admins of a network must agree on lives in one database per
+  network, synced between the admins only.
 - The network's public settings travel as one card the principal signs,
   always current, carrying all three questions.
 - Delete the trust document, the principal transfer, manual anchoring and the
@@ -67,8 +71,8 @@ key every node knows.
    from the anchor (`memberships.rs:44`). Every network that never transferred
    keeps its id, its `pk:` key and its LAN service name.
 2. **`cluster_id` is deleted.** Every signed object names its network by
-   `NetworkId` (field `net`): vouches, revocations, control envelopes,
-   metering receipts, home statements, relay passes. The network header
+   `NetworkId` (field `net`): control envelopes, metering receipts, home
+   statements, relay passes and the admins' shared rows (4.6). The network header
    already carries the `NetworkId`.
 3. **No principal transfer, no resignation.** A network lives and dies with
    its principal's key. Moving the machine means moving `.pom-node.key`; the
@@ -98,9 +102,21 @@ key every node knows.
    (section 4.4). The guides say that losing both the machine and its backup
    loses the network.
 
+10. **Members ask an admin, once per connection** (section 4.5). A member
+    accepts a call from an admin by the admin list, and from any other
+    machine only after an admin said it is a member, cached for the
+    connection and checked again every few minutes. The vouch, the vouch
+    ledger and the members' revocation ledger are deleted.
+11. **The admins' shared state is a separate SQLite file per network,
+    synced by the node itself** (section 4.6), not by a database
+    replication tool. Each row is signed by the admin that wrote it, and
+    every incoming row is checked against who may write that table.
+
 Decisions 3 and 8 and section 6 were confirmed by the operator on
 2026-12-20:
 - memberships are re-joined;
+- members ask an admin instead of holding vouches and revocations
+  (decision 10);
 - secondary admins are promoted again;
 - the change ships inside protocol 4;
 - a backup feature is part of this spec.
@@ -119,7 +135,7 @@ pub(crate) struct AdminRoster {
     pub(crate) seq: u64,          // grows with every change, starts at 1
     pub(crate) issued_at: i64,
     pub(crate) admins: Vec<AdminEntry>, // node_id + pubkey; never the principal
-    pub(crate) signature: String,  // domain-separated, like `vouch_bytes`
+    pub(crate) signature: String,  // with its own domain label
 }
 
 /// What anyone may know about a network. Signed by the network key.
@@ -145,13 +161,15 @@ pub(crate) struct NetworkCard {
   `record.publisher_pubkey == card.key`.
 - **What replaces `AdminTrust`.** A smaller `NetworkAuthority` (new file
   `crates/node/src/network_authority.rs`) holds the key, the newest verified
-  roster and card, and the local ledgers that exist today: replay, vouches
-  and revocations. It keeps the read API the callers use, so most call sites
-  only change type:
+  roster and card, the replay ledger, and the member status cache (4.5). On
+  an admin it also opens the network's shared database (4.6). It keeps the
+  read API the callers use where it still means something:
   - `is_admin_key`, `is_admin_node`, `control_issuer_is_admin`;
   - `current_primary`, renamed `principal`;
-  - `effective_authority`, `vouched_role`, `merge_vouches`,
-    `merge_revocations`, `revoked_node_at`.
+  - `effective_authority`;
+  - `member_role(node_id, pubkey)`, which replaces `vouched_role` and
+    `revoked_node_at`. On an admin it reads the shared database; on a member
+    it reads the status cache and asks an admin on a miss.
 
   `AdminLevel`, `EffectiveAuthority::Principal/Admin` and the profile rules
   stay.
@@ -178,12 +196,13 @@ pub(crate) struct NetworkCard {
     both signatures verify.
   - It stores `{key, card, roster}` in the membership's authority file. This
     replaces `membership_trust_path`.
-- **Vouches and revocations.**
-  - Unchanged in shape, except that `net` is the `NetworkId`.
-  - A vouch or revocation is valid when its issuer is the principal or in the
-    newest roster.
-  - The ban "any admin signs, holds while the principal is away" is
-    unchanged.
+- **Bans and expiries.** These are an admission row's status (`banned`,
+  `expired`) in the admins' shared database (4.6):
+  - written by any admin and synced to the others, so a ban still holds
+    while the principal is away;
+  - pushed to the machines that asked about the member (4.5);
+  - told to the member itself by a `removed` frame on its feed, or by the
+    lobby's answer for a visitor that was away.
 - **Control envelopes.**
   - `cluster_id` becomes `net` and `authority_epoch` becomes `roster_seq`, the
     seq the issuer holds.
@@ -238,6 +257,16 @@ pub(crate) struct NetworkCard {
   (`--replace`).
 - `webui/setup.rs`'s readers of the `setup` block and `network_from_trust_metadata`.
 - `webui/standby.rs`'s trust-document reading (the one-time standby migration).
+- The vouches and member revocations:
+  - in `membership.rs`: `Vouch`, `Revocation`, `sign_vouch*`, `verify_vouch`,
+    `revoke*`, `verify_revocation`;
+  - in `webui/membership.rs`: `sign_vouches`, `publish_vouches`,
+    `internal_vouches`, `spawn_vouch_keeper`, `refresh_own_vouch`,
+    `push_revocations`, `internal_revocations`, `spawn_revocation_keeper`,
+    `revocations_from_principal`, the roster mirror (`spawn_roster_keeper`,
+    `internal_roster`, `ROSTER_SETTING`);
+  - their routes (`VOUCHES_PATH`, `REVOCATIONS_PATH`, `ROSTER_PATH`) and
+    the feed's revocation and vouch frames.
 - In the frontend, the authority offer and resignation pieces:
   - `AdminTransferOffer`, `AdminResignationState` and `pending_transfer` in
     `lib/types.ts`;
@@ -258,11 +287,9 @@ pub(crate) struct NetworkCard {
 The backup holds what makes this machine itself and what makes it the
 principal of its network:
 - `.pom-node.key`;
-- the signed card and roster;
-- the admission list and its ban records;
-- the revocation ledger;
+- the own network's shared database (4.6): the signed card and roster, the
+  admission list with its bans, the settings and the sidecar links;
 - the connection key;
-- the network settings (`NetworkSettings` as saved in `pom.db`);
 - the machine name.
 
 It holds no models, no API keys (an API key never leaves its node), no
@@ -304,6 +331,128 @@ the restored machine re-joins.
   a `last_backup_at` in `local_settings` and a comparison of the card and
   roster `seq` with the values saved at backup time.
 
+### 4.5 Members ask an admin
+
+A member needs to know whether another non-admin may call it only for the
+calls that do not go through an admin:
+- pipeline hidden-state frames to the next worker;
+- tensor parallel collectives between ranks;
+- the hop probe;
+- a projector or MTP draft copied from a holder;
+- a worker relaying for members (`worker_relays`);
+- plugin peer calls.
+
+Everything else is a call to or from an admin, which the admin list
+answers.
+
+- **The question.** `POST /api/internal/network/member-status
+  {node_id, pubkey}` returns `{member, role, consume}`.
+  - Any admin of the network answers it, from the shared database (4.6),
+    for a caller that is itself a member.
+  - Every call goes over mTLS between members, so the answer needs no
+    signature.
+- **The cache.** `Network::is_member_key` (`network.rs:3851`) keeps the same
+  shape:
+  - an admin key or this machine's own key is a yes;
+  - otherwise it uses a cached answer, and asks the admin it holds a feed
+    with on a miss;
+  - an answer holds for the connection it was asked for and is checked
+    again every 5 minutes (`MEMBER_STATUS_TTL`).
+- **Making a ban take effect at once.**
+  - Each admin remembers, for the length of the TTL, who asked about whom.
+  - When a member's status changes (banned, expired, role changed), the
+    change syncs to the other admins first (4.6). Then each admin sends a
+    `member_dropped {node_id}` frame on the feed to the machines that asked
+    it about that member.
+  - Those machines drop the cached answer and close the member's
+    connections.
+- **No wait on the first token.** When an admin launches or replans a
+  deployment, it sends each hop the answers for its neighbours (its
+  predecessor, its successor, its tensor parallel group) on that hop's feed,
+  so the first frame does not wait for a question.
+- **No admin answers.**
+  - A new connection from a non-admin is refused. That loses nothing,
+    because no request enters a network without an admin.
+  - An answer already cached is kept until a re-check gets an explicit "not
+    a member" or a `member_dropped` frame, so a request in flight when the
+    last admin goes down finishes.
+- **A member's own role** (worker or visitor, the consume right) comes in a
+  `you` frame on its feed, replacing the member's own vouch
+  (`refresh_own_vouch`, `vouched_consumer`).
+- **Privacy.** A member learns about only the machines that call it. Today
+  `publish_vouches` hands every member every vouch, which is the whole
+  member list.
+
+### 4.6 What the admins share
+
+Today the admins keep a network's shared state in several places:
+- the principal's admission list in `pom.db` (`save_lobby_admissions`);
+- the secondaries' mirror of that list in `local_settings`
+  (`ROSTER_SETTING`);
+- the revocation and vouch ledgers beside the chain;
+- the sidecar links in `pom.db` (`model_sidecar_links`).
+
+All of it moves into one file per network and per admin:
+`<slug>-network-<NetworkId>.db`, held for the own network and for every
+membership where this machine is an admin.
+
+- **Tables and who writes them.**
+
+  | Table | Written by |
+  |---|---|
+  | `admissions` (one row per member: role, status `pending` / `approved` / `banned` / `expired`, flags, `decided_at`) | any admin |
+  | `roster` (the signed `AdminRoster`) | the principal |
+  | `card` (the signed `NetworkCard`) | the principal |
+  | `settings` (the full `NetworkSettings`) | the principal |
+  | `sidecar_links` | the principal |
+
+  Data one admin observes (`last_seen_at`) stays local and is not synced.
+- **A row.** Each row is
+  `{table, key, value (JSON), updated_at, author, signature}`.
+  - The author signs `(net, table, key, value, updated_at)` with its node
+    key, so any admin can relay a row it did not write.
+  - A receiver checks the signature, checks that the author is an admin of
+    the newest roster, and checks that the author may write that table.
+    Otherwise the row is refused.
+  - A secondary therefore cannot change settings, the roster or the card, on
+    the screen or between nodes, which keeps the root `AGENTS.md`
+    invariant.
+- **Conflicts.**
+  - The newer `updated_at` wins, and the author key breaks ties. A ban
+    newer than an approval wins, and an approval newer than a ban lifts it,
+    the same rule as today's revocations.
+  - `updated_at` is the writer's clock, bounded on receipt by
+    `CLOCK_LEEWAY_SECS` (a row from the future is refused).
+- **The sync.**
+  - A write is pushed at once to every admin in sight
+    (`POST /api/internal/network/rows`).
+  - A keeper runs every 30 s with one admin: it compares digests (a hash
+    over the sorted `(table, key, updated_at, author)`), and only when they
+    differ trades the keys and versions and sends the missing rows.
+  - This runs over the same mTLS calls and p2p tunnel as every other
+    admin-to-admin call, so it crosses NAT and relays like they do.
+- **Demoted admins.**
+  - Rows a demoted admin wrote stay; only rows that arrive later fail
+    verification.
+  - When it demotes an admin, the principal re-signs that admin's `banned`
+    rows as its own, so a later node verifies them.
+- **Why not a replication tool.** LiteSync, LiteFS, Litestream, rqlite,
+  dqlite and cr-sqlite were considered. They do not fit because:
+  - **Single writer or quorum.** LiteFS and Litestream allow one writer.
+    rqlite and dqlite need a majority, so with a principal and one
+    secondary nobody could write while the principal is away.
+  - **Their own networking.** They dial addresses over their own TCP. Here
+    an address is never an identity, and admins reach each other through
+    iroh, hole punching and relays.
+  - **No per-row write rules.** They replicate whatever any peer writes, so
+    a compromised secondary could rewrite the settings or the admin list.
+  - **Licensing and upkeep.** LiteSync is a commercial, closed library that
+    replaces SQLite. cr-sqlite has had no release since 2024.
+
+  The rows are few (one per member plus four singletons), so a digest and
+  a row exchange are enough.
+- **Backup.** The machine backup (4.4) carries the own network's file.
+
 ## 5. What this gives up (the gaps, accepted)
 
 1. **A change of owner that revokes the old owner.** Not possible: the old
@@ -317,6 +466,14 @@ the restored machine re-joins.
    `seq` only grows.
 4. **One more frame on the feed and one internal route.** These replace the
    chain keeper, the reconciliation and two internal routes.
+5. **Member-to-member calls depend on an admin.** A new connection between
+   two members needs an admin's answer. Without any admin no request enters
+   anyway, and cached answers keep running requests alive.
+6. **One question per new member-to-member connection, and admins see who
+   connects to whom.** They already do, because they plan the routes.
+7. **Rows trust the writer's clock**, within `CLOCK_LEEWAY_SECS`. An admin
+   with a clock far ahead writes rows that win conflicts until then; one far
+   behind loses them. That is the same exposure as today's `revoked_at`.
 
 ## 6. Persisted state and the protocol
 
@@ -327,7 +484,9 @@ network move together. No code reads the old files.
 |---|---|
 | Own network id, `pk:` key, LAN service name | Kept: same key, same `NetworkId` (unless it was transferred) |
 | `pom.json` / `pom.db` network settings | Kept; the first start signs card `seq 1` from them |
-| The own chain file and its `.replay`, `.vouches`, `.revocations` ledgers | Ignored and removed at startup. Vouches are re-signed at the admins' next keeper tick. The principal re-signs its bans from the admission list's records. |
+| The own chain file and its `.replay`, `.vouches`, `.revocations` ledgers | Ignored and removed at startup |
+| The principal's admission list (`pom.db`) | Moved into the network's shared database at first start, signed by the principal. This is a move within one machine's own state, not a read of an old format. |
+| A secondary's roster mirror (`local_settings`) | Dropped; the secondary is promoted again and syncs |
 | Secondary admins | Lost: the principal promotes them again (roster `seq 1`) |
 | Remote memberships (`memberships.remote`) | Kept in `pom.json`, but their `membership_trust_path` files are ignored, so each must be re-joined from Networks. The admission list on the other side still has them, so a re-join is approved like the first one. |
 | Imported networks (`custom_networks`) | Dropped; import a fresh card |
@@ -345,29 +504,38 @@ change never shipped.
 ## 7. Phases
 
 1. **Authority core.** Add `network_authority.rs` with `NetworkKey`,
-   `AdminRoster`, `NetworkCard`, signing and verification, and the ledgers
-   moved over; switch vouches, revocations, envelopes, receipts, statements
-   and passes to `net = NetworkId`.
+   `AdminRoster`, `NetworkCard`, signing and verification, and the replay
+   ledger moved over; switch envelopes, receipts, statements and passes to
+   `net = NetworkId`.
    - Tests: a stranger's roster or card is refused; an older `seq` is
-     refused; a demoted admin's vouch fails after the new roster; an envelope
-     from a newer admin triggers the roster fetch and then passes.
-2. **Flows.** First run, settings save, promote and demote, the admission
-   grant, the feed frames and the internal roster route; delete transfer,
-   resignation, anchoring, the chain keeper and the trust routes. Route tests
-   on `gateway::testkit`:
+     refused; an envelope from a newer admin triggers the roster fetch and
+     then passes.
+2. **The admins' shared database (4.6).** The file, the tables, the signed
+   rows with their write rules, conflicts, the push and the digest keeper;
+   the principal's admission list moved in.
+   - Tests: a secondary's settings row is refused; the newer of a ban and an
+     approval wins; two admins converge after a partition; a demoted admin's
+     bans survive because the principal re-signs them.
+3. **Flows and the member check (4.2, 4.5).** First run, settings save,
+   promote and demote, the admission grant, the feed frames
+   (`card`, `admins`, `you`, `member_dropped`, `removed`), the member-status
+   question and cache; delete transfer, resignation, anchoring, the chain
+   keeper, the vouches, the member revocations and the trust routes. Route
+   tests on `gateway::testkit`:
    - join with a grant whose card key differs from the asked key: refused;
    - promote, then demote, seen by a member through the feed;
-   - a secondary keeps admitting with the principal offline.
-3. **Directory, LAN, export and import.** The card in `PublicNetworkView`, the
+   - a secondary keeps admitting and banning with the principal offline;
+   - a ban drops the banned worker's connection on the worker that asked.
+4. **Directory, LAN, export and import.** The card in `PublicNetworkView`, the
    record's check, the LAN answer, `GET /api/ui/network/card` and the import.
    - Test: rename, export, import, and the name shown is the new one.
-4. **Frontend and docs.**
+5. **Frontend and docs.**
    - Frontend: remove the offer and resign UI, show the roster's admins on
      the administration screen as today, and switch the export button to the
      card. Then `npx tsc -b`, vitest and `npm run build`.
    - Docs: every file in 4.3, plus the protocol 4 release notes (section 6
      table).
-5. **Machine backup and restore (4.4).**
+6. **Machine backup and restore (4.4).**
    - Backend: the sealed format, the two routes and their guards.
    - Tests:
      - a backup round-trips the key and the state;
@@ -385,6 +553,7 @@ change never shipped.
 - Backing up models, API keys, provider secrets, conversations or remote
   memberships.
 - Several principals or threshold signatures.
-- Changing workers' and visitors' vouches beyond the `net` field.
+- Syncing deployment records, audit or chat through the admins' shared
+  database: they keep their own paths.
 - Hiding the principal's key from public listings: the `pk:` key is how a
   network is reached.

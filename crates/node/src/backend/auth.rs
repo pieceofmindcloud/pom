@@ -1927,7 +1927,6 @@ mod tests {
             cache_type_v: crate::config::KvCacheType::F16,
             profile: crate::profile::NodeProfile::Admin,
             setup_pending: false,
-            local_auto_discovery: false,
             connection_key: "cluster-secret".into(),
             gateway_port: 8080,
             admin_exposure: Default::default(),
@@ -2014,7 +2013,6 @@ mod tests {
             cache_type_v: crate::config::KvCacheType::F16,
             profile: crate::profile::NodeProfile::Admin,
             setup_pending: false,
-            local_auto_discovery: false,
             connection_key: "cluster-secret".into(),
             gateway_port: 8080,
             admin_exposure: Default::default(),
@@ -2064,7 +2062,7 @@ mod tests {
 
         assert_eq!(internal_node_token(&cfg).as_deref(), Some("cluster-secret"));
 
-        cfg.network.visibility = crate::config::NetworkVisibility::Public;
+        cfg.network.listing = crate::config::NetworkListing::Public;
         // Plain HTTP is still a supported inference fallback. It must carry
         // the same shared credential as HTTPS and QUIC when one is configured.
         assert_eq!(internal_node_token(&cfg).as_deref(), Some("cluster-secret"));

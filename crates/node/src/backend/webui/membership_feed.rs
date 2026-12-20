@@ -333,11 +333,10 @@ async fn settings_envelope(state: &GatewayState) -> super::network::NetworkSetti
         .flatten()
         .unwrap_or(configured);
     network.demo_mode_active = crate::user_session::demo_mode_active_env();
-    let open = network.open_admission();
     super::network::NetworkSettingsEnvelope {
         network,
-        connection_key: if open { String::new() } else { key },
-        key_effective_at: if open { None } else { pending_rotation() },
+        connection_key: key,
+        key_effective_at: pending_rotation(),
     }
 }
 

@@ -145,8 +145,7 @@ boundary.
   storage paths, model-file deletion (`POST /api/ui/models/delete`: only
   catalog-eligible GGUF/image files; 409 warnings cover active model/multipart
   parts, projector/draft sidecars, in-flight transfers and Ollama blobs), thermal
-  policy (`GET/POST /api/ui/thermal`), local auto-discovery preference
-  (`GET/POST /api/ui/network/auto-discovery`), the machine's transport mode
+  policy (`GET/POST /api/ui/thermal`), the machine's transport mode
   (`GET/POST /api/ui/network/transport`, LocalOnly like the relay options: it
   saves `no_iroh` - the saved `--no-iroh` - and answers `no_iroh`/`live`/`restart_needed`;
   turning iroh off applies live, the mode lands on `Network` and the gate while
@@ -399,7 +398,7 @@ boundary.
   (its GPU is leased to Jupyter), and `state.rs::admission_candidate` leaves it
   out of admission, so the plan goes around it.
 - `profile.rs` - `NodeProfile` is the durable product profile and the one source
-  for network visibility and profile transitions. The web UI serializes it
+  for network listing and profile transitions. The web UI serializes it
   through `GET /api/ui/node`. Infer nodes can read a local-only network view;
   a role never changes in place. A secondary admin keeps management access
   but cannot promote another admin, and is not the principal: it decides
@@ -425,8 +424,8 @@ boundary.
   writes a transported chain onto a node that has none and refuses a node that
   already has one, because replacing a root is manual re-anchoring on the
   machine (`--replace`), not an interface gesture. A chain created by first
-  access also carries a signed `setup` block with the network name, visibility,
-  access policy, `relay_hints` (dedicated relay URLs with host names, never IPs)
+  access also carries a signed `setup` block with the network name, listing,
+  admission, `relay_hints` (dedicated relay URLs with host names, never IPs)
   and federated-directory replicas, so a joining node does not retype network
   identity data. The network's location is not in it: country, city,
   coordinates and the discovery label are settings the principal changes at
@@ -553,16 +552,21 @@ boundary.
 - `webui/lobby.rs::network_info_from_cluster` (what a network publishes to
   the directory: models, machines, VRAM) leaves visitors out
   (`is_visitor_peer`): they are not part of the cluster.
-- LAN discovery (spec `2026-12-20-lan-discovery-design.md`): the principal's
-  switch is `webui/network.rs::save_lan_discovery`; `webui/lan_discovery.rs`
-  serves `GET /api/ui/lan-discovery` and `spawn_lan_address_keeper` (started
-  with the gateway companions), which saves each network's admins' LAN
-  addresses every minute and offers them to the endpoint at startup
+- LAN listing and pairing (specs `2026-12-20-lan-discovery-design.md` and
+  `2026-12-20-network-settings-remodel-design.md`): the principal's pairing
+  window of a private network is `webui/network.rs::save_lan_window`
+  (`POST /api/ui/network/lan-window`); `webui/lan_discovery.rs` serves
+  `GET /api/ui/lan-discovery` (what this machine does per network),
+  `GET /api/ui/lan-networks` (`lan_networks`: the networks heard on the LAN
+  listing, each read keeping the browse on for a minute, `member` read from
+  the own and the registry's trust chains) and `spawn_lan_address_keeper`
+  (started with the gateway companions), which saves each network's admins'
+  LAN addresses every minute and offers them to the endpoint at startup
   (`registry::dial_hint`). `webui/lobby.rs` listens for a network when its
   lobby is opened or admission asked (`lan_discovery::note_join`) and serves
   `POST /api/ui/network-chat/lobby/lan-address`, a dial hint for the lobby
-  client (`network_lobby::LobbyClient::set_lan_hint`), which also falls back
-  on mDNS when pkarr finds nothing.
+  client (`network_lobby::LobbyClient::set_lan_hint`); the lobby client
+  tries a LAN-heard principal before pkarr (`dial_address`).
 - `network_journal.rs` - one timeline per network (`network_journal` in
   `pom.db`, schema created by `db.rs`): `note`/`note_in` write through a
   `GatewayState`'s database, `record` through the one `install`ed at startup;
@@ -636,11 +640,11 @@ boundary.
   is what lets a dropped member age out) and trades lists with one admin
   per tick. Since phase C the role gates read that ledger where the local
   roster cannot name the member - `peer_role_is_attested`,
-  `gateway::peer_is_visitor`, `Network::is_member_key`, `roles_of` - and on a
-  network open to anyone with the anchor the admin signs the live peers'
-  announces as vouches too, the way it used to issue those peers tokens (a
-  peer holding any revocation is never signed, as in the token answer); the
-  token itself was retired 2026-11-15 (spec 10.1, C3: no compatibility
+  `gateway::peer_is_visitor`, `Network::is_member_key`, `roles_of`. The open
+  mode, where the anchor alone admitted and the admin signed the live
+  peers' announces as vouches, was deleted with protocol 4: a network that
+  admits anyone does it through `admission: automatic`. The membership
+  token was retired 2026-11-15 (spec 10.1, C3: no compatibility
   bridge).
 - `webui/gpu_metrics.rs` - the GPU energy and temperature feed of the logs
   plugin's Metrics screen: `spawn_gpu_metrics_sampler` (started with the

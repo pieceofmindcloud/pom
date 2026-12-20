@@ -68,34 +68,15 @@ fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> bool {
 }
 
 /// The role this admin can pass for `caller` with: the one its admission
-/// gave it. A network open to anyone with the anchor has no admissions, and
-/// keeps what the node announces.
+/// gave it.
 async fn role_to_admit(
     state: &GatewayState,
     caller: &crate::admin_trust::AuthorityPrincipal,
 ) -> Option<crate::config::EnrollmentRole> {
-    if let Some(role) = state.network_chat.admitted_role(
+    state.network_chat.admitted_role(
         &caller.node_id,
         state.admin_trust.revoked_node_at(&caller.node_id),
-    ) {
-        return Some(role);
-    }
-    if !state.auth.read().await.network.open_admission()
-        || state.admin_trust.revoked_node_at(&caller.node_id).is_some()
-    {
-        return None;
-    }
-    let peer = state
-        .network
-        .alive_peers()
-        .await
-        .into_iter()
-        .find(|peer| peer.node_id == caller.node_id && peer.pubkey == caller.pubkey)?;
-    Some(if peer.profile == crate::profile::NodeProfile::Visitor {
-        crate::config::EnrollmentRole::Visitor
-    } else {
-        crate::config::EnrollmentRole::Worker
-    })
+    )
 }
 
 /// The role `member` holds in this admin's network, `None` when it is not
@@ -684,33 +665,6 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
                     ),
                 );
             }
-        }
-    }
-    // A network open to anyone with the anchor admits by the key, not by a
-    // list: the admin vouches what a live peer announces, the way it used to
-    // issue those peers tokens. A ban is final for such a peer, as it was in
-    // the token answer: an admin signs a peer the chain holds any revocation
-    // for no vouch, and a peer that goes quiet stops being signed, so its
-    // vouch ages out within the vouch window.
-    if state.auth.read().await.network.open_admission() {
-        for peer in state.network.alive_peers().await {
-            if peer.node_id == state.network.node_id || newest.contains_key(&peer.node_id) {
-                continue;
-            }
-            if crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey) {
-                continue;
-            }
-            if state.admin_trust.revoked_node_at(&peer.node_id).is_some() {
-                continue;
-            }
-            let role = if peer.profile == crate::profile::NodeProfile::Visitor {
-                crate::config::EnrollmentRole::Visitor
-            } else {
-                crate::config::EnrollmentRole::Worker
-            };
-            // Anyone with the anchor may join as a visitor here, so a worker
-            // of an open network consumes too.
-            newest.insert(peer.node_id.clone(), (now, role, true));
         }
     }
     // An instance of a member (`crate::instances`): the host signed that the

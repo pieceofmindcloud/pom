@@ -5,7 +5,6 @@ use super::*;
 pub struct SetupState {
     pub config: AuthState,
     pub database: Arc<crate::db::PomDb>,
-    pub local_discovery: Arc<crate::local_discovery::LocalDiscoveryRuntime>,
 }
 
 impl axum::extract::FromRef<SetupState> for AuthState {
@@ -73,7 +72,7 @@ pub struct SetupAnchorPreview {
 pub struct SetupAnchorPreviewRequest {
     pub cluster_id: String,
     #[serde(default)]
-    pub visibility: crate::config::NetworkVisibility,
+    pub visibility: crate::config::NetworkListing,
     #[serde(default)]
     pub network: crate::config::NetworkSettings,
     #[serde(default)]
@@ -98,25 +97,6 @@ pub struct SetupHealthResponse {
     pub public_ipv6_enabled: bool,
     pub firewall_allowed: bool,
     pub firewall_supported: bool,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SetupAutoDiscoveryStartRequest {
-    pub trust_document: String,
-    #[serde(default)]
-    pub connection_key: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SetupAutoDiscoveryStatus {
-    pub enabled: bool,
-    pub active: bool,
-    pub searching: bool,
-    pub found: bool,
-    pub port: u16,
-    pub peers: Vec<crate::local_discovery::LocalDiscoveryPeer>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<crate::local_discovery::LocalDiscoveryResult>,
 }
 
 pub(crate) fn clamp_setup_percent(value: f64) -> f64 {
@@ -156,8 +136,8 @@ fn trust_metadata_from_network(
     Ok(crate::admin_trust::TrustNetworkMetadata {
         public_name: network.public_name.trim().to_string(),
         organization: network.organization.trim().to_string(),
-        visibility: network.visibility,
-        access_policy: network.access_policy,
+        visibility: network.listing.as_str().into(),
+        access_policy: network.admission.as_str().into(),
         relay_hints: super::trust::relay_hint_keys(relay_peers),
         directory_replicas: directory.replicas,
     })
@@ -169,8 +149,8 @@ pub(super) fn network_from_trust_metadata(
     crate::config::NetworkSettings {
         public_name: metadata.public_name.clone(),
         organization: metadata.organization.clone(),
-        visibility: metadata.visibility,
-        access_policy: metadata.access_policy,
+        listing: crate::config::NetworkListing::parse(&metadata.visibility),
+        admission: crate::config::Admission::parse(&metadata.access_policy),
         ..Default::default()
     }
 }
@@ -355,7 +335,7 @@ pub async fn preview_setup_anchor(Json(request): Json<SetupAnchorPreviewRequest>
     }
     let mut network = request.network;
     network.public_name = cluster_id.to_string();
-    network.visibility = request.visibility;
+    network.listing = request.visibility;
     if let Err(error) = crate::config::validate_network_settings(&network) {
         return (
             StatusCode::BAD_REQUEST,
@@ -384,7 +364,7 @@ pub async fn preview_setup_anchor(Json(request): Json<SetupAnchorPreviewRequest>
                 document,
                 fingerprint,
                 trust_filename: crate::config::admin_trust_filename(),
-                private_connection_key: (!network.open_admission()).then(fresh_connection_key),
+                private_connection_key: Some(fresh_connection_key()),
             })
             .into_response(),
             Err(error) => (
@@ -420,91 +400,6 @@ pub async fn get_setup_health(
         firewall_allowed: firewall.allowed,
         firewall_supported: firewall.supported,
     })
-}
-
-pub async fn get_setup_auto_discovery_status(State(state): State<SetupState>) -> impl IntoResponse {
-    let status = state.local_discovery.status().await;
-    Json(SetupAutoDiscoveryStatus {
-        enabled: status.enabled,
-        active: status.active,
-        searching: status.searching,
-        found: status.found,
-        port: status.port,
-        peers: status.peers,
-        result: state.local_discovery.peek_result().await,
-    })
-}
-
-pub async fn start_setup_auto_discovery(
-    State(state): State<SetupState>,
-    Json(request): Json<SetupAutoDiscoveryStartRequest>,
-) -> Response {
-    if state.config.read().await.profile != crate::profile::NodeProfile::Admin {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "only the administrator creates the local standby" })),
-        )
-            .into_response();
-    }
-    if request.trust_document.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "the trust document is required" })),
-        )
-            .into_response();
-    }
-    if let Err(error) = crate::admin_trust::parse_transported(&request.trust_document) {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": format!("invalid root: {error:#}") })),
-        )
-            .into_response();
-    }
-    match state
-        .local_discovery
-        .set_admin_material(true, request.trust_document, request.connection_key)
-        .await
-    {
-        Ok(()) => get_setup_auto_discovery_status(State(state))
-            .await
-            .into_response(),
-        Err(error) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "error": format!("could not start local discovery: {error:#}") })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize, Default)]
-pub struct SetupAutoDiscoverySearchRequest {
-    /// Name the wizard shows for this machine; it goes in the request so the
-    /// administrator can see who is joining.
-    #[serde(default)]
-    pub node_name: String,
-}
-
-pub async fn search_setup_auto_discovery(
-    State(state): State<SetupState>,
-    request: Option<Json<SetupAutoDiscoverySearchRequest>>,
-) -> Response {
-    let node_name = request
-        .map(|Json(request)| request.node_name.trim().to_string())
-        .filter(|name| !name.is_empty());
-    let machine =
-        crate::local_discovery::DiscoveredMachine::from_system(&sysmon::sample().await, node_name);
-    match state.local_discovery.begin_search(Some(machine)).await {
-        Ok(request_id) => (
-            StatusCode::ACCEPTED,
-            Json(json!({ "request_id": request_id })),
-        )
-            .into_response(),
-        Err(error) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("could not look for local admins: {error:#}") })),
-        )
-            .into_response(),
-    }
 }
 
 #[derive(Deserialize)]
@@ -574,24 +469,24 @@ fn brand_network_fallback() -> String {
     format!("{}-local", crate::brand::slug())
 }
 
-/// The settings a machine's own network starts with. A network created
-/// from now on uses its own relays only: n0's public relays stay out until
-/// its principal allows them (network privacy spec, 6.1). A saved network
-/// keeps the policy it was saved with.
+/// The settings a machine's own network starts with: private, closed and on
+/// its own relays, so it stands alone until its principal opens it
+/// (network settings remodel spec, 3).
 pub(crate) fn new_local_network_settings(name: &str) -> crate::config::NetworkSettings {
     crate::config::NetworkSettings {
         public_name: name.to_string(),
-        visibility: crate::config::NetworkVisibility::Local,
-        relay_policy: crate::config::RelayPolicy::Members,
+        listing: crate::config::NetworkListing::Private,
+        admission: crate::config::Admission::Closed,
+        connections: crate::config::Connections::OwnRelays,
         ..Default::default()
     }
 }
 
 /// Gives a machine without a network one of its own, with no question asked:
-/// this node is its admin, the network is named after the host, and
-/// discovery is off (`NetworkVisibility::Local`), so nothing is announced and
-/// no directory lists it. The operator renames it and turns discovery on
-/// later, in Network settings. `config` is either blank or the preference
+/// this node is its admin, the network is named after the host, and it is
+/// private and closed (`new_local_network_settings`), so it stands alone:
+/// nothing is announced and nothing lists it. The operator renames it and
+/// opens it later, in Network settings. `config` is either blank or the preference
 /// shell left by leaving a network; machine preferences in it are kept.
 ///
 /// A trust root found on disk here belongs to a network whose configuration is
@@ -824,9 +719,7 @@ pub async fn save_setup(
         let identity = crate::identity::Identity::load_or_create(&crate::identity::key_path());
         crate::config::geo_network_label(&network.country_code, &network.city, &identity.node_id.0)
     };
-    let requires_connection_key = !network.open_admission();
     if profile != crate::profile::NodeProfile::Admin
-        && requires_connection_key
         && req.connection_key.trim().is_empty()
     {
         return (
@@ -1356,8 +1249,8 @@ mod tests {
     fn public_network_metadata_allows_empty_manual_directory_replicas() {
         let mut network = crate::config::NetworkSettings::default();
         network.public_name = "POM-PUBLIC".into();
-        network.visibility = crate::config::NetworkVisibility::Public;
-        network.access_policy = crate::config::NetworkAccessPolicy::AnyoneWithAnchor;
+        network.listing = crate::config::NetworkListing::Public;
+        network.admission = crate::config::Admission::Automatic;
 
         let metadata = trust_metadata_from_network(&network, &[], &[])
             .expect("public setup may omit manual directory replicas");

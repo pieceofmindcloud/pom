@@ -1,25 +1,27 @@
 ---
 id: screen-network-settings
 label: Network information
-summary: How others find your network, who may join and where it is
+summary: Who sees your network, who may join, how its machines connect and where it is
 title: Network information
 route: /config/network
 order: 220
 ---
 
 :::lead
-This screen is the portrait of the network this machine is in: how other machines find it, what it tells them, who may join and in which role, and where it is. An authorized administrator edits it; everyone else reads it.
+This screen is the portrait of the network this machine is in: who sees it, what it tells them, who may join and in which role, how its machines connect, and where it is. An authorized administrator edits it; everyone else reads it.
 :::
 
-![Network information: the discovery choice and the public name, organization and description of the network.](../images/en/network-settings.webp)
+![Network information: who sees the network and its public name, organization and description.](../images/en/network-settings.webp)
 
 :::steps
-### How others find this network
-**Public** lists it in the public directory, where others find it and ask to join. **Hidden** keeps it out of the listings: only a machine that imports its trust file can ask. **Off** keeps it to this machine. A new installation starts with discovery off.
+### Who sees this network
+**Private** is listed nowhere: a new machine comes in with an invite or the trust file. It fits a team or company cluster, or a machine alone, and is how a new installation starts. **Hidden - listed on this LAN** shows it in the Networks screen of every machine on the same local network, which then talks straight to its admins, with nothing going to the internet: a lab, an office, a home. **Public** is listed on the LAN and in the public directory, where any POM machine finds it. On a private network, **Show on this LAN for N minutes** opens a pairing window: the network is listed on the LAN until the window closes by itself, long enough to bring a machine in.
 ### Tell people about your network
 The public name, the organization, the description and the rules are what others read before asking to join. Description and rules accept Markdown.
 ### Who can join
-Approved by an administrator, anyone without approval, or this machine only - and which roles are accepted: worker, visitor, administrator. Unchecking every role advertises the network as closed.
+**Closed**: nobody new, and current members keep working. **Ask an admin**: each request waits for an admin to approve it. **Automatic**: every request for an accepted role is approved on arrival, with no admin looking - for a hidden network on a trusted LAN. Then which roles are accepted: worker, visitor, administrator. Unchecking every role advertises the network as closed.
+### How the machines connect
+Direct is always tried first; this says what comes after. **Direct only** uses the LAN, a VPN, a public address or an open port, and no third party sees the traffic, but a machine behind NAT cannot join from outside. **This network's relays** (the default) lets only the admins, the dedicated relays and, if you allow it, the workers relay. **Any relay** adds the public relays, for machines behind hard NATs. A relay cannot read the traffic, but it sees which machines talk, when and how much.
 ### Where it is
 On a public network, the location on a map, which the directory uses for the distance between networks.
 :::
@@ -42,7 +44,7 @@ A change is written on this node, signed, sent to every peer and published to th
 :::
 
 :::deep docs/subsystems/p2p-network.md
-Discovery, relays and NAT traversal
+Listing, relays and NAT traversal
 :::
 
 :::deep docs/subsystems/security-model.md

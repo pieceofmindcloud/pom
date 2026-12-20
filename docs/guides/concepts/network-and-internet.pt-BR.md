@@ -7,18 +7,18 @@ order: 70
 ---
 
 :::lead
-Na mesma rede local as máquinas se acham sozinhas. Pela internet elas precisam de um ponto de partida e de um endereço que o outro lado consiga discar.
+Na mesma rede local os administradores de uma rede se anunciam aos membros dela, e uma rede oculta ou pública aparece listada para toda máquina ali. Pela internet as máquinas precisam de um ponto de partida e de um endereço que o outro lado consiga discar.
 :::
 
 :::cards
 ### Rede local
-Descoberta por UDP com broadcast e troca periódica de anúncios. Funciona sem infraestrutura nenhuma e anuncia mesmo sem modelo carregado.
+mDNS: os administradores de cada rede anunciam seus endereços na rede local sob um nome próprio daquela rede, e uma rede oculta ou pública (ou uma privada com a janela de pareamento aberta) também aparece na tela Redes de toda máquina da rede local. Funciona sem infraestrutura nenhuma e sem internet.
 ### Internet
 Um endpoint iroh sobre QUIC (UDP), com relés para atravessar NAT e hole punching. Os endereços também são publicados numa DHT.
 :::
 
 :::diagram network
-Na rede local a descoberta é por broadcast UDP. Pela internet, o endpoint usa relé e hole punching para alcançar uma máquina atrás de NAT.
+Na rede local as máquinas se acham por mDNS. Pela internet, o endpoint usa relé e hole punching para alcançar uma máquina atrás de NAT.
 :::
 
 ## As portas

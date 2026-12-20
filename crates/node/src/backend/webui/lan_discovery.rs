@@ -1,10 +1,10 @@
-//! LAN discovery on the operator's side (spec `2026-12-20-lan-discovery-design.md`):
+//! The LAN on the operator's side (network settings remodel spec, 3.5):
 //! what this machine does on the LAN for each network
-//! (`GET /api/ui/lan-discovery`), and the admins' LAN addresses a member
-//! remembers, so a restart on a LAN without internet finds them again after
-//! the pairing window closed (3.8). The mDNS itself is
-//! `network/lan_discovery.rs`; the principal's switch is
-//! `network::save_lan_discovery`.
+//! (`GET /api/ui/lan-discovery`), the networks listed on this LAN
+//! (`GET /api/ui/lan-networks`), and the admins' LAN addresses a member
+//! remembers, so a restart on a LAN without internet finds them again. The
+//! mDNS itself is `network/lan_discovery.rs`; the principal's pairing window
+//! is `network::save_lan_window`.
 
 use super::*;
 use crate::lan_discovery as lan;
@@ -29,24 +29,30 @@ async fn network_line(
     now: i64,
 ) -> Option<serde_json::Value> {
     let context = lan::context_of(network, own).await?;
-    let active = lan::lan_active(context.mode, context.until, now);
+    let listed = match context.listing {
+        crate::config::NetworkListing::Private => lan::window_open(context.until, now),
+        _ => true,
+    };
     let service = running.get(&lan::service_name(&context.principal));
+    let listing_running = running.get(&lan::listing_service_name()) == Some(&true);
     Some(json!({
         "network_id": id,
         "name": name,
         "own": own,
-        "mode": context.mode,
+        "listing": context.listing,
         "lan_window_until": context.until,
-        "active": active,
+        "listed": listed,
         "admin": context.admin,
-        "advertising": active && service == Some(&true),
-        "listening": active && service.is_some(),
+        "advertising": service == Some(&true),
+        "listed_here": context.admin && listed && listing_running,
+        "listening": service == Some(&false),
     }))
 }
 
-/// `GET /api/ui/lan-discovery`: for the own network and each membership, the
-/// mode its principal chose and what this machine does about it: advertise
-/// (an admin), listen (a member), or nothing.
+/// `GET /api/ui/lan-discovery`: for the own network and each membership,
+/// how its principal lists it and what this machine does on the LAN for it:
+/// advertise (an admin, also on the LAN listing while the network is
+/// listed), listen (a member), or nothing.
 pub(crate) async fn lan_discovery_status(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
@@ -83,6 +89,49 @@ pub(crate) async fn lan_discovery_status(
         "services": running.len(),
     }))
     .into_response()
+}
+
+/// `GET /api/ui/lan-networks`: the networks listed on this LAN. Each read
+/// keeps the listing browsed for `lan_discovery::BROWSE_SECS`, so the
+/// Networks screen polls it while it is open and the browse stops after.
+/// A network this machine already belongs to is marked `member`.
+pub(crate) async fn lan_networks(
+    _auth: ConnectionAuth,
+    State(state): State<GatewayState>,
+) -> Response {
+    if lan::note_browse() {
+        lan::reconcile(&state.network).await;
+    }
+    let mut known = std::collections::BTreeSet::new();
+    if let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(
+        &state.admin_trust.document().primary.pubkey,
+    ) {
+        known.insert(key);
+    }
+    if let Some(registry) = crate::registry::get() {
+        for id in registry.remote_ids() {
+            let Some((_, trust)) = registry.get(&id).and_then(|remote| remote.admission_parts()) else {
+                continue;
+            };
+            if let Some(key) =
+                crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.document().primary.pubkey)
+            {
+                known.insert(key);
+            }
+        }
+    }
+    let networks: Vec<serde_json::Value> = lan::lan_networks()
+        .into_iter()
+        .map(|network| {
+            json!({
+                "key": network.key,
+                "name": network.name,
+                "admins": network.admins,
+                "member": known.contains(&network.key),
+            })
+        })
+        .collect();
+    Json(json!({ "networks": networks, "browsing": true })).into_response()
 }
 
 /// The admins of `network` this member sees and their LAN addresses at the

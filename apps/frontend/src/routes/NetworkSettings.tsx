@@ -20,7 +20,8 @@ import { Confirm } from "../components/Confirm";
 import { formatClusterVersion } from "../lib/clusterVersion";
 import { MachineIcon } from "../components/MachineIcon";
 import { Markdown } from "../components/Markdown";
-import { AccessFields, DiscoveryChoices, InfoFields, SetupSection } from "../components/NetworkQuickSetup";
+import { ADMISSION_LABELS, AccessFields, CONNECTIONS_LABELS, ConnectionsChoices, DiscoveryChoices, InfoFields, LISTING_LABELS, SetupSection } from "../components/NetworkQuickSetup";
+import { LanWindowControl } from "../components/LanWindowControl";
 import { RelayOptions } from "../components/RelayOptions";
 import { MeteringPanel } from "../components/MeteringPanel";
 import {
@@ -494,8 +495,11 @@ function NetworkInfoPanel({
   t: (key: string, values?: Record<string, string | number>) => string;
 }) {
   const update = (patch: Partial<NetworkSettingsData>) => onChange({ ...draft, ...patch });
-  const publicNetwork = draft.visibility === "public";
-  const discoverable = draft.visibility !== "local";
+  const publicNetwork = draft.listing === "public";
+  const admitting = draft.admission !== "closed";
+  // The pairing window acts on the saved settings: it shows while the
+  // network is saved as private, whatever the draft says.
+  const savedPrivate = info?.network.listing === "private";
   return (
     <Panel>
       <PanelHeader
@@ -523,17 +527,18 @@ function NetworkInfoPanel({
            setup of the Networks screen: one identity for both. A question a
            discovery choice makes meaningless is not drawn. */
         <div className="min-w-0 space-y-7 px-5 py-5">
-          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} /></SetupSection>
+          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={savedPrivate ? <LanWindowControl until={info?.network.lan_window_until} t={t} /> : undefined} /></SetupSection>
           <SetupSection step="info" number={2} t={t}><InfoFields draft={draft} update={update} t={t} /></SetupSection>
-          {discoverable && <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} full /></SetupSection>}
+          <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} /></SetupSection>
+          <SetupSection step="connections" number={4} t={t}><ConnectionsChoices draft={draft} update={update} t={t} /></SetupSection>
           {publicNetwork && (
-            <SetupSection step="location" number={4} t={t}>
+            <SetupSection step="location" number={5} t={t}>
               <LocationEditor value={draft} source={NETWORK_GEO} required t={t} onChange={(place) => update(place)} />
               <div className="mt-4 min-w-0"><KeyValue label={t("network.geoLabel")}><Mono className="break-all">{draft.geo_label || t("network.notPublished")}</Mono></KeyValue></div>
             </SetupSection>
           )}
           {/* This machine's own setting, applied as soon as it changes. */}
-          <RelayOptions section={(content) => <SetupSection step="relay" number={2 + (discoverable ? 1 : 0) + (publicNetwork ? 1 : 0) + 1} t={t}>{content}</SetupSection>} />
+          <RelayOptions section={(content) => <SetupSection step="relay" number={publicNetwork ? 6 : 5} t={t}>{content}</SetupSection>} />
         </div>
       ) : (
         <dl className="grid min-w-0 gap-x-6 gap-y-4 px-5 py-5 sm:grid-cols-2">
@@ -542,15 +547,16 @@ function NetworkInfoPanel({
           <KeyValue label={t("network.description")}>{draft.description ? <Markdown>{draft.description}</Markdown> : <span>{t("network.notProvided")}</span>}</KeyValue>
           <KeyValue label={t("network.rules")}>{draft.rules ? <Markdown>{draft.rules}</Markdown> : <span>{t("network.notProvided")}</span>}</KeyValue>
           <KeyValue label={t("network.channels")}>{draft.channels ? <Markdown>{draft.channels}</Markdown> : <span>{t("network.notProvided")}</span>}</KeyValue>
-          <KeyValue label={t("network.visibility")}><span>{visibilityLabel(draft.visibility, t)}</span></KeyValue>
-          {discoverable && <KeyValue label={t("network.accessPolicy")}><span>{accessLabel(draft.access_policy, t)}</span></KeyValue>}
-          {discoverable && <KeyValue label={t("network.acceptedEnrollments")}><span>{acceptedEnrollmentsLabel(draft.accepted_enrollments, t)}</span></KeyValue>}
+          <KeyValue label={t("network.listing")}><span>{t(LISTING_LABELS[draft.listing])}</span></KeyValue>
+          <KeyValue label={t("network.admission")}><span>{t(ADMISSION_LABELS[draft.admission])}</span></KeyValue>
+          <KeyValue label={t("network.connections")}><span>{t(CONNECTIONS_LABELS[draft.connections])}</span></KeyValue>
+          {admitting && <KeyValue label={t("network.acceptedEnrollments")}><span>{acceptedEnrollmentsLabel(draft.accepted_enrollments, t)}</span></KeyValue>}
           {publicNetwork && <KeyValue label={t("network.publicStats")}><span>{t(draft.public_stats ? "network.publicStatsOn" : "network.publicStatsOff")}</span></KeyValue>}
           {publicNetwork && <KeyValue label={t("location.title")}><span className="break-words">{placeLabel(draft) || t("network.notProvided")}</span></KeyValue>}
           {publicNetwork && draft.location && <KeyValue label={t("network.location")}><span>{t("network.locationCoordinates", { latitude: draft.location.latitude, longitude: draft.location.longitude })}</span></KeyValue>}
         </dl>
       )}
-      {info?.network.visibility === "public" && <Footnote className="border-t border-line px-5 py-3" icon={<Radio className="h-3.5 w-3.5" />}>{t("network.publicInfoPropagation")}</Footnote>}
+      {info?.network.listing === "public" && <Footnote className="border-t border-line px-5 py-3" icon={<Radio className="h-3.5 w-3.5" />}>{t("network.publicInfoPropagation")}</Footnote>}
     </Panel>
   );
 }
@@ -615,15 +621,7 @@ export function AdmittedMachines({ t }: { t: (key: string, values?: Record<strin
   );
 }
 
-function visibilityLabel(value: NetworkSettingsData["visibility"], t: (key: string, values?: Record<string, string | number>) => string) {
-  return t(`network.visibility${value[0].toUpperCase()}${value.slice(1)}`);
-}
-
 /** "Not accepting new members" for an empty list, the role names otherwise. */
 export function acceptedEnrollmentsLabel(roles: EnrollmentRole[], t: (key: string) => string) {
   return roles.length === 0 ? t("network.enrollmentClosed") : roles.map((role) => t(`network.enrollment.${role}`)).join(", ");
-}
-
-function accessLabel(value: NetworkSettingsData["access_policy"], t: (key: string, values?: Record<string, string | number>) => string) {
-  return t(`network.access${value === "anyone_with_anchor" ? "AnyoneWithAnchor" : value === "auto_approve" ? "AutoApprove" : value === "local_only" ? "LocalOnly" : "Authorized"}`);
 }

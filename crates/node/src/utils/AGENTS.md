@@ -27,7 +27,12 @@ Nothing here talks to peers; everything is used by `main.rs` and
   name over the machine's own `pom.json`, dropping its own network and its
   memberships.
   `NetworkSettings` holds name, organization, description, rules, channels,
-  visibility (`local`, `private`, `public`), access policy and geo location
+  the three questions of the network settings remodel (protocol 4,
+  2026-12-20): `listing` (`NetworkListing`: `private`, `hidden` - listed on
+  the LAN -, `public`), `admission` (`Admission`: `closed`, `ask`,
+  `automatic`) and `connections` (`Connections`: `direct`, `own_relays`,
+  `any_relay`, with `worker_relays`), the pairing window `lan_window_until`
+  and geo location
   (country, city, coordinates and canonical label). It also holds
   visitor charging - `inference_access` and `entry_nodes` were **deleted**
   2026-11-15 (phase C3, decision 5 of the admin-hub routing spec: no
@@ -211,8 +216,8 @@ protection.
 
 `config.rs` keeps `validate_network_settings` as the single validation of the
 network block. The wizard and the later editing both use it, and it requires a
-public name and a city (`city_id`) when the visibility is public; local and
-private networks may leave the location empty.
+public name and a city (`city_id`) when the network is public; private and
+hidden networks may leave the location empty.
 
 `geo.rs` is the offline database of countries, states and cities: the
 unmodified `assets/geo/csv-cities.csv.gz` (Countries States Cities Database,
@@ -234,24 +239,26 @@ principal sends. See `assets/geo/README.md` for the update procedure.
 `EnrollmentRole`: `worker`, `visitor`) is what the network advertises as open to
 new members. A missing field deserializes to every role, an empty list means
 closed. It is an advertisement for the public directory only: admission
-(`Network::public_peer_is_admitted`) does not read it and current members are
+(the peer gate) does not read it and current members are
 never affected.
 
 The lobby, where machines that are not members ask to be admitted
-(`network/network_lobby.rs`), has no setting: it exists whenever discovery is
-on (`public` or `private`). It does not need the network Chat: the Chat only
-adds the conversation to the lobby. `NetworkSettings.access_policy` says who
-decides a request: `authorized` (an admin), `auto_approve` (the principal
-approves every request on arrival) or `local_only`.
+(`network/network_lobby.rs`), follows `NetworkSettings.admission`: off on
+`closed` (`lobby_disabled`), an admin decides on `ask`, the principal approves
+every request on arrival on `automatic`. It does not need the network Chat:
+the Chat only adds the conversation to the lobby.
 `Config.quic_enabled` and `Config.network_chat_enabled` are on by default:
 `main.rs::blank_config` starts a new network with both, and a config
 without the fields reads them as on. Members still adopt the principal's
 value through the authenticated read.
-`NetworkSettings.visibility` is what the interface calls discovery: `local`
-announces nothing (the node runs detached and publishes no pkarr record),
-`private` announces without being listed, `public` is listed.
-`NetworkSettings::open_admission` is the one case where membership needs no
-connection key: a public network left on `anyone_with_anchor`.
+`NetworkSettings::stands_alone(has_members)` - a `private`, `closed` network
+with no members - announces nothing (the node runs detached and publishes no
+pkarr record); it is what a first launch creates. A `hidden` network is listed
+on the LAN only, a `public` one also in the public directory. Every
+membership needs the connection key: the old open mode was deleted. `Config`
+denies unknown fields, so `parse_config` strips the retired keys first
+(`RETIRED_KEYS`: `local_auto_discovery`); an old field inside the `network`
+block is ignored and the default applies.
 `NetworkSettings.public_stats` publishes the served models, node count and
 total VRAM to non-members, answered live by the principal; off by default and
 public networks only.

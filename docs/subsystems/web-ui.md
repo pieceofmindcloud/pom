@@ -465,8 +465,15 @@ local-only notice. Routes:
   behind a "+"; on a phone the table becomes a list of cards. The search box, the
   country, city and distance filters and the order (distance, name) go to the
   node; latency is measured in the browser and reorders the page. Each name
-  is preceded by its discovery icon (public globe, hidden eye-off, off
-  wifi-off), the same Network settings and the quick setup draw. Clicking a
+  is preceded by its listing icon (public globe, hidden - listed on the LAN -
+  wifi, private eye-off), the same Network settings and the quick setup
+  draw. Above the rows, "On this LAN" (`components/LanNetworks.tsx`) lists
+  the networks whose admins advertise on this local network
+  (`GET /api/ui/lan-networks`, polled every 10 s only while the screen is
+  open; each read keeps the node listening for a minute), leaving out those
+  this machine belongs to; "Talk" opens that network's lobby, which dials the
+  admin's LAN address the node heard, with no internet. A listed network
+  shows there and not again in the rows. Clicking a
   row selects it (iris band) and opens a side panel drawn like the
   Dashboard's property inspector, in small print: the network's name, whether
   it takes new members (each role, network node and inference node, with its
@@ -496,28 +503,35 @@ local-only notice. Routes:
   (`POST /api/ui/networks/custom`), and an added row can be removed from the
   list. Only the row of this machine's own network exports its trust
   document as `<name>-trust.json`, the file another machine imports; another
-  network's document is not offered for download. While the own network's
-  discovery is off or hidden, its principal (`authority_level: primary` and
-  `can_edit`) gets "Quick setup" in the header, on the row and in the side
-  panel: `components/NetworkQuickSetup.tsx`, a step-by-step window
-  (discovery, information, who can join and accepted roles, location, review)
-  that saves through `POST /api/ui/network/settings` like Network settings. An added network is
-  joined like a public one, through its lobby; its admin only needs discovery
-  on "Hidden", since the lobby follows discovery. The network Chat is not
+  network's document is not offered for download. While the own network is
+  not public, its principal (`authority_level: primary` and `can_edit`) gets
+  "Quick setup" in the header, on the row and in the side panel:
+  `components/NetworkQuickSetup.tsx`, a step-by-step window asking the three
+  questions (who sees it, who joins and the accepted roles, how machines
+  connect), then information, location on a public network, this machine's
+  relay and a review, saved through `POST /api/ui/network/settings` like
+  Network settings. An added network is joined like a public one, through
+  its lobby; its admin only needs an admission other than "Closed", since a
+  closed network's lobby is off. The network Chat is not
   needed to ask for admission; without it the lobby window shows no
   conversation, only the hardware card and the request panel. Network
   settings asks the quick setup's questions in its order and drawing
-  (discovery, information, who can join, location, then this machine's relay,
-  saved at once), with plain text fields and no Markdown preview. The quick
+  (who sees it, with "Show on this LAN for N minutes" under a saved private
+  network - the pairing window, `components/LanWindowControl.tsx`,
+  `POST /api/ui/network/lan-window` -, information, who can join, how
+  machines connect, location, then this machine's relay, saved at once),
+  with plain text fields and no Markdown preview. The quick
   setup also has the relay step, suggesting "Relay for any network" to
   strengthen the distributed network; it is saved after the network. Both
   leave the relay out while the relay report says `reachable: false`: behind
   a NAT the machine cannot relay for anyone. A visitor also gets "Relay
   anonymously for this network" (`relay.anonymous`, see `p2p-network.md`), and
-  an admin sees how many visitors relay that way, even behind a NAT. "Who can join" and "Accepting new members" appear
-  only with discovery on or hidden; "Who can join" has "Anyone without
-  approval" (`auto_approve`), which admits every request on arrival and
-  carries its warning in the choice. The location (city, pin, geographic
+  an admin sees how many visitors relay that way, even behind a NAT. "Who
+  can join" offers Closed, Ask an admin and Automatic (`automatic`, which
+  admits every request on arrival and carries its warning in the choice);
+  "Accepting new members" is hidden on a closed network. "How machines
+  connect" offers Direct only (with the NAT warning), this network's relays
+  (with "Workers relay for the members too") and any relay. The location (city, pin, geographic
   label) is shown only on a public network. The table groups by country/city and sorts
   by the approximate distance authorized in the browser; it shows the computed
   metrics when the local cluster matches the network and marks as unavailable
@@ -565,9 +579,6 @@ local-only notice. Routes:
   a worker or visitor: how many machines it sees, amber when no admin is among
   them, or "Network out of sight" when it sees none. The same happens after a
   member reboots.
-  Network settings calls visibility "Discovery" and offers off or on (listed);
-  the announced-but-not-listed value stays selectable only where already set.
-  It no longer offers the open admission mode.
 - There is no `/setup` route: the address falls to the not-found page. See
   "First access wizard" below.
 - `/config/network` -> NetworkSettings; `/config/network/participants` -> the
@@ -598,7 +609,7 @@ On a public network, the local `NetworkSettings` is a read-only replica for
 `worker` and `visitor`. The entry directory only carries the data needed to
 discover the network; after the principal's authenticated `Announce` arrives,
 the backend fetches the full document, including name, organization,
-description, rules, channels and visibility. The screen must not treat
+description, rules, channels and listing. The screen must not treat
 capabilities announced during boot as a ready pipeline: the catalog only marks
 full coverage when each peer confirmed `/health` or is `idle`.
 
@@ -1177,7 +1188,7 @@ operator does not need to infer the degradation from missing logs.
 ## Settings / Network and Preferences
 
 `/config/network` gathers the Network Information: public name, organization,
-description, rules, channels, visibility and location. Node and infer get read
+description, rules, channels, listing and location. Node and infer get read
 only, while admin can edit. The same screen computes nodes, average latency, known VRAM and models from
 `ClusterView`.
 
@@ -1934,7 +1945,7 @@ machine restarted. Today the fingerprint is only model + set of ranges.
 
 `/config/network` fetches `GET /api/ui/network/info` and shows the same card to
 every profile. Node and infer see name, description, rules, organization,
-channels, visibility, country, city and location read-only. The authorized
+channels, listing, country, city and location read-only. The authorized
 administrator edits those fields and saves through
 `POST /api/ui/network/settings`; the backend writes the local configuration,
 propagates the signed mutation to the peers and republishes the public geo

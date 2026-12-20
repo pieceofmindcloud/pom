@@ -79,7 +79,7 @@ pub struct TrustShareView {
     pub filename: String,
     pub document: String,
     pub connection_key: Option<String>,
-    pub visibility: crate::config::NetworkVisibility,
+    pub listing: crate::config::NetworkListing,
 }
 
 #[derive(Debug)]
@@ -162,8 +162,8 @@ pub(crate) async fn setup_metadata_from_local_configuration(
     Ok(Some(crate::admin_trust::TrustNetworkMetadata {
         public_name: network.public_name.trim().to_string(),
         organization: network.organization.trim().to_string(),
-        visibility: network.visibility,
-        access_policy: network.access_policy,
+        visibility: network.listing.as_str().into(),
+        access_policy: network.admission.as_str().into(),
         relay_hints,
         directory_replicas,
     }))
@@ -268,11 +268,11 @@ pub(crate) async fn trust_share(State(state): State<GatewayState>) -> Response {
         );
     }
 
-    let (visibility, connection_key) = {
+    let (listing, connection_key) = {
         let config = state.auth.read().await;
         (
-            config.network.visibility,
-            (config.network.visibility != crate::config::NetworkVisibility::Public)
+            config.network.listing,
+            (config.network.listing != crate::config::NetworkListing::Public)
                 .then(|| config.connection_key.clone())
                 .filter(|key| !key.is_empty()),
         )
@@ -328,7 +328,7 @@ pub(crate) async fn trust_share(State(state): State<GatewayState>) -> Response {
         filename: crate::config::admin_trust_filename(),
         document,
         connection_key,
-        visibility,
+        listing,
     })
     .into_response()
 }
@@ -421,8 +421,8 @@ mod tests {
                 country_name: "Brasil".into(),
                 city: "Curitiba".into(),
                 geo_label: "BR-Curitiba".into(),
-                visibility: crate::config::NetworkVisibility::Private,
-                access_policy: crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
+                listing: crate::config::NetworkListing::Private,
+                admission: crate::config::Admission::Automatic,
                 ..Default::default()
             };
             // A local pin and bootstrap do not go into the document: it only

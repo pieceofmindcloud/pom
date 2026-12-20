@@ -133,18 +133,18 @@ dedicated or member, with iroh's hole punching), are in
 - `network_chat_policy.rs` - the authenticated ratchet of the Network Chat switch;
   the announced boolean is a trigger and the authenticated read on the principal is
   the effective source.
-- `discovery.rs` - the network's relay policy (`apply_relay_policy`, called by
-  every policy round, and the first relay map in `Discovery::new`) keeps n0's
-  public relays and the dedicated ones in the endpoint's map only while
-  `RelayGate::policy` allows them; member relays and the anonymous relay
-  tunnels follow the same policy. See `p2p-network.md`, "The network's relay
-  policy".
+- `discovery.rs` - how the network's machines connect (`apply_connections`,
+  called by every policy round, and the first relay map in `Discovery::new`)
+  keeps n0's public relays and the dedicated ones in the endpoint's map only
+  while `RelayGate::policy` (a `config::Connections`) allows them; member
+  relays and the anonymous relay tunnels follow the same setting. See
+  `p2p-network.md`, "How the network's machines connect".
 - `discovery.rs` - the iroh endpoint and everything on it: the endpoint under the
   node key on UDP `p2p_port + 10000` (n0's relays unless `--no-default-relays`, the
   dedicated `relay_peers` URLs, member relays added live), mDNS (a `lan_discovery::LanLookup`
   added as an address lookup and switched by `lan_discovery::reconcile` on
-  every policy tick: one service per network whose principal turned LAN
-  discovery on, advertising on its admins only), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
+  every policy tick: each network's own service, advertised by its admins and
+  listened to by its members, and the shared LAN listing), the direct announce (`AnnounceCodec`, `pom/announce-direct/1`:
   each announce to its own network context's targets, `announce_targets` -
   that network's chain admins by key, plus its live peers on an admin or its
   admins alone on any other member; sealed with the node key's signature;
@@ -235,10 +235,10 @@ dedicated or member, with iroh's hole punching), are in
   only ever a visitor or worker in a remote membership. Chat for remote
   memberships is plan task 4.5.
   Relays: the endpoint's map holds the most permissive policy of all the
-  networks it serves (`RelayPolicy::most_permissive`, in `apply_policy`), and
+  networks it serves (`Connections::most_permissive`, in `apply_policy`), and
   `tunnel_destination_for` holds a call that names a remote network to that
-  network's own policy (`Network::path_allowed_by_relay_policy`): 403 on a
-  relayed path the policy does not allow.
+  network's own setting (`Network::path_allowed_by_connections`): 403 on a
+  relayed path it does not allow.
 - `identity.rs` - the node's **only** Ed25519 key and the `node_id` (SHA256 of
   the pubkey). It lives in `<project_root>/.pom-node.key` (or `$POM_NODE_KEY`).
   The endpoint id (`secret_key`, the hex of the pubkey), the trust chain's
@@ -272,13 +272,12 @@ dedicated or member, with iroh's hole punching), are in
   3), and `discovery.rs` sends the sealed announce over `AnnounceCodec`
   (`pom/announce-direct/1`). A remote membership's announce
   goes only to that membership's targets (`membership_of_announce`,
-  `announce_targets` on its context). On a public network the
-  rigor follows the `network.access_policy`: with `authorized` (the default) the
-  `cluster_id` only selects the chain and the tuple `{node_id, peer_id, pubkey}`
-  must be an active concession in `admin_trust.rs`; with `anyone_with_anchor` a
-  local chain anchored exactly on that `cluster_id` is enough
-  (`AdminTrust::anchors_cluster`) plus the identity bond, without a concession -
-  that is what admits a co-located worker without a grant. The `profile` field
+  `announce_targets` on its context). The `cluster_id` only selects the
+  chain (one naming another network than the anchor's is refused before any
+  probe, `AdminTrust::anchors_cluster`) and the peer must be a member: the
+  tuple `{node_id, peer_id, pubkey}` an active concession in `admin_trust.rs`,
+  or a node the roster vouches; the open mode where the anchor alone admitted
+  was deleted with protocol 4. The `profile` field
   never grants access. The `PeerList` is revalidated, and `connection_verified` is
   only written by the local gate. The profile announced by `with_identity` can be
   updated by `set_profile`, and the announced name the same way: it is
@@ -300,18 +299,6 @@ dedicated or member, with iroh's hole punching), are in
   liveness rule. `lent` (`set_lent`/`is_lent`) rides beside it while a plugin's
   GPU lease (Jupyter) holds the deployment; it is skipped from the announce
   while false so older nodes verify the same signature.
-- `local_discovery.rs` - the temporary UDP handshake of the initial setup and the
-  administrative preference of local discovery. The admin announces only the
-  fingerprint and the document's size metadata, receives a `Proof` bound to the
-  node's ephemeral challenge and only then sends the document together with the
-  encrypted `connection_key`. The authenticated payload is fragmented into blocks
-  that fit the UDP budget of 1200 bytes and reassembled before the fingerprint
-  validation. The preference stays off outside the wizard; the sensitive material
-  lives only in memory and the transfer is limited to 512 KiB. The `Probe`
-  carries a `DiscoveredMachine` (name, system, CPUs, RAM, GPUs/VRAM; cleaned and
-  bounded by `sanitized`) so the admin's wizard can show who is looking for the
-  network: the peer enters `peers` on the `Probe` with `joined: false` and becomes
-  `joined: true` when it receives the root.
 - `peer_client.rs` - `prefer_tunnel`/`remember_tunnel_win`/`remember_direct_win` are the
   **per peer** mark that the direct path is not answering: when on, the frame skips QUIC and
   HTTP on the first attempt. Learned, not configured - a direct success erases it - and
@@ -515,7 +502,8 @@ dedicated or member, with iroh's hole punching), are in
   and calls `merge_observed` only when there are no explicit candidates), PeerRequest
   (answers an immediate Announce using the selected context's assignment + a
   chunked `PeerList` from `peer_list_for`, which names visitors only to a known
-  admin or worker), PeerList and LocalAutoDiscovery (`Heartbeat` and
+  admin or worker) and PeerList (`LocalAutoDiscovery` was deleted with
+  protocol 4; `Heartbeat` and
   `LocalDiscover` were removed in phase 3 of the network privacy spec: unsent
   and unsigned). The `PeerList` also
   updates an already known peer when the snapshot is newer, preserving the local
@@ -597,23 +585,33 @@ dedicated or member, with iroh's hole punching), are in
   `PeerInfo::is_tp_worker` is the predicate the planner uses to exclude workers from
   the chain.
 
-`lan_discovery.rs` (LAN discovery spec `2026-12-20-lan-discovery-design.md`):
-- `NetworkSettings.lan_discovery` (`off` default, `window` with
-  `lan_window_until`, `always`) is the principal's switch per network;
-  `lan_active` reads a window with `LAN_SKEW` (120 s) and refuses one longer
-  than `MAX_WINDOW_SECS`.
-- `service_name` - the mDNS service name of a network: the slug's letters and a
-  hash of the principal's node id (15 characters), so a joiner computes it from
-  the `pk:` key it holds and a stranger cannot tell two networks apart by name.
-- `wanted` - per service: advertise only on an admin of that network (and
-  never for a pending join), listen otherwise; a join (`note_join`, for
-  `JOIN_LISTEN_SECS` after the lobby is opened or an admission asked) listens
-  whatever the mode.
+`lan_discovery.rs` (specs `2026-12-20-lan-discovery-design.md` and
+`2026-12-20-network-settings-remodel-design.md`):
+- `context_of` - a network's `LanContext` from its settings: `listing`, the
+  public name, the principal's node id and `pk:` key, the pairing window
+  `lan_window_until` and whether this node is an admin or joining;
+  `LanContext::listed` is Hidden, Public, or Private with an open window
+  (`window_open`, with `LAN_SKEW` 120 s and at most `MAX_WINDOW_SECS`).
+- `service_name` - a network's own mDNS name: the slug's letters and a hash of
+  the principal's node id (15 characters), so a joiner computes it from the
+  `pk:` key it holds and a stranger cannot tell two networks apart by name.
+  `listing_service_name` is the shared `<brand>-lan` name of the LAN listing.
+- `wanted` - per service: on a network's own name advertise only on an
+  admin (never for a pending join) and listen otherwise, a join (`note_join`,
+  for `JOIN_LISTEN_SECS`) included; on the listing name advertise with a tag
+  of every network this admin lists (`listing_tag`: `pom4 <z32 key>=<name>`,
+  names cut to `TAG_NAME_LEN` and the tag to the 245 bytes of user data),
+  listen while browsing (`note_browse`/`browsing`, `BROWSE_SECS` after the
+  last read of `/api/ui/lan-networks`).
 - `LanLookup` - the endpoint's one mDNS address lookup: `reconcile` builds,
-  drops and rebuilds the services (iroh fixes `advertise` at build), a listener
-  uses a throwaway id; `publish` sends only LAN addresses (`lan_only`: no relay
-  URL, no user data, no public IP). `resolve_key` is what the lobby client falls
-  back on when pkarr finds nothing.
+  drops and rebuilds the services (iroh fixes `advertise` and the service name
+  at build), a listener uses a throwaway id; `publish` sends only LAN
+  addresses (`lan_only`: no relay URL, no public IP) and the service's tag.
+  The listing service's listener (`spawn_listener`) parses each heard tag
+  (`parse_listing_tag`, `hear`) into `heard`, kept `HEARD_TTL` (10 min);
+  `lan_networks` lists it by network, `heard_addrs` gives a key's LAN
+  addresses, which the lobby client dials before pkarr. `resolve_key` tries
+  them first, then mDNS on the network's own name.
 
 `discovery.rs`:
 - `Discovery::new` - binds the endpoint under the node key on UDP `p2p_port + 10000`

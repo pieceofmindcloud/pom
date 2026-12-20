@@ -1609,9 +1609,6 @@ firstRun.advanced,Advanced,Avançado
 firstRun.copyTrust,Copy trust.json,Copiar trust.json
 firstRun.defaultPasswordChange,Change password,Trocar senha
 firstRun.defaultPasswordNotice,The panel still uses the default password. Anyone who reaches it on the network can sign in: set a password of your own.,O painel ainda usa a senha padrão. Qualquer pessoa que o alcance pela rede consegue entrar: defina uma senha sua.
-firstRun.discoveryAdminOptional,Optional: open POM on another machine and choose Node or Visitor. You can also add machines later.,Opcional: abra o POM em outra máquina e escolha Nó ou Visitante. Dá para adicionar máquinas depois.
-firstRun.discoveryAdminWaiting,Waiting for computers on the local network...,Esperando computadores na rede local...
-firstRun.discoveryPeers,"{count, plural, one {# computer found} other {# computers found}}","{count, plural, one {# computador encontrado} other {# computadores encontrados}}"
 firstRun.downloadTrust,Download {filename},Baixar {filename}
 firstRun.finish,Finish,Concluir
 firstRun.inferDetail,Only uses the network to chat and call the API.,Só usa a rede para conversar e chamar a API.
@@ -1619,16 +1616,8 @@ firstRun.inviteDetailPrivate,"Other machines join with this key and the trust.js
 firstRun.inviteDetailPublic,"Other machines join with the trust.json - or by themselves, over the local network.","Outras máquinas entram com o trust.json - ou sozinhas, pela rede local."
 firstRun.inviteTitle,Your network is ready,Sua rede está pronta
 firstRun.joinDetail,"We look for the administrator on the local network. If it is not here, use the trust.json and the key.","Procuramos o administrador na rede local. Se ele não estiver aqui, use o trust.json e a chave."
-firstRun.joinFound,Network found,Rede encontrada
-firstRun.joinFoundDetail,The trust.json and the key came from the administrator - nothing to type.,O trust.json e a chave vieram do administrador - nada para digitar.
 firstRun.joinNetwork,Network,Rede
-firstRun.joinNotFound,No administrator answered,Nenhum administrador respondeu
-firstRun.joinSearching,Looking for the administrator on the local network...,Procurando o administrador na rede local...
-firstRun.joinSearchingDetail,Leave the administrator's wizard open on the invite step.,Deixe o wizard do administrador aberto no passo de convite.
 firstRun.joinTitle,Join your network,Entre na sua rede
-firstRun.machineJoined,joined,conectado
-firstRun.machineJoining,joining,entrando
-firstRun.machineUnknownSystem,system not informed,sistema não informado
 firstRun.manualJoin,Use the trust.json and the key,Usar o trust.json e a chave
 firstRun.networkDetail,Give it a name and choose who can find it.,Dê um nome e escolha quem pode encontrá-la.
 firstRun.networkNameHint,You can change it later.,Dá para mudar depois.
@@ -1653,7 +1642,6 @@ firstRun.publicDirectoryVram,{value} GB VRAM,{value} GB de VRAM
 firstRun.publicLocationDetail,"Public networks publish their location in the directory, so people can find the closest one.","Redes públicas publicam a localização no diretório, para quem procura achar a mais próxima."
 firstRun.roleNotAccepted,This network is not accepting new members with this role right now.,Esta rede não está aceitando novos membros com este papel no momento.
 firstRun.savedDetail,POM is restarting. The panel password is admin - POM will ask you to change it.,O POM está reiniciando. A senha do painel é admin - o POM vai pedir para você trocá-la.
-firstRun.searchAgain,Search again,Procurar de novo
 firstRun.startDetail,"How will this machine take part? Everything else can be adjusted later, inside POM.","Como esta máquina vai participar? O resto você ajusta depois, dentro do POM."
 firstRun.startTitle,Welcome to POM,Bem-vindo ao POM
 firstRun.stepInvite,Invite,Convite
@@ -2257,13 +2245,12 @@ myMachine.creditTotal,"Total across networks: {balance} left, {spent} spent.","T
 "myMachine.delegationWithdrawn","Delegation withdrawn","Delegação retirada"
 myMachine.earnings,Earned,Ganho
 myMachine.earningsUnknown,not recorded here,não registrado aqui
-myMachine.lanAdvertising,Advertising on this LAN,Anunciando nesta rede local
-myMachine.lanAdvertisingUntil,Advertising on this LAN until {time},Anunciando nesta rede local até {time}
-myMachine.lanHint,"Each network's principal decides it, in Administrative preferences.","O administrador principal de cada rede decide isso, nas Preferências administrativas."
+myMachine.lanAdvertising,Advertising to its members on this LAN,Anunciando para os membros nesta rede local
+myMachine.lanHint,"Each network's principal decides how it is listed, in Network settings.","O administrador principal de cada rede decide como ela é listada, nas configurações da rede."
+myMachine.lanListed,"Advertising, and listed on this LAN","Anunciando, e listada nesta rede local"
+myMachine.lanListedUntil,"Advertising, and listed on this LAN until {time}","Anunciando, e listada nesta rede local até {time}"
 myMachine.lanListening,Listening on this LAN,Escutando nesta rede local
-myMachine.lanListeningUntil,Listening on this LAN until {time},Escutando nesta rede local até {time}
-myMachine.lanNotStarted,"On, but mDNS could not start on this machine","Ligado, mas o mDNS não pôde iniciar nesta máquina"
-myMachine.lanOff,Off: nothing on the LAN,Desligado: nada na rede local
+myMachine.lanNotStarted,mDNS could not start on this machine,O mDNS não pôde iniciar nesta máquina
 myMachine.lanOwnNetwork,This machine's network,Rede desta máquina
 myMachine.lanSubtitle,What this machine does on the LAN for each network.,O que esta máquina faz na rede local para cada rede.
 myMachine.lanTitle,On the local network,Na rede local
@@ -2362,12 +2349,6 @@ nav.trustAnchor,Trust root,Raiz de confiança
 nav.trustMachine,This machine,Esta máquina
 network.acceptedEnrollments,Accepting new members,Aceitando novos membros
 network.acceptedEnrollmentsHint,"The roles a machine may ask to join with. With none selected the network shows as closed and nobody can ask to join it. Current members are not affected.","Os papéis com que uma máquina pode pedir para entrar. Sem nenhum marcado, a rede aparece como fechada e ninguém consegue pedir para entrar. Os membros atuais não são afetados."
-network.accessAnyoneWithAnchor,Anyone with the trust root (legacy),Qualquer pessoa com a raiz de confiança (legado)
-network.accessAuthorized,Approved by an admin,Aprovados por um administrador
-network.accessAutoApprove,Anyone without approval,Qualquer um sem aprovação
-network.accessAutoApproveWarning,"Every machine that asks to join is admitted at once, with no admin looking at it, and receives the connection key of this network. Anyone who finds the network, or holds its trust document, can become a member, use its models and see its nodes. Blocked machines are still refused. Use this only on a network you are ready to open to strangers.","Toda máquina que pedir para entrar é admitida na hora, sem um administrador olhar, e recebe a chave de conexão desta rede. Qualquer um que encontre a rede, ou tenha o documento de confiança, pode virar membro, usar os modelos e ver os nós. Máquinas bloqueadas continuam recusadas. Use isto só numa rede que você está pronto para abrir a desconhecidos."
-network.accessLocalOnly,This machine only,Apenas esta máquina
-network.accessPolicy,Who can join,Quem pode entrar
 network.addrEffective,Currently advertising,Anunciando agora
 network.addrHint,"Leave empty to auto-detect (the public address the relays observed, else this machine''s local network address).","Deixe vazio para detectar automaticamente (um endereço público observado pelos relés, senão o endereço de rede local desta máquina)."
 network.addrLabel,Pinned address,Endereço fixado
@@ -2380,6 +2361,7 @@ network.addrSave,Save,Salvar
 network.addrSaveFailed,Could not save the address,Não foi possível salvar o endereço
 network.addrSaved,Address updated,Endereço atualizado
 network.addrSavedDetail,Takes effect immediately — no restart needed.,Vale imediatamente — sem reinício.
+network.admission,Who can join,Quem pode entrar
 network.admittedRevoke,Revoke,Revogar
 network.admittedRevokeDetail,"The machine comes off the member list and the other members get a new connection key, so it has to ask to be admitted again. Running work is not interrupted.","A máquina sai da lista de membros e os outros membros recebem uma nova chave de conexão, então ela precisa pedir admissão de novo. O que está rodando não é interrompido."
 network.admittedRevokeFailed,Could not revoke the machine,Não foi possível revogar a máquina
@@ -2393,19 +2375,6 @@ network.authority,Authority,Autoridade
 network.authority.primary,Primary administrator,Administrador principal
 network.authority.secondary,Secondary administrator,Administrador secundário
 network.authorityNone,No authority,Sem autoridade
-network.autoDiscoveryDisable,Turn local discovery off,Desligar descoberta local
-network.autoDiscoveryDisabled,Local discovery turned off,Descoberta local desligada
-network.autoDiscoveryEnable,Turn local discovery on,Ligar descoberta local
-network.autoDiscoveryEnabled,Local discovery turned on,Descoberta local ligada
-network.autoDiscoveryFailed,Could not change local discovery,Não foi possível mudar a descoberta local
-network.autoDiscoveryHowItWorks,"When enabled, the administrator answers the setup handshake on the local network. The connection key is sent only after the joining node proves possession of its ephemeral secret.","Quando ligada, a administradora responde ao handshake de configuração na rede local. A chave de conexão só é enviada depois que o nó que entra prova que possui o segredo efêmero."
-network.autoDiscoveryNotAuthority,Only the main administrator can change this.,Somente o administrador principal pode mudar isso.
-network.autoDiscoveryOff,disabled,desligada
-network.autoDiscoveryOn,enabled,ligada
-network.autoDiscoveryPropagates,This setting applies to this administrator and is off again after a fresh setup.,Esta configuração vale para esta administradora e volta a ficar desligada após uma nova configuração.
-network.autoDiscoveryState,Local discovery,Descoberta local
-network.autoDiscoverySubtitle,Let new machines join this network through a deliberate local handshake.,Permita que novas máquinas entrem nesta rede por um handshake local explícito.
-network.autoDiscoveryTitle,Automatic local discovery,Descoberta automática local
 network.away,away,ausente
 network.back,Back on the network,De volta à rede
 network.block,Block,Bloquear
@@ -2436,6 +2405,9 @@ network.clusterVersionSynced,Cluster version updated,Versão do cluster atualiza
 network.clusterVersionTitle,Cluster version,Versão do cluster
 network.connected,connected,conectado
 network.connectionKey,Connection key,Chave de conexão
+network.connections,Connections,Conexões
+network.connectionsDirectWarning,"Without a relay, a machine behind NAT (CGNAT, home or office router) without an open port cannot reach the others, and the visitors' anonymous relay stops.","Sem relay, uma máquina atrás de NAT (CGNAT, roteador de casa ou escritório) sem porta aberta não alcança as outras, e o relay anônimo dos visitantes para."
+network.connectionsHowItWorks,Traffic through a relay is end-to-end encrypted: the relay cannot read it. Every machine of the network applies this within a few seconds.,O tráfego por um relay é criptografado de ponta a ponta: o relay não o lê. Todas as máquinas da rede aplicam isto em alguns segundos.
 network.copied,Copied,Copiado
 network.copy,Copy,Copiar
 network.country,Country,País
@@ -2488,25 +2460,18 @@ network.infoSaved,Network details saved,Detalhes da rede salvos
 network.infoSavedDetail,Peers will receive the new information and public discovery will be refreshed.,Os peers receberão as novas informações e a descoberta pública será atualizada.
 network.knownCount,"{count}{count, plural, =1 { known node} other { known nodes}}","{count}{count, plural, =1 { nó conhecido} other { nós conhecidos}}"
 network.knownDetail,Blocking a node applies to this process. It is no longer accepted in the handshake.,Bloquear um nó vale para este processo: ele deixa de ser aceito no handshake.
-network.lanDiscoveryTitle,Find each other on the LAN,Encontrar-se na rede local
-network.lanDiscoverySubtitle,Whether the network's machines look for each other over mDNS on the local network.,Se as máquinas da rede se procuram por mDNS na rede local.
-network.lanDiscovery.off,Off,Desligado
-network.lanDiscovery.offDetail,Nothing goes out on the LAN. With internet the machines already find each other.,Nada sai na rede local. Com internet as máquinas já se encontram.
-network.lanDiscovery.window,Pairing window,Janela de pareamento
-network.lanDiscovery.windowDetail,"On for a few minutes, to bring machines in, then off by itself.","Ligado por alguns minutos, para trazer máquinas, e depois desliga sozinho."
-network.lanDiscovery.always,Always on,Sempre ligado
-network.lanDiscovery.alwaysDetail,For machines on a local network without internet.,Para máquinas numa rede local sem internet.
-network.lanDiscoveryFailed,Could not change LAN discovery,Não foi possível mudar a descoberta na rede local
-network.lanDiscoveryHowItWorks,"Only for machines on the same local network without internet: with internet they already find each other. While it is on, only the network's admins announce themselves on the LAN, under a name of this network's own; the other machines only listen. Anyone listening on that LAN can see the admins' keys while it is on, so keep the window short.","Só para máquinas na mesma rede local sem internet: com internet elas já se encontram. Enquanto está ligado, só os administradores da rede se anunciam na rede local, sob um nome próprio desta rede; as outras máquinas só escutam. Quem escutar nessa rede local vê as chaves dos administradores enquanto está ligado, então mantenha a janela curta."
-network.lanDiscoverySaved.always,LAN discovery always on,Descoberta na rede local sempre ligada
-network.lanDiscoverySaved.off,LAN discovery turned off,Descoberta na rede local desligada
-network.lanDiscoverySaved.window,Pairing window opened,Janela de pareamento aberta
 network.lanWindowClose,Close now,Fechar agora
-network.lanWindowLength,Window length,Duração da janela
+network.lanWindowClosed,The network is no longer shown on this LAN,A rede não é mais mostrada nesta rede local
+network.lanWindowFailed,Could not change the pairing window,Não foi possível mudar a janela de pareamento
+network.lanWindowHint,A pairing window: machines on this LAN see the network in their Networks screen until it closes by itself.,Uma janela de pareamento: as máquinas desta rede local veem a rede na tela Redes até ela fechar sozinha.
 network.lanWindowMinutes,{count} minutes,{count} minutos
+network.lanWindowOpen,Show,Mostrar
 network.lanWindowOpenUntil,Open until {time} ({count} min left),Aberta até {time} (faltam {count} min)
+network.lanWindowOpened,The network is shown on this LAN,A rede está sendo mostrada nesta rede local
+network.lanWindowShow,Show on this LAN for,Mostrar nesta rede local por
 network.leave,Leave network,Sair da rede
 network.listFailed,Could not load the node list,A lista de nós não veio
+network.listing,Who can see it,Quem a vê
 network.location,Location,Localização
 network.locationCoordinates,"{latitude}, {longitude}","{latitude}, {longitude}"
 network.logsDisable,Turn logs off,Desligar logs
@@ -2610,23 +2575,6 @@ network.relayEveryone,Relay for any network,Servir de relé para qualquer rede
 network.relayEveryoneHint,"Makes this machine a public relay: nodes of other networks may use it too. A public relay never carries file transfers.","Torna esta máquina um relé público: nós de outras redes também podem usá-la. Um relé público nunca transporta arquivos."
 network.relayEveryoneNeedsPublic,"Only an admin of a public network relays for every network: make this network public first.","Só um administrador de uma rede pública faz relay para todas as redes: torne esta rede pública antes."
 network.relayFixed,Set on the command line for this run,Definido na linha de comando nesta execução
-network.relayPolicy.all,All relays,Todos os relays
-network.relayPolicy.allDetail,"n0's public relays, this network's dedicated relays and member relays. Machines behind NAT connect without an open port.","Relays públicos da n0, relays dedicados desta rede e relays de membros. Máquinas atrás de NAT conectam sem porta aberta."
-network.relayPolicy.members,Only this network's relays,Só relays desta rede
-network.relayPolicy.membersDetail,Dedicated relays (relay_peers) and machines of this network that relay. No public relay run by third parties.,Relays dedicados (relay_peers) e máquinas desta rede que fazem relay. Nenhum relay público de terceiros.
-network.relayPolicy.none,No relay,Nenhum relay
-network.relayPolicy.noneDetail,"Direct connections only: local network, public address or an open port. Nothing passes through a relay.","Só conexões diretas: rede local, endereço público ou porta aberta. Nada passa por relay."
-network.relayPolicyFailed,Could not change the relay policy,Não foi possível alterar a regra de relays
-network.relayPolicyHowItWorks,"Traffic through a relay is already end-to-end encrypted: the relay cannot read it, but it sees which machines talk, when and how much. Each machine removes the relays this policy does not allow from its own list, so it never connects to them, and a machine that ignores the policy still cannot reach a compliant one through them. Before joining, the lobby uses only the relays the network's own record names; no third-party relay is built in.","O tráfego por um relay já é criptografado de ponta a ponta: o relay não consegue lê-lo, mas vê quais máquinas conversam, quando e quanto. Cada máquina tira da própria lista os relays que esta regra não permite, então nunca se conecta a eles, e uma máquina que ignore a regra ainda assim não alcança uma que a cumpre por eles. Antes de entrar na rede, o lobby usa só os relays que o registro da própria rede indica; nenhum relay de terceiros vem embutido."
-network.relayPolicyNoneWarning,"Without a relay, a machine behind NAT (CGNAT, home or office router) without an open port cannot reach the others, and the anonymous relay of visitors stops. Make sure the machines see each other directly (same network, VPN or forwarded port) before choosing this.","Sem relay, uma máquina atrás de NAT (CGNAT, roteador de casa ou escritório) sem porta aberta não alcança as outras, e o relay anônimo dos visitantes para. Garanta que as máquinas se enxerguem direto (mesma rede, VPN ou porta liberada) antes de escolher isto."
-network.relayPolicyNotAuthority,Only the network's principal admin changes this.,Só o administrador principal da rede altera isto.
-network.relayPolicyPropagates,Every machine of the network applies it within a few seconds.,Todas as máquinas da rede aplicam em alguns segundos.
-network.relayPolicySubtitle,Which relays the machines of this network may use to reach each other,Quais relays as máquinas desta rede podem usar para se alcançar
-network.relayPolicyTitle,Relays,Relays
-network.relayPolicyWorkerRelays,Workers relay for the members too,Workers também fazem relay para os membros
-network.relayPolicyWorkerRelaysHint,"Off, only the admins relay for this network's machines, so a worker never sees who talks to whom. On, a worker the internet reaches relays too.","Desligado, só os administradores fazem relay para as máquinas desta rede, e um worker nunca vê quem conversa com quem. Ligado, um worker alcançável pela internet também faz relay."
-network.relayPolicyWorkerRelaysOff,Only admins relay for the members,Só administradores fazem relay para os membros
-network.relayPolicyWorkerRelaysOn,Workers relay for the members,Workers fazem relay para os membros
 network.relaySaveFailed,Could not save the relay options,Não foi possível salvar as opções de relé
 network.relaySaved,Relay options saved,Opções de relé salvas
 network.relaySavedDetail,They apply now; no restart is needed.,"Valem a partir de agora, sem reiniciar."
@@ -2715,12 +2663,10 @@ network.unblock,Unblock,Liberar
 network.unblockFailed,The node was not unblocked,O nó não foi liberado
 network.unblocked,Node unblocked,Nó liberado
 network.verified,verified,verificado
-network.visibility,Discovery,Descoberta
-network.visibilityLocal,Off - this machine only,Desligada - só esta máquina
-network.visibilityPrivate,Hidden - not listed; joined by importing its trust document,Oculta - não listada; entra-se importando o documento de confiança
-network.visibilityPublic,On - other machines can find it and ask to join,Ligada - outras máquinas a encontram e pedem para entrar
 network.visitorsCount,"{count, plural, one {# visitor} other {# visitors}}","{count, plural, one {# visitante} other {# visitantes}}"
 network.visitorsDetail,"Machines that use this network's models through an admin. They serve nothing and are not part of the cluster, so no count, total or map of the network includes them.","Máquinas que usam os modelos desta rede por meio de um admin. Elas não servem nada e não fazem parte do cluster, então nenhuma contagem, total ou mapa da rede as inclui."
+network.workerRelays,Workers relay for the members too,Workers também fazem relay para os membros
+network.workerRelaysHint,"Off, only the admins relay for this network's machines, so a worker never sees who talks to whom. On, a worker the internet reaches relays too.","Desligado, só os administradores fazem relay para as máquinas desta rede, então um worker nunca vê quem fala com quem. Ligado, um worker que a internet alcança também faz relay."
 "network.workersConsume","Workers can use the network's models","Trabalhadores podem usar os modelos da rede"
 "network.workersConsumeHint","Off, a worker only lends its hardware. On, every worker is also a visitor: it may send prompts to the network's models under the visitor rules, credit and limits. Changing it applies to every worker at once.","Desligado, um trabalhador só empresta o hardware. Ligado, todo trabalhador também é visitante: pode enviar prompts aos modelos da rede sob as regras, o crédito e os limites de visitante. A mudança vale para todos os trabalhadores na hora."
 networkChat.attach,Attach a file,Anexar arquivo
@@ -3349,6 +3295,8 @@ publicNetworks.joinFailed,Could not start joining this network,Não foi possíve
 publicNetworks.joinTitle,Join {name}?,Entrar em {name}?
 publicNetworks.kindCustom,Private · added here,Privada · adicionada aqui
 publicNetworks.kindOwn,Your network,Sua rede
+publicNetworks.lanAdmins,"{count, plural, one {# admin} other {# admins}}","{count, plural, one {# administrador} other {# administradores}}"
+publicNetworks.lanUnnamed,Unnamed network,Rede sem nome
 publicNetworks.latency,Average latency,Latência média
 publicNetworks.latencyBand.down,No answer: the network may be down or out of reach.,Sem resposta: a rede pode estar fora do ar ou inacessível.
 publicNetworks.latencyBand.fair,Moderate latency: inference may be a little slower.,Latência moderada: a inferência pode ficar um pouco mais lenta.
@@ -3380,6 +3328,8 @@ publicNetworks.offOwnTitle,With your own hardware,Com o seu próprio hardware
 publicNetworks.offSharedDetail,"Find inference networks published by other people, talk to them and ask to join, to use their hardware or lend yours.","Encontre redes de inferência publicadas por outras pessoas, converse com elas e peça para participar, para usar o hardware delas ou emprestar o seu."
 publicNetworks.offSharedTitle,With hardware shared over the internet,Com hardware compartilhado pela internet
 publicNetworks.offTitle,You are not connected to other networks yet,Você ainda não está conectado a outras redes
+publicNetworks.onThisLan,On this LAN,Nesta rede local
+publicNetworks.onThisLanHint,"Networks whose admins advertise on this local network. Talking to one connects straight to its admin, with no internet.","Redes cujos administradores se anunciam nesta rede local. Conversar com uma conecta direto ao administrador dela, sem internet."
 publicNetworks.openDetails,Open details for {name},Abrir detalhes de {name}
 publicNetworks.openLobbies,Open lobbies,Lobbies abertos
 publicNetworks.organization,Organization,Organização
@@ -3429,29 +3379,40 @@ publicNetworks.vram,Total VRAM,VRAM total
 publicNetworks.within,Distance,Distância
 publicNetworks.withinAny,Any distance,Qualquer distância
 publicNetworks.withinKm,Within {value} km,Até {value} km
-quickSetup.accessAuthorizedDetail,Each request waits for you to approve it in the notifications bell.,Cada pedido espera a sua aprovação no sino de notificações.
-quickSetup.accessLegacyDetail,"The old open mode: anyone holding the trust root joins. It is no longer offered; choose another one to leave it.","O modo aberto antigo: quem tem a raiz de confiança entra. Não é mais oferecido; escolha outro para sair dele."
-quickSetup.accessLocalOnlyDetail,"Nobody else is admitted, even with discovery on.","Ninguém mais é admitido, mesmo com a descoberta ligada."
 quickSetup.action,Quick setup,Configuração rápida
+quickSetup.admission.ask,Ask an admin,Perguntar a um administrador
+quickSetup.admission.askDetail,Each request waits for an admin to approve it in the notifications bell.,Cada pedido espera um administrador aprovar no sino de notificações.
+quickSetup.admission.automatic,Automatic,Automática
+quickSetup.admission.automaticDetail,"Every request for a role below is approved on arrival, with no admin looking, and receives this network's connection key. A blocked or recently declined machine is still refused. For a hidden network on a trusted LAN.","Todo pedido para um papel abaixo é aprovado ao chegar, sem um administrador olhar, e recebe a chave de conexão desta rede. Uma máquina bloqueada ou recusada há pouco continua recusada. Para uma rede oculta numa rede local confiável."
+quickSetup.admission.closed,Closed,Fechada
+quickSetup.admission.closedDetail,Nobody new. Admission requests are refused; current members keep working. For a machine alone or a network that is complete.,Ninguém novo. Pedidos de entrada são recusados; os membros atuais continuam funcionando. Para uma máquina sozinha ou uma rede completa.
+quickSetup.connections.any_relay,"Direct, then any relay","Direto, depois qualquer relay"
+quickSetup.connections.any_relayDetail,"For machines behind hard NATs with no admin the internet reaches. A public relay sees who talks to whom, never what.","Para máquinas atrás de NATs difíceis sem um administrador que a internet alcance. Um relay público vê quem fala com quem, nunca o quê."
+quickSetup.connections.direct,Direct only,Só direto
+quickSetup.connections.directDetail,"The LAN, a VPN, a public address or an open port. No third party sees the traffic; a machine behind NAT cannot join from outside.","A rede local, uma VPN, um endereço público ou uma porta aberta. Nenhum terceiro vê o tráfego; uma máquina atrás de NAT não entra de fora."
+quickSetup.connections.own_relays,"Direct, then this network's relays","Direto, depois os relays desta rede"
+quickSetup.connections.own_relaysDetail,"For machines in different places. Only the network's admins relay, plus its dedicated relays and, if allowed below, its workers.","Para máquinas em lugares diferentes. Só os administradores da rede fazem relay, mais os relays dedicados e, se permitido abaixo, os workers."
 quickSetup.descriptionHint,What the network is for and what it offers.,Para que serve a rede e o que ela oferece.
-quickSetup.discoveryHidden,Hidden,Oculta
-quickSetup.discoveryHiddenDetail,Not listed. Only machines that import its trust document can ask to join.,Não é listada. Só máquinas que importam o documento de confiança dela podem pedir para entrar.
-quickSetup.discoveryOff,Off,Desligada
-quickSetup.discoveryOffDetail,This machine only. Nobody can find the network or ask to join.,Só esta máquina. Ninguém encontra a rede nem pede para entrar.
-quickSetup.discoveryPublic,Public,Pública
-quickSetup.discoveryPublicDetail,Listed in the public directory: other machines find it and ask to join.,Listada no diretório público: outras máquinas a encontram e pedem para entrar.
 quickSetup.heading.access,Who can join,Quem pode entrar
-quickSetup.heading.discovery,How should other machines find this network?,Como outras máquinas devem encontrar esta rede?
+quickSetup.heading.connections,How do the machines connect?,Como as máquinas se conectam?
+quickSetup.heading.discovery,Who can see this network?,Quem pode ver esta rede?
 quickSetup.heading.info,Tell people about your network,Conte sobre a sua rede
 quickSetup.heading.location,Where is the network?,Onde fica a rede?
 quickSetup.heading.relay,Help the community: relay traffic,Ajude a comunidade: sirva de relé
 quickSetup.heading.review,Review and publish,Revise e publique
 quickSetup.lead.access,Choose how requests are answered and which roles a new machine can ask for. Current members are not affected.,Escolha como os pedidos são respondidos e com que papéis uma máquina nova pode pedir para entrar. Os membros atuais não são afetados.
-quickSetup.lead.discovery,"A new installation starts with discovery off. Turn it on to list the network in the public directory, where other machines can find it and ask to join.","Uma instalação nova começa com a descoberta desligada. Ligue para listar a rede no diretório público, onde outras máquinas a encontram e pedem para entrar."
+quickSetup.lead.connections,Direct is always tried first; this says what comes after when two machines cannot reach each other.,O direto é sempre tentado primeiro; isto diz o que vem depois quando duas máquinas não se alcançam.
+quickSetup.lead.discovery,"A new installation starts private. Hide it on the LAN for the machines around you, or make it public so any POM machine finds it.","Uma instalação nova começa privada. Deixe-a oculta na rede local para as máquinas ao redor, ou pública para qualquer máquina POM encontrá-la."
 quickSetup.lead.info,This is what others read in the directory before asking to join. Description and rules accept Markdown.,É o que os outros leem no diretório antes de pedir para entrar. Descrição e regras aceitam Markdown.
 quickSetup.lead.location,"The directory sorts networks by distance. Only an approximate point is published, never the exact one unless you choose it.","O diretório ordena as redes pela distância. Só um ponto aproximado é publicado, nunca o exato, a não ser que você escolha."
 quickSetup.lead.relay,"A setting of this machine, not of the network. Machines behind a router reach each other through relays: every machine that relays for any network makes the distributed network stronger for everyone.","Uma configuração desta máquina, não da rede. Máquinas atrás de um roteador se alcançam por relés: cada máquina que serve de relé para qualquer rede deixa a rede distribuída mais forte para todos."
 quickSetup.lead.review,Check the choices below. You can change any of them later in Network settings.,Confira as escolhas abaixo. Você pode mudar qualquer uma depois nas configurações da rede.
+quickSetup.listing.hidden,Hidden - listed on this LAN,Oculta - listada nesta rede local
+quickSetup.listing.hiddenDetail,"Machines on the same local network see it in their Networks screen and connect straight to its admins. Nothing goes to the internet. For a lab, an office or a home.","As máquinas da mesma rede local a veem na tela Redes e se conectam direto aos administradores dela. Nada vai para a internet. Para um laboratório, um escritório ou uma casa."
+quickSetup.listing.private,Private,Privada
+quickSetup.listing.privateDetail,"Listed nowhere. New machines come in with an invite or the trust document. For a team or company cluster, or a machine alone.","Não aparece em lugar nenhum. Máquinas novas entram com um convite ou o documento de confiança. Para o cluster de uma equipe ou empresa, ou uma máquina sozinha."
+quickSetup.listing.public,Public,Pública
+quickSetup.listing.publicDetail,Listed on this LAN and in the public directory: any POM machine finds it and asks to join. For an open community network.,Listada nesta rede local e no diretório público: qualquer máquina POM a encontra e pede para entrar. Para uma rede aberta à comunidade.
 quickSetup.nameRequired,Give the network a public name to continue,Dê um nome público à rede para continuar
 quickSetup.optional,Optional,Opcional
 quickSetup.progress,Setup steps,Etapas da configuração
@@ -3468,7 +3429,8 @@ quickSetup.rulesHint,What members agree to when they join.,O que os membros acei
 quickSetup.save,Save,Salvar
 quickSetup.saveNote,The network will not be listed in the public directory.,A rede não será listada no diretório público.
 quickSetup.step.access,Who can join,Quem pode entrar
-quickSetup.step.discovery,Discovery,Descoberta
+quickSetup.step.connections,Connections,Conexões
+quickSetup.step.discovery,Visibility,Visibilidade
 quickSetup.step.info,Information,Informações
 quickSetup.step.location,Location,Localização
 quickSetup.step.relay,Relay,Relé
@@ -3569,24 +3531,6 @@ setupWizard.cpuValue,{count} logical cores,{count} núcleos lógicos
 setupWizard.cudaAvailable,CUDA ready,CUDA disponível
 setupWizard.cudaInstallHint,Install the CUDA toolkit and restart POM to use this NVIDIA GPU.,Instale o toolkit CUDA e reinicie o POM para usar esta GPU NVIDIA.
 setupWizard.description,Description,Descrição
-setupWizard.discoveryAdminDetail,POM is listening on this local network only during the initial setup.,"Durante a configuração inicial, o POM escuta apenas nesta rede local."
-setupWizard.discoveryAdminSecurity,Only a node that completes the challenge can receive the connection secret.,Somente um nó que completa o desafio pode receber o segredo de conexão.
-setupWizard.discoveryAdminTitle,Wait for a nearby machine,Espere uma máquina próxima
-setupWizard.discoveryAvailable,Discovery ready,Descoberta disponível
-setupWizard.discoveryFailed,Local discovery could not start,Não foi possível iniciar a descoberta local
-setupWizard.discoveryFound,Network details received securely.,Detalhes da rede recebidos com segurança.
-setupWizard.discoveryManualFallback,No administrator was found yet. You can continue with the trust file.,Nenhum administrador foi encontrado ainda. Você pode continuar com o arquivo de confiança.
-setupWizard.discoveryManualHint,"If the administrator is not on this network, continue and import the trust file manually.","Se o administrador não estiver nesta rede, continue e importe o arquivo de confiança manualmente."
-setupWizard.discoveryNodeDetail,POM will look for an administrator that is actively sharing this network locally.,O POM vai procurar um administrador que esteja compartilhando esta rede localmente.
-setupWizard.discoveryNodeSecurity,The secret is encrypted for this setup and is never announced in the local broadcast.,O segredo é cifrado para esta configuração e nunca é anunciado no broadcast local.
-setupWizard.discoveryNodeTitle,Find an administrator nearby,Encontre um administrador próximo
-setupWizard.discoveryPanelDetail,The trust document is public; the connection secret is sent only after a private handshake.,O documento de confiança é público; o segredo de conexão só é enviado depois de um handshake privado.
-setupWizard.discoveryPanelTitle,Automatic local connection,Conexão local automática
-setupWizard.discoveryPeerCount,{count} machine(s) completed the local handshake.,{count} máquina(s) concluíram o handshake local.
-setupWizard.discoveryPeerCountDetail,This list updates while nearby nodes complete the secure exchange.,Esta lista é atualizada enquanto os nós próximos concluem a troca segura.
-setupWizard.discoveryPeerHandshake,Handshake complete,Handshake concluído
-setupWizard.discoverySearching,Looking for an administrator on this local network...,Procurando um administrador nesta rede local...
-setupWizard.discoveryWaiting,Waiting for a machine to join this local network...,Esperando uma máquina entrar nesta rede local...
 setupWizard.diskAvailable,{value} GB available,{value} GB disponíveis
 setupWizard.diskTotal,{value} GB total,{value} GB no total
 setupWizard.download,Download,Baixar

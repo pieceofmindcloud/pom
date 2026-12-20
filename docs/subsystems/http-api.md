@@ -92,8 +92,9 @@ last):
   /api/ui/network/settings` and is advisory - no route enforces it. Every
   listed network answers its lobby to non-members (the network Chat only adds
   the conversation, and a lobby answer says `messages_closed: true` without
-  it). `access_policy` is `authorized`, `auto_approve` (admission requests are
-  approved on arrival) or `local_only`; `public_stats` says the network
+  it). `admission` is `closed` (the lobby is off and refuses every request),
+  `ask` (an admin decides) or `automatic` (requests are approved on
+  arrival); `public_stats` says the network
   publishes models, node count and VRAM; `lobby_chat` says its Chat is on,
   so its lobby carries a conversation (left out of the signed record when
   false, so records signed before the field existed still verify).
@@ -146,8 +147,8 @@ last):
   narrowed by `country`) cover every known network, for the filters.
 - **Pinned networks**: `GET /api/ui/networks/pinned` (every profile, behind
   the operator session) answers `{own, custom}`: the network this node is in
-  whatever its visibility, and the networks imported on this machine. Each
-  entry is `{network, visibility}`, `network` in the shape of
+  whatever its listing, and the networks imported on this machine. Each
+  entry is `{network, listing}` (`private`, `hidden` or `public`), `network` in the shape of
   `/api/public/networks` with `discovered_via: "custom"` for an imported one.
   `POST /api/ui/networks/custom` takes `{trust_document}` (the JSON text of a
   trust document), validates its signatures and stores it in `pom.db`; a
@@ -245,9 +246,7 @@ last):
     entry, kept fresh on every node by the vouch keepers); the announce's
     profile never decides, whatever else
     says (`peer_role_is_attested`, phases B and C of the admin-hub routing).
-    Only a
-    legacy network open to anyone with the anchor (`open_admission`), which
-    has no admissions, keeps the announce. These
+    These
     routes include `/api/transfer/*`, which is on the administrative surface:
     a peer reaches it signed, and the local screen with its session, never
     with the connection key alone. A
@@ -610,8 +609,7 @@ signed control fail. Inference frames stay outside
 that signature and depend on TLS transport. `/api/setup/hardware`,
 `/api/setup/models`, `/api/setup/admin-anchor/preview`,
 `/api/setup/trust-anchor`, `/api/setup/health`,
-`/api/setup/auto-discovery/status`, `/api/setup/auto-discovery/start`,
-`/api/setup/auto-discovery/search`, `/api/setup/public-networks`,
+`/api/setup/public-networks`,
 `/api/setup/lobby`, `/api/setup/lobby/info` and `/api/setup/save` only existed in the
 first access router, which is no longer started (see "Setup routes are not
 served"). The routes of port 8181 (`/v1/prefill`, `/v1/step`,
@@ -2231,30 +2229,38 @@ TLS between nodes has no switch: it is always on (`p2p-network.md`, section
 `inference_frame_capabilities` so a deployment plan can rebuild the tunnel on
 the rank that will run the call.
 
-**`POST /api/ui/network/relay-policy`** - body `{ relay_policy: "all" |
-"members" | "none", worker_relays?: bool }`, `PrincipalOnly`: which iroh
-relays every machine may use (`p2p-network.md`, "The network's relay
-policy") and whether workers relay for the members too (absent keeps the
-saved value; off, only admins do). It saves both in the principal's
-`NetworkSettings` and sends the document to the members, who apply it at
-once; the answer is `{ relay_policy, worker_relays, synced_peers }`. Both are
-read in `GET /api/ui/network/info` (`network.relay_policy`,
-`network.worker_relays`). `POST
-/api/ui/network/settings` never changes it: it keeps the value already saved,
-so a screen that does not know the field cannot reset it.
+**The three questions of Network settings** (spec
+`2026-12-20-network-settings-remodel-design.md`, protocol 4) are fields of
+the `NetworkSettings` document `POST /api/ui/network/settings` saves and `GET
+/api/ui/network/info` reads: `listing` (`private`, `hidden` - listed on the
+LAN -, `public`), `admission` (`closed`, `ask`, `automatic`) and
+`connections` (`direct`, `own_relays`, `any_relay`, with `worker_relays`:
+whether workers relay for the members too; `p2p-network.md`, "How the
+network's machines connect"). The old `relay-policy`, `lan-discovery` and
+`auto-discovery` routes and the `visibility`, `access_policy`,
+`relay_policy` and `lan_discovery` fields were deleted with no
+compatibility: `pom.json` drops the retired `local_auto_discovery` key on
+load (`RETIRED_KEYS`), and an old field in a saved or posted settings
+document is ignored, so a network saved by an earlier build reads as the
+defaults (`private`, `ask`, `own_relays`) until its principal answers the
+three questions again.
 
-**`POST /api/ui/network/lan-discovery`** - body `{ mode: "off" | "window" |
-"always", minutes?: 1..=60 }` (10 when a window names none), `PrincipalOnly`:
-whether the network's machines look for each other over mDNS
-(`p2p-network.md`, "mDNS, on demand"). A window outside 1 to 60 minutes is
-400 `lan_window_invalid`. It saves `lan_discovery` and `lan_window_until` in
-the principal's `NetworkSettings`, sends the document to the members and
-reconciles this node's services at once; the answer is `{ lan_discovery,
-lan_window_until, active, synced_peers }`. `GET /api/ui/network/info` reads
-both; `POST /api/ui/network/settings` keeps the saved values.
+**`POST /api/ui/network/lan-window`** - body `{ minutes: 0..=60 }`,
+`PrincipalOnly`: the pairing window of a `private` network, which lists it on
+the LAN until it closes by itself (`p2p-network.md`, "mDNS"); `0` closes it.
+403 `admin_authority_required` off the principal, 409
+`lan_window_not_private` on a hidden or public network (already listed), 400
+`lan_window_invalid` outside the range. It saves `lan_window_until` in the
+principal's `NetworkSettings`, sends the document to the members and
+reconciles this node's services at once; the answer is `{ lan_window_until,
+synced_peers }`. `POST /api/ui/network/settings` keeps the saved window.
 **`GET /api/ui/lan-discovery`** (`LocalOnly`) answers `{ networks: [{
-network_id, name, own, mode, lan_window_until, active, admin, advertising,
-listening }], services }`: what this machine does on the LAN for each network.
+network_id, name, own, listing, lan_window_until, listed, admin, advertising,
+listed_here, listening }], services }`: what this machine does on the LAN for
+each network. **`GET /api/ui/lan-networks`** (`LocalOnly`) answers `{
+networks: [{ key, name, admins: { <pk>: [addrs] }, member }], browsing }`:
+the networks listed on this LAN; each read keeps this machine listening for
+60 s, so it is polled only while a screen shows the list.
 
 **`POST /api/ui/network/quic`** - body `{ quic_enabled: bool }`, turns the
 HTTP/3-over-QUIC preference for new inference hops on or off. Only the
@@ -2459,7 +2465,7 @@ an effective administrative authority. Node and infer use that snapshot as
 read-only information.
 
 `POST /api/ui/network/settings` is an administrative mutation. The server
-normalizes and validates name, visibility and location (`geo::apply_location`:
+normalizes and validates name, listing and location (`geo::apply_location`:
 the `city_id` must exist in the offline city database, the country, state and
 city names are rewritten from it, and `location` is reduced to
 `location_precision` - `exact`, `approximate` or `city` - before anything is
@@ -2500,24 +2506,6 @@ an old primary chain without that block, the route recovers the network fields
 from `pom.json` and the directory ingresses from `pom.db`, signs and persists
 the block before returning it. If the local authority cannot rebuild the data,
 the download fails instead of delivering an incomplete root.
-
-The dormant wizard router exposes local discovery on its own listener, without requiring
-a session: `GET /api/setup/auto-discovery/status` reads the step's state, while
-the admin uses `POST /api/setup/auto-discovery/start` to keep the initial
-listening and node or infer uses `POST /api/setup/auto-discovery/search`
-(optional body `{ node_name }`) to look for an admin. The `Probe` carries a
-summary of the machine (`DiscoveredMachine`: name, system, architecture, CPUs,
-RAM, GPUs and VRAM), informative and outside the transcript; the admin lists it
-in `peers` already at the `Probe`, with the source IP and `joined: false`, and
-marks `joined: true` when it delivers the root. The public datagram only
-carries the trust document. The admin only answers the `Proof` that ties the
-challenge to the same request's ephemeral keys; it then sends a `Secret`
-encrypted with X25519 and ChaCha20-Poly1305 containing the document and the
-`connection_key`. The persisted preference `local_auto_discovery` starts
-`false` and the administrative version uses
-`GET/POST /api/ui/network/auto-discovery`; that route requires `PrincipalOnly`,
-never returns the key and drops the in-memory material when it receives
-`enabled: false`.
 
 ### What a member sees of the network's deployments
 

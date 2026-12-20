@@ -36,7 +36,7 @@ address, and an IP written into a document goes stale. Therefore:
 
 | Mechanism | Used for | Not used for |
 |---|---|---|
-| UDP + mDNS | the operator's `--bootstrap` nodes, mDNS addresses for the endpoint while a principal turned LAN discovery on, and the wizard handshake | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
+| UDP + mDNS | the operator's `--bootstrap` nodes and mDNS addresses for the endpoint (each network's admins advertise to its members; a hidden or public network, or a private one with a pairing window open, is also listed on the LAN) | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
 | pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the trust document's principal, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
 | iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
@@ -59,8 +59,8 @@ address, and an IP written into a document goes stale. Therefore:
 
 - **UDP path:** dual-stack UDP socket, used for the operator's explicit
   bootstrap nodes only (an `Announce` and a `PeerRequest` to each, answered
-  with an `Announce` and a `PeerList` that name endpoint ids) and the first
-  run handshake (`LocalAutoDiscovery`). Since phase 3 of the network privacy
+  with an `Announce` and a `PeerList` that name endpoint ids). The first run
+  handshake over UDP (`LocalAutoDiscovery`) was deleted with protocol 4. Since phase 3 of the network privacy
   spec nothing is announced to peers or broadcast on the LAN over UDP: a
   plain-text announce reached every machine on the segment and the path.
 - **iroh path (internet):** an iroh endpoint on UDP `p2p_port + 10000` under
@@ -126,7 +126,8 @@ announces are what always talk. The hub is its path to everyone else.
 `network::NETWORK_PROTOCOL` is one integer for "can these two builds work
 together". It goes up only for a change the two sides cannot bridge (the
 admin-hub line, multi-network membership: protocol 2; the retired gossip
-topic: protocol 3, 2026-12-14, `docs/reports/2026-12-14-directory-release-notes.md`); additive changes keep
+topic: protocol 3, 2026-12-14, `docs/reports/2026-12-14-directory-release-notes.md`; the network settings
+remodel: protocol 4, 2026-12-20, `docs/reports/2026-12-20-network-settings-release-notes.md`); additive changes keep
 it, and per-feature support stays in the capability lists. Builds from before
 the field announce none, which reads as 1 (`protocol_of`).
 
@@ -240,26 +241,19 @@ container's interfaces and the other network could not reach its
   behind them, and members left the table (`Removed timed-out peers`) while
   the network was fine. A peer with no proof of membership that does not
   answer is probed again at most every 60 s, a refusal every 5 s.
-- On a public network, the local anchor must be valid, and the strictness
-  depends on `network.access_policy`. In both cases the announced `pubkey` must
-  derive the `node_id` and be the announced `endpoint_id` (it is a single key,
-  see section 4), and the direct `Announce` comes signed by that key
-  (`discovery::seal_announce`). The admin's
-  local `connection_key` takes no part in that admission and is not sent to
-  peers.
-  - `authorized` (default): besides the identity binding, admission requires
-    the exact tuple `{node_id, peer_id, pubkey}` present as
-    the current principal or a non-demoted secondary grant. The `Announce`'s
-    `cluster_id` is only a chain selector and can be forged; alone it does not
-    pass the gate. Without local trust, no public peer is a member.
-  - `anyone_with_anchor`: the operator declared that holding the matching
-    anchor is already proof of membership. Admission requires a valid local
-    chain anchored exactly on the announced `cluster_id`
-    (`AdminTrust::anchors_cluster`) plus the identity binding above - **without**
-    an authority grant. That is what lets a regular worker node, co-located or
-    not, that only has the anchor and never got a grant, enter `peers`. An
-    `Announce` without `cluster_id`, with a `cluster_id` different from the
-    anchor's, or with an inconsistent identity is still refused.
+- On every network the announced `pubkey` must derive the `node_id` and be the
+  announced `endpoint_id` (it is a single key, see section 4), and the direct
+  `Announce` comes signed by that key (`discovery::seal_announce`). Beyond that
+  binding, a peer is admitted only as a member: an admin of the chain (the
+  exact tuple `{node_id, peer_id, pubkey}` as the current principal or a
+  non-demoted secondary grant) or a node the roster vouches (section 2 of
+  `security-model.md`). The `Announce`'s `cluster_id` is only a chain selector
+  and can be forged; alone it does not pass the gate, and an `Announce` naming
+  another `cluster_id` than the local anchor's is refused before any probe.
+  There is no open mode where the anchor alone admits: the old
+  `anyone_with_anchor` policy was deleted with protocol 4, and a network that
+  admits anyone does it through its lobby (`Admission::Automatic`), which
+  approves on arrival and signs a vouch like any approval.
 - `connection_verified` is a mark produced by the local gate. The value coming
   from `PeerList` is never accepted as proof, and the transitive list is
   revalidated before inserting an unknown peer or updating an existing one.
@@ -272,13 +266,10 @@ the routes or in inference planning. The private probe has a short timeout and
 caches the result per identity and address for 30 seconds; refusals are cached
 for 5 seconds so an announcement storm is not possible.
 
-Under `authorized`, the `cluster_id` alone does not protect against forgery:
-protection comes from comparing the tuple with the signed chain loaded by
-`AdminTrust`; announcing the right id without the matching public key and
-grant does not pass the gate. Under `anyone_with_anchor` the operator swaps
-that requirement for holding the anchor of the `cluster_id`, and what is left
-protecting against a stranger is the identity binding and the gossip
-`Announce` signature. In both cases the `admin-control-signature-scope`
+The `cluster_id` alone does not protect against forgery: protection comes from
+comparing the tuple with the signed chain loaded by `AdminTrust` and the
+roster vouches; announcing the right id without the matching public key and
+grant or vouch does not pass the gate. The `admin-control-signature-scope`
 decision applies: inference frames get no administrative signature, but
 admission control uses the chain of trust before any routing.
 
@@ -319,12 +310,10 @@ A JSON tagged enum (`serde(tag = "type")`) over UDP:
   privacy spec: nothing sent them and neither was signed (a `Heartbeat` could
   keep a departed peer looking alive). A datagram of either kind no longer
   parses and is dropped.
-- **`LocalAutoDiscovery`** - the explicit, temporary handshake of the first
-  setup. `Probe` and `Offer` only carry the challenge, ephemeral keys and the
-  public trust document. `Proof` binds the request to both ends; only after it
-  does the admin send `Secret`, encrypted with X25519 and ChaCha20-Poly1305,
-  containing the `connection_key`. There is no answer and no sensitive
-  material for a passive listener.
+- `LocalAutoDiscovery`, the first setup's UDP handshake that handed the
+  connection key to a machine on the LAN, was deleted with protocol 4: a
+  machine on the LAN now finds a listed network through mDNS and asks to join
+  in its lobby like any candidate (section 3, "mDNS").
 
 `endpoint_id` is the hex of the node's public key - the same string as
 `pubkey`, because the iroh endpoint runs under the node key. `endpoint_addrs`
@@ -438,19 +427,6 @@ a forged address there reaches only a node the TLS pinning then refuses.
    announce.
 5. **Timeout (60 s):** `cleanup_dead_peers` removes peers with `last_seen`
    older than `PEER_TIMEOUT_SECS`.
-
-The `LocalDiscoveryRuntime` service does not replace normal gossip. During the
-first setup it receives `Probe` on the local UDP port and stays active only
-until configuration finishes. After setup the `local_auto_discovery` setting
-starts `false`; the administrator can turn it on manually in Preferences, and
-the process keeps the trust document and the key only in memory while it is
-answering. The `Offer` only exposes the fingerprint and the document's size
-metadata. After the `Proof`, the payload with the trust document and the
-`connection_key` is encrypted with ChaCha20-Poly1305 and sent in fragments of
-at most 640 bytes, so each UDP envelope stays within the 1200-byte budget. The
-node only reassembles and validates the fingerprint after receiving every
-fragment; the accepted material is capped at 512 KiB. Turning it off clears the
-handshake sessions and the sensitive material.
 
 ### Handling `Announce` on receipt
 
@@ -772,22 +748,24 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   QUIC address discovery is only asked of HTTPS relays (`relay_config`): a
   node's embedded relay does not serve it. `examples/relay-node/docker-compose.yml`
   is the example of a dedicated relay, outside the network it serves.
-- **The network's relay policy** (`NetworkSettings.relay_policy`, set only by
-  the principal through `POST /api/ui/network/relay-policy`; a network created
-  from this release on starts on `members`, `setup::new_local_network_settings`,
-  and a saved network keeps what it had, absent reading as `all`): `all` keeps
-  the map above; `members` takes n0's public relays out
-  of every machine's map, leaving the dedicated and member relays; `none`
-  takes every relay out, and the node relays for nobody (`RelayGate` checks
-  the policy in `serving`, `everyone`, `anonymous_serving` and `allows`) and
-  opens no tunnel through a visitor's anonymous relay. The first map already
-  follows the saved policy (`Discovery::new`); afterwards every policy round
-  reconciles the map with it (`discovery::apply_relay_policy`, live
-  `insert_relay`/`remove_relay`), so a change needs no restart. The policy
+- **How the network's machines connect** (`NetworkSettings.connections`, the
+  third question of Network settings, set only by the principal through
+  `POST /api/ui/network/settings`; a new network starts on `own_relays`,
+  `setup::new_local_network_settings`): `any_relay` keeps the map above;
+  `own_relays` takes n0's public relays out of every machine's map, leaving
+  the dedicated relays, the admins and, with `worker_relays`, the workers;
+  `direct` takes every relay out, and the node relays for nobody
+  (`RelayGate` checks it in `serving`, `everyone`, `anonymous_serving` and
+  `allows`, `Network::path_allowed_by_connections`) and opens no tunnel
+  through a visitor's anonymous relay. Direct is always tried first; the
+  setting only says what comes after. The first map already follows the
+  saved value (`Discovery::new`); afterwards every policy round reconciles
+  the map with it (`discovery::apply_connections`, live
+  `insert_relay`/`remove_relay`), so a change needs no restart. The value
   reaches the members in `NetworkSettings` and each one sets it on its gate
   when it adopts them (`webui::network::apply_network_settings_with_key`).
   Enforcement is on each machine's own side: an endpoint never connects to a
-  relay outside its map, so a machine that ignores the policy still cannot
+  relay outside its map, so a machine that ignores the setting still cannot
   reach a compliant one through such a relay. Without any relay iroh still
   dials direct paths (LAN, mDNS, public or announced address) but cannot
   punch a NAT, so a machine behind NAT without an open port is unreachable.
@@ -895,27 +873,38 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   The targets are the network's chain admins and the admitted peers of its
   context, filtered by role as section 2 says; pkarr resolutions (the
   `dial_tx` channel) only give addresses for them.
-- **mDNS, on demand** (`iroh-mdns-address-lookup`, `lan_discovery.rs`, spec
-  `2026-12-20-lan-discovery-design.md`): off by default. It is only needed
-  where machines share a LAN without internet; with internet, pkarr and the
-  relays find them. Each network's principal switches it in Administrative
-  preferences (`NetworkSettings.lan_discovery`: `off`, a pairing `window` of
-  1 to 60 minutes that closes by itself, or `always`), live, through
-  `POST /api/ui/network/lan-discovery`; members get it with the settings.
-  Every network has its own service name, a hash of its principal's node id,
-  so one network's machines never hear another's. Only the network's admins
-  advertise, and only LAN addresses (no relay URL, no public IP); members
-  and joiners listen, under a throwaway id. A machine opening a network's
-  lobby or asking to join it listens on that network's name for 10 minutes,
-  whatever the mode, and the lobby client tries mDNS when pkarr finds
-  nothing. Where neither works the candidate types the principal's LAN
-  address (`POST /api/ui/network-chat/lobby/lan-address`). Each member
-  remembers its admins' LAN addresses (`local_settings`
-  `lan_admin_addrs:<network>`) and offers them to the endpoint at startup,
-  so a LAN that loses its internet keeps its members with the switch off.
-  An endpoint mDNS finds is never an announce target. The service set is
-  reconciled on the discovery policy tick (5 s); `GET /api/ui/lan-discovery`
-  says, per network, whether this machine advertises or listens.
+- **mDNS** (`iroh-mdns-address-lookup`, `lan_discovery.rs`, specs
+  `2026-12-20-lan-discovery-design.md` and
+  `2026-12-20-network-settings-remodel-design.md`). Two kinds of service:
+  - **The network's own name**, a hash of its principal's node id
+    (`service_name`), so one network's machines never hear another's. A
+    network's admins always advertise on it, with LAN addresses only (no
+    relay URL, no public IP); its members listen, under a throwaway id. A
+    machine opening a network's lobby or asking to join it listens on that
+    network's name for 10 minutes.
+  - **The shared listing name** (`listing_service_name()`, `<brand>-lan`).
+    An admin advertises on it while its network is listed on the LAN
+    (`NetworkSettings.listing` `hidden` or `public`, or `private` with the
+    pairing window `lan_window_until` open; at most 60 minutes, set only by
+    the principal through `POST /api/ui/network/lan-window`, closing by
+    itself), with a user_data tag naming the networks it lists:
+    `pom4 <z32 key>=<name> ...`, each name cut so the tag fits the 245 bytes
+    mDNS allows (`listing_tag`, `parse_listing_tag`). A machine browsing
+    listens on it: every read of `GET /api/ui/lan-networks` (the Networks
+    screen's "On this LAN") keeps it listening for 60 s (`note_browse`), and
+    what it heard is kept for 10 minutes (`heard`). The route answers
+    `{networks: [{key, name, admins: {pk: [addrs]}, member}], browsing}`.
+  The lobby client dials a LAN-heard principal first
+  (`network_lobby::dial_address` tries `lan_discovery::heard_addrs` before
+  pkarr), so a hidden network is joined over the LAN with no internet; where
+  mDNS does not reach, the candidate types the principal's LAN address
+  (`POST /api/ui/network-chat/lobby/lan-address`). Each member remembers its
+  admins' LAN addresses (`local_settings` `lan_admin_addrs:<network>`) and
+  offers them to the endpoint at startup, so a LAN that loses its internet
+  keeps its members. An endpoint mDNS finds is never an announce target. The
+  service set is reconciled on the discovery policy tick (5 s);
+  `GET /api/ui/lan-discovery` says, per network, whether this machine
+  advertises, is listed or listens.
 - **Request/response protocols.** One ALPN per protocol, served by an
   `iroh::protocol::Router`: the inference tunnel (`/pom/infer-tunnel/1.0.0`),
   its streamed twin for gateway calls (`/pom/infer-tunnel-stream/1.0.0`),
@@ -1848,16 +1837,18 @@ with `lobby_messages_closed`, no presence is relayed to members, and the
 answers to `Post`, `Fetch` and `Admission` carry `messages_closed: true`, on
 which the candidate's window shows no conversation at all.
 
-Who decides a request is `network.access_policy`. Under `authorized` an admin
-approves it from the candidate's lobby thread (the bell links there). Under `auto_approve` the principal approves it on
+Who decides a request is `network.admission`. Under `ask` an admin
+approves it from the candidate's lobby thread (the bell links there). Under `automatic` the principal approves it on
 arrival (`NetworkChat::auto_approves`, applied in the lobby handler of
 `discovery.rs`): the role still has to be one of `accepted_enrollments`, a
 blocked machine is still refused, and a machine an admin rejected still waits
 out its retry time. The candidate then collects the grant like any approved
-one. A
-`private` network is listed by no relay: a candidate reaches its lobby by the
-principal's key, taken from the trust document its admin exported and the
-candidate imported on the Networks screen (`webui/networks.rs`).
+one. Under `closed` the lobby is off (`NetworkChat::lobby_enabled`) and every
+request is refused with `lobby_disabled`. A `private` or `hidden` network is
+listed by no directory host: a candidate reaches its lobby by the principal's
+key, heard on the LAN listing (a hidden network) or taken from the trust
+document its admin exported and the candidate imported on the Networks screen
+(`webui/networks.rs`).
 
 A candidate has no API key, no announce and no admission, so the star's
 credential does not apply. Its own request/response protocol is
@@ -2057,13 +2048,11 @@ remote membership with no admin in sight asks its principal the same way
 (`spawn_remote_revocation_keeper`, once a minute), ending the membership with
 a notice when one bans it since it joined.
 
-**What gates membership.** `NetworkSettings::open_admission` is true only for
-a public network left on `anyone_with_anchor`, the mode networks created
-before admission requests use: there the trust anchor alone admits
-(`Network::public_peer_is_admitted`). Every other network, listed or not, is
-gated by the connection key (`admission_without_probe` falls through to the
-`/handshake` probe), and the interface no longer offers the open mode. The key
-leaves the principal in three ways only: an approved admission grant, a
+**What gates membership.** Every network, listed or not, is gated by the
+connection key (`admission_without_probe` falls through to the `/handshake`
+probe) and the membership checks of section 2; the open mode where the
+anchor alone admitted (`open_admission`, `anyone_with_anchor`) was deleted
+with protocol 4. The key leaves the principal in three ways only: an approved admission grant, a
 `ClaimKey` answered to a node on the member list, and the admin-signed
 settings push to admitted peers. `network_settings_policy`, which answers
 any well-formed signed envelope, never carries it.
@@ -2075,17 +2064,15 @@ so a node hears the announces of all of them. A peer that announces another
 to a relay for a peer behind NAT, and under libp2p those circuits - which
 could never succeed - were what exhausted the relay.
 
-**Discovery off.** A network with `visibility: local` announces nothing: the
-node starts detached (`Network::detach`), publishes no pkarr record
+**A network that stands alone.** A `private` network with `admission:
+closed` and no members (`NetworkSettings::stands_alone`) announces nothing:
+the node starts detached (`Network::detach`), publishes no pkarr record
 (`PkarrPublishHandle::publish_if_changed`) and no directory record. It also
-ignores any announce delivered to it (`discovery.rs`, `handle_announce`).
-It is what
-a first launch creates. Saving another visibility in Network settings rejoins;
-saving `local` again detaches. Such a node still lists other networks, because
-`GET /api/public/networks` also asks its relays (`directory_relay_keys`:
-built-in, environment and configured relays, never itself) for their
-`Directory`, and it still reaches lobbies, since the lobby client is an
-endpoint of its own.
+ignores any announce delivered to it (`discovery.rs`, `handle_announce`). It
+is what a first launch creates. Saving another listing or admission in Network
+settings rejoins; going back detaches. Such a node still lists other networks
+(`GET /api/public/networks` asks the known directory hosts) and still reaches
+lobbies, since the lobby client is an endpoint of its own.
 
 **Published stats.** The same protocol carries a third request, `Info`, that
 is not part of the conversation: no card, no presence, and its own switch,

@@ -27,7 +27,7 @@ An optional address or DNS name the others try first. Empty, the node finds its 
 ### Connections
 How this machine reaches the network. With iroh on, it uses discovery, relays and hole punching. With iroh off, it keeps none of that: it speaks and is reached on its announced addresses only - the worker the outside world never sees, for a machine the hub or the local network dials directly. Turning iroh off applies at once; turning it back on takes effect on the next start, and a mode the command line turned on stays until the flag is removed. A machine behind a NAT cannot have iroh off: with no hole punching its addresses stop answering and the hub refuses it.
 ### On the local network
-For each network whose principal turned LAN discovery on: whether this machine announces itself on the LAN (an admin) or only listens (any other machine, or one asking to join), and until when for a pairing window. The principal decides it in Administrative preferences.
+For each network: whether this machine announces itself to the network's members on the LAN (an admin), is also listed for every machine on the LAN - a hidden or public network, or a private one with a pairing window open, and until when - or only listens (any other machine, or one asking to join). The principal decides how a network is listed in Network information.
 ### Admin delegation
 On a worker: whether the network's admins may download models and manage plugins on this machine from their own dashboard. It was chosen when joining; **Delegate to admins** and **Withdraw delegation** change it at once. Without delegation, this machine refuses those requests from any other node, an admin's included.
 :::

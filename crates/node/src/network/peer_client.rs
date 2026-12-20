@@ -1451,7 +1451,7 @@ mod tests {
         {
             let mut config = state.auth.write().await;
             config.connection_key = "cluster-secret".into();
-            config.network.visibility = crate::config::NetworkVisibility::Public;
+            config.network.listing = crate::config::NetworkListing::Public;
         }
         let clients = PeerClients::new(Duration::from_secs(5));
         clients.set_auth_state(state.auth.clone());

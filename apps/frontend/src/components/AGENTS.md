@@ -524,7 +524,7 @@ Per-file list:
   (`useRelayStatus`). "Any network" is locked, with the reason and without
   the badge, while the node says `public_role: false` (only an admin of a
   public network may relay for everyone; one already on can still be turned
-  off); the quick setup passes `publicRole` from the visibility it is about
+  off); the quick setup passes `publicRole` from the listing it is about
   to save, and suggests it only for a public network. `RelayOptions` saves each change at once with `POST`,
   which the node applies live, inside a panel or, with `section`, inside the
   caller's own section (Network settings); the quick setup uses
@@ -991,24 +991,40 @@ Per-file list:
   the network's models"), `privacy` and, with privacy off,
   `deployments_visible_to` (need-to-know workers spec, 12.2-12.3). A
   step-by-step window that publishes this
-  machine's own network from the Networks screen: discovery (public, hidden,
-  off; public suggested), name/organization/description/rules/channels, who
-  can join and the accepted roles, the location (`LocationEditor`, public
-  only) and a review. `quickSetupSteps` drops the steps a visibility does not
-  need. It saves the whole `NetworkSettings` through
-  `POST /api/ui/network/settings`, the same route as Network settings, and
-  the node stays the authority. A relay step (this machine's
+  machine's own network from the Networks screen, asking the three
+  questions of the network settings remodel: who sees it (`listing`:
+  private, hidden - listed on the LAN -, public; a private network starts
+  on public, the suggestion), name/organization/description/rules/channels,
+  who can join (`admission`: closed, ask, automatic; a closed network starts
+  on ask) with the accepted roles, how machines connect (`connections`:
+  direct, own relays with `worker_relays`, any relay), the location
+  (`LocationEditor`, public only) and a review. `quickSetupSteps` drops the
+  location off a public network. It saves the whole `NetworkSettings`
+  through `POST /api/ui/network/settings`, the same route as Network
+  settings, and the node stays the authority. A relay step (this machine's
   `RelayChoices`, suggesting relaying for any network unless the command line
   fixed it) comes before the review only when the internet reaches this
   machine (`canRelay`); the
   relay is posted after the network and only if it changed, and a failure
   there is reported apart (`onSaved(saved, relayFailed)`). Its steps are exported (`SetupSection`,
-  `DiscoveryChoices`, `InfoFields`, `AccessFields`) and Network settings
-  draws its edit form with them, so both ask the same questions the same way.
-  Also exports `ENROLLMENT_ICONS` (icon of each enrollment role: `Server` for a network node, `MessagesSquare` for an inference node) and
-  `VISIBILITY_ICONS`/`VISIBILITY_LABELS` (globe, eye-off, wifi-off), which the
-  Networks screen draws before each network's name. Tested through
-  `../routes/PublicNetworks.test.tsx`.
+  `DiscoveryChoices` - with an `extra` slot under Private, where Network
+  settings puts the pairing window -, `InfoFields`, `AccessFields`,
+  `ConnectionsChoices`) and Network settings draws its edit form with them,
+  so both ask the same questions the same way. Also exports
+  `ENROLLMENT_ICONS` (icon of each enrollment role: `Server` for a network
+  node, `MessagesSquare` for an inference node), `LISTING_ICONS`/
+  `LISTING_LABELS` (eye-off, wifi, globe), which the Networks screen draws
+  before each network's name, and `ADMISSION_LABELS`/`CONNECTIONS_LABELS`.
+  Tested through `../routes/PublicNetworks.test.tsx`.
+- `LanWindowControl.tsx` - "Show on this LAN for N minutes" under a private
+  network in Network settings: the pairing window (`LAN_WINDOW_MINUTES`),
+  posted at once to `POST /api/ui/network/lan-window` (principal only, 0
+  closes it), with the time it closes and "Close now" while open
+  (`lanWindowLeft`). Tested through `../routes/NetworkSettings.test.tsx`.
+- `LanNetworks.tsx` - the Networks screen's "On this LAN": the networks
+  listed on this local network that this machine is not a member of (name,
+  admin count, first LAN address) with "Talk", which opens that network's
+  lobby. Tested through `../routes/PublicNetworks.test.tsx`.
 - `LobbyHardwareCard.tsx` - The hardware a lobby candidate declares: hostname,
   OS, CPU threads, RAM and GPUs with VRAM. Same facts the Dashboard card opens
   with, without live usage, because nobody measures a non-member. Used by

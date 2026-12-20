@@ -420,7 +420,7 @@ async fn admin_of_public(network: &Network) -> bool {
         return false;
     };
     network.self_is_admin()
-        && auth.read().await.network.visibility == crate::config::NetworkVisibility::Public
+        && auth.read().await.network.listing == crate::config::NetworkListing::Public
 }
 
 /// Whether this machine is an admin of a public network: `own` is public and
@@ -892,16 +892,16 @@ mod tests {
     }
 
     #[test]
-    fn the_endpoint_keeps_the_most_permissive_relay_policy() {
-        use crate::config::RelayPolicy::{All, Members, None};
+    fn the_endpoint_keeps_the_most_permissive_connections() {
+        use crate::config::Connections::{AnyRelay as All, OwnRelays as Members, Direct as None};
         assert_eq!(None.most_permissive(All), All);
         assert_eq!(Members.most_permissive(None), Members);
         assert_eq!(None.most_permissive(None), None);
     }
 
     #[tokio::test]
-    async fn each_connection_is_held_to_its_own_networks_relay_policy() {
-        use crate::config::RelayPolicy;
+    async fn each_connection_is_held_to_its_own_networks_connections() {
+        use crate::config::Connections;
         use crate::p2p::LinkPath;
         let own = Network::testkit("me".into(), "me-pk".into(), vec![], None, None)
             .await
@@ -910,18 +910,18 @@ mod tests {
         let relay = LinkPath::Relay("https://relay.example.org./".into());
         let direct = LinkPath::Direct("192.0.2.1:1".parse().unwrap());
 
-        a.relay_gate().set_policy(RelayPolicy::None);
-        assert!(!a.path_allowed_by_relay_policy(Some(&relay)).await);
-        assert!(a.path_allowed_by_relay_policy(Some(&direct)).await);
+        a.relay_gate().set_policy(Connections::Direct);
+        assert!(!a.path_allowed_by_connections(Some(&relay)).await);
+        assert!(a.path_allowed_by_connections(Some(&direct)).await);
 
-        a.relay_gate().set_policy(RelayPolicy::Members);
-        assert!(!a.path_allowed_by_relay_policy(Some(&relay)).await);
+        a.relay_gate().set_policy(Connections::OwnRelays);
+        assert!(!a.path_allowed_by_connections(Some(&relay)).await);
         a.set_dedicated_relays(["https://relay.example.org./".to_string()]);
-        assert!(a.path_allowed_by_relay_policy(Some(&relay)).await);
+        assert!(a.path_allowed_by_connections(Some(&relay)).await);
 
-        a.relay_gate().set_policy(RelayPolicy::All);
+        a.relay_gate().set_policy(Connections::AnyRelay);
         assert!(
-            a.path_allowed_by_relay_policy(Some(&LinkPath::Relay("https://other./".into())))
+            a.path_allowed_by_connections(Some(&LinkPath::Relay("https://other./".into())))
                 .await
         );
     }

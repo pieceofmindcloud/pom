@@ -463,18 +463,18 @@ impl Discovery {
                 Vec::new()
             };
         // The network's relay policy decides the first map too; the policy
-        // round keeps the map in line with it afterwards (`apply_relay_policy`).
+        // round keeps the map in line with it afterwards (`apply_connections`).
         // A direct-only node keeps no relay client at all (`--no-iroh`): the
         // map stays empty whatever the policy asks for.
-        let relay_policy = network.relay_gate().policy();
+        let connections = network.relay_gate().policy();
         let relay_map = iroh::RelayMap::empty();
         if !direct_only {
-            if relay_policy.allows_public() {
+            if connections.allows_public() {
                 for (url, config) in &public_relays {
                     relay_map.insert(url.clone(), config.clone());
                 }
             }
-            if relay_policy.allows_any() {
+            if connections.allows_any() {
                 for url in &dedicated_relays {
                     relay_map.insert(url.clone(), relay_config(url));
                 }
@@ -1065,18 +1065,18 @@ struct PolicyState {
 }
 
 /// Keeps n0's public relays and the dedicated ones in the endpoint's relay
-/// map only while the network's `RelayPolicy` allows them. Member relays
+/// map only while the network's `Connections` allow them. Member relays
 /// follow the same policy in `apply_policy`. A relay that leaves the map is
 /// one this endpoint stops connecting to, so no path through it remains on
 /// this side, whatever the other side would like.
-async fn apply_relay_policy(
+async fn apply_connections(
     endpoint: &iroh::Endpoint,
-    relay_policy: crate::config::RelayPolicy,
+    connections: crate::config::Connections,
     dedicated: &[RelayUrl],
     public: &[(RelayUrl, Arc<iroh::RelayConfig>)],
     policy: &mut PolicyState,
 ) {
-    let public_off = !relay_policy.allows_public();
+    let public_off = !connections.allows_public();
     if public_off != policy.public_off {
         for (url, config) in public {
             if public_off {
@@ -1085,10 +1085,10 @@ async fn apply_relay_policy(
                 endpoint.insert_relay(url.clone(), config.clone()).await;
             }
         }
-        info!(policy = ?relay_policy, "p2p: n0's public relays {}", if public_off { "off" } else { "on" });
+        info!(connections = ?connections, "p2p: n0's public relays {}", if public_off { "off" } else { "on" });
         policy.public_off = public_off;
     }
-    let dedicated_off = !relay_policy.allows_any();
+    let dedicated_off = !connections.allows_any();
     if dedicated_off != policy.dedicated_off {
         for url in dedicated {
             if dedicated_off {
@@ -1097,7 +1097,7 @@ async fn apply_relay_policy(
                 endpoint.insert_relay(url.clone(), relay_config(url)).await;
             }
         }
-        info!(policy = ?relay_policy, "p2p: dedicated relays {}", if dedicated_off { "off" } else { "on" });
+        info!(connections = ?connections, "p2p: dedicated relays {}", if dedicated_off { "off" } else { "on" });
         policy.dedicated_off = dedicated_off;
     }
 }
@@ -1128,17 +1128,17 @@ async fn apply_policy(
     // The endpoint serves the own network and every remote membership: its
     // map holds what the most permissive of them allows, and each connection
     // is checked against its own network's policy (`tunnel_destination_for`).
-    let mut relay_policy = gate.policy();
+    let mut connections = gate.policy();
     if let Some(registry) = crate::registry::get() {
         if Arc::ptr_eq(registry.own(), network) {
             for id in registry.remote_ids() {
                 if let Some(remote) = registry.get(&id) {
-                    relay_policy = relay_policy.most_permissive(remote.relay_gate().policy());
+                    connections = connections.most_permissive(remote.relay_gate().policy());
                 }
             }
         }
     }
-    apply_relay_policy(endpoint, relay_policy, dedicated, public, policy).await;
+    apply_connections(endpoint, connections, dedicated, public, policy).await;
     gate.set_members(peers.iter().filter_map(|peer| peer.endpoint_id.clone()));
     gate.set_admin(network.self_is_admin());
     let public_admin = crate::registry::is_public_admin(network).await;
@@ -1178,7 +1178,7 @@ async fn apply_policy(
     // no relay path, whatever the network policy allows (spec 2026-11-15).
     let wanted: Vec<RelayUrl> = peers
         .iter()
-        .filter(|_| relay_policy.allows_any() && !network.is_direct_only())
+        .filter(|_| connections.allows_any() && !network.is_direct_only())
         .filter(|peer| peer.node_id != network.node_id)
         .filter_map(|peer| peer.relay.as_ref()?.url.as_deref().and_then(p2p::relay_url))
         .filter(|url| !dedicated.contains(url))
@@ -1576,7 +1576,7 @@ async fn tunnel_destination_for(
             let allowed = match registry.for_call(Some(&named)) {
                 Some(context) => {
                     context
-                        .path_allowed_by_relay_policy(p2p::selected_path(connection).as_ref())
+                        .path_allowed_by_connections(p2p::selected_path(connection).as_ref())
                         .await
                 }
                 None => false,
@@ -2418,7 +2418,7 @@ mod tests {
     }
 
     /// What mDNS asks of a context comes from its settings and its chain
-    /// (LAN discovery spec, 3.4).
+    /// (network settings remodel spec, 3.5).
     #[tokio::test]
     async fn lan_discovery_reads_each_context_from_its_settings() {
         let auth: crate::auth::AuthState = Arc::new(tokio::sync::RwLock::new(
@@ -2432,10 +2432,14 @@ mod tests {
             .with_admission(auth.clone(), trust);
         let context = crate::lan_discovery::context_of(&net, true).await.unwrap();
         assert_eq!(context.principal, principal);
-        assert_eq!(context.mode, crate::config::LanDiscovery::Off);
-        auth.write().await.network.lan_discovery = crate::config::LanDiscovery::Always;
+        assert_eq!(context.listing, crate::config::NetworkListing::Private);
+        assert!(!context.admin, "this node is not the chain's principal");
+        auth.write().await.network.listing = crate::config::NetworkListing::Hidden;
+        auth.write().await.network.public_name = "Lab".into();
         let context = crate::lan_discovery::context_of(&net, true).await.unwrap();
-        assert_eq!(context.mode, crate::config::LanDiscovery::Always);
+        assert_eq!(context.listing, crate::config::NetworkListing::Hidden);
+        assert_eq!(context.name, "Lab");
+        assert!(context.principal_key.starts_with("pk:"));
         // A detached own network has nobody looking for it.
         net.detach().await;
         assert!(crate::lan_discovery::context_of(&net, true).await.is_none());

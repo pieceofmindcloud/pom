@@ -620,12 +620,7 @@ const ROUTE_RULES: &[RouteRule] = &[
         scope: RouteScope::PrincipalOnly,
     },
     RouteRule {
-        prefix: "/api/ui/network/relay-policy",
-        method: None,
-        scope: RouteScope::PrincipalOnly,
-    },
-    RouteRule {
-        prefix: "/api/ui/network/lan-discovery",
+        prefix: "/api/ui/network/lan-window",
         method: None,
         scope: RouteScope::PrincipalOnly,
     },
@@ -636,17 +631,19 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // The networks listed on this LAN, browsed while the Networks screen is
+    // open (network settings remodel spec, 3.5).
+    RouteRule {
+        prefix: "/api/ui/lan-networks",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     RouteRule {
         prefix: "/api/ui/network/logs",
         method: None,
         // Every admin decides it; a secondary's request is passed on to the
         // principal, which owns the policy the nodes adopt.
         scope: RouteScope::AnyAdmin,
-    },
-    RouteRule {
-        prefix: "/api/ui/network/auto-discovery",
-        method: None,
-        scope: RouteScope::PrincipalOnly,
     },
     RouteRule {
         prefix: "/api/ui/cluster-logs",
@@ -1225,9 +1222,10 @@ mod policy_tests {
         );
         assert_eq!(scope_of("/api/ui/network/firewall"), RouteScope::LocalOnly);
         assert_eq!(
-            scope_of("/api/ui/network/auto-discovery"),
+            scope_of("/api/ui/network/lan-window"),
             RouteScope::PrincipalOnly
         );
+        assert_eq!(scope_of("/api/ui/lan-networks"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/deployments"), RouteScope::ServingMember);
         assert_eq!(
             scope_of("/api/ui/image-deployments"),

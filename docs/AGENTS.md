@@ -81,6 +81,8 @@ separately). Layout:
   that ships multi-network membership, with the protocol 2 break.
 - `2026-12-14-directory-release-notes.md` - draft notes for the release that
   ships the directory without gossip, with the protocol 3 break.
+- `2026-12-20-network-settings-release-notes.md` - draft notes for the
+  release that ships the three network questions, with the protocol 4 break.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.
@@ -233,8 +235,10 @@ Notable pairs:
   differences): mDNS off by default and switched per network by the
   principal (off, a time-boxed pairing window, always), live; only admins
   advertise, under a service name derived from the principal's key, members
-  and joiners only listen; joining by LAN address as the fallback.
-- `2026-12-20-network-settings-remodel-design.md` - proposed: Network
+  and joiners only listen; joining by LAN address as the fallback. Its
+  setting and screens were replaced by the remodel below.
+- `2026-12-20-network-settings-remodel-design.md` - shipped (section 8 lists
+  the differences): Network
   settings as three questions (who sees it: private / hidden, listed on the
   LAN / public; who joins: closed / ask / automatic; how machines connect:
   direct / own relays / any relay), LAN browsing and direct connect for

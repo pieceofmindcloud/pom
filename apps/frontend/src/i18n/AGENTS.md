@@ -171,7 +171,9 @@ toggle and unread badge. They must remain paired in both CSV locale columns
 because this route is reachable from the same AI chat shell.
 
 The keys `network.networkInfo*`, `network.share*`, `network.publicName*`,
-`network.visibility*`, `network.access*` and the geographic fields cover the
+`network.listing`, `network.admission`, `network.connections*`,
+`network.lanWindow*`, `quickSetup.listing.*`, `quickSetup.admission.*`,
+`quickSetup.connections.*` and the geographic fields cover the
 network information screen and the sharing of the trust. Every new key of this
 flow must stay present in the CSV's `en` and `pt-BR` columns; document and key
 texts are server data, not locale messages.

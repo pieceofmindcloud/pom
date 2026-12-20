@@ -128,7 +128,7 @@ pub struct RelayGate {
     pass_ledger: std::sync::Mutex<crate::relay_pass::PassLedger>,
     /// The URL the relay server answers on, when this node has a public host.
     url: std::sync::RwLock<Option<String>>,
-    /// The network's `RelayPolicy` (`as_u8`): with `none` this node relays
+    /// The network's `Connections` (`as_u8`): with `direct` this node relays
     /// for nobody, whatever the options above say.
     policy: std::sync::atomic::AtomicU8,
     /// This machine is an admin of the network, refreshed by the policy
@@ -232,11 +232,11 @@ impl RelayGate {
     /// Relaying for pass holders right now: asked for, the internet reaches
     /// this node, the server is up and there is a URL to hand out.
     /// The network's relay policy, as the principal last set it.
-    pub fn policy(&self) -> crate::config::RelayPolicy {
-        crate::config::RelayPolicy::from_u8(self.policy.load(Ordering::Relaxed))
+    pub fn policy(&self) -> crate::config::Connections {
+        crate::config::Connections::from_u8(self.policy.load(Ordering::Relaxed))
     }
 
-    pub fn set_policy(&self, policy: crate::config::RelayPolicy) {
+    pub fn set_policy(&self, policy: crate::config::Connections) {
         self.policy.store(policy.as_u8(), Ordering::Relaxed);
     }
 
@@ -989,12 +989,8 @@ pub enum P2PMessage {
     // `Heartbeat` and `LocalDiscover` were removed with phase 3 of the
     // network privacy spec: nothing sent them, and neither was signed. A
     // datagram of either kind is now unreadable and dropped.
-    /// First-access LAN bootstrap. The Offer carries only trust metadata; the
-    /// trust document and connection key are fragmented and encrypted only
-    /// after an accepted Proof.
-    LocalAutoDiscovery {
-        message: crate::local_discovery::LocalAutoDiscoveryMessage,
-    },
+    // `LocalAutoDiscovery`, the UDP LAN broadcast, was removed with the
+    // network settings remodel: the LAN listing over mDNS replaced it.
 }
 
 /// The network protocol this build speaks. It goes up only when nodes of the
@@ -1004,7 +1000,11 @@ pub enum P2PMessage {
 /// Builds from before the field announce none, which reads as 1. Protocol 3
 /// (2026-12-14) retired the shared gossip topic: announces go direct, and a
 /// protocol 2 node, which only listens on the topic, would never hear one.
-pub const NETWORK_PROTOCOL: u32 = 3;
+/// Protocol 4 (2026-12-20) is the network settings remodel: listing,
+/// admission and connections replace visibility, the access policy, the
+/// relay policy and the LAN switch, the open admission mode is gone, and a
+/// protocol 3 node would read none of the new settings.
+pub const NETWORK_PROTOCOL: u32 = 4;
 
 /// A peer that announced another network protocol: never admitted, listed
 /// for the admins (`Network::incompatible_peers`).
@@ -1664,9 +1664,6 @@ pub struct Network {
     idle: AtomicBool,
     lent: AtomicBool,
     socket: Arc<UdpSocket>,
-    /// Shared first-access LAN handshake state. It uses this same UDP socket
-    /// so setup and configured runtime do not drift into separate protocols.
-    local_discovery: Arc<crate::local_discovery::LocalDiscoveryRuntime>,
     #[cfg(test)]
     test_panic_on_next_message: AtomicBool,
     /// Datagrams `handle_message` got past the injected panic with.
@@ -1882,9 +1879,6 @@ fn message_context(msg: &P2PMessage) -> String {
         }
         P2PMessage::PeerRequest { from } => format!("PeerRequest from={}", short(from)),
         P2PMessage::PeerList { peers } => format!("PeerList peers={}", peers.len()),
-        P2PMessage::LocalAutoDiscovery { message } => {
-            format!("LocalAutoDiscovery {message:?}")
-        }
     }
 }
 
@@ -2229,8 +2223,6 @@ impl Network {
         socket: Arc<UdpSocket>,
         init: NetworkInit,
     ) -> Self {
-        let local_discovery =
-            crate::local_discovery::LocalDiscoveryRuntime::new(socket.clone(), broadcast_addr);
         Self {
             node_id,
             pubkey,
@@ -2257,7 +2249,6 @@ impl Network {
             idle: AtomicBool::new(false),
             lent: AtomicBool::new(false),
             socket,
-            local_discovery,
             #[cfg(test)]
             test_panic_on_next_message: AtomicBool::new(false),
             #[cfg(test)]
@@ -2355,51 +2346,6 @@ impl Network {
         self.admission
             .as_ref()
             .map(|admission| (admission.auth.clone(), admission.trust.clone()))
-    }
-
-    pub async fn set_local_auto_discovery(&self, enabled: bool) -> anyhow::Result<()> {
-        if !enabled {
-            self.local_discovery.disable().await;
-            return Ok(());
-        }
-        let Some(admission) = self.admission.as_ref() else {
-            anyhow::bail!("local discovery requires the admission of the node");
-        };
-        if self.profile() != crate::profile::NodeProfile::Admin {
-            anyhow::bail!("only the administrator can enable local discovery");
-        }
-        let cfg = admission.auth.read().await;
-        let trust = admission.trust.document();
-        if trust.setup.is_none() {
-            anyhow::bail!(
-                "local discovery requires the initial network data in the trust document"
-            );
-        }
-        let document = serde_json::to_string_pretty(&trust)?;
-        self.local_discovery
-            .set_admin_material(enabled, document, cfg.connection_key.clone())
-            .await
-    }
-
-    pub async fn local_auto_discovery_status(
-        &self,
-    ) -> crate::local_discovery::LocalDiscoveryStatus {
-        self.local_discovery.status().await
-    }
-
-    pub async fn begin_local_auto_discovery_search(&self) -> anyhow::Result<String> {
-        self.local_discovery
-            .begin_search(Some(
-                crate::local_discovery::DiscoveredMachine::from_system(
-                    &crate::sysmon::sample().await,
-                    Some(self.hostname()),
-                ),
-            ))
-            .await
-    }
-
-    pub(crate) fn local_discovery(&self) -> Arc<crate::local_discovery::LocalDiscoveryRuntime> {
-        self.local_discovery.clone()
     }
 
     /// Change the profile announced by this process after a local mutation.
@@ -4641,9 +4587,6 @@ impl Network {
 
             P2PMessage::PeerList { peers } => self.apply_peer_list(peers).await,
 
-            P2PMessage::LocalAutoDiscovery { message } => {
-                self.local_discovery.handle(message, src).await;
-            }
         }
     }
 
@@ -4689,56 +4632,6 @@ impl Network {
             return false;
         };
         hex::encode(Sha256::digest(bytes)).eq_ignore_ascii_case(node_id)
-    }
-
-    /// The endpoint id is the public key itself (see `p2p.rs`): the binding
-    /// is that both name the same key.
-    fn peer_id_matches_pubkey(peer: &PeerInfo) -> bool {
-        let Some(endpoint_id) = peer
-            .endpoint_id
-            .as_deref()
-            .and_then(crate::p2p::parse_endpoint_id)
-        else {
-            return false;
-        };
-        crate::p2p::parse_endpoint_id(&peer.pubkey) == Some(endpoint_id)
-    }
-
-    fn public_peer_is_admitted(
-        peer: &PeerInfo,
-        admission: &PeerAdmission,
-        access_policy: crate::config::NetworkAccessPolicy,
-    ) -> bool {
-        if !Self::node_id_matches_pubkey(&peer.node_id, &peer.pubkey)
-            || !Self::peer_id_matches_pubkey(peer)
-        {
-            return false;
-        }
-        let Some(cluster_id) = peer.cluster_id.as_deref() else {
-            return false;
-        };
-        let Some(peer_id) = crate::identity::trust_peer_id_from_hex(&peer.pubkey) else {
-            return false;
-        };
-        // `anyone_with_anchor`: the operator declared that any node that holds the
-        // matching anchor participates. An ordinary worker never receives an
-        // authority grant, so `admits_participant` would refuse it. Here the
-        // bar is a valid local anchor for the announced `cluster_id`, added
-        // to the identity binding already checked above (node_id <-> pubkey <-> authority
-        // key <-> EndpointId, and the gossip Announce comes signed by that
-        // EndpointId). The stricter policies keep requiring a grant.
-        if matches!(
-            access_policy,
-            crate::config::NetworkAccessPolicy::AnyoneWithAnchor
-        ) {
-            return admission.trust.anchors_cluster(cluster_id);
-        }
-        let principal = crate::admin_trust::AuthorityPrincipal {
-            node_id: peer.node_id.clone(),
-            peer_id,
-            pubkey: peer.pubkey.clone(),
-        };
-        admission.trust.admits_participant(cluster_id, &principal)
     }
 
     fn admission_urls(&self, peer: &PeerInfo) -> Vec<String> {
@@ -5043,18 +4936,18 @@ impl Network {
 
     /// Whether a connection on `path` may carry this network's traffic under
     /// its relay policy. The endpoint's relay map is the union of every
-    /// network this machine serves (`RelayPolicy::most_permissive`), so a
+    /// network this machine serves (`Connections::most_permissive`), so a
     /// network with a stricter policy is held to it here, per connection: a
     /// direct path always, a relayed one only through a relay the policy
     /// allows (`members`: a dedicated relay or the relay of a live member).
-    pub async fn path_allowed_by_relay_policy(&self, path: Option<&crate::p2p::LinkPath>) -> bool {
+    pub async fn path_allowed_by_connections(&self, path: Option<&crate::p2p::LinkPath>) -> bool {
         let Some(crate::p2p::LinkPath::Relay(url)) = path else {
             return true;
         };
         match self.relay_gate().policy() {
-            crate::config::RelayPolicy::All => true,
-            crate::config::RelayPolicy::None => false,
-            crate::config::RelayPolicy::Members => {
+            crate::config::Connections::AnyRelay => true,
+            crate::config::Connections::Direct => false,
+            crate::config::Connections::OwnRelays => {
                 self.dedicated_relays
                     .read()
                     .is_ok_and(|dedicated| dedicated.contains(url.as_str()))
@@ -5211,14 +5104,7 @@ impl Network {
         let Some(admission) = self.admission.as_ref() else {
             return Some(true);
         };
-        let (connection_key, open_admission, access_policy) = {
-            let config = admission.auth.read().await;
-            (
-                crate::auth::outbound_connection_key(&config),
-                config.network.open_admission(),
-                config.network.access_policy,
-            )
-        };
+        let connection_key = crate::auth::outbound_connection_key(&*admission.auth.read().await);
         // A peer that announces another network is not a member, and there is
         // nothing to probe. All networks share one announce topic, so without
         // this every announce of every other network cost a `/handshake`
@@ -5233,17 +5119,6 @@ impl Network {
             if admission.trust.is_anchored() && !admission.trust.anchors_cluster(theirs) {
                 return Some(false);
             }
-        }
-        // Only a public network left in the open mode admits by the trust
-        // anchor alone. Every other network, listed or not, asks for the
-        // connection key, which reaches a new machine through an admin's
-        // approval of its admission request.
-        if open_admission {
-            return Some(Self::public_peer_is_admitted(
-                peer,
-                admission,
-                access_policy,
-            ));
         }
         if connection_key.is_empty() {
             return Some(false);
@@ -5705,7 +5580,7 @@ mod tests {
             .await
             .expect("UDP socket on an ephemeral port")
             .with_admission(
-                admission_config("key", crate::config::NetworkVisibility::Private),
+                admission_config("key", crate::config::NetworkListing::Private),
                 Arc::new(trust),
             );
         let announced_admin = |principal: &crate::admin_trust::AuthorityPrincipal, port: u16| {
@@ -6970,7 +6845,7 @@ mod tests {
 
     fn admission_config(
         key: &str,
-        visibility: crate::config::NetworkVisibility,
+        listing: crate::config::NetworkListing,
     ) -> crate::auth::AuthState {
         use crate::config::Config;
         Arc::new(RwLock::new(Config {
@@ -6985,7 +6860,6 @@ mod tests {
             saved_at: None,
             profile: crate::profile::NodeProfile::Worker,
             setup_pending: false,
-            local_auto_discovery: false,
             connection_key: key.into(),
             gateway_port: 8080,
             admin_exposure: Default::default(),
@@ -6999,7 +6873,7 @@ mod tests {
             advertise_addr: None,
             advertise_only: false,
             network: crate::config::NetworkSettings {
-                visibility,
+                listing,
                 ..Default::default()
             },
             api_keys: vec![],
@@ -7093,7 +6967,7 @@ mod tests {
 
     #[tokio::test]
     async fn private_admission_rejects_wrong_key_and_accepts_the_shared_key() {
-        let remote = admission_config("correct", crate::config::NetworkVisibility::Private);
+        let remote = admission_config("correct", crate::config::NetworkListing::Private);
         let responder = crate::identity::Identity::generate();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gateway_port = listener.local_addr().unwrap().port();
@@ -7119,7 +6993,7 @@ mod tests {
         .await
         .unwrap()
         .with_admission(
-            admission_config("wrong", crate::config::NetworkVisibility::Private),
+            admission_config("wrong", crate::config::NetworkListing::Private),
             Arc::new(crate::admin_trust::AdminTrust::empty()),
         );
         wrong
@@ -7137,7 +7011,7 @@ mod tests {
         .await
         .unwrap()
         .with_admission(
-            admission_config("correct", crate::config::NetworkVisibility::Private),
+            admission_config("correct", crate::config::NetworkListing::Private),
             Arc::new(crate::admin_trust::AdminTrust::empty()),
         );
         valid
@@ -7366,7 +7240,7 @@ mod tests {
     /// keeps relaying for the cluster.
     #[test]
     fn a_network_without_relays_makes_no_node_relay() {
-        use crate::config::RelayPolicy;
+        use crate::config::Connections;
         let member = crate::p2p::random_endpoint_id().to_string();
         let gate = admin_gate(true, true, true);
         gate.set_members([member.clone()]);
@@ -7374,18 +7248,18 @@ mod tests {
         gate.set_url(Some("http://203.0.113.9:52777".into()));
         assert!(gate.allows(&member, None, "conn-1"));
 
-        gate.set_policy(RelayPolicy::Members);
+        gate.set_policy(Connections::OwnRelays);
         assert!(gate.serving());
         assert!(gate.allows(&member, None, "conn-2"));
 
-        gate.set_policy(RelayPolicy::None);
+        gate.set_policy(Connections::Direct);
         assert!(!gate.serving());
         assert!(!gate.everyone());
         assert!(!gate.anonymous_serving());
         assert_eq!(gate.offer(), None);
         assert!(!gate.allows(&member, None, "conn-3"));
 
-        gate.set_policy(RelayPolicy::All);
+        gate.set_policy(Connections::AnyRelay);
         assert!(gate.allows(&member, None, "conn-4"));
     }
 
@@ -7395,14 +7269,14 @@ mod tests {
     /// a relay (spec 2026-11-15).
     #[test]
     fn a_direct_only_node_relays_for_nobody_whatever_is_asked() {
-        use crate::config::RelayPolicy;
+        use crate::config::Connections;
         let member = crate::p2p::random_endpoint_id().to_string();
         let stranger = crate::p2p::random_endpoint_id().to_string();
         let gate = admin_gate(true, true, true);
         gate.set_members([member.clone()]);
         gate.set_reachable(true);
         gate.set_url(Some("http://203.0.113.9:52777".into()));
-        gate.set_policy(RelayPolicy::All);
+        gate.set_policy(Connections::AnyRelay);
         assert!(gate.serving(), "before the flag: a public relay");
 
         gate.set_direct_only(true);
@@ -8039,7 +7913,7 @@ mod tests {
         .await
         .unwrap()
         .with_admission(
-            admission_config("correct", crate::config::NetworkVisibility::Private),
+            admission_config("correct", crate::config::NetworkListing::Private),
             Arc::new(crate::admin_trust::AdminTrust::empty()),
         );
         // Port 1: nothing listens there, the direct probe fails.
@@ -8081,7 +7955,7 @@ mod tests {
         .await
         .unwrap()
         .with_admission(
-            admission_config("network-secret", crate::config::NetworkVisibility::Private),
+            admission_config("network-secret", crate::config::NetworkListing::Private),
             Arc::new(crate::admin_trust::AdminTrust::empty()),
         );
         let outsider = admission_peer(gateway_port);
@@ -8131,7 +8005,7 @@ mod tests {
     /// expires; the new probe reaches no one and the peer stays admitted.
     #[tokio::test]
     async fn a_proven_peer_survives_a_recheck_that_reaches_nobody() {
-        let remote = admission_config("correct", crate::config::NetworkVisibility::Private);
+        let remote = admission_config("correct", crate::config::NetworkListing::Private);
         let responder = crate::identity::Identity::generate();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gateway_port = listener.local_addr().unwrap().port();
@@ -8157,7 +8031,7 @@ mod tests {
         .await
         .unwrap()
         .with_admission(
-            admission_config("correct", crate::config::NetworkVisibility::Private),
+            admission_config("correct", crate::config::NetworkListing::Private),
             Arc::new(crate::admin_trust::AdminTrust::empty()),
         );
         let peer = admission_peer_for(gateway_port, &responder.signing_key);
@@ -8178,7 +8052,7 @@ mod tests {
     /// touch the table: whoever inserts is the next announce.
     #[tokio::test]
     async fn background_admission_warms_the_cache_once() {
-        let remote = admission_config("correct", crate::config::NetworkVisibility::Private);
+        let remote = admission_config("correct", crate::config::NetworkListing::Private);
         let responder = crate::identity::Identity::generate();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let gateway_port = listener.local_addr().unwrap().port();
@@ -8205,7 +8079,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(
-                admission_config("correct", crate::config::NetworkVisibility::Private),
+                admission_config("correct", crate::config::NetworkListing::Private),
                 Arc::new(crate::admin_trust::AdminTrust::empty()),
             ),
         );
@@ -8236,252 +8110,6 @@ mod tests {
         .expect("the pending probe mark must go away");
 
         server.abort();
-    }
-
-    #[tokio::test]
-    async fn public_admission_rejects_unknown_without_trust_and_accepts_anchored_principal() {
-        let identity = crate::identity::Identity::generate();
-        let node_id = identity.node_id.0.clone();
-        let pubkey = identity.public_key_hex();
-        let unknown = Network::testkit(node_id.clone(), pubkey.clone(), vec![], None, None)
-            .await
-            .unwrap()
-            .with_admission(
-                admission_config("", crate::config::NetworkVisibility::Public),
-                Arc::new(crate::admin_trust::AdminTrust::empty()),
-            );
-        unknown.insert_peer(admission_peer(8080)).await;
-        assert_eq!(unknown.peer_count().await, 0);
-
-        let assignment = Arc::new(RwLock::new(None));
-        let announce: P2PMessage = serde_json::from_value(serde_json::json!({
-            "type": "Announce",
-            "node_id": "unknown",
-            "pubkey": "not-a-node-key",
-            "addr": "127.0.0.1:42777",
-            "model": "qwen",
-            "start_layer": 0,
-            "end_layer": 1,
-            "total_layers": 2,
-            "memory_mb": 0.0,
-            "timestamp": Utc::now(),
-        }))
-        .unwrap();
-        unknown
-            .handle_message(announce, "127.0.0.1:42777".parse().unwrap(), &assignment)
-            .await;
-        assert_eq!(unknown.peer_count().await, 0);
-
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let peer_id = crate::p2p::secret_key(&signing_key).public().to_string();
-        let mut peer = admission_peer_for(8080, &signing_key);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
-            peer.node_id.clone(),
-            peer_id.clone(),
-            &signing_key,
-        );
-        let path =
-            std::env::temp_dir().join(format!("pom-admission-{}.json", uuid::Uuid::new_v4()));
-        let principal_copy = principal.clone();
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary(
-            &path,
-            "cluster",
-            principal.clone(),
-            &signing_key,
-        )
-        .unwrap();
-        let trusted = Network::testkit(node_id, pubkey, vec![], None, None)
-            .await
-            .unwrap()
-            .with_admission(
-                // The open mode: only a public network left on
-                // `anyone_with_anchor` admits by the trust anchor alone.
-                admission_config_with_policy(
-                    "local-admin-credential",
-                    crate::config::NetworkVisibility::Public,
-                    crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
-                ),
-                Arc::new(trust),
-            );
-        peer.pubkey = principal.pubkey;
-        peer.endpoint_id = Some(peer_id);
-        peer.cluster_id = Some("cluster".into());
-        trusted.insert_peer(peer.clone()).await;
-        assert_eq!(trusted.peer_count().await, 1);
-
-        // The same anchored peer on a listed network that requires approval:
-        // the anchor is not enough, the connection key decides, and with no
-        // key in common the peer stays out.
-        let path =
-            std::env::temp_dir().join(format!("pom-admission-gated-{}.json", uuid::Uuid::new_v4()));
-        let gated_trust = crate::admin_trust::AdminTrust::bootstrap_primary(
-            &path,
-            "cluster",
-            principal_copy,
-            &signing_key,
-        )
-        .unwrap();
-        let gated = Network::testkit(
-            identity.node_id.0.clone(),
-            identity.public_key_hex(),
-            vec![],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .with_admission(
-            admission_config_with_policy(
-                "",
-                crate::config::NetworkVisibility::Public,
-                crate::config::NetworkAccessPolicy::Authorized,
-            ),
-            Arc::new(gated_trust),
-        );
-        gated.insert_peer(peer).await;
-        assert_eq!(gated.peer_count().await, 0);
-        let _ = std::fs::remove_file(&path);
-
-        let _ = std::fs::remove_file(path);
-    }
-
-    fn admission_config_with_policy(
-        key: &str,
-        visibility: crate::config::NetworkVisibility,
-        access_policy: crate::config::NetworkAccessPolicy,
-    ) -> crate::auth::AuthState {
-        let state = admission_config(key, visibility);
-        state
-            .try_write()
-            .expect("fresh admission config lock is uncontended")
-            .network
-            .access_policy = access_policy;
-        state
-    }
-
-    /// A co-located worker only has the anchor and the `connection_key`, never an
-    /// authority grant. Under `anyone_with_anchor` its Announce - with the
-    /// identity bound (node_id <-> pubkey <-> authority key <-> EndpointId) and the
-    /// local anchor's `cluster_id` - is enough to enter `peers`. This is what
-    /// `6c3b19db` broke: only the primary/secondary got through.
-    #[tokio::test]
-    async fn public_anyone_with_anchor_admits_anchored_worker_without_grant() {
-        let local = crate::identity::Identity::generate();
-
-        let primary_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
-            "admin-node",
-            "admin-peer",
-            &primary_key,
-        );
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "cluster",
-            primary,
-            &primary_key,
-        )
-        .unwrap();
-
-        // Worker peer: its own authority key, distinct from the primary's.
-        let worker_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        let worker_peer_id = crate::p2p::secret_key(&worker_key).public().to_string();
-        let mut worker = admission_peer_for(8081, &worker_key);
-        worker.endpoint_id = Some(worker_peer_id);
-        worker.cluster_id = Some("cluster".into());
-
-        let net = Network::testkit(
-            local.node_id.0.clone(),
-            local.public_key_hex(),
-            vec![],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .with_admission(
-            admission_config_with_policy(
-                "shared",
-                crate::config::NetworkVisibility::Public,
-                crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
-            ),
-            Arc::new(trust),
-        );
-        net.insert_peer(worker.clone()).await;
-        assert_eq!(net.peer_count().await, 1);
-    }
-
-    /// The relaxation only applies to `anyone_with_anchor`. With `authorized` (the default) the
-    /// same worker without a grant stays out, and a `cluster_id` that is not the
-    /// anchor's never enters under any policy.
-    #[tokio::test]
-    async fn public_authorized_still_requires_a_grant_and_anchor_rejects_wrong_cluster() {
-        let local = crate::identity::Identity::generate();
-        let primary_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-
-        let worker_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        let worker_peer_id = crate::p2p::secret_key(&worker_key).public().to_string();
-        let mut worker = admission_peer_for(8081, &worker_key);
-        worker.endpoint_id = Some(worker_peer_id);
-        worker.cluster_id = Some("cluster".into());
-
-        let build = |cluster: Option<&'static str>| {
-            let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "cluster",
-                crate::admin_trust::AuthorityPrincipal::from_signing_key(
-                    "admin-node",
-                    "admin-peer",
-                    &primary_key,
-                ),
-                &primary_key,
-            )
-            .unwrap();
-            let mut peer = worker.clone();
-            peer.cluster_id = cluster.map(str::to_string);
-            (trust, peer)
-        };
-
-        // authorized + worker without a grant => refused.
-        let (trust, peer) = build(Some("cluster"));
-        let net = Network::testkit(
-            local.node_id.0.clone(),
-            local.public_key_hex(),
-            vec![],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .with_admission(
-            admission_config_with_policy(
-                "shared",
-                crate::config::NetworkVisibility::Public,
-                crate::config::NetworkAccessPolicy::Authorized,
-            ),
-            Arc::new(trust),
-        );
-        net.insert_peer(peer).await;
-        assert_eq!(net.peer_count().await, 0);
-
-        // anyone_with_anchor + cluster_id that is not the anchor's => refused.
-        let (trust, peer) = build(Some("outro-enxame"));
-        let net = Network::testkit(
-            local.node_id.0.clone(),
-            local.public_key_hex(),
-            vec![],
-            None,
-            None,
-        )
-        .await
-        .unwrap()
-        .with_admission(
-            admission_config_with_policy(
-                "shared",
-                crate::config::NetworkVisibility::Public,
-                crate::config::NetworkAccessPolicy::AnyoneWithAnchor,
-            ),
-            Arc::new(trust),
-        );
-        net.insert_peer(peer).await;
-        assert_eq!(net.peer_count().await, 0);
     }
 
     /// The sweep asks the operator's bootstrap nodes again, and never a live
@@ -8842,7 +8470,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(
-                admission_config("key", crate::config::NetworkVisibility::Public),
+                admission_config("key", crate::config::NetworkListing::Public),
                 trust,
             );
         assert!(net.is_member_key("worker", "worker-key").await);
@@ -8876,7 +8504,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(
-                admission_config("key", crate::config::NetworkVisibility::Private),
+                admission_config("key", crate::config::NetworkListing::Private),
                 trust.clone(),
             );
 
@@ -8954,7 +8582,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(
-                admission_config("key", crate::config::NetworkVisibility::Private),
+                admission_config("key", crate::config::NetworkListing::Private),
                 trust.clone(),
             );
         let now = chrono::Utc::now().timestamp();
@@ -9016,7 +8644,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(
-                admission_config("key", crate::config::NetworkVisibility::Private),
+                admission_config("key", crate::config::NetworkListing::Private),
                 trust.clone(),
             );
         let now = chrono::Utc::now().timestamp();

@@ -13,7 +13,7 @@ import { NetworkChat } from "./NetworkChat";
 import { useChatUnread, useNetworkChatOpen } from "../lib/networkChatUnread";
 import { Markdown } from "../components/Markdown";
 import { MissingPiece } from "../components/MissingPiece";
-import { ENROLLMENT_ICONS, NetworkQuickSetup, VISIBILITY_ICONS, VISIBILITY_LABELS } from "../components/NetworkQuickSetup";
+import { ADMISSION_LABELS, ENROLLMENT_ICONS, LISTING_ICONS, LISTING_LABELS, NetworkQuickSetup } from "../components/NetworkQuickSetup";
 import { Badge, Button, ErrorState, IconTip, Input, Select, Skeleton, Tabs } from "../components/ui";
 import { TrustTransferGuide, type TrustTransferDirection } from "../components/TrustTransferGuide";
 import { api } from "../lib/api";
@@ -27,8 +27,11 @@ import { CloudMap, type MapNetwork } from "../components/CloudMap";
 import { CloudTotals } from "../components/CloudTotals";
 import { CloudList, YourNetworks, type ListNetwork } from "../components/CloudList";
 import { CloudModels } from "../components/CloudModels";
+import { LanNetworks } from "../components/LanNetworks";
+import { joinableLanNetworks } from "../lib/lanNetworks";
+import type { LanNetwork } from "../lib/types";
 import { reloadPanel } from "../lib/windowFrame";
-import { useCluster, useInvalidate, useMemberships, useNetworkInfo, useNode } from "../lib/queries";
+import { useCluster, useInvalidate, useLanNetworks, useMemberships, useNetworkInfo, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
 import { ENROLLMENT_ROLES } from "../lib/types";
@@ -57,7 +60,7 @@ interface PublicNetwork {
   state?: string;
   city: string;
   geo_label: string;
-  access_policy: "authorized" | "auto_approve" | "anyone_with_anchor" | "local_only";
+  admission: "closed" | "ask" | "automatic";
   /** Roles the network advertises as open; empty means it takes no new members. */
   accepted_enrollments?: EnrollmentRole[];
   /** The network answers lobby chat from machines that are not members. */
@@ -90,12 +93,12 @@ interface KnownNetworksPage {
   cities: string[];
 }
 
-type Visibility = "local" | "private" | "public";
+type Visibility = "private" | "hidden" | "public";
 
 /** A network the node keeps at the top of the list, with how it is announced. */
 interface PinnedNetwork {
   network: PublicNetwork;
-  visibility: Visibility;
+  listing: Visibility;
 }
 
 interface PinnedNetworks {
@@ -156,6 +159,8 @@ export function PublicNetworks() {
   const importInput = useRef<HTMLInputElement>(null);
   const [refreshing, setRefreshing] = useState(false);
   const networkInfo = useNetworkInfo(Boolean(node.data));
+  // Browsed only while this screen is open: each read keeps the node listening for a minute.
+  const lanListing = useLanNetworks(Boolean(node.data) && !isDemoUser());
   const [browserLocation, setBrowserLocation] = useState<ViewerLocation | null>(null);
   const [locating, setLocating] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>("distance");
@@ -421,10 +426,13 @@ export function PublicNetworks() {
       return leftValue - rightValue;
     });
   }, [latencies, latencyAsked, pageNetworks, sortOrder]);
+  // A network listed on this LAN shows once, in the On this LAN section.
+  const lanNetworks = joinableLanNetworks(lanListing.data);
+  const lanKeys = new Set(lanNetworks.map((network) => network.key));
   const allRows: Row[] = [
-    ...(ownShown ? [{ network: ownShown, kind: "own" as const, visibility: pinned?.own?.visibility ?? "public" as const }] : []),
-    ...customNetworks.map((entry) => ({ network: entry.network, kind: "custom" as const, visibility: entry.visibility })),
-    ...orderedPage.map((entry) => ({ network: entry.network, kind: "public" as const, visibility: "public" as const, lastSeenAt: entry.last_seen_at })),
+    ...(ownShown ? [{ network: ownShown, kind: "own" as const, visibility: pinned?.own?.listing ?? "public" as const }] : []),
+    ...customNetworks.map((entry) => ({ network: entry.network, kind: "custom" as const, visibility: entry.listing })),
+    ...orderedPage.filter((entry) => !lanKeys.has(entry.network.publisher_key)).map((entry) => ({ network: entry.network, kind: "public" as const, visibility: "public" as const, lastSeenAt: entry.last_seen_at })),
   ];
   const ourProtocol = node.data?.network_protocol;
   // A network a machine can join: it takes new members and speaks our protocol.
@@ -516,7 +524,7 @@ export function PublicNetworks() {
   const demo = isDemoUser();
   const canQuickSetup = demo
     ? ownSettings !== null
-    : isPrincipal && Boolean(networkInfo.data?.can_edit) && ownSettings !== null && ownSettings.visibility !== "public";
+    : isPrincipal && Boolean(networkInfo.data?.can_edit) && ownSettings !== null && ownSettings.listing !== "public";
   const membershipOf = (kind: RowKind): Membership => kind !== "own" ? "none" : isPrincipal ? "principal" : "member";
   const total = known?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -529,6 +537,16 @@ export function PublicNetworks() {
    * stays open (and polled, which keeps this machine listed there) when the
    * operator goes back, so several conversations can run at once.
    */
+  /** A LAN-listed network as a lobby: the node dials the admin's LAN address it heard. */
+  function openLanLobby(network: LanNetwork) {
+    openLobby({
+      cluster_id: network.key, name: network.name, fingerprint: network.key, publisher_key: network.key,
+      trust_document: "", organization: "", description: "", rules: "", channels: "",
+      country_code: "", country_name: "", city: "", geo_label: "", admission: "ask",
+      lobby_chat: true, location: null, discovered_via: "lan",
+    }, true);
+  }
+
   function openLobby(network: PublicNetwork, focusAdmission: boolean) {
     if (!network.lobby_chat) {
       setRequestLobby(network);
@@ -737,6 +755,7 @@ export function PublicNetworks() {
               </div>
             )}
           </div>
+          <LanNetworks networks={lanNetworks} onTalk={openLanLobby} t={t} />
           {mapShown && (
             <div data-testid="cloud-overview" className={clsx("space-y-3 px-3 pb-3 sm:px-5", wide ? "flex min-h-0 flex-1 flex-col" : "shrink-0 border-b border-line")}>
               <CloudTotals
@@ -831,7 +850,7 @@ export function PublicNetworks() {
         onSaved={(saved, relayFailed) => {
           setQuickSetupOpen(false);
           if (relayFailed) toast.warning(t("network.relaySaveFailed"), t("quickSetup.relayFailedDetail"));
-          toast.success(t(saved.network.visibility === "public" ? "quickSetup.published" : "network.infoSaved"), t(saved.network.visibility === "public" ? "quickSetup.publishedDetail" : "network.infoSavedDetail"));
+          toast.success(t(saved.network.listing === "public" ? "quickSetup.published" : "network.infoSaved"), t(saved.network.listing === "public" ? "quickSetup.publishedDetail" : "network.infoSavedDetail"));
           invalidate();
           void networkInfo.refetch();
           void refreshLive();
@@ -1109,8 +1128,8 @@ function PublicNetworkDetails({ network, visibility, onClose, t }: { network: Pu
             <DetailBlock label={t("network.organization")}><span>{value(network.organization)}</span></DetailBlock>
             <DetailBlock label={t("publicNetworks.place")}><span>{value(placeOf(network))}</span></DetailBlock>
             <DetailBlock label={t("network.acceptedEnrollments")}><span>{acceptedEnrollmentsLabel(network.accepted_enrollments, t)}</span></DetailBlock>
-            <DetailBlock label={t("network.accessPolicy")}><span>{accessPolicyLabel(network.access_policy, t)}</span></DetailBlock>
-            <DetailBlock label={t("network.visibility")}><span>{t(visibility === "private" ? "network.visibilityPrivate" : visibility === "local" ? "network.visibilityLocal" : "network.visibilityPublic")}</span></DetailBlock>
+            <DetailBlock label={t("network.admission")}><span>{t(ADMISSION_LABELS[network.admission] ?? ADMISSION_LABELS.ask)}</span></DetailBlock>
+            <DetailBlock label={t("network.listing")}><span>{t(LISTING_LABELS[visibility])}</span></DetailBlock>
             <DetailBlock label={t("publicNetworks.location")}><span>{location}</span></DetailBlock>
             <DetailBlock label={t("publicNetworks.discoveredVia")}><span>{value(network.discovered_via)}</span></DetailBlock>
             <DetailBlock label={t("publicNetworks.geoLabel")}><span className="break-all font-mono text-xs">{value(network.geo_label)}</span></DetailBlock>
@@ -1139,10 +1158,6 @@ function DetailBlock({ label, children }: { label: string; children: ReactNode }
 function acceptedEnrollmentsLabel(roles: EnrollmentRole[] | undefined, t: (key: string) => string) {
   if (!roles) return t("network.enrollmentOpen");
   return roles.length === 0 ? t("network.enrollmentClosed") : roles.map((role) => t(`network.enrollment.${role}`)).join(", ");
-}
-
-function accessPolicyLabel(value: PublicNetwork["access_policy"], t: (key: string) => string) {
-  return t(value === "anyone_with_anchor" ? "network.accessAnyoneWithAnchor" : value === "auto_approve" ? "network.accessAutoApprove" : value === "local_only" ? "network.accessLocalOnly" : "network.accessAuthorized");
 }
 
 function ReachabilityIndicator({ id, status, t }: { id: string; status: PublicLocator; t: (key: string) => string }) {
@@ -1176,9 +1191,9 @@ function ReachabilityIndicator({ id, status, t }: { id: string; status: PublicLo
 
 /** How the network is discovered, with the icon Network settings uses for the same choice. */
 function VisibilityIcon({ visibility, t }: { visibility: Visibility; t: T }) {
-  const Icon = VISIBILITY_ICONS[visibility];
-  const label = `${t("network.visibility")}: ${t(VISIBILITY_LABELS[visibility])}`;
-  const tone = visibility === "public" ? "text-aqua" : visibility === "private" ? "text-amber" : "text-faint";
+  const Icon = LISTING_ICONS[visibility];
+  const label = `${t("network.listing")}: ${t(LISTING_LABELS[visibility])}`;
+  const tone = visibility === "public" ? "text-aqua" : visibility === "hidden" ? "text-sky" : "text-amber";
   return <Icon className={`mr-1.5 inline-block h-3.5 w-3.5 -translate-y-px align-middle ${tone}`} aria-label={label} data-testid="network-visibility-icon" data-visibility={visibility}><title>{label}</title></Icon>;
 }
 

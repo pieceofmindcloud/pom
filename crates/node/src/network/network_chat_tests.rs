@@ -235,21 +235,21 @@ async fn lobby_presence_is_kept_in_memory_and_never_vouched_for_by_an_api_key() 
         .unwrap_err();
     assert_eq!(error.to_string(), "lobby_presence_not_allowed");
 
-    // The lobby follows discovery, with no switch of its own. A hidden
-    // network answers too: it is reached by whoever holds its trust document.
-    assert!(!chat.lobby_enabled().await);
-    assert!(!chat.auto_approves().await);
-    auth.write().await.network.access_policy = crate::config::NetworkAccessPolicy::AutoApprove;
-    assert!(chat.auto_approves().await);
-    auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+    // The lobby follows admission, with no switch of its own: asking is the
+    // default, and a private network answers too - it is reached by whoever
+    // holds its trust document.
     assert!(chat.lobby_enabled().await);
-    auth.write().await.network.visibility = crate::config::NetworkVisibility::Public;
+    assert!(!chat.auto_approves().await);
+    auth.write().await.network.admission = crate::config::Admission::Automatic;
+    assert!(chat.auto_approves().await);
+    auth.write().await.network.listing = crate::config::NetworkListing::Public;
     assert!(chat.lobby_enabled().await);
     // The network Chat off closes the conversation, not the lobby: it still
     // takes admission requests.
     chat.set_enabled(false);
     assert!(chat.lobby_enabled().await);
-    auth.write().await.network.visibility = crate::config::NetworkVisibility::Local;
+    // A closed network takes no request at all, whatever its listing.
+    auth.write().await.network.admission = crate::config::Admission::Closed;
     assert!(!chat.lobby_enabled().await);
     let _ = std::fs::remove_file(path);
 }

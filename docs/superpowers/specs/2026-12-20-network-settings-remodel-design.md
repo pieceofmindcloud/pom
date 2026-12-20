@@ -1,6 +1,7 @@
 # Spec: network settings remodel - who sees it, who joins, how machines connect
 
-Status: proposed, 2026-12-20. Replaces the setting and the screens of the
+Status: shipped, 2026-12-20 (all four phases; section 8 lists the
+differences). Replaces the setting and the screens of the
 LAN discovery spec (`2026-12-20-lan-discovery-design.md`), keeps its
 mechanism (one switchable mDNS lookup, admins advertise, LAN addresses only,
 remembered admin addresses, the lobby's LAN address field). A breaking
@@ -254,3 +255,42 @@ network updates all its machines together.
 - A Hidden network across sites (a "listed to this organization" scope).
 - Rotating or hashing the listing name: a listed network wants to be found,
   and the record carries no more than its lobby already answers.
+
+## 8. As shipped
+
+All four phases shipped on 2026-12-20. Where the code differs from the
+design above:
+
+- **The listing tag carries names.** One admin may list several networks
+  (its own and a membership it administers), so one record carries them
+  all: `pom4 <z32 key>=<name> <z32 key>=<name> ...`, each name cut to 32
+  bytes and the tag to the 245 bytes mDNS user data allows
+  (`lan_discovery::listing_tag`, `parse_listing_tag`). The name is the
+  public name the network already shows in its lobby.
+- **`GET /api/ui/lan-networks` does not ask the lobbies.** It answers
+  `{networks: [{key, name, admins: {pk: [addrs]}, member}], browsing}` from
+  the heard records alone (`member`: the own or a membership's trust chain
+  names that principal); the card, roles and admission come when the lobby
+  is opened. The screen leaves out the networks this machine is in, and a
+  network found both ways shows only in On this LAN, not marked in the list.
+- **The lobby dials heard LAN addresses itself.** `network_lobby::dial_address`
+  tries `lan_discovery::heard_addrs` before pkarr, so a LAN-listed principal
+  needs no `set_lan_hint`; the manual field still sets one.
+- **Closed answers `lobby_disabled`**, the code the lobby already had for a
+  network with its lobby off (`NetworkChat::lobby_enabled` is `admission !=
+  closed`), not a new `admissions_closed`.
+- **A new network is Private, Closed, this network's relays.** A first
+  launch stands alone (`NetworkSettings::stands_alone`: private, closed, no
+  members), which replaces the old `local` visibility's detach; the quick
+  setup starts its draft on Public and Ask. A network saved by an earlier
+  build reads as Private, Ask, this network's relays (section 6).
+- **The open mode is gone too.** `anyone_with_anchor` (the anchor alone
+  admitted, and admins signed live peers' announces as vouches) was deleted
+  with the rest: a network that admits anyone uses Automatic.
+- **This machine's relay options stay on Network settings**, as the last
+  section, where they already were; decision 5 is kept for the transport
+  switch, the directory host and admin delegation.
+- **The deprecated wizard** lost its LAN handshake panel with the routes it
+  called.
+- `GET /api/ui/lan-discovery` stays, with `listing`, `listed` and
+  `listed_here` in place of `mode` and `active`.

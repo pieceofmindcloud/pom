@@ -30,12 +30,12 @@ function transportStateKey(view: TransportView): string {
 
 /** What this machine does on the LAN for one network, in words. */
 function lanLineText(line: LanDiscoveryLine, t: (key: string, values?: Record<string, string | number>) => string): string {
-  if (!line.active) return t("myMachine.lanOff");
-  const time = line.mode === "window" && line.lan_window_until
+  const time = line.listing === "private" && line.listed && line.lan_window_until
     ? new Date(line.lan_window_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : null;
-  if (line.advertising) return time ? t("myMachine.lanAdvertisingUntil", { time }) : t("myMachine.lanAdvertising");
-  if (line.listening) return time ? t("myMachine.lanListeningUntil", { time }) : t("myMachine.lanListening");
+  if (line.advertising && line.listed_here) return time ? t("myMachine.lanListedUntil", { time }) : t("myMachine.lanListed");
+  if (line.advertising) return t("myMachine.lanAdvertising");
+  if (line.listening) return t("myMachine.lanListening");
   return t("myMachine.lanNotStarted");
 }
 

@@ -348,7 +348,7 @@ export function DemoNetwork() {
         />
         <div className="grid gap-3 px-5 pb-5 sm:grid-cols-2">
           <KeyValue label={t("demo.networkVisibility")}>
-            <span className="flex items-center gap-1"><Globe2 className="h-3.5 w-3.5" aria-hidden="true" />{network?.visibility ?? "—"}</span>
+            <span className="flex items-center gap-1"><Globe2 className="h-3.5 w-3.5" aria-hidden="true" />{network?.listing ?? "—"}</span>
           </KeyValue>
           {network?.organization && <KeyValue label={t("demo.networkOrganization")}>{network.organization}</KeyValue>}
           {(network?.city || network?.country_name) && (

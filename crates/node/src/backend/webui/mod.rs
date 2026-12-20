@@ -163,7 +163,6 @@ pub(crate) fn conditional_json_with_version<T: Serialize>(
 }
 
 mod appearance;
-mod auto_discovery;
 #[path = "catalog.rs"]
 mod catalog_cache;
 mod cluster;
@@ -195,7 +194,6 @@ pub(crate) mod standby;
 mod trust;
 
 pub use appearance::*;
-pub use auto_discovery::*;
 pub use catalog_cache::*;
 pub use cluster::*;
 pub use guide::*;
@@ -203,7 +201,7 @@ pub use jobs::*;
 pub use jobs_apply::*;
 pub use known_networks::*;
 pub use kv_cache::*;
-pub(crate) use lan_discovery::{lan_discovery_status, spawn_lan_address_keeper};
+pub(crate) use lan_discovery::{lan_discovery_status, lan_networks, spawn_lan_address_keeper};
 pub use lifecycle::*;
 pub use lobby::*;
 pub(crate) use membership::*;

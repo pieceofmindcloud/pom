@@ -526,7 +526,7 @@ pub(crate) struct PublicNetworkView {
     pub state: String,
     pub city: String,
     pub geo_label: String,
-    pub access_policy: crate::config::NetworkAccessPolicy,
+    pub admission: crate::config::Admission,
     /// Enrollment roles the network advertises as open; empty means it is not
     /// accepting new members and the directory disables its join button.
     #[serde(default)]
@@ -571,8 +571,8 @@ fn matches_geo_label(label: &str, query: &PublicNetworksQuery) -> bool {
             .is_none_or(|suffix| label.ends_with(suffix))
 }
 
-fn allow_public_p2p_discovery(visibility: crate::config::NetworkVisibility) -> bool {
-    visibility == crate::config::NetworkVisibility::Public
+fn allow_public_p2p_discovery(visibility: crate::config::NetworkListing) -> bool {
+    visibility == crate::config::NetworkListing::Public
 }
 
 fn directory_settings(state: &GatewayState) -> crate::public_directory::PublicDirectorySettings {
@@ -620,7 +620,7 @@ fn directory_network_from_view(
         country_name: view.country_name.clone(),
         city: view.city.clone(),
         geo_label: view.geo_label.clone(),
-        access_policy: view.access_policy,
+        admission: view.admission,
         accepted_enrollments: view.accepted_enrollments.clone(),
         public_stats: view.public_stats,
         lobby_chat: view.lobby_chat,
@@ -655,7 +655,7 @@ fn view_from_directory_record(
         state: String::new(),
         city: network.city,
         geo_label: network.geo_label,
-        access_policy: network.access_policy,
+        admission: network.admission,
         accepted_enrollments: network.accepted_enrollments,
         public_stats: network.public_stats,
         lobby_chat: network.lobby_chat,
@@ -1165,8 +1165,8 @@ pub(super) async fn accept_public_directory_record(
 }
 
 async fn local_public_network(state: &GatewayState) -> Option<PublicNetworkView> {
-    let visibility = state.auth.read().await.network.visibility;
-    if visibility != crate::config::NetworkVisibility::Public {
+    let visibility = state.auth.read().await.network.listing;
+    if visibility != crate::config::NetworkListing::Public {
         return None;
     }
     local_network_view(state).await
@@ -1211,7 +1211,7 @@ pub(crate) async fn local_network_view(state: &GatewayState) -> Option<PublicNet
         state: network.state.clone(),
         city: network.city.clone(),
         geo_label: network.geo_label.clone(),
-        access_policy: network.access_policy,
+        admission: network.admission,
         accepted_enrollments: network.accepted_enrollments.clone(),
         public_stats: network.public_stats,
         lobby_chat: state.network_chat.enabled(),
@@ -1499,7 +1499,7 @@ async fn directory_relay_keys(state: &GatewayState) -> Vec<String> {
 /// whatever its own network: every cluster that uses it meets there, and that
 /// is what makes it able to answer a machine that has joined nothing.
 async fn gathers_public_networks(state: &GatewayState) -> bool {
-    allow_public_p2p_discovery(state.auth.read().await.network.visibility)
+    allow_public_p2p_discovery(state.auth.read().await.network.listing)
         || state
             .pkarr_publisher
             .as_ref()
@@ -1984,15 +1984,15 @@ mod public_directory_isolation_tests {
     use super::allow_public_p2p_discovery;
 
     #[test]
-    fn private_and_local_nodes_never_use_their_p2p_swarm_as_public_directory() {
+    fn private_and_hidden_nodes_never_use_their_p2p_swarm_as_public_directory() {
         assert!(!allow_public_p2p_discovery(
-            crate::config::NetworkVisibility::Private
+            crate::config::NetworkListing::Private
         ));
         assert!(!allow_public_p2p_discovery(
-            crate::config::NetworkVisibility::Local
+            crate::config::NetworkListing::Hidden
         ));
         assert!(allow_public_p2p_discovery(
-            crate::config::NetworkVisibility::Public
+            crate::config::NetworkListing::Public
         ));
     }
 }

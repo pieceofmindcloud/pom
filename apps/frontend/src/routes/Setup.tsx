@@ -9,9 +9,9 @@
  * are adjusted later, inside POM. The shell uses the identity of the site's home
  * page, the same as the access gate (`.pom-login*` in `index.css`).
  */
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ArrowLeft, Check, ChevronDown, Copy, Cpu, Database, Download, Globe2, HardDrive, Landmark, MessageCircle, Monitor, Radar, RefreshCw, Server, Sparkles, Upload } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Copy, Cpu, Database, Download, Globe2, HardDrive, Landmark, MessageCircle, Monitor, RefreshCw, Server, Sparkles, Upload } from "lucide-react";
 import clsx from "clsx";
 import type { WizardStage, WizardStep } from "./setupWizardTypes";
 import { setupNextStage, setupPreviousStage, setupStepsFor, type SetupProfile } from "./setupWizardFlow";
@@ -91,40 +91,6 @@ interface TrustNetworkMetadata {
   /** URLs (host names) of the dedicated relays. The document carries nobody's IP. */
   relay_hints?: string[];
   directory_replicas?: string[];
-}
-
-/** What a computer reports about itself when looking for the local network. */
-export interface DiscoveredMachine {
-  hostname: string;
-  os?: string;
-  arch?: string;
-  cpu_count?: number;
-  ram_mb?: number;
-  gpus?: Array<{ name: string; vram_mb?: number | null }>;
-}
-
-export interface AutoDiscoveryPeer {
-  request_id: string;
-  address: string;
-  machine?: DiscoveredMachine | null;
-  joined?: boolean;
-}
-
-interface AutoDiscoveryResult {
-  request_id: string;
-  trust_document: string;
-  trust_fingerprint: string;
-  connection_key: string;
-}
-
-interface AutoDiscoveryStatus {
-  enabled: boolean;
-  active: boolean;
-  searching: boolean;
-  found: boolean;
-  port: number;
-  peers: AutoDiscoveryPeer[];
-  result?: AutoDiscoveryResult;
 }
 
 export interface SetupState {
@@ -635,7 +601,6 @@ export function InviteScreen({ setup, anchor, t }: { setup: SetupState; anchor: 
         <SecretCard label={t("setupWizard.connectionSecret")} value={setup.connectionKey} t={t} />
       )}
       <TrustActions anchor={anchor} t={t} />
-      <LocalDiscoveryPanel mode="admin" setup={setup} t={t} />
     </>
   );
 }
@@ -684,130 +649,6 @@ function TrustActions({ anchor, t }: { anchor: AnchorPreview; t: Translate }) {
       <button type="button" className="pom-setup-ghost" onClick={() => void copy()}>{copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{copied ? t("setupWizard.copied") : t("firstRun.copyTrust")}</button>
       <span className="min-w-0 truncate font-mono text-[0.68rem] text-faint" title={anchor.fingerprint}>{groupFingerprint(anchor.fingerprint)}</span>
     </div>
-  );
-}
-
-/**
- * Discovery on the local network, from both sides. The administrator waits and sees
- * each computer looking for the network (name, system, IP, RAM, GPU) come in with
- * an animation; it is optional - finishing with nobody is normal. Whoever joins looks
- * for the administrator and receives the root and the key without typing anything.
- */
-export function LocalDiscoveryPanel({ mode, setup, onResult, t }: { mode: "admin" | "join"; setup: SetupState; onResult?: (result: AutoDiscoveryResult) => void; t: Translate }) {
-  const toast = useToast();
-  const [status, setStatus] = useState<AutoDiscoveryStatus | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  const onResultRef = useRef(onResult);
-  onResultRef.current = onResult;
-  const isAdmin = mode === "admin";
-
-  useEffect(() => {
-    let cancelled = false;
-    let timer: number | undefined;
-    async function start() {
-      try {
-        if (isAdmin) {
-          await api.post("/api/setup/auto-discovery/start", { trust_document: setup.trustDocument, connection_key: setup.connectionKey }, { auth: false });
-        } else {
-          await api.post("/api/setup/auto-discovery/search", { node_name: setup.nodeName }, { auth: false });
-        }
-        const poll = async () => {
-          if (cancelled) return;
-          try {
-            const next = await api.get<AutoDiscoveryStatus>("/api/setup/auto-discovery/status", { auth: false });
-            if (cancelled) return;
-            setStatus(next);
-            if (next.result) onResultRef.current?.(next.result);
-            if ((isAdmin && next.active) || (!isAdmin && !next.found && next.searching)) {
-              timer = window.setTimeout(() => void poll(), 800);
-            }
-          } catch (error) {
-            if (!cancelled) toast.fromError(t("setupWizard.discoveryFailed"), error);
-          }
-        };
-        await poll();
-      } catch (error) {
-        if (!cancelled) toast.fromError(t("setupWizard.discoveryFailed"), error);
-      }
-    }
-    void start();
-    return () => {
-      cancelled = true;
-      if (timer) window.clearTimeout(timer);
-    };
-    // The search restarts only on explicit request (`attempt`); editing the name
-    // midway does not open another session.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin, attempt]);
-
-  const peers = status?.peers ?? [];
-  const found = Boolean(status?.found);
-  const searching = !isAdmin && !found && (status == null || status.searching);
-  return (
-    <section className="pom-setup-discovery mt-6" data-testid="local-discovery">
-      <div className="flex items-center gap-3">
-        <span className={clsx("pom-setup-radar", (isAdmin || searching) && "is-live", found && "is-found")} aria-hidden="true"><Radar className="h-4 w-4" /></span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-fg">
-            {isAdmin
-              ? peers.length > 0 ? t("firstRun.discoveryPeers", { count: peers.length }) : t("firstRun.discoveryAdminWaiting")
-              : found ? t("firstRun.joinFound") : searching ? t("firstRun.joinSearching") : t("firstRun.joinNotFound")}
-          </p>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted">{isAdmin ? t("firstRun.discoveryAdminOptional") : found ? t("firstRun.joinFoundDetail") : t("firstRun.joinSearchingDetail")}</p>
-        </div>
-        {!isAdmin && !found && !searching && (
-          <button type="button" className="pom-setup-ghost pom-setup-ghost-sm" onClick={() => setAttempt((value) => value + 1)}>
-            <RefreshCw className="h-3.5 w-3.5" />{t("firstRun.searchAgain")}
-          </button>
-        )}
-      </div>
-      {isAdmin && peers.length > 0 && (
-        <ul className="mt-4 grid gap-2.5 sm:grid-cols-2">
-          <AnimatePresence initial={false}>
-            {peers.map((peer) => <DiscoveredMachineCard key={peer.request_id} peer={peer} t={t} />)}
-          </AnimatePresence>
-        </ul>
-      )}
-    </section>
-  );
-}
-
-export function DiscoveredMachineCard({ peer, t }: { peer: AutoDiscoveryPeer; t: Translate }) {
-  const machine = peer.machine;
-  const gpus = machine?.gpus ?? [];
-  const system = [machine?.os, machine?.arch].filter(Boolean).join(" · ");
-  return (
-    <motion.li
-      layout
-      initial={{ opacity: 0, y: 14, scale: 0.94 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.94 }}
-      transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-      className={clsx("pom-setup-machine", peer.joined && "is-joined")}
-      data-testid="discovered-machine"
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="pom-setup-choice-icon !h-9 !w-9"><Monitor className="h-4 w-4" /></span>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-fg">{machine?.hostname || addressHost(peer.address)}</p>
-            <p className="truncate text-[0.7rem] text-muted">{system || t("firstRun.machineUnknownSystem")}</p>
-          </div>
-        </div>
-        <span className={clsx("pom-setup-status", peer.joined ? "is-joined" : "is-joining")}>
-          {peer.joined ? t("firstRun.machineJoined") : t("firstRun.machineJoining")}
-        </span>
-      </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[0.7rem]">
-        <dt className="text-faint">IP</dt><dd className="truncate text-right font-mono text-fg">{addressHost(peer.address)}</dd>
-        {machine?.ram_mb ? <><dt className="text-faint">RAM</dt><dd className="text-right text-fg">{gigabytes(machine.ram_mb)}</dd></> : null}
-        {machine?.cpu_count ? <><dt className="text-faint">CPU</dt><dd className="text-right text-fg">{t("setupWizard.cpuValue", { count: machine.cpu_count })}</dd></> : null}
-        <dt className="text-faint">GPU</dt>
-        <dd className="truncate text-right text-fg" title={gpus.map((gpu) => gpu.name).join(", ")}>
-          {gpus.length === 0 ? t("setupWizard.noGpu") : gpus.map((gpu) => `${gpu.name}${gpu.vram_mb ? ` (${gigabytes(gpu.vram_mb)})` : ""}`).join(", ")}
-        </dd>
-      </dl>
-    </motion.li>
   );
 }
 
@@ -938,15 +779,6 @@ export function JoinScreen({ setup, update, updateNetwork, t }: { setup: SetupSt
   return (
     <>
       <Heading title={t("firstRun.joinTitle")} detail={t("firstRun.joinDetail")} />
-      <LocalDiscoveryPanel
-        mode="join"
-        setup={setup}
-        onResult={(result) => {
-          applyTrust(result.trust_document);
-          update({ trustFingerprint: result.trust_fingerprint, connectionKey: result.connection_key });
-        }}
-        t={t}
-      />
       <AnimatePresence initial={false}>
         {setup.trustFingerprint && networkName && (
           <motion.div key="joined" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="pom-setup-secret mt-4" data-testid="join-network">

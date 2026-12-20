@@ -92,7 +92,7 @@ pub(crate) async fn serves(state: &GatewayState) -> bool {
 /// (`registry::is_public_admin`): the public roles count only then.
 pub(crate) async fn public_admin(state: &GatewayState) -> bool {
     (state.network.self_is_admin()
-        && state.auth.read().await.network.visibility == crate::config::NetworkVisibility::Public)
+        && state.auth.read().await.network.listing == crate::config::NetworkListing::Public)
         || crate::registry::is_public_admin(&state.network).await
 }
 
@@ -106,8 +106,8 @@ pub(crate) async fn hosting(state: &GatewayState) -> bool {
         DirectoryHostMode::Auto => {
             reachable(state)
                 && state.network.is_principal()
-                && state.auth.read().await.network.visibility
-                    == crate::config::NetworkVisibility::Public
+                && state.auth.read().await.network.listing
+                    == crate::config::NetworkListing::Public
         }
     }
 }
@@ -932,7 +932,7 @@ mod tests {
         async fn hosting_is_refused_off_an_admin_of_a_public_network() {
             let state = testkit::state_with("host", vec![]).await;
             state.network.set_profile(crate::profile::NodeProfile::Admin);
-            state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Private;
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
             let refused = save_directory_host(
                 crate::auth::ConnectionAuth,
                 State(state.clone()),
@@ -951,7 +951,7 @@ mod tests {
         async fn the_screen_reads_and_saves_the_choice() {
             let state = testkit::state_with("host", vec![]).await;
             state.network.set_profile(crate::profile::NodeProfile::Admin);
-            state.auth.write().await.network.visibility = crate::config::NetworkVisibility::Public;
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
             let auth = crate::auth::ConnectionAuth;
             let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
             assert_eq!(view["mode"], "auto");

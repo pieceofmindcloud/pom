@@ -368,6 +368,12 @@ undeploying to the `admin` profile; removing one's own machine stays a local
 action of the other profiles. The profile does not replace `Role`, which keeps
 describing authentication and topology.
 
+`machine_backup.rs` is the sealed machine backup (Argon2id +
+XChaCha20-Poly1305, `version: 1`, header bound as associated data, KDF
+costs capped on open): the node key, the own network's authority and shared
+database, the connection key, name and settings; `write_restored` puts them
+back with a card one `seq` newer. Routes in `backend/webui/backup.rs`.
+
 `network_authority.rs` is what a network is and who governs it (spec
 `docs/superpowers/specs/2026-12-20-network-key-identity-design.md`; the trust
 chain file `admin_trust.rs` it replaced is gone): `NetworkKey` (the

@@ -438,6 +438,17 @@ boundary.
   link's estimate with the source machine's reading in the preview
   (`deployment.md`, section 3).
   `undeploy` takes a whole pipeline off the air.
+- `webui/backup.rs` - machine backup and restore (`LocalOnly`, format in
+  `crate::machine_backup`): `POST /api/ui/machine/backup {passphrase,
+  password}` re-checks the panel password and answers the sealed file as a
+  download, recording `machine_backup.last` (date and the network database's
+  digest) in `local_settings`; `backup_status` is `NodeInfo.backup`
+  (`{last_at, stale}`, stale when the digest moved).
+  `POST /api/ui/machine/restore {backup, passphrase}` takes only loopback
+  (`serve::PeerAddr`) and only on the first run wizard's first screen
+  (`first_run_guide` without `names`), writes the key, authority (card
+  `seq + 1`) and database, updates `pom.json` and respawns; a wrong
+  passphrase or damaged file is `400 backup_unreadable`.
 - `webui/appearance.rs` - the Pieces wallpaper on the node (`LocalOnly`
   `/api/ui/appearance*`): the choice, the operator's Unsplash key and the
   added images (raster only, sniffed by magic bytes, content-hash ids) under

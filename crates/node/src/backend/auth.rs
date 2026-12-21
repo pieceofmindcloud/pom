@@ -531,14 +531,28 @@ pub(crate) async fn validate_signed_control_metadata(
         .ok_or(AuthRejection::MissingHeader)?;
     let envelope: crate::network_authority::ControlEnvelope =
         serde_json::from_str(raw).map_err(|_| AuthRejection::InvalidKey)?;
-    let document = state.admin_trust.document();
-    crate::network_authority::verify_control_envelope_metadata(
-        &envelope,
-        &document,
-        method.as_str(),
-        path,
-    )
-    .map_err(|_| AuthRejection::InvalidKey)?;
+    let verify = || {
+        crate::network_authority::verify_control_envelope_metadata(
+            &envelope,
+            &state.admin_trust.document(),
+            method.as_str(),
+            path,
+        )
+    };
+    if let Err(error) = verify() {
+        // The caller names an admin this node does not know yet and holds a
+        // newer roster: ask it once, and check again.
+        let behind = error
+            .downcast_ref::<crate::network_authority::RosterBehind>()
+            .is_some();
+        if !behind
+            || !known_control_principal(state, &envelope.issuer).await
+            || !crate::admin::fetch_roster_from(state, &envelope.issuer).await
+            || verify().is_err()
+        {
+            return Err(AuthRejection::InvalidKey);
+        }
+    }
     if !known_control_principal(state, &envelope.issuer).await {
         return Err(AuthRejection::InvalidKey);
     }

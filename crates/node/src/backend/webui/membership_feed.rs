@@ -154,9 +154,12 @@ pub(crate) fn safety_net_due(slot: &'static str, network_id: &str) -> bool {
 /// What the member says it already holds when it subscribes.
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(crate) struct FeedRequest {
-    /// Its trust chain version: the chain is sent only when it differs.
+    /// The roster `seq` it holds: the roster is sent only when it differs.
     #[serde(default)]
-    pub have_chain: String,
+    pub have_roster: u64,
+    /// The card `seq` it holds: the card is sent only when it differs.
+    #[serde(default)]
+    pub have_card: u64,
 }
 
 /// One line of the feed.
@@ -165,7 +168,10 @@ pub(crate) struct FeedRequest {
 pub(crate) enum FeedFrame {
     /// The first line: who answers, and whether it is the principal.
     Hello { admin: String, principal: bool },
-    Trust { document: crate::network_authority::AuthorityDocument },
+    /// The network's admin roster, signed by the network key.
+    Admins { roster: crate::network_authority::AdminRoster },
+    /// The network's public card, signed by the network key.
+    Card { card: crate::network_authority::NetworkCard },
     Revocations { entries: Vec<crate::membership::Revocation> },
     /// This member's own vouch, never another's.
     Vouches { entries: Vec<crate::membership::Vouch> },
@@ -193,7 +199,8 @@ pub(crate) enum FeedFrame {
 /// What a feed already sent its subscriber, to send only what changed.
 #[derive(Default)]
 struct Sent {
-    chain: String,
+    roster: u64,
+    card: u64,
     revocations: String,
     vouch: Option<(crate::config::EnrollmentRole, bool, i64, i64)>,
     relays: Option<(Vec<String>, i64)>,
@@ -243,10 +250,14 @@ async fn frames_for(
     sent: &mut Sent,
 ) -> (Vec<FeedFrame>, bool) {
     let mut frames = Vec::new();
-    let chain = state.admin_trust.version();
-    if chain != sent.chain {
-        frames.push(FeedFrame::Trust { document: state.admin_trust.document() });
-        sent.chain = chain;
+    let document = state.admin_trust.document();
+    if document.roster.seq != sent.roster {
+        sent.roster = document.roster.seq;
+        frames.push(FeedFrame::Admins { roster: document.roster.clone() });
+    }
+    if let Some(card) = document.card.filter(|card| card.seq != sent.card) {
+        sent.card = card.seq;
+        frames.push(FeedFrame::Card { card });
     }
     let revocations = state.admin_trust.revocations();
     let text = serde_json::to_string(&revocations).unwrap_or_default();
@@ -433,7 +444,7 @@ async fn serve_feed(
     tx: tokio::sync::mpsc::Sender<bytes::Bytes>,
 ) {
     let mut changed = changes().subscribe();
-    let mut sent = Sent { chain: request.have_chain, ..Default::default() };
+    let mut sent = Sent { roster: request.have_roster, card: request.have_card, ..Default::default() };
     let hello = FeedFrame::Hello {
         admin: state.network.node_id.clone(),
         principal: super::membership::is_principal(&state),
@@ -613,7 +624,11 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
             note_down(&network_id);
             continue;
         };
-        let request = FeedRequest { have_chain: target.trust.version() };
+        let holding = target.trust.document();
+        let request = FeedRequest {
+            have_roster: holding.roster.seq,
+            have_card: holding.card.as_ref().map_or(0, |card| card.seq),
+        };
         let timeout = FEED_LIFETIME + Duration::from_secs(5 * 60);
         let sent = match &target.remote {
             None => crate::admin::post_internal_json(&state, &admin, FEED_PATH, &request, timeout).await,
@@ -773,21 +788,36 @@ async fn read_feed(
     }
 }
 
+/// A roster or card from the feed: the own network's through
+/// `admin::adopt_trust_chain` (the profile follows it), a membership's into
+/// its authority.
+async fn adopt_from_feed(
+    state: &GatewayState,
+    target: &Target,
+    document: crate::network_authority::AuthorityDocument,
+) {
+    let refused = match &target.remote {
+        None => crate::admin::adopt_trust_chain(state, document).await.err().map(|(_, error)| error),
+        Some(_) => target.trust.reconcile(document).err().map(|error| format!("{error:#}")),
+    };
+    if let Some(error) = refused {
+        debug!("membership feed: roster or card refused: {error}");
+    }
+}
+
 async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, from_principal: bool) {
     match frame {
         FeedFrame::Hello { .. } | FeedFrame::Ping | FeedFrame::PkarrRelays { .. } => {}
-        FeedFrame::Trust { document } => match &target.remote {
-            None => {
-                if let Err((_, error)) = crate::admin::adopt_trust_chain(state, document).await {
-                    debug!("membership feed: chain refused: {error}");
-                }
-            }
-            Some(_) => {
-                if let Err(error) = target.trust.reconcile(document) {
-                    debug!("membership feed: chain refused: {error}");
-                }
-            }
-        },
+        FeedFrame::Admins { roster } => {
+            let mut document = target.trust.document();
+            document.roster = roster;
+            adopt_from_feed(state, target, document).await;
+        }
+        FeedFrame::Card { card } => {
+            let mut document = target.trust.document();
+            document.card = Some(card);
+            adopt_from_feed(state, target, document).await;
+        }
         FeedFrame::Revocations { entries } => match &target.remote {
             None => super::membership::take_revocations(state, entries).await,
             Some(id) => {
@@ -1027,7 +1057,7 @@ mod tests {
             let kinds: Vec<_> = snapshot.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
             assert_eq!(
                 kinds,
-                ["hello", "trust", "revocations", "vouches", "relays", "settings", "access", "directory"]
+                ["hello", "card", "revocations", "vouches", "relays", "settings", "access", "directory"]
             );
             assert_eq!(snapshot[0]["principal"], true);
             assert_eq!(snapshot[3]["entries"][0]["sub"], id_of(&worker));
@@ -1047,6 +1077,20 @@ mod tests {
             assert_eq!(kinds, ["settings", "access"], "only what changed");
             assert_eq!(change[0]["envelope"]["network"]["privacy"], false);
             assert_eq!(change[1]["full"], true);
+
+            // A promotion: the new roster goes out, and nothing else.
+            let promoted = key(64);
+            state
+                .admin_trust
+                .add_admin(
+                    &state.authority_signing_key,
+                    crate::network_authority::AuthorityPrincipal::from_signing_key(id_of(&promoted), "peer", &promoted),
+                )
+                .unwrap();
+            feed_changed();
+            let change = lines.until("admins").await;
+            assert_eq!(change.len(), 1, "only the roster changed: {change:?}");
+            assert_eq!(change[0]["roster"]["seq"], 1);
 
             // A ban: the revocation goes out and the stream ends.
             let revocation = crate::membership::revoke_for(

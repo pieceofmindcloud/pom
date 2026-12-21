@@ -475,22 +475,7 @@ impl NetworkDb {
         self.write(signing_key, author, document, ADMISSIONS, &record.node_id, &shared)
     }
 
-    #[cfg(test)]
-    pub(crate) fn singleton<T: serde::de::DeserializeOwned>(&self, table: &str) -> Result<Option<T>> {
-        self.get(table, "")?.map(|row| row.parse()).transpose()
-    }
 
-    #[cfg(test)]
-    pub(crate) fn set_singleton<T: Serialize>(
-        &self,
-        signing_key: &SigningKey,
-        author: &AuthorityPrincipal,
-        document: &AuthorityDocument,
-        table: &str,
-        value: &T,
-    ) -> Result<SharedRow> {
-        self.write(signing_key, author, document, table, "", value)
-    }
 
     pub(crate) fn sidecar_links(&self) -> Result<Vec<crate::catalog::SidecarLink>> {
         self.table(SIDECAR_LINKS)?

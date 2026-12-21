@@ -29,7 +29,6 @@ pub fn admin_routes() -> Router<crate::gateway::GatewayState> {
             post(demote_secondary),
         )
         .route("/api/ui/network/admin-authority", get(admin_authority_view))
-        .route("/api/ui/network/trust-sync", post(sync_trust_chain))
         .route("/admin/nodes/:id", delete(remove_node))
         .route("/admin/regenerate-key", post(regenerate_key))
         .route("/admin/api-keys", get(list_api_keys).post(generate_api_key))
@@ -230,14 +229,7 @@ async fn mint_key(
 
 fn internal_routes() -> Router<crate::gateway::GatewayState> {
     Router::new()
-        .route(
-            "/api/internal/admin-trust/reconcile",
-            post(internal_reconcile_admin_trust),
-        )
-        .route(
-            "/api/internal/admin-trust/chain",
-            post(internal_trust_chain),
-        )
+        .route(ADMINS_PATH, post(internal_admins))
         .route("/api/internal/reload_model", post(internal_reload_model))
         .route(
             crate::webui::RELAYS_PATH,
@@ -751,8 +743,8 @@ async fn promote_node_to_admin(
     let response = post_internal_json(
         &state,
         &peer,
-        "/api/internal/admin-trust/reconcile",
-        &trust_document,
+        ADMINS_PATH,
+        &AdminsExchange { document: Some(trust_document) },
         SYNC_TIMEOUT,
     )
     .await;
@@ -803,28 +795,12 @@ async fn promote_node_to_admin(
     Json(json!({ "profile": "admin", "node_id": node_id })).into_response()
 }
 
-async fn internal_reconcile_admin_trust(
-    auth: InternalNodeAuth,
-    State(state): State<crate::gateway::GatewayState>,
-    Json(document): Json<AuthorityDocument>,
-) -> axum::response::Response {
-    if !require_signed_admin(&state, &auth).await {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    match adopt_trust_chain(&state, document).await {
-        Ok(profile) => {
-            Json(json!({ "profile": profile, "node_id": state.network.node_id })).into_response()
-        }
-        Err((status, error)) => (status, Json(json!({ "error": error }))).into_response(),
-    }
-}
-
-/// Takes a newer copy of the trust chain and brings this node in line with
-/// it. Every member receives the chain, not only the node it promotes or
-/// demotes: a member that does not know a secondary admin refuses its
-/// commands. The profile follows the chain - admin while it grants this node
-/// authority, node when it no longer does - except for an inference node,
-/// whose role is set at admission and never raised by a grant.
+/// Takes a newer roster or card and brings this node in line with it. Every
+/// member receives the roster, not only the node it promotes or demotes: a
+/// member that does not know a secondary admin refuses its commands. The
+/// profile follows the roster - admin while it names this node, worker when
+/// it no longer does - except for a visitor, whose role is set at admission
+/// and never raised by the roster.
 pub(crate) async fn adopt_trust_chain(
     state: &crate::gateway::GatewayState,
     document: AuthorityDocument,
@@ -836,7 +812,7 @@ pub(crate) async fn adopt_trust_chain(
         .map_err(|error| {
             (
                 StatusCode::FORBIDDEN,
-                format!("administrative chain refused: {error}"),
+                format!("network authority refused: {error}"),
             )
         })?;
     publish_chain_version(state);
@@ -870,31 +846,121 @@ pub(crate) async fn adopt_trust_chain(
     Ok(profile)
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct TrustChainQuery {
-    #[serde(default)]
-    have: String,
+/// Path where a member asks an admin for the network's roster and card, and
+/// where an admin hands a newer one over (`AdminsExchange`).
+pub(crate) const ADMINS_PATH: &str = "/api/internal/network/admins";
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct AdminsExchange {
+    /// A newer roster and card an admin hands over; absent when the caller
+    /// only asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) document: Option<AuthorityDocument>,
 }
 
-/// The chain a member asks the principal for: the whole document, or only
-/// "you are current" when the caller already has this version. The document
-/// is not a secret - a public network publishes it - and the caller checks
-/// its signatures before adopting it.
-async fn internal_trust_chain(
-    _auth: InternalNodeAuth,
+/// `POST /api/internal/network/admins`: any member may ask for the roster
+/// and card (they are public, and the caller checks the signatures); an
+/// admin may also hand a newer one over, which this node adopts. The answer
+/// carries this node's profile and its copy afterwards.
+async fn internal_admins(
+    auth: InternalNodeAuth,
     State(state): State<crate::gateway::GatewayState>,
-    Json(query): Json<TrustChainQuery>,
+    Json(exchange): Json<AdminsExchange>,
 ) -> axum::response::Response {
-    if query.have == state.admin_trust.version() {
-        return Json(json!({ "current": true })).into_response();
+    if let Some(document) = exchange.document {
+        if !require_signed_admin(&state, &auth).await {
+            return StatusCode::FORBIDDEN.into_response();
+        }
+        if let Err((status, error)) = adopt_trust_chain(&state, document).await {
+            return (status, Json(json!({ "error": error }))).into_response();
+        }
     }
-    Json(json!({ "current": false, "document": state.admin_trust.document() })).into_response()
+    let profile = state.auth.read().await.profile;
+    Json(json!({
+        "profile": profile,
+        "node_id": state.network.node_id,
+        "document": state.admin_trust.document(),
+    }))
+    .into_response()
 }
 
-/// Sends the current chain to every member but `skip`, each on its own task:
-/// a promotion or demotion has to be known by all of them, and one slow peer
-/// must not hold the others. A peer that misses it asks later
-/// (`spawn_trust_chain_keeper`).
+/// When a signed call names an admin this node does not know yet and the
+/// caller's roster is newer: asks the caller for it once, and adopts it when
+/// it verifies. Each issuer is asked at most once per `ROSTER_FETCH_WAIT`.
+/// Answers whether the roster changed.
+pub(crate) async fn fetch_roster_from(
+    state: &crate::gateway::GatewayState,
+    issuer: &AuthorityPrincipal,
+) -> bool {
+    const ROSTER_FETCH_WAIT: Duration = Duration::from_secs(10);
+    static ASKED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> =
+        std::sync::OnceLock::new();
+    {
+        let mut asked = ASKED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+        asked.retain(|_, at| at.elapsed() < ROSTER_FETCH_WAIT);
+        if asked.insert(issuer.pubkey.clone(), std::time::Instant::now()).is_some() {
+            return false;
+        }
+    }
+    let Some(peer) = state
+        .network
+        .alive_peers()
+        .await
+        .into_iter()
+        .find(|peer| peer.pubkey == issuer.pubkey)
+    else {
+        return false;
+    };
+    let before = state.admin_trust.version();
+    let answer = match post_in_network(state, &peer, ADMINS_PATH, &AdminsExchange::default(), SYNC_TIMEOUT).await {
+        Ok(response) if response.status().is_success() => response.json::<serde_json::Value>().await,
+        Ok(response) => {
+            tracing::debug!(node = %peer.node_id, "the roster fetch was answered {}", response.status());
+            return false;
+        }
+        Err(error) => {
+            tracing::debug!(node = %peer.node_id, "the roster fetch failed: {error:#}");
+            return false;
+        }
+    };
+    let Some(document) = answer
+        .ok()
+        .and_then(|body| serde_json::from_value::<AuthorityDocument>(body["document"].clone()).ok())
+    else {
+        return false;
+    };
+    if let Err((_, error)) = adopt_trust_chain(state, document).await {
+        tracing::debug!(node = %peer.node_id, "the fetched roster was refused: {error}");
+        return false;
+    }
+    state.admin_trust.version() != before
+}
+
+/// [`post_internal_json`] in the network `state` serves: the own network's
+/// plainly, a remote membership's through its context and network header.
+pub(crate) async fn post_in_network<T: Serialize>(
+    state: &crate::gateway::GatewayState,
+    peer: &crate::network::PeerInfo,
+    path: &str,
+    body: &T,
+    timeout: Duration,
+) -> anyhow::Result<reqwest::Response> {
+    let own = crate::memberships::NetworkId::of_key(&crate::network_authority::NetworkKey(
+        state.authority_principal.pubkey.clone(),
+    ));
+    match state.admin_trust.network_id() {
+        Some(net) if net != own => {
+            post_internal_json_in(state, &state.network, &net, peer, path, body, timeout).await
+        }
+        _ => post_internal_json(state, peer, path, body, timeout).await,
+    }
+}
+
+/// Sends the current roster and card to every member but `skip`, each on its
+/// own task: a promotion or demotion has to be known by all of them, and one
+/// slow peer must not hold the others. A member that misses it gets it from
+/// its membership feed, and a node that meets an admin it does not know yet
+/// asks that admin (`fetch_roster_from`).
 fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>) {
     crate::webui::feed_changed();
     let state = state.clone();
@@ -910,8 +976,8 @@ fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>
                 let sent = post_internal_json(
                     &state,
                     &peer,
-                    "/api/internal/admin-trust/reconcile",
-                    &document,
+                    ADMINS_PATH,
+                    &AdminsExchange { document: Some(document) },
                     SYNC_TIMEOUT,
                 )
                 .await;
@@ -932,138 +998,21 @@ fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>
     });
 }
 
-/// Announces the version of the local chain. Called wherever the chain
-/// changes; the keeper repeats it, so a missed call only delays the news.
+/// Announces the version of the local roster and card, a hint for the
+/// interface. Called wherever either changes.
 pub(crate) fn publish_chain_version(state: &crate::gateway::GatewayState) {
     state
         .network
         .set_trust_version(state.admin_trust.version());
 }
 
-/// How often a node compares its chain with what its peers announce. The
-/// comparison is local; a request is only made when a peer is ahead.
-const TRUST_CHAIN_CHECK: Duration = Duration::from_secs(30);
-/// How many peers one round asks before giving up until the next.
-const TRUST_CHAIN_SOURCES: usize = 3;
-
-/// The peers whose announced roster or card is ahead of this node's, best
-/// first. Only the principal signs either, so two copies at the same
-/// sequences are the same; the announced version is only a hint of where to
-/// look - what is fetched is verified signature by signature.
-async fn chain_sources(state: &crate::gateway::GatewayState) -> Vec<crate::network::PeerInfo> {
-    let mine = state.admin_trust.version();
-    let Some(my_counters) = crate::network_authority::version_counters(&mine) else {
-        return Vec::new();
-    };
-    let mut sources = state
-        .network
-        .alive_peers()
-        .await
-        .into_iter()
-        .filter_map(|peer| {
-            let counters =
-                crate::network_authority::version_counters(peer.trust_version.as_deref()?)?;
-            (counters.0 > my_counters.0 || counters.1 > my_counters.1)
-                .then_some((counters, peer))
-        })
-        .collect::<Vec<_>>();
-    sources.sort_by(|a, b| b.0.cmp(&a.0));
-    sources.into_iter().map(|(_, peer)| peer).collect()
-}
-
-/// One round of catching up: asks the best sources in turn until one hands
-/// over a chain this node adopts. `Ok(true)` when the chain changed.
-async fn sync_trust_chain_once(state: &crate::gateway::GatewayState) -> bool {
-    publish_chain_version(state);
-    if state.network.is_detached() {
-        return false;
-    }
-    for peer in chain_sources(state)
-        .await
-        .into_iter()
-        .take(TRUST_CHAIN_SOURCES)
-    {
-        match refresh_trust_chain(state, &peer).await {
-            Ok(true) => {
-                tracing::info!(
-                    node = %peer.node_id,
-                    version = %state.admin_trust.version(),
-                    "administrative chain updated from a peer"
-                );
-                return true;
-            }
-            Ok(false) => {}
-            Err(error) => tracing::debug!(
-                node = %peer.node_id,
-                "administrative chain: the peer did not deliver a newer chain: {error:#}"
-            ),
-        }
-    }
-    false
-}
-
-/// Keeps this node's chain current. A peer that announces a newer version -
-/// the principal or any other member, so it works with the principal offline -
-/// is asked for its copy. This is what reaches a node that was away when a
-/// promotion or demotion was sent around.
-pub(crate) fn spawn_trust_chain_keeper(state: crate::gateway::GatewayState) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(TRUST_CHAIN_CHECK);
-        loop {
-            ticker.tick().await;
-            sync_trust_chain_once(&state).await;
-        }
-    });
-}
-
-/// Asks `peer` for its chain and adopts it when it is newer.
-async fn refresh_trust_chain(
-    state: &crate::gateway::GatewayState,
-    peer: &crate::network::PeerInfo,
-) -> anyhow::Result<bool> {
-    let response = state
-        .control_post_json(
-            peer,
-            "/api/internal/admin-trust/chain",
-            &json!({ "have": state.admin_trust.version() }),
-            SYNC_TIMEOUT,
-        )
-        .await?;
-    if !response.status().is_success() {
-        anyhow::bail!("the peer answered {}", response.status());
-    }
-    let body: serde_json::Value = response.json().await?;
-    let Some(document) = body.get("document").filter(|value| !value.is_null()) else {
-        return Ok(false);
-    };
-    let document: AuthorityDocument = serde_json::from_value(document.clone())?;
-    let before = state.admin_trust.version();
-    adopt_trust_chain(state, document)
-        .await
-        .map_err(|(_, error)| anyhow::anyhow!(error))?;
-    Ok(state.admin_trust.version() != before)
-}
-
-/// What the interface shows about this node's copy of the chain.
+/// What the interface shows about this node's copy of the roster and card.
 pub(crate) async fn chain_status(state: &crate::gateway::GatewayState) -> serde_json::Value {
-    let sources = chain_sources(state).await;
+    let document = state.admin_trust.document();
     json!({
-        "version": state.admin_trust.version(),
-        "outdated": !sources.is_empty(),
-        "newer_on": sources.iter().map(|peer| peer.hostname.clone()).collect::<Vec<_>>(),
+        "roster_seq": document.roster.seq,
+        "card_seq": document.card.as_ref().map(|card| card.seq),
     })
-}
-
-/// `POST /api/ui/network/trust-sync`: catch up now instead of waiting for
-/// the keeper. Every profile may ask it of its own node.
-async fn sync_trust_chain(
-    _auth: ConnectionAuth,
-    State(state): State<crate::gateway::GatewayState>,
-) -> axum::response::Response {
-    let updated = sync_trust_chain_once(&state).await;
-    let mut status = chain_status(&state).await;
-    status["updated"] = json!(updated);
-    Json(status).into_response()
 }
 
 async fn demote_secondary(
@@ -1118,8 +1067,8 @@ async fn demote_secondary(
     let response = post_internal_json(
         &state,
         &peer,
-        "/api/internal/admin-trust/reconcile",
-        &document,
+        ADMINS_PATH,
+        &AdminsExchange { document: Some(document) },
         SYNC_TIMEOUT,
     )
     .await;
@@ -2097,34 +2046,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_member_is_only_sent_the_chain_when_its_copy_differs() {
+    async fn any_member_reads_the_roster_and_only_an_admin_hands_one_over() {
         let lab = chain_lab();
-        let principal = lab
-            .node(
-                &(lab.principal_key.clone(), lab.principal.clone()),
-                NodeProfile::Admin,
+        let member = lab.node(&lab.member, NodeProfile::Worker).await;
+        let ask = |state: crate::gateway::GatewayState, caller: Option<AuthorityPrincipal>, document| async move {
+            internal_admins(
+                InternalNodeAuth { principal: caller },
+                State(state),
+                Json(AdminsExchange { document }),
             )
-            .await;
-        let ask = |have: String| {
-            let principal = principal.clone();
-            async move {
-                crate::gateway::testkit::body_of(
-                    internal_trust_chain(
-                        InternalNodeAuth { principal: None },
-                        State(principal),
-                        Json(TrustChainQuery { have }),
-                    )
-                    .await,
-                )
-                .await
-            }
+            .await
         };
-        let current = ask(principal.admin_trust.version()).await;
-        assert_eq!(current["current"], true);
-        assert!(current.get("document").is_none());
-        let stale = ask("0.0.0.0-old".into()).await;
-        assert_eq!(stale["current"], false);
-        assert_eq!(stale["document"]["key"], lab.principal.pubkey);
+        let answer = crate::gateway::testkit::body_of(ask(member.clone(), None, None).await).await;
+        assert_eq!(answer["document"]["key"], lab.principal.pubkey);
+
+        lab.promote(&lab.other.1);
+        let newer = lab.trust.document();
+        // A member may not hand a roster over; the principal may.
+        let refused = ask(member.clone(), Some(lab.other.1.clone()), Some(newer.clone())).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_eq!(member.admin_trust.document().roster.seq, 0);
+        let taken = ask(member.clone(), Some(lab.principal.clone()), Some(newer)).await;
+        assert_eq!(taken.status(), StatusCode::OK);
+        assert!(member
+            .admin_trust
+            .document()
+            .admins()
+            .iter()
+            .any(|admin| admin.pubkey == lab.other.1.pubkey));
     }
 
     #[tokio::test]
@@ -2141,7 +2090,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_node_catches_up_from_any_member_ahead_of_it() {
+    async fn a_node_adopts_a_roster_any_member_hands_it() {
         let _env_lock = crate::config::TEST_ENVIRONMENT_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2152,33 +2101,6 @@ mod tests {
         lab.promote(&lab.member.1);
         let new = lab.trust.version();
         assert_ne!(old, new);
-
-        // The principal is offline; another member announces the new version.
-        let announcing = |version: &str| {
-            let mut peer = crate::gateway::testkit::peer("member", "member", 1);
-            peer.pubkey = lab.member.1.pubkey.clone();
-            peer.trust_version = Some(version.to_string());
-            peer
-        };
-        let seen = |peer| async {
-            let mut state = crate::gateway::testkit::state_with("other", vec![peer]).await;
-            state.admin_trust = away.admin_trust.clone();
-            state.authority_principal = lab.other.1.clone();
-            state
-        };
-        let state = seen(announcing(&new)).await;
-        let status = chain_status(&state).await;
-        assert_eq!(status["outdated"], true);
-        assert_eq!(status["newer_on"][0], "member");
-        // A peer at the same version, or behind, is nobody to ask.
-        assert_eq!(
-            chain_status(&seen(announcing(&old)).await).await["outdated"],
-            false
-        );
-        assert_eq!(
-            chain_status(&seen(announcing("not-a-version")).await).await["outdated"],
-            false
-        );
 
         // Its copy is adopted although it does not come from the principal,
         // because the roster in it is signed by the principal.

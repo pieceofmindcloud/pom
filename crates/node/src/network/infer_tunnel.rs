@@ -141,14 +141,11 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             | "/api/ui/network/rtt"
             | "/api/ui/network/chat"
             | "/api/internal/reload_model"
-            // Administrative sync with the principal (`admin.rs`): trust
-            // chain, succession and infer admission. A node that only
-            // reaches the principal through the relay had no other path. All
-            // of them require `InternalNodeAuth` (control signature or
-            // connection key), never the socket's origin.
-            | "/api/internal/admin-trust/reconcile"
-            | "/api/internal/admin-trust/complete-transfer"
-            | "/api/internal/admin-trust/chain"
+            // The network's roster and card (`admin.rs`, `ADMINS_PATH`). A
+            // node that only reaches an admin through the relay had no
+            // other path. It requires `InternalNodeAuth` (control signature
+            // or connection key), never the socket's origin.
+            | "/api/internal/network/admins"
             // The relay passes a member fetches from an admin, the revocation
             // exchange and the roster-vouch exchange (`webui/membership.rs`).
             | "/api/internal/membership/relays"
@@ -862,9 +859,9 @@ mod tests {
     #[test]
     fn the_tunnel_carries_the_sync_with_the_principal() {
         for path in [
-            "/api/internal/admin-trust/reconcile",
-            "/api/internal/admin-trust/complete-transfer",
-            "/api/internal/admin-trust/chain",
+            "/api/internal/network/admins",
+            "/api/internal/network/rows",
+            "/api/internal/network/digest",
         ] {
             assert!(gateway_path_is_allowed(path), "{path}");
         }

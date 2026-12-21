@@ -635,6 +635,20 @@ fn remote_last_seen(
     SEEN.get_or_init(Default::default)
 }
 
+/// A remote membership's live peers with this machine among them: a worker
+/// that serves a model of that network (the whole of it or a part) lists and
+/// routes it too, and the context's `alive_peers` never holds the local node.
+async fn membership_peers(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    context: &crate::network::Network,
+) -> Vec<crate::network::PeerInfo> {
+    match state.for_membership(id) {
+        Some(membership) => membership.all_peers().await,
+        None => context.alive_peers().await,
+    }
+}
+
 /// The remote memberships' models as model objects, each with its
 /// network's context window read from that network's peers.
 async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelObject> {
@@ -667,7 +681,7 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
             .filter(|m| consumable.contains(&m.network_id))
         {
             if let Some(context) = registry.get(&m.network_id) {
-                let peers = context.alive_peers().await;
+                let peers = membership_peers(state, &m.network_id, &context).await;
                 live.push(RemoteModels {
                     network: m.network_id.clone(),
                     label: memberships_label(&memberships, m),
@@ -1689,7 +1703,7 @@ pub(crate) async fn resolve_target(
     if let Some(registry) = crate::registry::get() {
         for m in &memberships.remote {
             if let Some(context) = registry.get(&m.network_id) {
-                let peers = context.alive_peers().await;
+                let peers = membership_peers(state, &m.network_id, &context).await;
                 remotes.push(RemoteModels {
                     network: m.network_id.clone(),
                     label: memberships_label(&memberships, m),
@@ -4357,6 +4371,51 @@ mod network_pick_tests {
             inference_port: None,
             validator: false,
         }
+    }
+
+    /// A worker that serves a model of a network it joined lists it: the
+    /// membership's peers hold this machine itself, which the context's
+    /// `alive_peers` never does.
+    #[tokio::test]
+    async fn a_worker_lists_the_model_it_serves_in_a_joined_network() {
+        let own = crate::gateway::testkit::state_with("me", vec![]).await;
+        crate::registry::install(std::sync::Arc::new(crate::registry::NetworkRegistry::new(
+            own.network.clone(),
+        )));
+        let registry = crate::registry::get().expect("registry");
+        let id = NetworkId::new("served-by-me-network");
+        let auth: crate::auth::AuthState =
+            std::sync::Arc::new(tokio::sync::RwLock::new(own.auth.read().await.clone()));
+        let context = std::sync::Arc::new(
+            own.network
+                .attach()
+                .with_admission(auth.clone(), own.admin_trust.clone()),
+        );
+        let assignment = std::sync::Arc::new(tokio::sync::RwLock::new(Some(
+            crate::model::LayerAssignment {
+                model: "m".into(),
+                deploy_id: "d-1".into(),
+                deployment_name: String::new(),
+                total_layers: 24,
+                start_layer: 0,
+                end_layer: 23,
+                layers_count: 24,
+                memory_used_mb: 0.0,
+                memory_allocated_mb: 0.0,
+            },
+        )));
+        registry.insert_with_assignment(id.clone(), context.clone(), assignment.clone());
+        let journal = std::env::temp_dir().join(format!("pom-test-{}.last-slice.json", std::process::id()));
+        registry.insert_runtime(
+            id.clone(),
+            crate::runtime::NodeRuntime::for_membership(context.clone(), assignment, None, auth, journal),
+        );
+        context.set_idle(true);
+
+        assert!(context.alive_peers().await.is_empty(), "the context alone holds no local node");
+        let peers = membership_peers(&own, &id, &context).await;
+        assert!(peers.iter().any(|p| p.node_id == own.network.node_id && p.model == "m"));
+        assert!(model_ids_from_peers(&peers).contains(&"m".to_string()));
     }
 
     fn setup() -> (Memberships, Vec<RemoteModels>) {

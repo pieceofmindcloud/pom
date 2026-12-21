@@ -26,7 +26,7 @@ Files and lines below are from 2026-12-20. Check them before relying on them.
 The new module is written beside `admin_trust.rs` and is used by nothing yet,
 so every task here compiles and tests on its own.
 
-- [ ] **1.1 The network key and id.** In the new file
+- [x] **1.1 The network key and id.** In the new file
   `crates/node/src/network_authority.rs`:
   - add `NetworkKey` (hex Ed25519 public key);
   - add `NetworkId::of_key(&NetworkKey)`, which is `sha256(hex)`, the same
@@ -36,7 +36,7 @@ so every task here compiles and tests on its own.
   `local_primary_document`, and check that `of_key(primary)` equals
   `of_document`. This is the one test that touches the old module, and it is
   deleted with it in 3.8.
-- [ ] **1.2 `AdminRoster`.** Add `AdminRoster`, `AdminEntry`,
+- [x] **1.2 `AdminRoster`.** Add `AdminRoster`, `AdminEntry`,
   `sign_roster(key, net, seq, admins, now)` and
   `verify_roster(&roster, &NetworkKey)`. The signature is domain-separated
   (`<slug>/admin-roster/v1`), built like `membership::vouch_bytes`. Tests:
@@ -44,14 +44,14 @@ so every task here compiles and tests on its own.
   - one naming the principal is refused;
   - duplicate entries are refused;
   - one whose `net` does not match the key is refused.
-- [ ] **1.3 `NetworkCard`.** Add `NetworkCard`, `sign_card` and `verify_card`
+- [x] **1.3 `NetworkCard`.** Add `NetworkCard`, `sign_card` and `verify_card`
   with their own domain label, built from `NetworkSettings`
   (`NetworkCard::from_settings`). Tests:
   - a card round-trips;
   - a changed field breaks the signature;
   - `relay_hints` accepts only `pk:` keys (reuse `webui::trust::relay_hint_keys`, which moves into
     the new module when 3.8 deletes the rest of `trust.rs`).
-- [ ] **1.4 `NetworkAuthority`.** The state that replaces `AdminTrust`:
+- [x] **1.4 `NetworkAuthority`.** The state that replaces `AdminTrust`:
   - It holds the key, the newest roster and card, and the replay ledger
     moved from `admin_trust.rs` (`ReplayLedger`, `replay_path_for`). The
     vouch and revocation ledgers move over too, only so the crate keeps
@@ -70,7 +70,9 @@ so every task here compiles and tests on its own.
   - a demoted admin is no longer `is_admin_key`;
   - the principal is always an admin;
   - the ledgers persist through `persist_json` and reload.
-- [ ] **1.5 Signed objects name the network by id.** In the new module,
+- [x] **1.5 Signed objects name the network by id.** Folded into 3.1:
+  those checks only exist through their callers, which 3.1 switches.
+  Originally: In the new module,
   `verify_vouch`, `verify_revocation`, the relay pass and home statement
   checks, and the envelope verification all take a `&NetworkAuthority` and
   compare `net` with the `NetworkId`. The old functions stay until 3.1
@@ -78,7 +80,7 @@ so every task here compiles and tests on its own.
   - a vouch from a rostered admin passes;
   - the same vouch fails after a roster without that admin;
   - a revocation by a secondary passes with the principal absent.
-- [ ] **1.6 Control envelopes.** `ControlEnvelope.cluster_id` becomes `net`
+- [x] **1.6 Control envelopes.** `ControlEnvelope.cluster_id` becomes `net`
   and `authority_epoch` becomes `roster_seq`, in
   `sign_control_envelope` / `verify_control_envelope` /
   `verify_control_envelope_metadata`. The verifier answers a typed

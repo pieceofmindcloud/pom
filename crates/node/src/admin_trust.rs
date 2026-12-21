@@ -2024,7 +2024,7 @@ const STALE_TEMP_AGE: std::time::Duration = std::time::Duration::from_secs(60);
 /// A write that fails removes its temporary file (a full disk used to leave
 /// an empty one behind on every keeper tick), and each write sweeps the
 /// leftovers of earlier ones, such as a process killed mid-write.
-fn persist_json<T: Serialize>(value: &T, path: Option<&Path>, pretty: bool) -> Result<()> {
+pub(crate) fn persist_json<T: Serialize>(value: &T, path: Option<&Path>, pretty: bool) -> Result<()> {
     let Some(path) = path else { return Ok(()) };
     let parent = path
         .parent()

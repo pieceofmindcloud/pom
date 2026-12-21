@@ -1,0 +1,245 @@
+use super::*;
+
+fn key(seed: u8) -> SigningKey {
+    SigningKey::from_bytes(&[seed; 32])
+}
+
+fn principal_of(signing_key: &SigningKey) -> AuthorityPrincipal {
+    NetworkKey::of_signing_key(signing_key).principal().unwrap()
+}
+
+fn fields(name: &str) -> CardFields {
+    CardFields {
+        name: name.into(),
+        organization: "Lab".into(),
+        listing: NetworkListing::Hidden,
+        admission: Admission::Ask,
+        connections: Connections::OwnRelays,
+        relay_hints: Vec::new(),
+    }
+}
+
+fn temp_path(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("pom-authority-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir.join(name)
+}
+
+#[test]
+fn the_id_of_a_key_is_the_fingerprint_of_its_hex() {
+    let network = NetworkKey::of_signing_key(&key(1));
+    assert_eq!(network.id().0, crate::admin_trust::fingerprint_of(network.as_str()));
+}
+
+#[test]
+fn the_principal_derives_from_the_key() {
+    let signing_key = key(1);
+    let principal = principal_of(&signing_key);
+    assert_eq!(
+        principal.node_id,
+        crate::identity::NodeId::from_pubkey(&signing_key.verifying_key()).0
+    );
+    assert_eq!(
+        Some(principal.peer_id.clone()),
+        crate::identity::trust_peer_id_from_hex(&principal.pubkey)
+    );
+}
+
+#[test]
+fn a_roster_holds_only_for_its_key() {
+    let owner = key(1);
+    let roster = sign_roster(&owner, 1, vec![principal_of(&key(2))], 10).unwrap();
+    assert!(verify_roster(&roster, &NetworkKey::of_signing_key(&owner)).is_ok());
+
+    // Signed by a stranger, for the owner's network: refused.
+    let mut forged = sign_roster(&key(9), 1, vec![principal_of(&key(2))], 10).unwrap();
+    forged.net = NetworkKey::of_signing_key(&owner).id();
+    assert!(verify_roster(&forged, &NetworkKey::of_signing_key(&owner)).is_err());
+
+    // Another network's roster: refused.
+    assert!(verify_roster(&roster, &NetworkKey::of_signing_key(&key(9))).is_err());
+}
+
+#[test]
+fn a_roster_lists_neither_the_principal_nor_anyone_twice() {
+    let owner = key(1);
+    assert!(sign_roster(&owner, 1, vec![principal_of(&owner)], 10).is_err());
+    assert!(sign_roster(&owner, 1, vec![principal_of(&key(2)), principal_of(&key(2))], 10).is_err());
+    let mut wrong_ids = principal_of(&key(2));
+    wrong_ids.node_id = "someone-else".into();
+    assert!(sign_roster(&owner, 1, vec![wrong_ids], 10).is_err());
+}
+
+#[test]
+fn the_empty_roster_holds_unsigned_and_only_empty() {
+    let network = NetworkKey::of_signing_key(&key(1));
+    assert!(verify_roster(&AdminRoster::empty(network.id()), &network).is_ok());
+    let mut padded = AdminRoster::empty(network.id());
+    padded.admins.push(principal_of(&key(2)));
+    assert!(verify_roster(&padded, &network).is_err());
+}
+
+#[test]
+fn a_card_round_trips_and_a_changed_field_breaks_it() {
+    let card = sign_card(&key(1), 1, fields("Lab cluster"), 10).unwrap();
+    let carried: NetworkCard = serde_json::from_str(&serde_json::to_string(&card).unwrap()).unwrap();
+    assert!(verify_card(&carried).is_ok());
+    let mut renamed = carried;
+    renamed.name = "Other".into();
+    assert!(verify_card(&renamed).is_err());
+}
+
+#[test]
+fn a_card_carries_no_address() {
+    let mut with_ip = fields("Lab");
+    with_ip.relay_hints = vec!["https://203.0.113.7:443/".into()];
+    assert!(sign_card(&key(1), 1, with_ip, 10).is_err());
+    let mut with_name = fields("Lab");
+    with_name.relay_hints = vec!["https://relay.example.org/".into()];
+    assert!(sign_card(&key(1), 1, with_name, 10).is_ok());
+}
+
+#[test]
+fn admins_are_the_principal_and_the_roster() {
+    let owner = key(1);
+    let mut document = AuthorityDocument::new(NetworkKey::of_signing_key(&owner));
+    let secondary = principal_of(&key(2));
+    document.roster = sign_roster(&owner, 1, vec![secondary.clone()], 10).unwrap();
+    assert!(control_issuer_is_admin(&document, &principal_of(&owner)));
+    assert!(control_issuer_is_admin(&document, &secondary));
+    assert!(is_admin_key(&document, &secondary.node_id, &secondary.pubkey));
+    assert!(!is_admin_key(&document, &secondary.node_id, &principal_of(&key(3)).pubkey));
+    assert!(!control_issuer_is_admin(&document, &principal_of(&key(3))));
+    assert_eq!(
+        effective_authority(&document, &principal_of(&owner), NodeProfile::Admin),
+        Some(EffectiveAuthority::Principal)
+    );
+    assert_eq!(
+        effective_authority(&document, &secondary, NodeProfile::Admin),
+        Some(EffectiveAuthority::Admin)
+    );
+    assert_eq!(effective_authority(&document, &secondary, NodeProfile::Worker), None);
+}
+
+#[test]
+fn the_authority_keeps_only_newer_rosters_and_cards() {
+    let owner = key(1);
+    let authority = NetworkAuthority::empty_at(Some(temp_path("authority.json")));
+    authority.found(&owner).unwrap();
+    let secondary = principal_of(&key(2));
+
+    let first = authority.change_roster(&owner, |admins| admins.push(secondary.clone())).unwrap();
+    assert_eq!(first.seq, 1);
+    assert!(is_admin_key(&authority.document(), &secondary.node_id, &secondary.pubkey));
+    let second = authority.change_roster(&owner, |admins| admins.clear()).unwrap();
+    assert_eq!(second.seq, 2);
+    assert!(!is_admin_key(&authority.document(), &secondary.node_id, &secondary.pubkey));
+    // The older roster comes back: not taken.
+    assert!(!authority.adopt_roster(first).unwrap());
+    assert!(!is_admin_key(&authority.document(), &secondary.node_id, &secondary.pubkey));
+
+    assert!(authority.refresh_card(&owner, fields("Lab cluster")).unwrap());
+    assert!(!authority.refresh_card(&owner, fields("Lab cluster")).unwrap());
+    let old = authority.card().unwrap();
+    assert!(authority.refresh_card(&owner, fields("Renamed")).unwrap());
+    assert!(!authority.adopt_card(old).unwrap());
+    assert_eq!(authority.card().unwrap().name, "Renamed");
+    assert_eq!(authority.card().unwrap().seq, 2);
+}
+
+#[test]
+fn only_the_principal_signs_the_roster_and_the_card() {
+    let authority = NetworkAuthority::empty_at(None);
+    authority.found(&key(1)).unwrap();
+    assert!(authority.change_roster(&key(2), |_| {}).is_err());
+    assert!(authority.refresh_card(&key(2), fields("Lab")).is_err());
+}
+
+#[test]
+fn the_authority_survives_a_reload() {
+    let owner = key(1);
+    let path = temp_path("authority.json");
+    let authority = NetworkAuthority::empty_at(Some(path.clone()));
+    authority.found(&owner).unwrap();
+    authority.refresh_card(&owner, fields("Lab")).unwrap();
+    authority.change_roster(&owner, |admins| admins.push(principal_of(&key(2)))).unwrap();
+
+    let reloaded = NetworkAuthority::load_or_empty(&path);
+    assert_eq!(reloaded.document(), authority.document());
+
+    // A tampered file is not taken.
+    let mut stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    stored["card"]["name"] = "forged".into();
+    std::fs::write(&path, stored.to_string()).unwrap();
+    assert!(!NetworkAuthority::load_or_empty(&path).is_anchored());
+}
+
+#[test]
+fn a_machine_holds_one_network_per_authority() {
+    let authority = NetworkAuthority::empty_at(None);
+    authority.found(&key(1)).unwrap();
+    assert!(authority.found(&key(1)).is_ok());
+    assert!(authority.found(&key(2)).is_err());
+    assert!(authority
+        .adopt(AuthorityDocument::new(NetworkKey::of_signing_key(&key(2))))
+        .is_err());
+}
+
+fn document_with(owner: &SigningKey, admins: Vec<AuthorityPrincipal>) -> AuthorityDocument {
+    let mut document = AuthorityDocument::new(NetworkKey::of_signing_key(owner));
+    if !admins.is_empty() {
+        document.roster = sign_roster(owner, 1, admins, 10).unwrap();
+    }
+    document
+}
+
+#[test]
+fn an_envelope_from_an_admin_passes_and_a_strangers_does_not() {
+    let owner = key(1);
+    let secondary = key(2);
+    let document = document_with(&owner, vec![principal_of(&secondary)]);
+    let envelope =
+        sign_control_envelope(&secondary, principal_of(&secondary), &document, "post", "/x", b"{}")
+            .unwrap();
+    assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").is_ok());
+    assert!(verify_control_envelope(&envelope, &document, "POST", "/y", b"{}").is_err());
+    assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"[]").is_err());
+
+    let stranger = key(3);
+    let envelope =
+        sign_control_envelope(&stranger, principal_of(&stranger), &document, "POST", "/x", b"{}")
+            .unwrap();
+    let error = verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").unwrap_err();
+    assert!(error.downcast_ref::<RosterBehind>().is_none());
+}
+
+#[test]
+fn an_envelope_from_an_admin_this_node_does_not_know_yet_asks_for_the_roster() {
+    let owner = key(1);
+    let newer = key(2);
+    let issuer_view = document_with(&owner, vec![principal_of(&newer)]);
+    let receiver_view = document_with(&owner, Vec::new());
+    let envelope =
+        sign_control_envelope(&newer, principal_of(&newer), &issuer_view, "POST", "/x", b"{}")
+            .unwrap();
+    let error = verify_control_envelope(&envelope, &receiver_view, "POST", "/x", b"{}").unwrap_err();
+    assert_eq!(error.downcast_ref::<RosterBehind>(), Some(&RosterBehind(1)));
+}
+
+#[test]
+fn an_old_envelope_is_refused() {
+    let owner = key(1);
+    let document = document_with(&owner, Vec::new());
+    let envelope = sign_control_envelope_at(
+        &owner,
+        principal_of(&owner),
+        &document,
+        "POST",
+        "/x",
+        b"{}",
+        unix_now() - CONTROL_WINDOW_SECS - 10,
+    )
+    .unwrap();
+    assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").is_err());
+}

@@ -369,6 +369,19 @@ undeploying to the `admin` profile; removing one's own machine stays a local
 action of the other profiles. The profile does not replace `Role`, which keeps
 describing authentication and topology.
 
+`network_authority.rs` is what a network is and who governs it (spec
+`docs/superpowers/specs/2026-12-20-network-key-identity-design.md`, being
+implemented; the node still runs on `admin_trust.rs` until phase 3 of its
+plan switches it over): `NetworkKey` (the principal's key; `NetworkId::of_key`
+is the old anchor fingerprint's value), `AdminRoster` (the admins besides the
+principal, signed by the key, highest `seq` wins), `NetworkCard` (the public
+name, organization and three questions, signed by the key, never an address),
+`AuthorityDocument` with the free checks (`is_admin_key`,
+`control_issuer_is_admin`, `effective_authority`), the v2 `ControlEnvelope`
+(`net` + `roster_seq`; a receiver behind gets `RosterBehind`) and
+`NetworkAuthority`, the persisted state (`found`, `adopt`, `adopt_roster`,
+`adopt_card`, `refresh_card`, `change_roster`).
+
 `memberships.rs` holds the networks a node joined besides its own (spec
 `docs/superpowers/specs/2026-11-28-multi-network-membership-design.md`):
 `RemoteMembership` (network id = the trust anchor's fingerprint, role

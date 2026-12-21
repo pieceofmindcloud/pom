@@ -127,8 +127,12 @@ and an IP address is never an identity.
   visitor changes no signed document.
 - **Signed control envelope**: node-to-node control calls carry a signature over
   the method, path, a hash of the body, a nonce and the issue time, with a
-  5 minute window and replay protection. The receiver authorizes on that
-  signature.
+  5 minute window and replay protection. The envelope proves who signed, not
+  what the signer may do: any member signs its calls (its feed, its entry, a
+  member-status question), the issuer must be a peer the receiver has in
+  sight, and each route then judges the issuer's role. An issuer that is not
+  an admin here but carries a newer roster is asked for it first
+  (`roster_behind`), since it may have been promoted meanwhile.
 - **Connection key**: a shared secret every member holds, visitors included.
   It guards the transport and opens no administrative route on its own.
 - **Admission handshake**: the prober sends a random 32-byte challenge, and the

@@ -2043,7 +2043,11 @@ offline, above all: once removed, the admins stop counting it as a peer, so
 no feed reaches it. The own network's reclaimer notes it, and a remote
 membership with no admin in sight asks its principal the same way
 (`spawn_removal_check`, once a minute), ending the membership with a
-notice.
+notice, or adopting the grant's key, roster and card when it is still a
+member. A membership whose feed the principal refuses asks it the same way
+at once (`membership::claim_from_principal`): a secondary admin's feed
+hands over no settings, so a key rotated while the member was on it
+reaches the member only through the principal.
 
 **What gates membership.** Every network, listed or not, is gated by the
 connection key (`admission_without_probe` falls through to the `/handshake`

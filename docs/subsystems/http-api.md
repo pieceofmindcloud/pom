@@ -347,8 +347,19 @@ last):
   something changes (`feed_changed`: a decision on the admission list, the
   roster or card adopted or fanned out, settings saved, the key rotated) and
   ends the stream when the member is no longer one, after a last
-  `removed` frame (`reason`: `banned`, `expired` or `removed`), or after
-  20 min, when the member opens another. The member applies each frame: the
+  `removed` frame (`reason`: `banned`, `expired` or `removed`), when the
+  member is promoted to admin (the `admins` frame first, never `removed`:
+  an admin holds the network through the shared database, and its own
+  memberships ask no admin for a feed), when the admin serving it is
+  demoted, or after 20 min, when the member opens another. A member on a
+  secondary's feed (the principal was away) looks for the principal every
+  30 s and moves to it once it is in sight, since only the principal hands
+  over the settings. A refused feed is retried on that admin after 60 s
+  (10 min for an earlier build without the route); when the principal
+  itself refuses it (403), the member asks it over the lobby where it
+  stands (`membership::claim_from_principal`, the `ClaimKey` below): a key
+  rotated while the feed sat on a secondary comes back that way, and the
+  member stays on the secondary's feed until the refusal's minute is over. The member applies each frame: the
   roster and card through `adopt_trust_chain` (a membership's through its
   own authority), `you` as its standing (`Network::set_own_status`),
   `removed` by ending a remote membership with a notice
@@ -600,19 +611,12 @@ served"). The routes of port 8181 (`/v1/prefill`, `/v1/step`,
 explicitly out of this policy's scope.
 
 The authority screen uses `GET /api/ui/network/admin-authority` for the
-presentation contract of the principal, secondary admins, the promotion chain
-and succession eligibility. The screen's isolated mutations are
-`POST /admin/nodes/:id/promote-admin`, `POST /admin/authority/resign` and
+presentation contract of the principal and the secondary admins. Its
+mutations are `POST /admin/nodes/:id/promote-admin` and
 `POST /admin/authority/secondaries/:id/demote`; the principal is the only
-origin allowed to promote, resign and demote. There is no route that changes a node's role in place: a role is
-set when the network admits the machine, and changing it means leaving and
-asking for admission again. The authority offer states
-share `GET /api/transfer/offers` and its answers
-`POST /api/transfer/offers/{id}/accept|reject` (an accept may carry `{ "dest_dir": <one of this node's model folders> }` for where a whole file lands; without it, the first folder), so the UI uses the same bell as
-slice offers. For a succession offer, `accept` requires the successor's signed
-acceptance; `reject` is refused because the offer only ends with a signed
-acceptance or an epoch advance. These endpoints are presentation contracts and
-do not define the key, signature or storage of grants.
+origin allowed to promote and demote. There is no route that changes a
+node's role in place: a role is set when the network admits the machine, and
+changing it means leaving and asking for admission again.
 
 ## 2.1 Administrative authority
 
@@ -1044,7 +1048,12 @@ then the admins no longer count it as a peer and no feed reaches it. With
 no admin of that network in sight, `spawn_removal_check` asks the
 principal once a minute with a `ClaimKey` over the lobby, whose answer
 carries `removed` (`banned` or `expired`) when the caller's row has that
-status, and the membership ends as above.
+status, and the membership ends as above; otherwise it carries the grant
+(roster, card, settings and connection key), which the membership adopts
+(`adopt_claimed_grant`, `key.renewed` in its timeline when the key
+changed). A member banned by a secondary admin while the principal is
+away is refused at once by every admin, but it learns why only from the
+principal's lobby, once the principal is back.
 
 **Network timeline.** `GET /api/ui/memberships/journal/{id}?before=&limit=`
 (LocalOnly, under the memberships prefix; `id` is the network id,

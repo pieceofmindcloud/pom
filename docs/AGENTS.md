@@ -85,6 +85,10 @@ separately). Layout:
   release that ships the three network questions and the network as its
   principal's key, with the protocol 4 break (re-join remote memberships,
   promote secondary admins again).
+- `2026-12-21-network-key-identity-live-run.md` - the network key identity
+  run on five sealed local nodes: card, promote and demote, the principal
+  away, a ban mid-generation, re-join, backup and restore, and the eight
+  defects it found.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.

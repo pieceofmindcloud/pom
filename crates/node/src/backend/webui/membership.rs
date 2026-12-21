@@ -19,7 +19,7 @@ use crate::auth::InternalNodeAuth;
 use crate::network_lobby::{AdmissionRecord, AdmissionStatus};
 use axum::extract::State;
 use serde_json::Value;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 pub(crate) const RELAYS_PATH: &str = "/api/internal/membership/relays";
 /// Where a member asks an admin about another machine.
@@ -584,34 +584,105 @@ pub(crate) fn spawn_removal_check(state: GatewayState) {
                 if admin_in_sight {
                     continue;
                 }
-                let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.key.0) else {
-                    continue;
-                };
-                let Ok(client) = crate::network_lobby::client().await else { continue };
-                let request = crate::network_lobby::LobbyRequest::ClaimKey { identity: client.proof() };
-                match client.request(&key, request).await {
-                    Ok(response) => {
-                        if let Some(reason) = response.removed {
-                            end_removed_membership(&state, &id, &reason).await;
-                        }
-                    }
-                    Err(error) => {
-                        debug!("removal check: the principal did not answer: {error:#}");
-                        crate::network_journal::record(
-                            id.as_str(),
-                            crate::network_journal::Level::Warn,
-                            "principal.unreachable",
-                            "No admin in sight, and the principal did not answer over the lobby",
-                            json!({ "error": format!("{error:#}") }),
-                        );
-                    }
-                }
+                claim_from_principal(&state, &id, &context, &trust).await;
             }
         }
     });
 }
 
-/// Ask admins in order until one hands over/// Ask admins in order until one hands over the relay passes it signs
+/// Asks the principal over the lobby (`ClaimKey`) where this membership
+/// stands: removed (the membership ends with its reason), or admitted, with
+/// the roster, card and settings it holds now (adopted, the connection key
+/// included). Run by the removal check with no admin in sight, and by the
+/// membership feed when the principal refuses it (the key was rotated while
+/// this node's feed sat on a secondary admin, which hands no settings).
+pub(crate) async fn claim_from_principal(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    context: &crate::network::Network,
+    trust: &crate::network_authority::NetworkAuthority,
+) {
+    let document = trust.document();
+    let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.key.0) else {
+        return;
+    };
+    let Ok(client) = crate::network_lobby::client().await else { return };
+    let request = crate::network_lobby::LobbyRequest::ClaimKey { identity: client.proof() };
+    match client.request(&key, request).await {
+        Ok(response) => {
+            if let Some(reason) = response.removed {
+                end_removed_membership(state, id, &reason).await;
+            } else if let Some(grant) = response.admission.and_then(|view| view.grant) {
+                adopt_claimed_grant(state, id, context, trust, grant).await;
+            }
+        }
+        Err(error) => {
+            debug!("removal check: the principal did not answer: {error:#}");
+            crate::network_journal::record(
+                id.as_str(),
+                crate::network_journal::Level::Warn,
+                "principal.unreachable",
+                "No admin in sight, and the principal did not answer over the lobby",
+                json!({ "error": format!("{error:#}") }),
+            );
+        }
+    }
+}
+
+/// What the principal handed a membership that claimed its key: the roster
+/// and card it holds now, and the settings with the connection key. A
+/// member that was away while the key was rotated (a ban, a member that
+/// left) is refused by every admin's probe until it adopts the new key,
+/// and this is the only way it learns it: no admin lets it in to open a
+/// feed.
+async fn adopt_claimed_grant(
+    state: &GatewayState,
+    id: &crate::memberships::NetworkId,
+    context: &crate::network::Network,
+    trust: &crate::network_authority::NetworkAuthority,
+    grant: crate::network_lobby::AdmissionGrant,
+) {
+    let mut document = trust.document();
+    document.roster = grant.roster;
+    document.card = Some(grant.card);
+    if let Err(error) = trust.reconcile(document) {
+        debug!("removal check: the principal's roster or card was refused: {error:#}");
+        return;
+    }
+    let renewed = state
+        .auth
+        .read()
+        .await
+        .memberships
+        .get(id)
+        .is_some_and(|membership| {
+            let key = grant.connection_key.trim();
+            !key.is_empty() && membership.connection_key != key
+        });
+    super::network::apply_remote_settings(
+        state,
+        id,
+        context,
+        super::network::NetworkSettingsEnvelope {
+            network: grant.network,
+            connection_key: grant.connection_key,
+            key_effective_at: None,
+        },
+    )
+    .await;
+    if renewed {
+        info!(network = %id.short(), "network connection key renewed from the principal");
+        crate::network_journal::record(
+            id.as_str(),
+            crate::network_journal::Level::Info,
+            "key.renewed",
+            "Connection key renewed from the principal",
+            Value::Null,
+        );
+    }
+}
+
+/// Ask admins in order until one hands over the relay passes it signs
 /// for this node.
 async fn request_membership(
     state: &GatewayState,
@@ -1038,5 +1109,109 @@ mod relay_pass_tests {
         self_direct.network.set_direct_only(true);
         let own = self_direct.network.node_id.clone();
         assert!(relay_passes(&self_direct, &own).await.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod claimed_grant_tests {
+    use super::*;
+    use crate::memberships::{NetworkId, RemoteMembership, RemoteRole};
+    use crate::network_authority::{AuthorityPrincipal, NetworkAuthority};
+
+    /// A member that was away while the principal rotated the key and changed
+    /// its roster takes both from the grant its key claim brings back: the
+    /// new key in the saved membership, the newer roster and card in the
+    /// membership's authority.
+    #[tokio::test]
+    async fn a_claimed_grant_renews_the_key_and_the_roster() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[43; 32]);
+        let principal = NetworkAuthority::empty_at(None);
+        principal.found(&key).unwrap();
+        principal
+            .refresh_card(&key, crate::network_authority::test_card_fields("prime"))
+            .unwrap();
+        let held = NetworkAuthority::in_memory(principal.document()).unwrap();
+        let second = ed25519_dalek::SigningKey::from_bytes(&[44; 32]);
+        principal
+            .add_admin(&key, AuthorityPrincipal::from_signing_key("second", "peer-second", &second))
+            .unwrap();
+        principal
+            .refresh_card(&key, crate::network_authority::test_card_fields("prime renamed"))
+            .unwrap();
+
+        let state = crate::gateway::testkit::state_with("me", vec![]).await;
+        let id = NetworkId::new("prime-net");
+        state.auth.write().await.memberships.remote.push(RemoteMembership {
+            network_id: id.clone(),
+            display_name: "prime".into(),
+            role: RemoteRole::Worker,
+            connection_key: "old-key".into(),
+            network: Default::default(),
+            bootstrap_nodes: vec![],
+            relay_peers: vec![],
+            delegated: false,
+            quotas: Default::default(),
+            joined_at: 0,
+            inference_port: None,
+            validator: false,
+        });
+        let document = principal.document();
+        let grant = crate::network_lobby::AdmissionGrant {
+            card: document.card.clone().unwrap(),
+            roster: document.roster.clone(),
+            connection_key: "new-key".into(),
+            relay_peers: vec![],
+            network: Default::default(),
+            validator: false,
+        };
+        adopt_claimed_grant(&state, &id, &state.network, &held, grant).await;
+
+        let config = state.auth.read().await.clone();
+        assert_eq!(config.memberships.get(&id).unwrap().connection_key, "new-key");
+        let saved: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(config.saved_at.as_ref().unwrap()).unwrap()).unwrap();
+        assert_eq!(saved["memberships"]["remote"][0]["connection_key"], "new-key");
+        assert_eq!(held.document().roster.seq, 1);
+        assert_eq!(held.document().card.unwrap().name, "prime renamed");
+    }
+
+    /// A grant of another network leaves the membership as it was.
+    #[tokio::test]
+    async fn a_grant_of_another_network_changes_nothing() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[45; 32]);
+        let held = NetworkAuthority::empty_at(None);
+        held.found(&key).unwrap();
+        held.refresh_card(&key, crate::network_authority::test_card_fields("prime")).unwrap();
+        let state = crate::gateway::testkit::state_with("me", vec![]).await;
+        let id = NetworkId::new("prime-net");
+        state.auth.write().await.memberships.remote.push(RemoteMembership {
+            network_id: id.clone(),
+            display_name: "prime".into(),
+            role: RemoteRole::Visitor,
+            connection_key: "old-key".into(),
+            network: Default::default(),
+            bootstrap_nodes: vec![],
+            relay_peers: vec![],
+            delegated: false,
+            quotas: Default::default(),
+            joined_at: 0,
+            inference_port: None,
+            validator: false,
+        });
+        let stranger = NetworkAuthority::empty_at(None);
+        let other = ed25519_dalek::SigningKey::from_bytes(&[46; 32]);
+        stranger.found(&other).unwrap();
+        stranger.refresh_card(&other, crate::network_authority::test_card_fields("else")).unwrap();
+        let document = stranger.document();
+        let grant = crate::network_lobby::AdmissionGrant {
+            card: document.card.clone().unwrap(),
+            roster: document.roster.clone(),
+            connection_key: "stolen".into(),
+            relay_peers: vec![],
+            network: Default::default(),
+            validator: false,
+        };
+        adopt_claimed_grant(&state, &id, &state.network, &held, grant).await;
+        assert_eq!(state.auth.read().await.memberships.get(&id).unwrap().connection_key, "old-key");
     }
 }

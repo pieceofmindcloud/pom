@@ -784,8 +784,7 @@ mod tests {
     /// that leaves the tunnel reaches the gateway through `127.0.0.1`.
     #[test]
     fn the_tunnel_does_not_carry_an_administrative_route() {
-        assert!(!gateway_path_is_allowed("/api/ui/trust/anchor"));
-        assert!(!gateway_path_is_allowed("/api/ui/network/trust-anchor"));
+        assert!(!gateway_path_is_allowed("/api/ui/machine/backup"));
         assert!(!gateway_path_is_allowed("/admin/config"));
         assert!(!gateway_path_is_allowed("/admin/nodes"));
         assert!(!gateway_path_is_allowed("/api/generate"));
@@ -961,7 +960,7 @@ mod tests {
     #[test]
     fn the_list_comparison_is_exact() {
         assert!(!gateway_path_is_allowed(
-            "/handshake/../api/ui/trust/anchor"
+            "/handshake/../api/ui/machine/backup"
         ));
         assert!(!gateway_path_is_allowed("/health/../admin"));
         assert!(!gateway_path_is_allowed("/api/cluster/quicx"));

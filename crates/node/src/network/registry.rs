@@ -474,6 +474,26 @@ pub(crate) fn membership_config(
     config
 }
 
+/// The profile a membership's context runs with: an admin when the roster
+/// it holds names this machine (a secondary admin of that network keeps the
+/// role across restarts and a new join), else the role it was admitted
+/// with. A visitor is never raised, as `admin::adopt_trust_chain` keeps it.
+pub(crate) fn membership_profile(
+    membership: &crate::memberships::RemoteMembership,
+    document: &crate::network_authority::AuthorityDocument,
+    node_id: &str,
+    pubkey: &str,
+) -> crate::profile::NodeProfile {
+    let role = membership.role.profile();
+    if role != crate::profile::NodeProfile::Visitor
+        && crate::network_authority::is_admin_key(document, node_id, pubkey)
+    {
+        crate::profile::NodeProfile::Admin
+    } else {
+        role
+    }
+}
+
 /// Builds a remote membership's context on the own network's socket
 /// (plan task 3.1): its admission reads the membership's config and the
 /// network authority kept in `networks/<id>/authority.json`. Not started.
@@ -501,13 +521,15 @@ fn attach_with_trust(
             found.short()
         );
     }
-    let config = membership_config(own_config, membership);
+    let mut config = membership_config(own_config, membership);
+    config.profile = membership_profile(membership, &trust.document(), &own.node_id, &own.pubkey);
+    let profile = config.profile;
     let auth: crate::auth::AuthState = Arc::new(tokio::sync::RwLock::new(config));
     let port = membership.inference_port.or(own.inference_port);
     let attached = own
         .attach_with_inference_port(port)
         .with_admission(auth, trust.clone());
-    attached.set_profile(membership.role.profile());
+    attached.set_profile(profile);
     attached.set_validator(membership.validator);
     attached.set_policy_principal_pubkey(trust.principal().pubkey);
     attached.set_trust_version(trust.version());
@@ -572,6 +594,33 @@ pub(crate) async fn start_membership(
 
 #[cfg(test)]
 mod tests {
+    /// A worker membership whose roster names this machine runs as an
+    /// admin; the same roster does not raise a visitor, and a worker the
+    /// roster does not name stays a worker.
+    #[test]
+    fn a_roster_that_names_this_machine_makes_its_membership_an_admin() {
+        use crate::profile::NodeProfile;
+        let principal = ed25519_dalek::SigningKey::from_bytes(&[51; 32]);
+        let me = ed25519_dalek::SigningKey::from_bytes(&[52; 32]);
+        let me_principal = crate::network_authority::AuthorityPrincipal::from_signing_key("me", "peer-me", &me);
+        let authority = crate::network_authority::NetworkAuthority::empty_at(None);
+        authority.found(&principal).unwrap();
+        let membership = |role: &str| -> crate::memberships::RemoteMembership {
+            serde_json::from_value(serde_json::json!({
+                "network_id": "n", "display_name": "n", "role": role,
+                "connection_key": "k", "network": {}, "joined_at": 1,
+            }))
+            .unwrap()
+        };
+        let pubkey = me_principal.pubkey.clone();
+        let before = authority.document();
+        assert_eq!(super::membership_profile(&membership("worker"), &before, "me", &pubkey), NodeProfile::Worker);
+        authority.add_admin(&principal, me_principal).unwrap();
+        let after = authority.document();
+        assert_eq!(super::membership_profile(&membership("worker"), &after, "me", &pubkey), NodeProfile::Admin);
+        assert_eq!(super::membership_profile(&membership("visitor"), &after, "me", &pubkey), NodeProfile::Visitor);
+    }
+
     use super::*;
 
     async fn network(node: &str) -> Arc<Network> {

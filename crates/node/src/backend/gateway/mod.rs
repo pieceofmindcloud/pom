@@ -35,6 +35,7 @@ mod tests;
 
 pub(super) use budget::*;
 pub(super) use generation::*;
+pub(crate) use generation::stop_generations_through;
 pub(crate) use http::*;
 pub(super) use state::*;
 

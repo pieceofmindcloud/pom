@@ -421,7 +421,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   deleted, getting-started describes joining through Networks and the
   lobby, and the connection key screen got its menu entry back (Sharing had
   been its only way in). The Administrators screenshot still shows the
-  cluster version panel: retake it in the live run (7.2).
+  cluster version panel: retaken in the live run (7.2).
   - Subsystem docs: `security-model.md` (the trust chain section becomes
     "the network key, the admin roster and the card"), `p2p-network.md`,
     `http-api.md` (routes added and deleted), `web-ui.md`.
@@ -499,7 +499,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 - [x] **7.1 Full suites.** (2026-12-21: node 2718 passed, the other workspace crates green, frontend 1356 tests and the build.) The node suite, `cargo test --workspace`, and the
   frontend's tsc, vitest and build.
-- [ ] **7.2 Live run on three machines.**
+- [x] **7.2 Live run on three machines.** (2026-12-21: five nodes in a sealed container on one machine; every scenario passed after eight fixes, `docs/reports/2026-12-21-network-key-identity-live-run.md`.)
   - A principal with one secondary, one worker and one visitor on another
     machine's network.
   - Covers: rename and export, then import on a third machine; promote and

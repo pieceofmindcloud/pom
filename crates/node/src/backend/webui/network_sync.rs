@@ -130,6 +130,10 @@ pub(crate) async fn settle_changes(state: &GatewayState) {
     let network_id = crate::network_journal::network_of(state);
     for node_id in state.network_chat.take_unapproved() {
         state.network.drop_revoked(&node_id).await;
+        let stopped = crate::gateway::stop_generations_through(&node_id);
+        if stopped > 0 {
+            info!("stopped {stopped} generation(s) running through {}", crate::network::short(&node_id));
+        }
         super::membership_feed::note_dropped(&network_id, &node_id, super::take_askers(&network_id, &node_id));
         let status = state.network_chat.admission_of(&node_id).map(|record| record.status);
         let why = match status {

@@ -750,8 +750,8 @@ offline city database: `geoCountries`, `geoCities` and `geoNearest` against a
 wizard), `NetworkPlace` (the location fields of `NetworkSettings`),
 `publishedPoint` (a preview of what the node will publish for the chosen
 precision; the node applies the rule again) and `placeLabel`. The UI never keeps
-the connection key in the cache: the sharing materials are fetched by the admin
-only at `/api/ui/network/trust-share`.
+the connection key in the cache: the card export fetches it from
+`/api/ui/network/card` only when the principal exports.
 
 ### publicLocator.ts
 

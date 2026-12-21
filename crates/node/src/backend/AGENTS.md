@@ -377,7 +377,12 @@ boundary.
   it out of the active deployments' selection. The empty snapshot is forwarded
   to the peers that already knew the deployment so the removed machine is withdrawn without
   touching the others' inference.
-- `gateway/generation.rs` - `log_early_outcome` guarantees that every accepted
+- `gateway/generation.rs` - every planned generation is registered with the
+  machines of its plan (`RunningGeneration`); `stop_generations_through`
+  fails and cancels the ones running through a machine removed from the
+  network, called by `webui/network_sync.rs::settle_changes` on a ban or
+  expiry, so the client hears it at once instead of at a round timeout.
+  `log_early_outcome` guarantees that every accepted
   request leaves **exactly one** outcome line. The early exits of
   `generate_stream_inner` (a cancellation before the start, the prompt budget,
   no valid pipeline, vision without a projector) were mute: the record showed the
@@ -525,8 +530,11 @@ boundary.
   visitor hears it on its feed (`removed`) and records
   `Memberships::note_ended` (`end_removed_membership`); with no admin of the
   network in sight `spawn_removal_check` asks the principal over the lobby
-  once a minute (`ClaimKey`, whose answer carries `removed`), the only path
-  an expiry reaches a visitor that was away. `memberships_ui.rs::dismiss_ended`
+  once a minute (`claim_from_principal`: `ClaimKey`, whose answer carries
+  `removed`, or the grant a still-admitted member adopts with
+  `adopt_claimed_grant` - roster, card, settings and a rotated key), the
+  only path an expiry reaches a visitor that was away; the membership feed
+  runs the same claim when the principal refuses it. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
 - Visitors apart: `webui/cluster.rs::cluster` partitions them out of `peers`
   into `visitors` (by `Network::peer_is_visitor`: the admission list on an
@@ -576,7 +584,13 @@ boundary.
   side (`spawn_membership_feeds`, one per network) applies the frames, and
   `safety_net_due` holds the exchanges to one run per 10 min while the feed
   is live. A removed member gets `removed` with the reason and the stream
-  ends. Contract: `http-api.md`, "Membership feed".
+  ends; a promoted one gets the roster and the end of the stream, never
+  `removed`, and an admin that stops being one ends the feeds it serves.
+  The member leaves a secondary's feed for the principal once it is in
+  sight (only the principal hands over settings), retries a refused admin
+  after `DENIED_WAIT`, and on the principal's 403 claims its standing over
+  the lobby (`membership::claim_from_principal`). Contract: `http-api.md`,
+  "Membership feed".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
   delegation (applied to running contexts), `DELETE` to leave.
@@ -781,9 +795,12 @@ boundary.
   `spawn_trust_fanout` sends the roster and card to every member after a
   promotion or demotion over `POST /api/internal/network/admins`
   (`ADMINS_PATH`, `internal_admins`: any member reads them, only an admin
-  hands one over); `fetch_roster_from` asks a caller for its roster when its
-  signed call names an admin this node does not know and its envelope
-  carries a newer `roster_seq` (`auth.rs` checks the call again after);
+  hands one over); `fetch_roster_from` asks a caller for its roster when it
+  is not an admin here and its envelope carries a newer `roster_seq`
+  (`network_authority::roster_behind`, from
+  `auth::validate_signed_control_metadata`); the envelope itself proves only
+  who signed (a member signs its feed, entries and questions too) and the
+  issuer must be a peer in sight, and each route judges the role;
   `post_in_network` is `post_internal_json` in the network a state serves.
   `publish_chain_version` announces `<roster seq>.<card seq>` as a hint and
   writes the principal's roster and card rows into the shared database;

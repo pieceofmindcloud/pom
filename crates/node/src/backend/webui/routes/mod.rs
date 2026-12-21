@@ -375,15 +375,6 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::HandlerAuth,
     },
-    // Anchoring the trust root is the work that precedes any authority existing:
-    // an unanchored `profile: admin` does not pass `PrincipalOnly`, and whoever receives
-    // the anchor is usually `node` or `infer`. The real locks are of origin and
-    // of state, in the handler; see `webui/trust.rs`.
-    RouteRule {
-        prefix: "/api/ui/network/trust-anchor",
-        method: None,
-        scope: RouteScope::HandlerAuth,
-    },
     RouteRule {
         prefix: "/api/ui/infer/heads",
         method: None,
@@ -491,11 +482,6 @@ const ROUTE_RULES: &[RouteRule] = &[
     RouteRule {
         prefix: "/api/ui/network/settings",
         method: Some(Method::POST),
-        scope: RouteScope::PrincipalOnly,
-    },
-    RouteRule {
-        prefix: "/api/ui/network/trust-share",
-        method: Some(Method::GET),
         scope: RouteScope::PrincipalOnly,
     },
     RouteRule {
@@ -1214,10 +1200,6 @@ mod policy_tests {
             RouteScope::HandlerAuth
         );
         assert_eq!(
-            scope_of("/api/ui/network/trust-anchor"),
-            RouteScope::HandlerAuth
-        );
-        assert_eq!(
             scope_of("/api/ui/network/geo/nearest"),
             RouteScope::LocalOnly
         );
@@ -1247,7 +1229,7 @@ mod policy_tests {
         ] {
             assert_eq!(scope_of(path), RouteScope::AnyAdmin, "{path}");
         }
-        for path in ["/admin/authority/resign", "/api/ui/release"] {
+        for path in ["/admin/authority/secondaries/x/demote", "/api/ui/release"] {
             assert_eq!(scope_of(path), RouteScope::PrincipalOnly, "{path}");
         }
         assert!(profile_can_access(

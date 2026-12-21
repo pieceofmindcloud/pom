@@ -188,6 +188,9 @@ dedicated or member, with iroh's hole punching), are in
   Remote contexts share the machine: `Network::attach` builds one on the own
   network's key, ports and UDP socket with its own peers table, admission,
   profile and assignment; `start_attached` runs every loop but the receive loop.
+  A context's profile is the admitted role unless the roster it holds names
+  this machine an admin (`membership_profile`; a visitor is never raised), so
+  a secondary admin of a remote network keeps the role across restarts.
   `context_for_message` dispatches the network and its assignment together. A
   `PeerRequest` answered in a membership must announce that membership's runtime
   assignment (empty for non-serving roles), never the own network's assignment.

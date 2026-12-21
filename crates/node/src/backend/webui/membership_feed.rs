@@ -56,9 +56,14 @@ const FEED_LIFETIME: Duration = Duration::from_secs(20 * 60);
 const FEED_SILENCE: Duration = Duration::from_secs(90);
 /// The exchanges' pace while the feed of their network is live.
 pub(crate) const SAFETY_NET: Duration = Duration::from_secs(10 * 60);
-/// How long an admin that refused the feed is left alone before the member
+/// How long an admin without the feed route is left alone before the member
 /// asks it again (an older build, which may be updated meanwhile).
 const REFUSED_WAIT: Duration = Duration::from_secs(10 * 60);
+/// How long an admin that refused this member is left alone: a refusal is
+/// often brief (a key just renewed, an admission still settling), and a
+/// member without a feed misses its own removal and the principal's
+/// settings.
+const DENIED_WAIT: Duration = Duration::from_secs(60);
 /// Relay passes are sent again at half their life.
 const PASSES_RESEND_SECS: i64 = crate::relay_pass::PASS_TTL_SECS / 2;
 
@@ -289,9 +294,14 @@ async fn frames_for(
         sent.roster = document.roster.seq;
         frames.push(FeedFrame::Admins { roster: document.roster.clone() });
     }
-    if let Some(card) = document.card.filter(|card| card.seq != sent.card) {
+    if let Some(card) = document.card.clone().filter(|card| card.seq != sent.card) {
         sent.card = card.seq;
         frames.push(FeedFrame::Card { card });
+    }
+    // Promoted: an admin holds the network through the shared database, not
+    // a feed. The roster above tells it; the stream ends without a removal.
+    if crate::network_authority::is_admin_key(&document, &member.node_id, &member.pubkey) {
+        return (frames, true);
     }
     // Banned, expired or forgotten: told why, and nothing else is handed
     // over.
@@ -490,6 +500,12 @@ async fn serve_feed(
     let mut directory_tick = tokio::time::interval(DIRECTORY_TICK);
     directory_tick.tick().await;
     loop {
+        // A demoted admin no longer speaks for the network: the member goes
+        // to another admin.
+        if !super::membership::is_admin(&state) {
+            debug!("membership feed of {} ended: this node is no longer an admin", member.node_id);
+            return;
+        }
         // An open feed is a live member (directory spec 2026-12-13, 3.6).
         state.network.refresh_seen(std::slice::from_ref(&member.node_id)).await;
         let (frames, done) = frames_for(&state, &member, &mut sent).await;
@@ -619,7 +635,11 @@ fn target_of(
 
 /// One network's feed, kept open for as long as the membership lasts.
 async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate::memberships::NetworkId>) {
+    // Each admin that refused the feed, and until when it is left alone.
     let mut refused: HashMap<String, Instant> = HashMap::new();
+    // Until when the principal's refusal stands: a secondary's feed is not
+    // left for it in the meantime.
+    let mut principal_refused = Instant::now();
     let mut wait = Duration::from_secs(1);
     loop {
         tokio::time::sleep(wait).await;
@@ -636,7 +656,19 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
             note_down(&network_id);
             return;
         }
-        refused.retain(|_, at| at.elapsed() < REFUSED_WAIT);
+        // An admin of a remote network keeps it through the shared database;
+        // it asks no other admin for a feed (they would refuse it).
+        if remote.is_some()
+            && crate::network_authority::is_admin_key(
+                &target.trust.document(),
+                &state.authority_principal.node_id,
+                &state.authority_principal.pubkey,
+            )
+        {
+            note_down(&network_id);
+            continue;
+        }
+        refused.retain(|_, until| *until > Instant::now());
         let document = target.trust.document();
         let mut admins: Vec<_> = target
             .context
@@ -674,12 +706,32 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
             Ok(response) => {
                 // An earlier build (no such route, or not on its tunnel's
                 // list) or a refusal: leave this admin to the exchanges.
+                let status = response.status();
+                let reason = response.text().await.unwrap_or_default();
                 debug!(
-                    "{} answered {} to the membership feed",
+                    "{} answered {status} to the membership feed: {}",
                     admin.node_id,
-                    response.status()
+                    reason.chars().take(200).collect::<String>()
                 );
-                refused.insert(admin.node_id.clone(), Instant::now());
+                let wait = if matches!(
+                    status,
+                    reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+                ) {
+                    REFUSED_WAIT
+                } else {
+                    DENIED_WAIT
+                };
+                refused.insert(admin.node_id.clone(), Instant::now() + wait);
+                if admin.pubkey == document.key.0 && status == reqwest::StatusCode::FORBIDDEN {
+                    principal_refused = Instant::now() + wait;
+                    // The principal no longer lets this node in: its key may
+                    // have been rotated while the feed sat on a secondary
+                    // (which hands no settings), or it was removed. Its lobby
+                    // says which.
+                    if let Some(id) = &target.remote {
+                        super::membership::claim_from_principal(&state, id, &target.context, &target.trust).await;
+                    }
+                }
                 note_down(&network_id);
                 continue;
             }
@@ -692,7 +744,7 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
         let principal = admin.pubkey == document.key.0;
         held().lock().expect("held lock").insert(network_id.clone(), vec![admin.node_id.clone()]);
         let entries = tokio::spawn(send_entries(state.clone(), network_id.clone(), remote.clone(), admin.clone()));
-        let delivered = read_feed(&state, &target, &admin.node_id, response, principal).await;
+        let delivered = read_feed(&state, &target, &admin.node_id, response, principal, principal_refused).await;
         entries.abort();
         held().lock().expect("held lock").remove(&network_id);
         if delivered {
@@ -779,12 +831,24 @@ async fn read_feed(
     admin_node_id: &str,
     response: reqwest::Response,
     from_principal: bool,
+    principal_refused: Instant,
 ) -> bool {
     use futures::StreamExt;
     let mut body = response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut delivered = false;
+    let mut looked = Instant::now();
     loop {
+        // A secondary's feed carries no settings, and a secondary demoted
+        // while serving it goes quiet: once the principal is in sight again
+        // the member moves to it (it lists the principal first).
+        if !from_principal && looked.elapsed() >= FEED_TICK && Instant::now() >= principal_refused {
+            looked = Instant::now();
+            if principal_in_sight(target).await {
+                debug!("membership feed: the principal is back, leaving {admin_node_id}'s feed");
+                return delivered;
+            }
+        }
         let chunk = match tokio::time::timeout(FEED_SILENCE, body.next()).await {
             Ok(Some(Ok(chunk))) => chunk,
             Ok(Some(Err(error))) => {
@@ -818,6 +882,17 @@ async fn read_feed(
             }
         }
     }
+}
+
+/// Whether the network's principal is among the live peers of the context.
+async fn principal_in_sight(target: &Target) -> bool {
+    let principal = target.trust.document().key.0;
+    target
+        .context
+        .alive_peers()
+        .await
+        .iter()
+        .any(|peer| peer.node_id != target.context.node_id && peer.pubkey == principal)
 }
 
 /// A roster or card from the feed: the own network's through
@@ -1013,6 +1088,103 @@ mod tests {
                     }
                 }
                 panic!("the feed ended before a {kind} frame: {seen:?}");
+            }
+        }
+
+        /// A worker's signed feed request passes the whole router, the
+        /// envelope check included: the envelope proves who signed, and a
+        /// member is not an admin. Refusing every issuer the roster does not
+        /// name left every member without a feed.
+        #[tokio::test]
+        async fn a_member_signed_feed_passes_the_router() {
+            use tower::ServiceExt;
+            let worker = key(68);
+            let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
+            peer.pubkey = hex::encode(worker.verifying_key().as_bytes());
+            let state = testkit::state_with("admin", vec![peer]).await;
+            state
+                .network_chat
+                .request_admission(&id_of(&worker), Default::default(), crate::config::EnrollmentRole::Worker)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(&worker), Some(crate::network_lobby::AdmissionStatus::Approved)));
+            let issuer = crate::network_authority::AuthorityPrincipal::from_signing_key(
+                id_of(&worker),
+                crate::identity::trust_peer_id(worker.verifying_key().as_bytes()),
+                &worker,
+            );
+            let headers = GatewayState::signed_control_headers_for(&worker, issuer, &state.admin_trust, "POST", FEED_PATH, b"")
+                .unwrap();
+            let mut request = axum::http::Request::post(FEED_PATH).body(axum::body::Body::empty()).unwrap();
+            for (name, value) in headers.iter() {
+                request.headers_mut().insert(name.as_str().parse::<axum::http::HeaderName>().unwrap(), value.to_str().unwrap().parse().unwrap());
+            }
+            request
+                .extensions_mut()
+                .insert(crate::serve::PeerAddr("127.0.0.1:40000".parse().unwrap()));
+            let response = crate::gateway::build_app(state.clone()).oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut lines = Lines::of(response);
+            assert_eq!(lines.next().await.unwrap()["kind"], "hello");
+        }
+
+        /// A member promoted to admin gets the new roster and the end of the
+        /// stream, never `removed`: taken as a removal it ended its own
+        /// membership the moment it was promoted.
+        #[tokio::test]
+        async fn a_promoted_member_is_not_told_it_was_removed() {
+            let worker = key(69);
+            let state = admin_with_worker(&worker).await;
+            let response = internal_feed(signed(&worker), State(state.clone()), None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut lines = Lines::of(response);
+            lines.until("directory").await;
+
+            state
+                .admin_trust
+                .add_admin(
+                    &state.authority_signing_key,
+                    crate::network_authority::AuthorityPrincipal::from_signing_key(id_of(&worker), "peer", &worker),
+                )
+                .unwrap();
+            feed_changed();
+            let mut kinds = Vec::new();
+            while let Some(frame) = lines.next().await {
+                kinds.push(frame["kind"].as_str().unwrap().to_string());
+            }
+            assert!(kinds.contains(&"admins".to_string()), "{kinds:?}");
+            assert!(!kinds.contains(&"removed".to_string()), "{kinds:?}");
+        }
+
+        /// A secondary admin that is demoted while serving a feed ends it, so
+        /// the member goes to an admin that still speaks for the network
+        /// instead of hearing pings from one that no longer does.
+        #[tokio::test]
+        async fn a_demoted_admin_ends_the_feeds_it_serves() {
+            let worker = key(67);
+            let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
+            peer.profile = crate::profile::NodeProfile::Worker;
+            let state = testkit::state_with_secondary_admin("second", vec![peer]).await;
+            state
+                .network_chat
+                .request_admission(&id_of(&worker), Default::default(), crate::config::EnrollmentRole::Worker)
+                .unwrap();
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(&worker), Some(crate::network_lobby::AdmissionStatus::Approved)));
+            let response = internal_feed(signed(&worker), State(state.clone()), None).await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut lines = Lines::of(response);
+            let hello = lines.next().await.unwrap();
+            assert_eq!(hello["kind"], "hello");
+            assert_eq!(hello["principal"], false);
+
+            let primary = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+            state.admin_trust.remove_admin(&primary, &state.authority_principal).unwrap();
+            feed_changed();
+            while let Some(frame) = lines.next().await {
+                assert_ne!(frame["kind"], "ping", "a demoted admin keeps no feed alive");
             }
         }
 

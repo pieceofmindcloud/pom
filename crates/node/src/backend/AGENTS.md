@@ -1126,7 +1126,9 @@ change lands in the right place.
   before generation starts; with remote memberships `pick_network` first decides which
   network serves the name (`model@network`, `x_pom.network`, a unique remote match;
   `remote_model_objects` lists a membership's models only where this node may consume:
-  a visitor, or a worker an admin told it may consume, `Network::own_status`) and
+  a visitor, or a worker an admin told it may consume, `Network::own_status`;
+  read from the membership's peers with this machine among them,
+  `membership_peers`, so a worker lists and routes a model it serves itself) and
   answers a typed `ModelRefusal` (`ambiguous_model` with `choices`, `unknown_network`,
   `not_transitive`: a remote target that reaches a handler came from another node, since a
   local client's is sent on by `delegation::member_layer`, decision 6). `chat_completions`/`completions` -> `blocking_response` or

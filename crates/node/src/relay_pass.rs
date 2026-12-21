@@ -18,7 +18,7 @@
 //! a pass, or the visitors of a network together, cannot take over the
 //! relay of a member's machine.
 
-use crate::admin_trust::{AdminTrustDocument, AuthorityPrincipal};
+use crate::network_authority::{AuthorityDocument, AuthorityPrincipal};
 use crate::membership::{open_compact, sign_compact, CLOCK_LEEWAY_SECS};
 use anyhow::{bail, Result};
 use ed25519_dalek::SigningKey;
@@ -50,20 +50,20 @@ pub(crate) struct RelayPassClaims {
 pub(crate) fn issue(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     relay: &str,
     now: i64,
 ) -> Result<String> {
     if issuer.pubkey != hex::encode(signing_key.verifying_key().as_bytes()) {
         bail!("the signing key is not the issuer's");
     }
-    if !crate::admin_trust::control_issuer_is_admin(document, issuer) {
+    if !crate::network_authority::control_issuer_is_admin(document, issuer) {
         bail!("only an admin of the trust chain issues relay passes");
     }
     let claims = RelayPassClaims {
         iss: issuer.node_id.clone(),
         iss_key: issuer.pubkey.clone(),
-        net: document.anchor.cluster_id.clone(),
+        net: document.net().0.clone(),
         relay: relay.to_string(),
         iat: now,
         exp: now + PASS_TTL_SECS,
@@ -76,17 +76,17 @@ pub(crate) fn issue(
 /// at `now`: signed by an admin the chain names today, and in date.
 pub(crate) fn verify(
     pass: &str,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     relay: &str,
     now: i64,
 ) -> Result<RelayPassClaims> {
     let claims: RelayPassClaims = open_compact(pass, HEADER, |claims: &RelayPassClaims| {
         claims.iss_key.clone()
     })?;
-    if claims.net != document.anchor.cluster_id {
+    if claims.net != document.net().0 {
         bail!("the pass belongs to another network");
     }
-    if !crate::admin_trust::is_admin_key(document, &claims.iss, &claims.iss_key) {
+    if !crate::network_authority::is_admin_key(document, &claims.iss, &claims.iss_key) {
         bail!("the pass was not signed by an admin of the trust chain");
     }
     if claims.relay != relay {
@@ -158,16 +158,16 @@ impl PassLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::admin_trust::AdminTrust;
+    use crate::network_authority::NetworkAuthority;
 
     const NOW: i64 = 1_800_000_000;
     const RELAY: &str = "http://198.51.100.7:52000/";
 
-    fn admin() -> (AdminTrust, SigningKey, AuthorityPrincipal) {
+    fn admin() -> (NetworkAuthority, SigningKey, AuthorityPrincipal) {
         let key = SigningKey::from_bytes(&[3; 32]);
         let principal = AuthorityPrincipal::from_signing_key("primary", "peer-primary", &key);
         let trust =
-            AdminTrust::bootstrap_primary_in_memory("test-cluster", principal.clone(), &key)
+            NetworkAuthority::bootstrap_primary_in_memory(principal.clone(), &key)
                 .unwrap();
         (trust, key, principal)
     }
@@ -200,7 +200,7 @@ mod tests {
         let other_key = SigningKey::from_bytes(&[9; 32]);
         let other = AuthorityPrincipal::from_signing_key("other", "peer-other", &other_key);
         let other_trust =
-            AdminTrust::bootstrap_primary_in_memory("other-cluster", other.clone(), &other_key)
+            NetworkAuthority::bootstrap_primary_in_memory(other.clone(), &other_key)
                 .unwrap();
         assert!(verify(&pass, &other_trust.document(), RELAY, NOW).is_err());
         // A non-admin cannot issue one.

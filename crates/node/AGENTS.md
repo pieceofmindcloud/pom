@@ -370,20 +370,31 @@ action of the other profiles. The profile does not replace `Role`, which keeps
 describing authentication and topology.
 
 `network_authority.rs` is what a network is and who governs it (spec
-`docs/superpowers/specs/2026-12-20-network-key-identity-design.md`, being
-implemented; the node still runs on `admin_trust.rs` until phase 3 of its
-plan switches it over): `NetworkKey` (the principal's key; `NetworkId::of_key`
-is the old anchor fingerprint's value), `AdminRoster` (the admins besides the
-principal, signed by the key, highest `seq` wins), `NetworkCard` (the public
-name, organization and three questions, signed by the key, never an address),
-`AuthorityDocument` with the free checks (`is_admin_key`,
-`control_issuer_is_admin`, `effective_authority`), the v2 `ControlEnvelope`
+`docs/superpowers/specs/2026-12-20-network-key-identity-design.md`; the trust
+chain file `admin_trust.rs` it replaced is gone): `NetworkKey` (the
+principal's key; `NetworkId::of_key` is the old anchor fingerprint's value,
+and `memberships::NetworkId` is that same id), `AdminRoster` (the admins
+besides the principal, signed by the key, highest `seq` wins), `NetworkCard`
+(the public name, organization and three questions, signed by the key, never
+an address), `AuthorityDocument` with the free checks (`is_admin_key`,
+`control_issuer_is_admin`, `effective_authority`; the principal is matched by
+its key alone, a roster admin by its whole entry), the v2 `ControlEnvelope`
 (`net` + `roster_seq`; a receiver behind gets `RosterBehind`) and
-`NetworkAuthority`, the persisted state (`found`, `adopt`, `adopt_roster`,
-`adopt_card`, `refresh_card`, `change_roster`).
+`NetworkAuthority`, the persisted state (`found`, `adopt`, `reconcile`,
+`adopt_roster`, `adopt_card`, `refresh_card`, `add_admin`, `remove_admin`,
+`version` = `<roster seq>.<card seq>`). The own network's file is
+`.<slug>-authority.json` (`config::authority_path`, `$POM_AUTHORITY`); a
+membership's is `networks/<id>/authority.json`. At startup
+`retire_old_trust_files` removes the old chain and its ledgers, and
+`ensure_own_network` founds the own network on the node key and signs its
+card from the saved settings. Until the admins' shared database takes them
+over (plan 3.5-3.8), it also keeps the local replay, revocation and vouch
+ledgers beside the file (`<file>.replay.json`, `.revocations.json`,
+`.vouches.json`) and writes through `persist_json` (temporary file and
+rename).
 
 `network_db.rs` is what the admins of one network share (same spec, 4.6;
-used by nothing until phase 3): one SQLite file per network and per admin,
+not opened by the node yet, plan 3.5): one SQLite file per network and per admin,
 one `rows` table of signed rows (`SharedRow`: table, key, JSON value,
 `updated_at` in ms, author, signature). `may_write` is the rule - the
 admission list any admin's, `roster`/`card`/`settings`/`sidecar_links` the
@@ -396,7 +407,7 @@ Typed access: `admissions`, `set_admission`, `singleton`, `set_singleton`,
 
 `memberships.rs` holds the networks a node joined besides its own (spec
 `docs/superpowers/specs/2026-11-28-multi-network-membership-design.md`):
-`RemoteMembership` (network id = the trust anchor's fingerprint, role
+`RemoteMembership` (network id = the network key's id, role
 `visitor`/`worker`, that network's connection key and settings, delegation,
 quotas), the join rules (`check_join`: never the own network, one membership
 per network), the delegation limit and the labels that disambiguate

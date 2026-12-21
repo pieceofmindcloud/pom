@@ -234,17 +234,14 @@ pub(crate) fn view_changes(
 }
 
 /// How many admins `document` names, the principal included.
-fn admin_count(document: &crate::admin_trust::AdminTrustDocument) -> usize {
-    std::iter::once(&document.primary)
-        .chain(document.grants.iter().map(|grant| &grant.subject))
-        .filter(|admin| crate::admin_trust::control_issuer_is_admin(document, admin))
-        .count()
+fn admin_count(document: &crate::network_authority::AuthorityDocument) -> usize {
+    document.admins().len()
 }
 
 /// Looks at one network from `context`'s side, with its chain `trust`.
 async fn look(
     context: &crate::network::Network,
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
     is_admin: bool,
 ) -> NetworkView {
     let document = trust.document();
@@ -257,7 +254,7 @@ async fn look(
         .collect();
     let admin_in_sight = others.iter().any(|peer| {
         peer.gateway_port.is_some()
-            && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+            && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
     });
     let vouch = if is_admin {
         None
@@ -278,8 +275,8 @@ async fn look(
         is_admin,
         vouch,
         consumes,
-        chain_version: crate::admin_trust::chain_version_of(&document),
-        principal: document.primary.node_id.clone(),
+        chain_version: crate::network_authority::version_of(&document),
+        principal: document.principal().node_id.clone(),
         admins: admin_count(&document),
     }
 }

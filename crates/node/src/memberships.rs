@@ -3,7 +3,7 @@
 //!
 //! The node's own network is always on and keeps living in the top-level
 //! fields of `Config` (`network`, `connection_key`, the trust document at
-//! `config::admin_trust_path()`). Every other network the node joined, as a
+//! `config::authority_path()`). Every other network the node joined, as a
 //! visitor or as a worker, is one [`RemoteMembership`] in
 //! `Config.memberships`, with its trust chain cached under
 //! `<project_root>/networks/<network_id>/`.
@@ -40,9 +40,9 @@ impl NetworkId {
         &self.0[..end]
     }
 
-    /// The network of a trust document.
-    pub(crate) fn of_document(document: &crate::admin_trust::AdminTrustDocument) -> Self {
-        Self(document.anchor.fingerprint.clone())
+    /// The network of an authority document: its key's id.
+    pub(crate) fn of_document(document: &crate::network_authority::AuthorityDocument) -> Self {
+        Self(document.net().0)
     }
 }
 
@@ -247,7 +247,8 @@ pub struct Memberships {
 pub struct EndedMembership {
     pub network_id: NetworkId,
     pub name: String,
-    /// `banned` or `expired` (a visitor unseen for a day).
+    /// `banned`, `expired` (a visitor unseen for a day) or `rejoin_required`
+    /// (joined before the network key identity, `REASON_REJOIN_REQUIRED`).
     pub reason: String,
     /// When this node learned it (Unix seconds).
     pub at: i64,
@@ -530,12 +531,74 @@ pub(crate) fn membership_dir_in(root: &std::path::Path, id: &NetworkId) -> PathB
 }
 
 /// A remote membership's cached trust chain.
-pub fn membership_trust_path(id: &NetworkId) -> PathBuf {
-    membership_dir(id).join("trust.json")
+/// The membership's copy of its network's authority: key, admin roster
+/// and card (`network_authority.rs`).
+pub fn membership_authority_path(id: &NetworkId) -> PathBuf {
+    membership_dir(id).join("authority.json")
+}
+
+/// The reason an ended membership's notice gives when this machine has to
+/// join that network again: it was joined before the network key identity
+/// (2026-12-20) and only kept the retired trust chain.
+pub const REASON_REJOIN_REQUIRED: &str = "rejoin_required";
+
+impl Memberships {
+    /// Takes out every remote membership whose network authority is not on
+    /// disk under `root` (one joined before the network key identity kept a
+    /// trust chain instead, `networks/<id>/trust.json`, which is removed),
+    /// leaving a `rejoin_required` notice for each. Returns the names taken
+    /// out; the caller saves the config when there are any.
+    pub fn retire_without_authority(&mut self, root: &std::path::Path, now: i64) -> Vec<String> {
+        let (kept, retired): (Vec<_>, Vec<_>) = std::mem::take(&mut self.remote)
+            .into_iter()
+            .partition(|m| membership_dir_in(root, &m.network_id).join("authority.json").exists());
+        self.remote = kept;
+        for membership in &retired {
+            let _ = std::fs::remove_file(membership_dir_in(root, &membership.network_id).join("trust.json"));
+            self.note_ended(EndedMembership {
+                network_id: membership.network_id.clone(),
+                name: membership.display_name.clone(),
+                reason: REASON_REJOIN_REQUIRED.to_string(),
+                at: now,
+            });
+        }
+        retired.into_iter().map(|m| m.display_name).collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_membership_without_its_authority_is_to_be_joined_again() {
+        let root = std::env::temp_dir().join(format!("pom-rejoin-{}", uuid::Uuid::new_v4()));
+        let membership = |id: &str| -> super::RemoteMembership {
+            serde_json::from_value(serde_json::json!({
+                "network_id": id,
+                "display_name": format!("net {id}"),
+                "role": "visitor",
+                "connection_key": "k",
+                "network": {},
+                "joined_at": 1,
+            }))
+            .unwrap()
+        };
+        let mut memberships = super::Memberships::default();
+        memberships.remote = vec![membership("old"), membership("new")];
+        let old = super::membership_dir_in(&root, &super::NetworkId::new("old"));
+        let new = super::membership_dir_in(&root, &super::NetworkId::new("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("trust.json"), "{}").unwrap();
+        std::fs::write(new.join("authority.json"), "{}").unwrap();
+
+        assert_eq!(memberships.retire_without_authority(&root, 9), vec!["net old"]);
+        assert_eq!(memberships.remote.len(), 1);
+        assert_eq!(memberships.remote[0].network_id.as_str(), "new");
+        assert_eq!(memberships.ended[0].reason, super::REASON_REJOIN_REQUIRED);
+        assert!(!old.join("trust.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn a_file_belongs_to_the_network_that_brought_it_and_counts_against_its_quota() {
         let root =

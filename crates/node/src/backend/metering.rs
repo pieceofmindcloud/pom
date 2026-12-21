@@ -94,7 +94,7 @@ async fn current_settings(state: &GatewayState) -> (MeteringSettings, String) {
         .ok()
         .flatten()
         .unwrap_or(configured);
-    let net = state.admin_trust.document().anchor.cluster_id.clone();
+    let net = state.admin_trust.document().net().0.clone();
     (network.metering.normalized(), net)
 }
 
@@ -133,7 +133,7 @@ async fn refresh_remote(state: &GatewayState) {
                 continue;
             };
             let settings = auth.read().await.network.metering.clone().normalized();
-            let net = trust.document().anchor.cluster_id.clone();
+            let net = trust.document().net().0.clone();
             if !settings.enabled || net.is_empty() {
                 continue;
             }
@@ -687,7 +687,7 @@ async fn submit(state: &GatewayState, token: &str) -> bool {
         if peer.node_id == state.network.node_id {
             continue;
         }
-        if !crate::admin_trust::is_admin_node(&document, &peer.node_id) {
+        if !crate::network_authority::is_admin_node(&document, &peer.node_id) {
             continue;
         }
         let path = format!("/api/internal/plugins/{PLUGIN_CODE}/peer/metering.submit");
@@ -803,7 +803,7 @@ pub(crate) async fn node_op(
         "node.reexecute" => {
             // Readings (a validator's answer) come only from a validator or an admin.
             if params["mode"] == "readings" {
-                let admin = crate::admin_trust::is_admin_node(
+                let admin = crate::network_authority::is_admin_node(
                     &state.admin_trust.document(),
                     &state.network.node_id,
                 );
@@ -828,7 +828,7 @@ pub(crate) async fn node_op(
                 serde_json::from_value(params["claims"].clone()).map_err(|e| e.to_string())?;
             claims.issuer = state.network.node_id.clone();
             claims.issuer_key = hex::encode(state.authority_signing_key.verifying_key().as_bytes());
-            claims.net = state.admin_trust.document().anchor.cluster_id.clone();
+            claims.net = state.admin_trust.document().net().0.clone();
             let token = metering_core::token::sign(
                 &metering_core::receipt::statement_header(),
                 &claims,
@@ -869,7 +869,7 @@ async fn roles_of(state: &GatewayState, ids: &[String]) -> HashMap<String, &'sta
     let peers = state.network.alive_peers().await;
     let mut roles = HashMap::new();
     for id in ids {
-        let role = if crate::admin_trust::is_admin_node(&document, id) {
+        let role = if crate::network_authority::is_admin_node(&document, id) {
             "admin"
         } else if let Some(peer) = peers.iter().find(|p| p.node_id == *id) {
             if crate::gateway::peer_is_visitor(state, peer) {

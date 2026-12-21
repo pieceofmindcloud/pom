@@ -139,7 +139,7 @@ pub(crate) async fn entry_nodes(state: &GatewayState) -> Vec<crate::network::Pee
                 .any(|c| c == crate::pipeline::CAP_GATEWAY_DELEGATE)
         })
         .filter(|p| !crate::gateway::peer_is_visitor(state, p))
-        .filter(|p| crate::admin_trust::is_admin_node(&document, &p.node_id))
+        .filter(|p| crate::network_authority::is_admin_node(&document, &p.node_id))
         .collect();
     peers.sort_by(|a, b| {
         let ra = rtt.get(&a.node_id).copied().unwrap_or(f64::MAX);
@@ -258,7 +258,7 @@ pub(crate) async fn member_layer(
             .await
         {
             Ok(answer) => {
-                let host = state.admin_trust.document().primary.node_id;
+                let host = state.admin_trust.document().principal().node_id;
                 return relay(
                     answer,
                     Some(Spend {
@@ -298,7 +298,7 @@ pub(crate) async fn membership_entry_nodes(
                 .iter()
                 .any(|c| c == crate::pipeline::CAP_GATEWAY_DELEGATE)
         })
-        .filter(|p| crate::admin_trust::is_admin_node(&document, &p.node_id))
+        .filter(|p| crate::network_authority::is_admin_node(&document, &p.node_id))
         .collect();
     peers.sort_by(|a, b| {
         let ra = rtt.get(&a.node_id).copied().unwrap_or(f64::MAX);
@@ -358,7 +358,7 @@ async fn delegate_to_membership(
                 // Spent in that network, recorded against it (plan task 4.5).
                 let host = context
                     .admission_parts()
-                    .map(|(_, trust)| trust.document().primary.node_id)
+                    .map(|(_, trust)| trust.document().principal().node_id)
                     .unwrap_or_default();
                 let model = payload["body"]["model"]
                     .as_str()
@@ -556,7 +556,7 @@ pub(crate) async fn delegate_route(
         );
     };
     let caller_node = principal.node_id.clone();
-    if crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), principal) {
+    if crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), principal) {
         return refuse(
             StatusCode::CONFLICT,
             "plan_locally",
@@ -758,7 +758,7 @@ async fn gate(
             let mut accepts = challenge.body["accepts"].clone();
             accepts[0]["payTo"] = json!(format!(
                 "pk:{}",
-                state.admin_trust.document().primary.node_id
+                state.admin_trust.document().principal().node_id
             ));
             let lacking = accepts[0]["maxAmountRequired"].as_i64().unwrap_or(0)
                 - accepts[0]["metadata"]["balance_micro"]
@@ -829,7 +829,7 @@ mod tests {
 
     fn signed(k: &ed25519_dalek::SigningKey) -> crate::auth::InternalNodeAuth {
         crate::auth::InternalNodeAuth {
-            principal: Some(crate::admin_trust::AuthorityPrincipal {
+            principal: Some(crate::network_authority::AuthorityPrincipal {
                 node_id: id_of(k),
                 peer_id: String::new(),
                 pubkey: hex::encode(k.verifying_key().as_bytes()),
@@ -1029,22 +1029,20 @@ mod tests {
         let state = testkit::state_with("planning", vec![entry]).await;
 
         let principal_key = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "remote-principal",
             "peer-principal",
             &principal_key,
         );
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "hub-lab",
-            principal.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(),
             &principal_key,
         )
         .unwrap();
         let mut state = state;
         state.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(trust.document()).unwrap(),
         );
-        state.authority_principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        state.authority_principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "planning",
             "peer-planning",
             &ed25519_dalek::SigningKey::from_bytes(&[92; 32]),

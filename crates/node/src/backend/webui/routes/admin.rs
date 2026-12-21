@@ -19,7 +19,6 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/ui/payments/decide",
             post(crate::payments::runtime::decide_credit),
         )
-        .route("/api/ui/network/trust-share", get(trust_share))
         .route("/api/ui/network/quic", post(save_quic))
         .route("/api/ui/network/lan-window", post(save_lan_window))
         .route("/api/ui/network/logs", post(save_cluster_logs))

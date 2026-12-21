@@ -41,7 +41,7 @@ pub(crate) async fn hop_rtt_route(
         return refuse(axum::http::StatusCode::FORBIDDEN, "signed_call_required");
     };
     let document = state.admin_trust.document();
-    if !crate::admin_trust::control_issuer_is_admin(&document, principal) {
+    if !crate::network_authority::control_issuer_is_admin(&document, principal) {
         return refuse(axum::http::StatusCode::FORBIDDEN, "admin_required");
     }
     match measure_endpoint(&request.endpoint_id).await {

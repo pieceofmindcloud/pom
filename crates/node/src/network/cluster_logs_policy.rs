@@ -47,8 +47,8 @@ pub(crate) async fn fetch_from_principal_candidates(
     base_urls: &[String],
     connection_key: &str,
     signing_key: &ed25519_dalek::SigningKey,
-    authority_principal: &crate::admin_trust::AuthorityPrincipal,
-    trust: &crate::admin_trust::AdminTrust,
+    authority_principal: &crate::network_authority::AuthorityPrincipal,
+    trust: &crate::network_authority::NetworkAuthority,
     tunnel: Option<&crate::peer_client::TunnelPeer>,
 ) -> Result<bool> {
     let headers = crate::gateway::GatewayState::signed_control_headers_for(
@@ -93,8 +93,8 @@ pub(crate) fn spawn_ratchet(
     auth: Arc<RwLock<crate::config::Config>>,
     logs: Arc<ClusterLogs>,
     signing_key: Arc<ed25519_dalek::SigningKey>,
-    authority_principal: crate::admin_trust::AuthorityPrincipal,
-    trust: Arc<crate::admin_trust::AdminTrust>,
+    authority_principal: crate::network_authority::AuthorityPrincipal,
+    trust: Arc<crate::network_authority::NetworkAuthority>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, bool)>();
     net.set_cluster_logs_probe(tx);
@@ -322,14 +322,12 @@ mod tests {
             .unwrap()
             .gateway_candidates_with_tls(false);
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
-        let authority_principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let authority_principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             PRINCIPAL,
             "principal-authority",
             &signing_key,
         );
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "cluster",
-            authority_principal.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(authority_principal.clone(),
             &signing_key,
         )
         .unwrap();

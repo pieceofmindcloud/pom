@@ -510,10 +510,10 @@ pub struct GatewayState {
     pub auth: AuthState,
     /// Durable anchor and grant chain for administrator capabilities. It is
     /// deliberately separate from `Config.profile`.
-    pub(crate) admin_trust: Arc<crate::admin_trust::AdminTrust>,
+    pub(crate) admin_trust: Arc<crate::network_authority::NetworkAuthority>,
     /// The p2p identity is the only signing authority for this node.
     pub(crate) authority_signing_key: Arc<ed25519_dalek::SigningKey>,
-    pub(crate) authority_principal: crate::admin_trust::AuthorityPrincipal,
+    pub(crate) authority_principal: crate::network_authority::AuthorityPrincipal,
     /// In-memory browser sessions. It is intentionally not persisted beside
     /// the configuration and is bound to the current admin password hash.
     pub(crate) admin_sessions: crate::auth::AdminSessionState,
@@ -610,13 +610,13 @@ impl GatewayState {
 
     pub(crate) fn signed_control_headers_for(
         signing_key: &ed25519_dalek::SigningKey,
-        principal: crate::admin_trust::AuthorityPrincipal,
-        trust: &crate::admin_trust::AdminTrust,
+        principal: crate::network_authority::AuthorityPrincipal,
+        trust: &crate::network_authority::NetworkAuthority,
         method: &str,
         path: &str,
         body: &[u8],
     ) -> anyhow::Result<reqwest::header::HeaderMap> {
-        let envelope = crate::admin_trust::sign_control_envelope(
+        let envelope = crate::network_authority::sign_control_envelope(
             signing_key,
             principal,
             &trust.document(),
@@ -1032,7 +1032,7 @@ pub(super) fn is_public_ui_static_path(path: &str) -> bool {
 /// announce is only what a node says about itself, so a machine admitted as
 /// one stays one whatever it announces: on the admins the admission list
 /// decides, on every node the roster vouch that reached it
-/// (`AdminTrust::vouched_role`), and only with neither does the announce
+/// (`NetworkAuthority::vouched_role`), and only with neither does the announce
 /// itself decide.
 impl GatewayState {
     /// Whether this node runs as a visitor (`crate::profile::NodeProfile`).
@@ -1104,7 +1104,7 @@ pub(crate) fn peer_is_visitor(state: &GatewayState, peer: &PeerInfo) -> bool {
 pub(crate) async fn caller_may_ask(
     state: &GatewayState,
     scope: crate::webui::RouteScope,
-    issuer: Option<&crate::admin_trust::AuthorityPrincipal>,
+    issuer: Option<&crate::network_authority::AuthorityPrincipal>,
 ) -> Result<(), &'static str> {
     use crate::webui::RouteScope;
     if scope == RouteScope::LocalOnly {
@@ -1125,7 +1125,7 @@ pub(crate) async fn caller_may_ask(
     if scope == RouteScope::PrincipalOnly {
         return Err("principal_required");
     }
-    if crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer) {
+    if crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer) {
         return Ok(());
     }
     if scope == RouteScope::AnyAdmin {
@@ -1144,10 +1144,10 @@ pub(crate) async fn caller_may_ask(
 /// an admin of the chain, or a member `peer_may_consume` lets through.
 pub(crate) async fn caller_may_consume(
     state: &GatewayState,
-    issuer: &crate::admin_trust::AuthorityPrincipal,
+    issuer: &crate::network_authority::AuthorityPrincipal,
 ) -> bool {
     if issuer == &state.authority_principal
-        || crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer)
+        || crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer)
     {
         return true;
     }
@@ -1166,7 +1166,7 @@ pub(crate) async fn caller_may_consume(
 /// the local roster cannot name is decided by the roster's word carried to
 /// this node: a **vouch** - an admin's signature of the roster entry, kept
 /// fresh for every member by `spawn_vouch_keeper` and persisted beside the
-/// chain (`AdminTrust::vouched_role`). On a network open to anyone with the
+/// chain (`NetworkAuthority::vouched_role`). On a network open to anyone with the
 /// anchor the announce is the admission, and it attests. The membership
 /// token this used to also accept was retired 2026-11-15 (phase C3).
 pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo) -> bool {
@@ -1206,10 +1206,10 @@ pub(crate) async fn peer_may_consume(state: &GatewayState, peer: &PeerInfo) -> b
 /// Whether `issuer` is the principal of this node's trust chain.
 pub(crate) fn issuer_is_principal(
     state: &GatewayState,
-    issuer: &crate::admin_trust::AuthorityPrincipal,
+    issuer: &crate::network_authority::AuthorityPrincipal,
 ) -> bool {
     let document = state.admin_trust.document();
-    issuer == &document.primary && crate::admin_trust::control_issuer_is_admin(&document, issuer)
+    issuer == &document.principal() && crate::network_authority::control_issuer_is_admin(&document, issuer)
 }
 
 /// A session's pinned hop chain (phase B of the admin-hub routing,
@@ -1417,9 +1417,9 @@ pub(crate) async fn require_admin_for_surface(
                     && !issuer_is_principal(&state, issuer) =>
             {
                 let document = state.admin_trust.document();
-                if !crate::admin_trust::control_issuer_is_admin(&document, issuer) {
+                if !crate::network_authority::control_issuer_is_admin(&document, issuer) {
                     Err("admin_required")
-                } else if crate::admin_trust::control_issuer_is_admin(
+                } else if crate::network_authority::control_issuer_is_admin(
                     &document,
                     &state.authority_principal,
                 ) {
@@ -1472,7 +1472,7 @@ pub(crate) async fn require_admin_for_surface(
         .effective_authority(&state.authority_principal, profile);
     let authority_access = match scope {
         crate::webui::RouteScope::PrincipalOnly => {
-            local_authority == Some(crate::admin_trust::EffectiveAuthority::Principal)
+            local_authority == Some(crate::network_authority::EffectiveAuthority::Principal)
         }
         crate::webui::RouteScope::AnyAdmin => local_authority.is_some(),
         _ => true,
@@ -1582,7 +1582,7 @@ pub(crate) async fn verify_control_request(
             .run(Request::from_parts(parts, Body::from(bytes)))
             .await;
     };
-    let envelope = match serde_json::from_str::<crate::admin_trust::ControlEnvelope>(raw) {
+    let envelope = match serde_json::from_str::<crate::network_authority::ControlEnvelope>(raw) {
         Ok(envelope) => envelope,
         Err(_) => {
             return (
@@ -1595,7 +1595,7 @@ pub(crate) async fn verify_control_request(
     if crate::auth::validate_signed_control_metadata(&state, &parts.headers, &method, &path)
         .await
         .is_err()
-        || crate::admin_trust::verify_control_envelope(
+        || crate::network_authority::verify_control_envelope(
             &envelope,
             &state.admin_trust.document(),
             method.as_str(),
@@ -2427,14 +2427,13 @@ mod pkarr_record_tests {
                     )),
                     {
                         let key = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
-                        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+                        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
                             "p".to_string(),
                             "e".to_string(),
                             &key,
                         );
                         std::sync::Arc::new(
-                            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                                "net", principal, &key,
+                            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal, &key,
                             )
                             .unwrap(),
                         )

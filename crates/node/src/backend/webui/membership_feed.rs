@@ -165,7 +165,7 @@ pub(crate) struct FeedRequest {
 pub(crate) enum FeedFrame {
     /// The first line: who answers, and whether it is the principal.
     Hello { admin: String, principal: bool },
-    Trust { document: crate::admin_trust::AdminTrustDocument },
+    Trust { document: crate::network_authority::AuthorityDocument },
     Revocations { entries: Vec<crate::membership::Revocation> },
     /// This member's own vouch, never another's.
     Vouches { entries: Vec<crate::membership::Vouch> },
@@ -239,11 +239,11 @@ async fn directory_frame(state: &GatewayState, member: &str, sent: &mut Sent) ->
 /// the stream should end after them (the member is no longer admitted).
 async fn frames_for(
     state: &GatewayState,
-    member: &crate::admin_trust::AuthorityPrincipal,
+    member: &crate::network_authority::AuthorityPrincipal,
     sent: &mut Sent,
 ) -> (Vec<FeedFrame>, bool) {
     let mut frames = Vec::new();
-    let chain = state.admin_trust.chain_version();
+    let chain = state.admin_trust.version();
     if chain != sent.chain {
         frames.push(FeedFrame::Trust { document: state.admin_trust.document() });
         sent.chain = chain;
@@ -361,7 +361,7 @@ pub(crate) async fn internal_feed(
     if !super::membership::is_admin(&state) {
         return feed_refused("not_an_admin");
     }
-    if crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), &caller) {
+    if crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), &caller) {
         return feed_refused("admins_keep_their_own");
     }
     if super::membership::member_role(&state, &caller).await.is_none() {
@@ -395,7 +395,7 @@ pub(crate) async fn internal_entry(
         return feed_refused("not_an_admin");
     }
     if super::membership::member_role(&state, &caller).await.is_none()
-        && !crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), &caller)
+        && !crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), &caller)
     {
         return feed_refused("not_admitted");
     }
@@ -428,7 +428,7 @@ fn feed_refused(reason: &'static str) -> Response {
 
 async fn serve_feed(
     state: GatewayState,
-    member: crate::admin_trust::AuthorityPrincipal,
+    member: crate::network_authority::AuthorityPrincipal,
     request: FeedRequest,
     tx: tokio::sync::mpsc::Sender<bytes::Bytes>,
 ) {
@@ -546,7 +546,7 @@ struct Target {
     network_id: String,
     remote: Option<crate::memberships::NetworkId>,
     context: Arc<crate::network::Network>,
-    trust: Arc<crate::admin_trust::AdminTrust>,
+    trust: Arc<crate::network_authority::NetworkAuthority>,
 }
 
 fn target_of(
@@ -603,17 +603,17 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
             .filter(|peer| {
                 peer.node_id != target.context.node_id
                     && peer.gateway_port.is_some()
-                    && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                    && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
                     && !refused.contains_key(&peer.node_id)
             })
             .collect();
         // The principal first: it alone hands over the settings.
-        admins.sort_by_key(|peer| peer.node_id != document.primary.node_id);
+        admins.sort_by_key(|peer| peer.pubkey != document.key.0);
         let Some(admin) = admins.into_iter().next() else {
             note_down(&network_id);
             continue;
         };
-        let request = FeedRequest { have_chain: target.trust.chain_version() };
+        let request = FeedRequest { have_chain: target.trust.version() };
         let timeout = FEED_LIFETIME + Duration::from_secs(5 * 60);
         let sent = match &target.remote {
             None => crate::admin::post_internal_json(&state, &admin, FEED_PATH, &request, timeout).await,
@@ -642,7 +642,7 @@ async fn run_feed(state: GatewayState, network_id: String, remote: Option<crate:
                 continue;
             }
         };
-        let principal = admin.node_id == document.primary.node_id;
+        let principal = admin.pubkey == document.key.0;
         held().lock().expect("held lock").insert(network_id.clone(), vec![admin.node_id.clone()]);
         let entries = tokio::spawn(send_entries(state.clone(), network_id.clone(), remote.clone(), admin.clone()));
         let delivered = read_feed(&state, &target, &admin.node_id, response, principal).await;
@@ -778,12 +778,12 @@ async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, fr
         FeedFrame::Hello { .. } | FeedFrame::Ping | FeedFrame::PkarrRelays { .. } => {}
         FeedFrame::Trust { document } => match &target.remote {
             None => {
-                if let Err((_, error)) = crate::admin::adopt_trust_chain(state, document, from_principal).await {
+                if let Err((_, error)) = crate::admin::adopt_trust_chain(state, document).await {
                     debug!("membership feed: chain refused: {error}");
                 }
             }
             Some(_) => {
-                if let Err(error) = target.trust.reconcile_from(document, from_principal) {
+                if let Err(error) = target.trust.reconcile(document) {
                     debug!("membership feed: chain refused: {error}");
                 }
             }
@@ -883,7 +883,7 @@ mod tests {
 
         fn signed(k: &ed25519_dalek::SigningKey) -> InternalNodeAuth {
             InternalNodeAuth {
-                principal: Some(crate::admin_trust::AuthorityPrincipal {
+                principal: Some(crate::network_authority::AuthorityPrincipal {
                     node_id: id_of(k),
                     peer_id: String::new(),
                     pubkey: hex::encode(k.verifying_key().as_bytes()),
@@ -1081,7 +1081,7 @@ mod tests {
 
         fn signed(k: &ed25519_dalek::SigningKey) -> InternalNodeAuth {
             InternalNodeAuth {
-                principal: Some(crate::admin_trust::AuthorityPrincipal {
+                principal: Some(crate::network_authority::AuthorityPrincipal {
                     node_id: id_of(k),
                     peer_id: String::new(),
                     pubkey: hex::encode(k.verifying_key().as_bytes()),

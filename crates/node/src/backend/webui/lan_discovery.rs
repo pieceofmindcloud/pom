@@ -104,7 +104,7 @@ pub(crate) async fn lan_networks(
     }
     let mut known = std::collections::BTreeSet::new();
     if let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(
-        &state.admin_trust.document().primary.pubkey,
+        &state.admin_trust.document().principal().pubkey,
     ) {
         known.insert(key);
     }
@@ -114,7 +114,7 @@ pub(crate) async fn lan_networks(
                 continue;
             };
             if let Some(key) =
-                crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.document().primary.pubkey)
+                crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.document().principal().pubkey)
             {
                 known.insert(key);
             }

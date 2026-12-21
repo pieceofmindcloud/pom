@@ -610,7 +610,7 @@ pub(crate) async fn context_of(network: &crate::network::Network, own: bool) -> 
     }
     let (auth, trust) = network.admission_parts()?;
     let settings = auth.read().await.network.clone();
-    let primary = trust.document().primary;
+    let primary = trust.document().principal();
     Some(LanContext {
         principal_key: crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&primary.pubkey)
             .unwrap_or_default(),

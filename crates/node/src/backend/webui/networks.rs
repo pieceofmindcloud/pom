@@ -1,63 +1,53 @@
 //! The networks the operator keeps at the top of the Networks screen: the one
-//! this machine is in and the ones imported from a trust document.
+//! this machine is in and the ones imported from a network card.
 //!
 //! A hidden (private) network is listed nowhere, so the only way to reach it
-//! is to be handed its trust document. Importing one stores the document on
-//! this machine and shows the network beside the public ones; admission is
-//! then asked through the lobby, by the principal's key, like for any other.
-//! Nothing here joins a network or changes the trust root.
+//! is to be handed its card: the public settings its principal signs
+//! (`network_authority::NetworkCard`). Importing one stores the card on this
+//! machine and shows the network beside the public ones; admission is then
+//! asked through the lobby, by the card's key, like for any other. Nothing
+//! here joins a network.
 
 use super::*;
 use crate::gateway::PublicNetworkView;
 
 /// Imported networks kept at once.
 const CUSTOM_NETWORKS_MAX: usize = 64;
-/// A trust document is a few kilobytes; this bounds what is stored.
-const TRUST_DOCUMENT_MAX_BYTES: usize = 256 * 1024;
+/// A card is well under a kilobyte; this bounds what is stored.
+const CARD_MAX_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Serialize)]
 pub struct PinnedNetwork {
     pub network: PublicNetworkView,
-    /// Who can see the network, as its trust document declares it.
+    /// Who can see the network, as its card declares it.
     pub listing: crate::config::NetworkListing,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct ImportNetwork {
-    pub trust_document: String,
+    pub card: serde_json::Value,
 }
 
-/// What a trust document alone says about its network. Everything a
-/// principal changes later (description, location, open roles) is unknown
-/// here; the lobby is assumed open and the principal refuses when it is not.
-pub(crate) fn network_from_trust_document(content: &str) -> anyhow::Result<PinnedNetwork> {
-    let document = crate::admin_trust::parse_transported(content)?;
-    let publisher_key =
-        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.primary.pubkey)
-            .context("the trust document's principal key is not valid")?;
-    let setup = document.setup.as_ref();
-    let name = setup
-        .map(|setup| setup.public_name.trim())
-        .filter(|name| !name.is_empty())
-        .unwrap_or(&document.anchor.cluster_id)
-        .to_string();
+/// What a card alone says about its network. Everything a principal keeps
+/// out of the card (description, location, open roles) is unknown here; the
+/// lobby is assumed open and the principal refuses when it is not.
+pub(crate) fn network_from_card(
+    card: crate::network_authority::NetworkCard,
+) -> anyhow::Result<PinnedNetwork> {
+    crate::network_authority::verify_card(&card)?;
+    let publisher_key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(card.key.as_str())
+        .context("the card's key is not valid")?;
+    let net = card.key.id();
     Ok(PinnedNetwork {
-        listing: setup
-            .map(|setup| crate::config::NetworkListing::parse(&setup.visibility))
-            .unwrap_or_default(),
+        listing: card.listing,
         network: PublicNetworkView {
             protocol: crate::network::NETWORK_PROTOCOL,
-            cluster_id: document.anchor.cluster_id.clone(),
-            name,
-            fingerprint: crate::admin_trust::anchor_fingerprint(&document),
+            cluster_id: net.0.clone(),
+            name: card.name.clone(),
+            fingerprint: net.0,
             publisher_key,
-            relay_hints: setup
-                .map(|setup| setup.relay_hints.clone())
-                .unwrap_or_default(),
-            trust_document: serde_json::to_string_pretty(&document)?,
-            organization: setup
-                .map(|setup| setup.organization.clone())
-                .unwrap_or_default(),
+            relay_hints: card.relay_hints.clone(),
+            organization: card.organization.clone(),
             description: String::new(),
             rules: String::new(),
             channels: String::new(),
@@ -66,26 +56,27 @@ pub(crate) fn network_from_trust_document(content: &str) -> anyhow::Result<Pinne
             state: String::new(),
             city: String::new(),
             geo_label: String::new(),
-            admission: setup
-                .map(|setup| crate::config::Admission::parse(&setup.access_policy))
-                .unwrap_or_default(),
+            admission: card.admission,
             accepted_enrollments: Default::default(),
             public_stats: false,
             lobby_chat: false,
             location: None,
             discovered_via: "custom".to_string(),
-            directory_replicas: setup
-                .map(|setup| setup.directory_replicas.clone())
-                .unwrap_or_default(),
+            directory_replicas: Vec::new(),
+            card,
         },
     })
+}
+
+fn parse_card(content: &str) -> anyhow::Result<PinnedNetwork> {
+    network_from_card(serde_json::from_str(content).context("the file is not a network card")?)
 }
 
 /// The stored documents that still validate, one per network.
 pub(super) fn custom_networks(database: &crate::db::PomDb) -> Vec<PinnedNetwork> {
     let mut networks: Vec<PinnedNetwork> = Vec::new();
     for document in database.custom_networks().unwrap_or_default() {
-        match network_from_trust_document(&document) {
+        match parse_card(&document) {
             Ok(entry) => {
                 if !networks
                     .iter()
@@ -133,25 +124,25 @@ pub(super) async fn pinned_networks(
 /// Why an import was refused: status, stable reason, sentence.
 type Refused = (StatusCode, &'static str, String);
 
-/// Validates `content` and stores it among the imported networks. A newer
-/// copy of a known network replaces the stored one.
+/// Validates the card in `content` and stores it among the imported
+/// networks. Another copy of a known network replaces the stored one.
 fn import_document(
     database: &crate::db::PomDb,
     own_fingerprint: Option<&str>,
     content: &str,
 ) -> Result<PinnedNetwork, Refused> {
-    if content.len() > TRUST_DOCUMENT_MAX_BYTES {
+    if content.len() > CARD_MAX_BYTES {
         return Err((
             StatusCode::BAD_REQUEST,
-            "invalid_document",
-            "the file is too large to be a trust document".into(),
+            "invalid_card",
+            "the file is too large to be a network card".into(),
         ));
     }
-    let entry = network_from_trust_document(content).map_err(|error| {
+    let entry = parse_card(content).map_err(|error| {
         (
             StatusCode::BAD_REQUEST,
-            "invalid_document",
-            format!("the file is not a valid trust document: {error:#}"),
+            "invalid_card",
+            format!("the file is not a valid network card: {error:#}"),
         )
     })?;
     if own_fingerprint == Some(entry.network.fingerprint.as_str()) {
@@ -164,7 +155,7 @@ fn import_document(
     let mut documents: Vec<String> = custom_networks(database)
         .into_iter()
         .filter(|known| known.network.fingerprint != entry.network.fingerprint)
-        .map(|known| known.network.trust_document)
+        .filter_map(|known| serde_json::to_string(&known.network.card).ok())
         .collect();
     if documents.len() >= CUSTOM_NETWORKS_MAX {
         return Err((
@@ -173,7 +164,13 @@ fn import_document(
             format!("at most {CUSTOM_NETWORKS_MAX} imported networks are kept; remove one first"),
         ));
     }
-    documents.push(entry.network.trust_document.clone());
+    documents.push(serde_json::to_string(&entry.network.card).map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "save_failed",
+            format!("could not keep the card: {error}"),
+        )
+    })?);
     database.save_custom_networks(&documents).map_err(|error| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -184,7 +181,7 @@ fn import_document(
     Ok(entry)
 }
 
-/// `POST /api/ui/networks/custom` - keeps a network from its trust document.
+/// `POST /api/ui/networks/custom` - keeps a network from its card.
 pub(super) async fn import_custom_network(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
@@ -193,8 +190,8 @@ pub(super) async fn import_custom_network(
     let own = state
         .admin_trust
         .is_anchored()
-        .then(|| crate::admin_trust::anchor_fingerprint(&state.admin_trust.document()));
-    match import_document(&state.database, own.as_deref(), &request.trust_document) {
+        .then(|| crate::network_authority::anchor_fingerprint(&state.admin_trust.document()));
+    match import_document(&state.database, own.as_deref(), &request.card.to_string()) {
         Ok(entry) => Json(entry).into_response(),
         Err((status, reason, message)) => refusal(status, reason, message),
     }
@@ -210,7 +207,7 @@ pub(super) async fn remove_custom_network(
     let documents: Vec<String> = known
         .iter()
         .filter(|entry| entry.network.fingerprint != fingerprint)
-        .map(|entry| entry.network.trust_document.clone())
+        .filter_map(|entry| serde_json::to_string(&entry.network.card).ok())
         .collect();
     if documents.len() == known.len() {
         return refusal(
@@ -234,19 +231,23 @@ mod tests {
     use super::*;
     use crate::gateway::testkit;
 
+    fn card_of(state: &GatewayState) -> String {
+        serde_json::to_string(&state.admin_trust.card().expect("a signed card")).unwrap()
+    }
+
     #[tokio::test]
     async fn an_imported_network_is_kept_once() {
         let other = testkit::state_with("other-network", vec![]).await;
         let here = testkit::state_with("this-machine", vec![]).await;
-        let document = serde_json::to_string(&other.admin_trust.document()).unwrap();
-        let fingerprint = crate::admin_trust::anchor_fingerprint(&other.admin_trust.document());
+        let card = card_of(&other);
+        let fingerprint = crate::network_authority::anchor_fingerprint(&other.admin_trust.document());
 
-        let entry = import_document(&here.database, None, &document).unwrap();
+        let entry = import_document(&here.database, None, &card).unwrap();
         assert_eq!(entry.network.fingerprint, fingerprint);
         assert_eq!(entry.network.discovered_via, "custom");
         assert!(entry.network.publisher_key.starts_with("pk:"));
         // The same file again replaces the entry instead of repeating it.
-        import_document(&here.database, None, &document).unwrap();
+        import_document(&here.database, None, &card).unwrap();
         let listed = custom_networks(&here.database);
         assert_eq!(listed.len(), 1);
         // What is stored validates like any listed network.
@@ -259,25 +260,22 @@ mod tests {
     #[tokio::test]
     async fn a_broken_file_and_the_machines_own_network_are_refused() {
         let here = testkit::state_with("this-machine", vec![]).await;
-        let own = serde_json::to_string(&here.admin_trust.document()).unwrap();
-        let fingerprint = crate::admin_trust::anchor_fingerprint(&here.admin_trust.document());
+        let own = card_of(&here);
+        let fingerprint = crate::network_authority::anchor_fingerprint(&here.admin_trust.document());
 
         let refused = import_document(&here.database, Some(&fingerprint), &own).unwrap_err();
         assert_eq!(
             (refused.0, refused.1),
             (StatusCode::CONFLICT, "own_network")
         );
-        let refused = import_document(&here.database, None, "{\"anchor\": 1}").unwrap_err();
+        let refused = import_document(&here.database, None, "{\"key\": 1}").unwrap_err();
         assert_eq!(
             (refused.0, refused.1),
-            (StatusCode::BAD_REQUEST, "invalid_document")
+            (StatusCode::BAD_REQUEST, "invalid_card")
         );
-        // A document edited after it was signed no longer validates.
-        let tampered = own.replacen(
-            &here.admin_trust.document().anchor.cluster_id,
-            "another-name",
-            1,
-        );
+        // A card edited after it was signed no longer validates.
+        let name = here.admin_trust.card().unwrap().name;
+        let tampered = own.replacen(&name, "another-name", 1);
         assert!(import_document(&here.database, None, &tampered).is_err());
         assert!(custom_networks(&here.database).is_empty());
     }

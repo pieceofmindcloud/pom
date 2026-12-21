@@ -28,7 +28,7 @@ fn temp_path(name: &str) -> PathBuf {
 #[test]
 fn the_id_of_a_key_is_the_fingerprint_of_its_hex() {
     let network = NetworkKey::of_signing_key(&key(1));
-    assert_eq!(network.id().0, crate::admin_trust::fingerprint_of(network.as_str()));
+    assert_eq!(network.id().0, crate::network_authority::fingerprint_of(network.as_str()));
 }
 
 #[test]
@@ -65,9 +65,6 @@ fn a_roster_lists_neither_the_principal_nor_anyone_twice() {
     let owner = key(1);
     assert!(sign_roster(&owner, 1, vec![principal_of(&owner)], 10).is_err());
     assert!(sign_roster(&owner, 1, vec![principal_of(&key(2)), principal_of(&key(2))], 10).is_err());
-    let mut wrong_ids = principal_of(&key(2));
-    wrong_ids.node_id = "someone-else".into();
-    assert!(sign_roster(&owner, 1, vec![wrong_ids], 10).is_err());
 }
 
 #[test]
@@ -242,4 +239,22 @@ fn an_old_envelope_is_refused() {
     )
     .unwrap();
     assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").is_err());
+}
+
+/// A card names relays by host name; a relay on a bare IP in `relay_peers`
+/// stays out.
+#[test]
+fn a_card_carries_relay_names_and_no_address() {
+    let settings = crate::config::NetworkSettings {
+        public_name: "POM".into(),
+        ..Default::default()
+    };
+    let fields = CardFields::from_settings(
+        &settings,
+        &[
+            "https://relay.example.org".into(),
+            "http://198.51.100.1:52777".into(),
+        ],
+    );
+    assert_eq!(fields.relay_hints, vec!["https://relay.example.org/"]);
 }

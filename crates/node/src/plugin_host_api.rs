@@ -334,7 +334,7 @@ pub(crate) async fn node(State(state): State<GatewayState>, headers: HeaderMap) 
         "public_key": hex::encode(public_key),
         "did_key": ed25519_did_key(&public_key),
         "role": crate::plugin_services::local_role(&state).await,
-        "principal_node_id": document.primary.node_id,
+        "principal_node_id": document.principal().node_id,
     }))
     .into_response()
 }
@@ -635,7 +635,7 @@ pub(crate) async fn peers(State(state): State<GatewayState>, headers: HeaderMap)
     if let Err(response) = caller_code(&state, &headers) {
         return response;
     }
-    let principal = state.admin_trust.document().primary.node_id;
+    let principal = state.admin_trust.document().principal().node_id;
     let peers: Vec<Value> = state
         .network
         .alive_peers()

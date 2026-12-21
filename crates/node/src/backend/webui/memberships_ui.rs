@@ -64,7 +64,7 @@ pub(super) async fn list_memberships(
         let host = context
             .as_ref()
             .and_then(|c| c.admission_parts())
-            .map(|(_, trust)| trust.document().primary.node_id)
+            .map(|(_, trust)| trust.document().principal().node_id)
             .unwrap_or_default();
         let (balance, spent) = credit_of(&state, &host);
         let loaded = match registry.and_then(|r| r.runtime(&membership.network_id)) {

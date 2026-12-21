@@ -18,17 +18,23 @@ fn config_filename() -> String {
     crate::brand::config_filename()
 }
 
-/// Separate file that holds the anchor and the chain of admin grants.
-/// Never derived from `Config.profile`: editing `pom.json` cannot create
-/// authority.
-pub fn admin_trust_filename() -> String {
-    format!(".{}-admin-trust.json", crate::brand::slug())
+/// Separate file that holds the own network's authority: its key, admin
+/// roster and card (`network_authority.rs`). Never derived from
+/// `Config.profile`: editing `pom.json` cannot create authority.
+pub fn authority_filename() -> String {
+    format!(".{}-authority.json", crate::brand::slug())
 }
 
-pub fn admin_trust_path() -> PathBuf {
-    crate::brand::env("ADMIN_TRUST")
+pub fn authority_path() -> PathBuf {
+    crate::brand::env("AUTHORITY")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| project_root().join(admin_trust_filename()))
+        .unwrap_or_else(|_| project_root().join(authority_filename()))
+}
+
+/// The trust chain file of the builds before the network key identity
+/// (2026-12-20). Only removed at startup, never read.
+pub fn retired_trust_filename() -> String {
+    format!(".{}-admin-trust.json", crate::brand::slug())
 }
 
 /// Administrative surface of the gateway. The pipeline routes do not use this

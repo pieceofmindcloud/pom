@@ -55,8 +55,8 @@ pub(crate) async fn fetch_from_principal_candidates(
     base_urls: &[String],
     connection_key: &str,
     signing_key: &ed25519_dalek::SigningKey,
-    authority_principal: &crate::admin_trust::AuthorityPrincipal,
-    trust: &crate::admin_trust::AdminTrust,
+    authority_principal: &crate::network_authority::AuthorityPrincipal,
+    trust: &crate::network_authority::NetworkAuthority,
     tunnel: Option<&crate::peer_client::TunnelPeer>,
 ) -> Result<bool> {
     let headers = crate::gateway::GatewayState::signed_control_headers_for(
@@ -90,8 +90,8 @@ pub fn spawn_ratchet(
     auth: Arc<RwLock<crate::config::Config>>,
     chat: Arc<NetworkChat>,
     signing_key: Arc<ed25519_dalek::SigningKey>,
-    authority_principal: crate::admin_trust::AuthorityPrincipal,
-    trust: Arc<crate::admin_trust::AdminTrust>,
+    authority_principal: crate::network_authority::AuthorityPrincipal,
+    trust: Arc<crate::network_authority::NetworkAuthority>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, bool)>();
     net.set_network_chat_probe(tx);

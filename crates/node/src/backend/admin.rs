@@ -1,7 +1,4 @@
-use crate::admin_trust::{
-    AdminTransferAcceptance, AdminTransferOffer, AdminTrustDocument, AuthorityPrincipal,
-    EffectiveAuthority,
-};
+use crate::network_authority::{AuthorityDocument, AuthorityPrincipal, EffectiveAuthority};
 use crate::auth::{AuthState, ConnectionAuth, InternalNodeAuth};
 use crate::config::ApiKey;
 use crate::profile::{NodeProfile, ProfileAction};
@@ -27,7 +24,6 @@ pub fn admin_routes() -> Router<crate::gateway::GatewayState> {
             "/admin/nodes/:id/promote-admin",
             post(promote_node_to_admin),
         )
-        .route("/admin/authority/resign", post(resign_authority))
         .route(
             "/admin/authority/secondaries/:id/demote",
             post(demote_secondary),
@@ -77,13 +73,9 @@ pub(crate) async fn principal_peer_for(
     network: &crate::network::Network,
     primary: &AuthorityPrincipal,
 ) -> Option<crate::network::PeerInfo> {
+    // By key: the principal is the network's key, its ids derive from it.
     network.alive_peers().await.into_iter().find(|peer| {
-        peer.node_id != network.node_id
-            && peer.node_id == primary.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(primary.peer_id.as_str())
-            && peer.pubkey == primary.pubkey
-            && peer.gateway_port.is_some()
+        peer.node_id != network.node_id && peer.pubkey == primary.pubkey && peer.gateway_port.is_some()
     })
 }
 
@@ -246,10 +238,6 @@ fn internal_routes() -> Router<crate::gateway::GatewayState> {
             "/api/internal/admin-trust/chain",
             post(internal_trust_chain),
         )
-        .route(
-            "/api/internal/admin-trust/complete-transfer",
-            post(internal_complete_transfer),
-        )
         .route("/api/internal/reload_model", post(internal_reload_model))
         .route(
             crate::webui::RELAYS_PATH,
@@ -322,7 +310,7 @@ async fn require_principal(state: &crate::gateway::GatewayState) -> Result<(), S
     (state
         .admin_trust
         .effective_authority(&state.authority_principal, profile)
-        == Some(crate::admin_trust::EffectiveAuthority::Principal))
+        == Some(crate::network_authority::EffectiveAuthority::Principal))
     .then_some(())
     .ok_or(StatusCode::FORBIDDEN)
 }
@@ -335,7 +323,7 @@ async fn require_signed_admin(
     auth: &InternalNodeAuth,
 ) -> bool {
     auth.principal().is_some_and(|issuer| {
-        crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer)
+        crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer)
     })
 }
 
@@ -357,41 +345,17 @@ struct AuthorityGrantView {
 }
 
 #[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ResignationView {
-    Eligible { successor: AuthorityMemberView },
-    NoSecondary,
-    NoActiveSecondary,
-}
-
-#[derive(Debug, Serialize)]
 struct AdminAuthorityView {
     viewer: &'static str,
     principal: AuthorityMemberView,
     secondary: Vec<AuthorityMemberView>,
     grants: Vec<AuthorityGrantView>,
-    resignation: ResignationView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pending_transfer: Option<AdminTransferOfferView>,
     permissions: AuthorityPermissions,
-}
-
-#[derive(Debug, Serialize)]
-struct AdminTransferOfferView {
-    kind: &'static str,
-    id: String,
-    from_node_id: String,
-    from_host: String,
-    target_node_id: String,
-    target_host: String,
-    status: &'static str,
-    issued_at: String,
 }
 
 #[derive(Debug, Serialize)]
 struct AuthorityPermissions {
     promote: bool,
-    resign: bool,
     demote: bool,
 }
 
@@ -399,12 +363,7 @@ fn peer_for_principal<'a>(
     peers: &'a [crate::network::PeerInfo],
     principal: &AuthorityPrincipal,
 ) -> Option<&'a crate::network::PeerInfo> {
-    peers.iter().find(|peer| {
-        peer.node_id == principal.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(principal.peer_id.as_str())
-            && peer.pubkey == principal.pubkey
-    })
+    peers.iter().find(|peer| peer.pubkey == principal.pubkey)
 }
 
 fn member_view(
@@ -453,111 +412,42 @@ async fn admin_authority_view(
         None => "member",
     };
     let primary = member_view(
-        &document.primary,
+        &document.principal(),
         &state.network.node_id,
         &local_hostname,
         &peers,
     );
-    // A node promoted again after a demotion has two grants and is one admin.
-    let mut secondary_principals: Vec<crate::admin_trust::AuthorityPrincipal> = Vec::new();
-    for grant in document
-        .grants
-        .iter()
-        .filter(|grant| grant.level == crate::admin_trust::AdminLevel::Secondary)
-    {
-        if !secondary_principals.contains(&grant.subject)
-            && state
-                .admin_trust
-                .effective_authority(&grant.subject, NodeProfile::Admin)
-                == Some(EffectiveAuthority::Admin)
-        {
-            secondary_principals.push(grant.subject.clone());
-        }
-    }
-    let secondary = secondary_principals
+    // The roster lists each secondary once, in the order the principal
+    // promoted them; the principal signed every entry.
+    let roster = document.roster.admins.clone();
+    let secondary = roster
         .iter()
         .map(|subject| member_view(subject, &state.network.node_id, &local_hostname, &peers))
         .collect::<Vec<_>>();
-    let grants = document
-        .grants
+    let principal = document.principal();
+    let grants = roster
         .iter()
-        .filter(|grant| grant.level == crate::admin_trust::AdminLevel::Secondary)
-        .map(|grant| {
-            let node = member_view(
-                &grant.subject,
-                &state.network.node_id,
-                &local_hostname,
-                &peers,
-            );
-            let issuer = member_view(
-                &grant.issuer,
-                &state.network.node_id,
-                &local_hostname,
-                &peers,
-            );
+        .enumerate()
+        .map(|(index, subject)| {
+            let node = member_view(subject, &state.network.node_id, &local_hostname, &peers);
             AuthorityGrantView {
-                sequence: grant.promotion_seq,
-                node_id: grant.subject.node_id.clone(),
+                sequence: index as u64 + 1,
+                node_id: subject.node_id.clone(),
                 node_hostname: node.hostname,
-                promoted_by_node_id: grant.issuer.node_id.clone(),
-                promoted_by_hostname: issuer.hostname,
+                promoted_by_node_id: principal.node_id.clone(),
+                promoted_by_hostname: primary.hostname.clone(),
             }
         })
         .collect::<Vec<_>>();
-    let latest_secondary = state.admin_trust.latest_secondary();
-    let resignation = match latest_secondary {
-        None => {
-            if secondary.is_empty() {
-                ResignationView::NoSecondary
-            } else {
-                ResignationView::NoActiveSecondary
-            }
-        }
-        Some(successor) => {
-            let member = member_view(&successor, &state.network.node_id, &local_hostname, &peers);
-            if member.active {
-                ResignationView::Eligible { successor: member }
-            } else {
-                ResignationView::NoActiveSecondary
-            }
-        }
-    };
-    let pending_transfer = document.pending_transfer.as_ref().map(|offer| {
-        let from = member_view(
-            &offer.issuer,
-            &state.network.node_id,
-            &local_hostname,
-            &peers,
-        );
-        let target = member_view(
-            &offer.successor,
-            &state.network.node_id,
-            &local_hostname,
-            &peers,
-        );
-        AdminTransferOfferView {
-            kind: "principal_transfer",
-            id: offer.offer_id.clone(),
-            from_node_id: offer.issuer.node_id.clone(),
-            from_host: from.hostname,
-            target_node_id: offer.successor.node_id.clone(),
-            target_host: target.hostname,
-            status: "pending",
-            issued_at: offer.command_id.clone(),
-        }
-    });
     let is_primary = local_authority == Some(EffectiveAuthority::Principal);
     Json(AdminAuthorityView {
         viewer,
         principal: primary,
         secondary,
         grants,
-        resignation,
-        pending_transfer,
         permissions: AuthorityPermissions {
-            promote: is_primary && document.pending_transfer.is_none(),
-            resign: is_primary && document.pending_transfer.is_none(),
-            demote: is_primary && document.pending_transfer.is_none(),
+            promote: is_primary,
+            demote: is_primary,
         },
     })
 }
@@ -847,27 +737,13 @@ async fn promote_node_to_admin(
         peer_id,
         pubkey: peer.pubkey.clone(),
     };
-    let grant = match state.admin_trust.signed_secondary_grant(
-        &state.authority_signing_key,
-        subject,
-        &state.network.node_id,
-    ) {
-        Ok(grant) => grant,
-        Err(error) => {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "error": format!("could not issue the grant: {error}") })),
-            )
-                .into_response();
-        }
-    };
     if let Err(error) = state
         .admin_trust
-        .record_secondary_grant(grant.clone(), &state.authority_signing_key)
+        .add_admin(&state.authority_signing_key, subject.clone())
     {
         return (
             StatusCode::CONFLICT,
-            Json(json!({ "error": format!("could not record the grant: {error}") })),
+            Json(json!({ "error": format!("could not sign the admin roster: {error}") })),
         )
             .into_response();
     }
@@ -880,10 +756,10 @@ async fn promote_node_to_admin(
         SYNC_TIMEOUT,
     )
     .await;
-    // The target answered and did not become an admin: the grant is taken
-    // back with a signed demotion, so the chain never names an admin that
-    // is not one. Silence is different - the grant stands and the target
-    // adopts it when it next asks for the chain.
+    // The target answered and did not become an admin: a roster without it
+    // is signed, so the roster never names an admin that is not one.
+    // Silence is different - the roster stands and the target adopts it when
+    // it next asks for it.
     let refusal = match response {
         Ok(response) if response.status().is_success() => {
             let body: serde_json::Value = response.json().await.unwrap_or_default();
@@ -916,7 +792,7 @@ async fn promote_node_to_admin(
     if let Some((status, body)) = refusal {
         if let Err(error) = state
             .admin_trust
-            .demote_secondary(&state.authority_signing_key, grant.subject.clone())
+            .remove_admin(&state.authority_signing_key, &subject)
         {
             tracing::warn!(node = %node_id, "promotion refused and not undone: {error:#}");
         }
@@ -930,16 +806,12 @@ async fn promote_node_to_admin(
 async fn internal_reconcile_admin_trust(
     auth: InternalNodeAuth,
     State(state): State<crate::gateway::GatewayState>,
-    Json(document): Json<AdminTrustDocument>,
+    Json(document): Json<AuthorityDocument>,
 ) -> axum::response::Response {
     if !require_signed_admin(&state, &auth).await {
         return StatusCode::FORBIDDEN.into_response();
     }
-    // The principal's own copy settles two copies the counters call equal.
-    let from_principal = auth
-        .principal()
-        .is_some_and(|issuer| issuer.pubkey == state.admin_trust.current_primary().pubkey);
-    match adopt_trust_chain(&state, document, from_principal).await {
+    match adopt_trust_chain(&state, document).await {
         Ok(profile) => {
             Json(json!({ "profile": profile, "node_id": state.network.node_id })).into_response()
         }
@@ -955,13 +827,12 @@ async fn internal_reconcile_admin_trust(
 /// whose role is set at admission and never raised by a grant.
 pub(crate) async fn adopt_trust_chain(
     state: &crate::gateway::GatewayState,
-    document: AdminTrustDocument,
-    from_principal: bool,
+    document: AuthorityDocument,
 ) -> Result<NodeProfile, (StatusCode, String)> {
     let mut cfg = state.auth.write().await;
     state
         .admin_trust
-        .reconcile_from(document, from_principal)
+        .reconcile(document)
         .map_err(|error| {
             (
                 StatusCode::FORBIDDEN,
@@ -972,7 +843,7 @@ pub(crate) async fn adopt_trust_chain(
     crate::webui::feed_changed();
     state
         .network
-        .set_policy_principal_pubkey(state.admin_trust.current_primary().pubkey);
+        .set_policy_principal_pubkey(state.admin_trust.principal().pubkey);
     let granted = state
         .admin_trust
         .effective_authority(&state.authority_principal, NodeProfile::Admin)
@@ -1014,7 +885,7 @@ async fn internal_trust_chain(
     State(state): State<crate::gateway::GatewayState>,
     Json(query): Json<TrustChainQuery>,
 ) -> axum::response::Response {
-    if query.have == state.admin_trust.chain_version() {
+    if query.have == state.admin_trust.version() {
         return Json(json!({ "current": true })).into_response();
     }
     Json(json!({ "current": false, "document": state.admin_trust.document() })).into_response()
@@ -1066,7 +937,7 @@ fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>
 pub(crate) fn publish_chain_version(state: &crate::gateway::GatewayState) {
     state
         .network
-        .set_trust_version(state.admin_trust.chain_version());
+        .set_trust_version(state.admin_trust.version());
 }
 
 /// How often a node compares its chain with what its peers announce. The
@@ -1075,42 +946,29 @@ const TRUST_CHAIN_CHECK: Duration = Duration::from_secs(30);
 /// How many peers one round asks before giving up until the next.
 const TRUST_CHAIN_SOURCES: usize = 3;
 
-/// The peers whose announced chain is worth fetching, best first: any member
-/// ahead of this node by the counters, and the principal whenever its copy
-/// differs at the same counters. The announced version is only a hint of
-/// where to look - what is fetched is verified signature by signature.
-async fn chain_sources(
-    state: &crate::gateway::GatewayState,
-) -> Vec<(crate::network::PeerInfo, bool)> {
-    let mine = state.admin_trust.chain_version();
-    let Some(my_counters) = crate::admin_trust::version_counters(&mine) else {
+/// The peers whose announced roster or card is ahead of this node's, best
+/// first. Only the principal signs either, so two copies at the same
+/// sequences are the same; the announced version is only a hint of where to
+/// look - what is fetched is verified signature by signature.
+async fn chain_sources(state: &crate::gateway::GatewayState) -> Vec<crate::network::PeerInfo> {
+    let mine = state.admin_trust.version();
+    let Some(my_counters) = crate::network_authority::version_counters(&mine) else {
         return Vec::new();
     };
-    let primary = state.admin_trust.current_primary();
     let mut sources = state
         .network
         .alive_peers()
         .await
         .into_iter()
         .filter_map(|peer| {
-            let theirs = peer.trust_version.as_deref()?;
-            if theirs == mine {
-                return None;
-            }
-            let counters = crate::admin_trust::version_counters(theirs)?;
-            let is_principal = peer.pubkey == primary.pubkey;
-            (counters > my_counters || (counters == my_counters && is_principal)).then_some((
-                counters,
-                is_principal,
-                peer,
-            ))
+            let counters =
+                crate::network_authority::version_counters(peer.trust_version.as_deref()?)?;
+            (counters.0 > my_counters.0 || counters.1 > my_counters.1)
+                .then_some((counters, peer))
         })
         .collect::<Vec<_>>();
-    sources.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)));
-    sources
-        .into_iter()
-        .map(|(_, is_principal, peer)| (peer, is_principal))
-        .collect()
+    sources.sort_by(|a, b| b.0.cmp(&a.0));
+    sources.into_iter().map(|(_, peer)| peer).collect()
 }
 
 /// One round of catching up: asks the best sources in turn until one hands
@@ -1120,16 +978,16 @@ async fn sync_trust_chain_once(state: &crate::gateway::GatewayState) -> bool {
     if state.network.is_detached() {
         return false;
     }
-    for (peer, is_principal) in chain_sources(state)
+    for peer in chain_sources(state)
         .await
         .into_iter()
         .take(TRUST_CHAIN_SOURCES)
     {
-        match refresh_trust_chain(state, &peer, is_principal).await {
+        match refresh_trust_chain(state, &peer).await {
             Ok(true) => {
                 tracing::info!(
                     node = %peer.node_id,
-                    version = %state.admin_trust.chain_version(),
+                    version = %state.admin_trust.version(),
                     "administrative chain updated from a peer"
                 );
                 return true;
@@ -1162,13 +1020,12 @@ pub(crate) fn spawn_trust_chain_keeper(state: crate::gateway::GatewayState) {
 async fn refresh_trust_chain(
     state: &crate::gateway::GatewayState,
     peer: &crate::network::PeerInfo,
-    from_principal: bool,
 ) -> anyhow::Result<bool> {
     let response = state
         .control_post_json(
             peer,
             "/api/internal/admin-trust/chain",
-            &json!({ "have": state.admin_trust.chain_version() }),
+            &json!({ "have": state.admin_trust.version() }),
             SYNC_TIMEOUT,
         )
         .await?;
@@ -1179,21 +1036,21 @@ async fn refresh_trust_chain(
     let Some(document) = body.get("document").filter(|value| !value.is_null()) else {
         return Ok(false);
     };
-    let document: AdminTrustDocument = serde_json::from_value(document.clone())?;
-    let before = state.admin_trust.chain_version();
-    adopt_trust_chain(state, document, from_principal)
+    let document: AuthorityDocument = serde_json::from_value(document.clone())?;
+    let before = state.admin_trust.version();
+    adopt_trust_chain(state, document)
         .await
         .map_err(|(_, error)| anyhow::anyhow!(error))?;
-    Ok(state.admin_trust.chain_version() != before)
+    Ok(state.admin_trust.version() != before)
 }
 
 /// What the interface shows about this node's copy of the chain.
 pub(crate) async fn chain_status(state: &crate::gateway::GatewayState) -> serde_json::Value {
     let sources = chain_sources(state).await;
     json!({
-        "version": state.admin_trust.chain_version(),
+        "version": state.admin_trust.version(),
         "outdated": !sources.is_empty(),
-        "newer_on": sources.iter().map(|(peer, _)| peer.hostname.clone()).collect::<Vec<_>>(),
+        "newer_on": sources.iter().map(|peer| peer.hostname.clone()).collect::<Vec<_>>(),
     })
 }
 
@@ -1209,221 +1066,6 @@ async fn sync_trust_chain(
     Json(status).into_response()
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-struct TransferCompletion {
-    offer: AdminTransferOffer,
-    acceptance: AdminTransferAcceptance,
-}
-
-async fn internal_complete_transfer(
-    auth: InternalNodeAuth,
-    State(state): State<crate::gateway::GatewayState>,
-    Json(completion): Json<TransferCompletion>,
-) -> axum::response::Response {
-    if !require_signed_admin(&state, &auth).await {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if completion.offer.issuer != state.authority_principal {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "the offer was not issued by this principal" })),
-        )
-            .into_response();
-    }
-    if let Err(error) = state
-        .admin_trust
-        .complete_transfer(completion.offer, completion.acceptance)
-    {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": format!("administrative transfer refused: {error}") })),
-        )
-            .into_response();
-    }
-    state
-        .network
-        .set_policy_principal_pubkey(state.admin_trust.current_primary().pubkey);
-    let mut cfg = state.auth.write().await;
-    cfg.profile = NodeProfile::Worker;
-    if let Err(error) = cfg.save() {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("could not save the profile: {error}") })),
-        )
-            .into_response();
-    }
-    drop(cfg);
-    state.network.set_profile(NodeProfile::Worker);
-    state.cluster_logs.set_admin_receiver(false);
-    state.audit.set_admin_receiver(false);
-    Json(json!({ "completed": true })).into_response()
-}
-
-async fn resign_authority(
-    _auth: ConnectionAuth,
-    State(state): State<crate::gateway::GatewayState>,
-) -> axum::response::Response {
-    if require_principal(&state).await.is_err() {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "only the principal can resign" })),
-        )
-            .into_response();
-    }
-    let successor = match state.admin_trust.latest_secondary() {
-        Some(successor) => successor,
-        None => {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "error": "there is no secondary eligible for succession" })),
-            )
-                .into_response()
-        }
-    };
-    let Some(peer) = state.network.alive_peers().await.into_iter().find(|peer| {
-        peer.node_id == successor.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(successor.peer_id.as_str())
-            && peer.pubkey == successor.pubkey
-            && peer.profile == NodeProfile::Admin
-    }) else {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": "the last promoted secondary is not active" })),
-        )
-            .into_response();
-    };
-    let offer = match state.admin_trust.begin_transfer(
-        &state.authority_signing_key,
-        successor,
-        peer.is_alive(),
-    ) {
-        Ok(offer) => offer,
-        Err(error) => {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "error": format!("resignation refused: {error}") })),
-            )
-                .into_response()
-        }
-    };
-    let document = state.admin_trust.document();
-    let response = post_internal_json(
-        &state,
-        &peer,
-        "/api/internal/admin-trust/reconcile",
-        &document,
-        SYNC_TIMEOUT,
-    )
-    .await;
-    match response {
-        Ok(response) if response.status().is_success() => {
-            Json(json!({ "pending": true, "offer_id": offer.offer_id })).into_response()
-        }
-        Ok(response) => {
-            let status = response.status();
-            let body = response
-                .text()
-                .await
-                .unwrap_or_else(|_| "the successor refused the offer".into());
-            (status, body).into_response()
-        }
-        Err(error) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": format!("the offer did not reach the successor: {error}") })),
-        )
-            .into_response(),
-    }
-}
-
-pub(crate) async fn accept_authority_transfer(
-    state: &crate::gateway::GatewayState,
-    offer_id: &str,
-) -> axum::response::Response {
-    let Some(offer) = state.admin_trust.pending_transfer() else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": "principal offer does not exist" })),
-        )
-            .into_response();
-    };
-    if offer.offer_id != offer_id || offer.successor != state.authority_principal {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "this offer is not addressed to this peer" })),
-        )
-            .into_response();
-    }
-    if state.auth.read().await.profile != NodeProfile::Admin {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({ "error": "the successor must remain admin until it accepts" })),
-        )
-            .into_response();
-    }
-    let acceptance = match state.admin_trust.accept_transfer(
-        offer.clone(),
-        &state.authority_signing_key,
-        state.authority_principal.clone(),
-    ) {
-        Ok(acceptance) => acceptance,
-        Err(error) => {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "error": format!("acceptance refused: {error}") })),
-            )
-                .into_response()
-        }
-    };
-    state
-        .network
-        .set_policy_principal_pubkey(state.admin_trust.current_primary().pubkey);
-    let peers = state.network.alive_peers().await;
-    let Some(peer) = peers.into_iter().find(|peer| {
-        peer.node_id == offer.issuer.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(offer.issuer.peer_id.as_str())
-            && peer.pubkey == offer.issuer.pubkey
-    }) else {
-        return Json(json!({
-            "accepted": true,
-            "offer_id": offer.offer_id,
-            "synchronized": false,
-            "reason": "the previous principal is offline; the accepted chain remains persisted"
-        }))
-        .into_response();
-    };
-    let completion = TransferCompletion { offer, acceptance };
-    match post_internal_json(
-        state,
-        &peer,
-        "/api/internal/admin-trust/complete-transfer",
-        &completion,
-        SYNC_TIMEOUT,
-    )
-    .await
-    {
-        Ok(response) if response.status().is_success() => {
-            Json(json!({ "accepted": true, "offer_id": offer_id, "synchronized": true }))
-                .into_response()
-        }
-        Ok(response) => Json(json!({
-            "accepted": true,
-            "offer_id": offer_id,
-            "synchronized": false,
-            "reason": format!("previous principal answered {}", response.status())
-        }))
-        .into_response(),
-        Err(error) => Json(json!({
-            "accepted": true,
-            "offer_id": offer_id,
-            "synchronized": false,
-            "reason": error.to_string()
-        }))
-        .into_response(),
-    }
-}
-
 async fn demote_secondary(
     _auth: ConnectionAuth,
     State(state): State<crate::gateway::GatewayState>,
@@ -1436,16 +1078,13 @@ async fn demote_secondary(
         )
             .into_response();
     }
-    let document = state.admin_trust.document();
-    let Some(subject) = document
-        .grants
-        .iter()
-        .rev()
-        .find(|grant| {
-            grant.subject.node_id == node_id
-                && grant.level == crate::admin_trust::AdminLevel::Secondary
-        })
-        .map(|grant| grant.subject.clone())
+    let Some(subject) = state
+        .admin_trust
+        .document()
+        .roster
+        .admins
+        .into_iter()
+        .find(|admin| admin.node_id == node_id)
     else {
         return (
             StatusCode::NOT_FOUND,
@@ -1453,19 +1092,16 @@ async fn demote_secondary(
         )
             .into_response();
     };
-    let _demotion = match state
+    if let Err(error) = state
         .admin_trust
-        .demote_secondary(&state.authority_signing_key, subject.clone())
+        .remove_admin(&state.authority_signing_key, &subject)
     {
-        Ok(demotion) => demotion,
-        Err(error) => {
-            return (
-                StatusCode::CONFLICT,
-                Json(json!({ "error": format!("demotion refused: {error}") })),
-            )
-                .into_response()
-        }
-    };
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": format!("demotion refused: {error}") })),
+        )
+            .into_response();
+    }
     publish_chain_version(&state);
     spawn_trust_fanout(&state, Some(subject.node_id.clone()));
     let Some(peer) = state
@@ -2261,12 +1897,15 @@ mod tests {
             vec![crate::gateway::testkit::peer("outro", "salem", 8081)],
         )
         .await;
-        assert_eq!(state.admin_trust.current_primary().node_id, "primary");
+        assert_ne!(
+            state.admin_trust.principal().pubkey,
+            state.authority_principal.pubkey
+        );
         assert_eq!(
             state
                 .admin_trust
                 .effective_authority(&state.authority_principal, NodeProfile::Admin,),
-            Some(crate::admin_trust::EffectiveAuthority::Admin)
+            Some(crate::network_authority::EffectiveAuthority::Admin)
         );
         let response =
             promote_node_to_admin(ConnectionAuth, State(state), Path("outro".to_string())).await;
@@ -2278,7 +1917,7 @@ mod tests {
     struct ChainLab {
         principal_key: ed25519_dalek::SigningKey,
         principal: AuthorityPrincipal,
-        trust: crate::admin_trust::AdminTrust,
+        trust: crate::network_authority::NetworkAuthority,
         member: (ed25519_dalek::SigningKey, AuthorityPrincipal),
         other: (ed25519_dalek::SigningKey, AuthorityPrincipal),
     }
@@ -2287,9 +1926,7 @@ mod tests {
         let principal_key = ed25519_dalek::SigningKey::from_bytes(&[21; 32]);
         let principal =
             AuthorityPrincipal::from_signing_key("principal", "peer-principal", &principal_key);
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "chain-lab",
-            principal.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(),
             &principal_key,
         )
         .unwrap();
@@ -2319,7 +1956,7 @@ mod tests {
             state.auth.write().await.profile = profile;
             state.network.set_profile(profile);
             state.admin_trust = std::sync::Arc::new(
-                crate::admin_trust::AdminTrust::in_memory(self.trust.document()).unwrap(),
+                crate::network_authority::NetworkAuthority::in_memory(self.trust.document()).unwrap(),
             );
             state.authority_signing_key = std::sync::Arc::new(identity.0.clone());
             state.authority_principal = identity.1.clone();
@@ -2327,12 +1964,8 @@ mod tests {
         }
 
         fn promote(&self, subject: &AuthorityPrincipal) {
-            let grant = self
-                .trust
-                .signed_secondary_grant(&self.principal_key, subject.clone(), "principal")
-                .unwrap();
             self.trust
-                .record_secondary_grant(grant, &self.principal_key)
+                .add_admin(&self.principal_key, subject.clone())
                 .unwrap();
         }
     }
@@ -2348,14 +1981,14 @@ mod tests {
         let infer_bystander = lab.node(&lab.other, NodeProfile::Visitor).await;
         // Before the chain arrives, the bystander does not know the admin.
         lab.promote(&lab.member.1);
-        assert!(!crate::admin_trust::control_issuer_is_admin(
+        assert!(!crate::network_authority::control_issuer_is_admin(
             &bystander.admin_trust.document(),
             &lab.member.1
         ));
 
         let chain = lab.trust.document();
         assert_eq!(
-            adopt_trust_chain(&promoted, chain.clone(), true)
+            adopt_trust_chain(&promoted, chain.clone())
                 .await
                 .unwrap(),
             NodeProfile::Admin
@@ -2363,17 +1996,17 @@ mod tests {
         assert_eq!(promoted.network.profile(), NodeProfile::Admin);
         // The bystander keeps its role and now accepts the new admin.
         assert_eq!(
-            adopt_trust_chain(&bystander, chain.clone(), false)
+            adopt_trust_chain(&bystander, chain.clone())
                 .await
                 .unwrap(),
             NodeProfile::Worker
         );
-        assert!(crate::admin_trust::control_issuer_is_admin(
+        assert!(crate::network_authority::control_issuer_is_admin(
             &bystander.admin_trust.document(),
             &lab.member.1
         ));
         assert_eq!(
-            adopt_trust_chain(&infer_bystander, chain.clone(), false)
+            adopt_trust_chain(&infer_bystander, chain.clone())
                 .await
                 .unwrap(),
             NodeProfile::Visitor
@@ -2381,37 +2014,38 @@ mod tests {
 
         // A demotion travels the same way and takes the role back.
         lab.trust
-            .demote_secondary(&lab.principal_key, lab.member.1.clone())
+            .remove_admin(&lab.principal_key, &lab.member.1)
             .unwrap();
         let demoted = lab.trust.document();
         assert_eq!(
-            adopt_trust_chain(&promoted, demoted.clone(), true)
+            adopt_trust_chain(&promoted, demoted.clone())
                 .await
                 .unwrap(),
             NodeProfile::Worker
         );
-        adopt_trust_chain(&bystander, demoted, false).await.unwrap();
-        assert!(!crate::admin_trust::control_issuer_is_admin(
+        adopt_trust_chain(&bystander, demoted).await.unwrap();
+        assert!(!crate::network_authority::control_issuer_is_admin(
             &bystander.admin_trust.document(),
             &lab.member.1
         ));
         // The copy from before the demotion is older and cannot undo it.
-        let (status, _) = adopt_trust_chain(&bystander, chain, false)
-            .await
-            .unwrap_err();
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        adopt_trust_chain(&bystander, chain).await.unwrap();
+        assert!(!crate::network_authority::control_issuer_is_admin(
+            &bystander.admin_trust.document(),
+            &lab.member.1
+        ));
 
-        // Promoting the same node again is a new grant every member adopts.
+        // Promoting the same node again is a new roster every member adopts.
         lab.promote(&lab.member.1);
         let again = lab.trust.document();
         assert_eq!(
-            adopt_trust_chain(&promoted, again.clone(), true)
+            adopt_trust_chain(&promoted, again.clone())
                 .await
                 .unwrap(),
             NodeProfile::Admin
         );
-        adopt_trust_chain(&bystander, again, false).await.unwrap();
-        assert!(crate::admin_trust::control_issuer_is_admin(
+        adopt_trust_chain(&bystander, again).await.unwrap();
+        assert!(crate::network_authority::control_issuer_is_admin(
             &bystander.admin_trust.document(),
             &lab.member.1
         ));
@@ -2426,7 +2060,7 @@ mod tests {
         let infer = lab.node(&lab.member, NodeProfile::Visitor).await;
         lab.promote(&lab.member.1);
         assert_eq!(
-            adopt_trust_chain(&infer, lab.trust.document(), false)
+            adopt_trust_chain(&infer, lab.trust.document())
                 .await
                 .unwrap(),
             NodeProfile::Visitor
@@ -2444,11 +2078,11 @@ mod tests {
         let mut state = crate::gateway::testkit::state_with("principal", vec![peer]).await;
         state.auth.write().await.profile = NodeProfile::Admin;
         state.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(lab.trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(lab.trust.document()).unwrap(),
         );
         state.authority_signing_key = std::sync::Arc::new(lab.principal_key.clone());
         state.authority_principal = lab.principal.clone();
-        let before = state.admin_trust.chain_version();
+        let before = state.admin_trust.version();
 
         let response =
             promote_node_to_admin(ConnectionAuth, State(state.clone()), Path("member".into()))
@@ -2459,7 +2093,7 @@ mod tests {
             "visitor_target"
         );
         // Nothing was signed: the chain is exactly as it was.
-        assert_eq!(state.admin_trust.chain_version(), before);
+        assert_eq!(state.admin_trust.version(), before);
     }
 
     #[tokio::test]
@@ -2485,12 +2119,12 @@ mod tests {
                 .await
             }
         };
-        let current = ask(principal.admin_trust.chain_version()).await;
+        let current = ask(principal.admin_trust.version()).await;
         assert_eq!(current["current"], true);
         assert!(current.get("document").is_none());
         let stale = ask("0.0.0.0-old".into()).await;
         assert_eq!(stale["current"], false);
-        assert_eq!(stale["document"]["primary"]["node_id"], "principal");
+        assert_eq!(stale["document"]["key"], lab.principal.pubkey);
     }
 
     #[tokio::test]
@@ -2514,9 +2148,9 @@ mod tests {
         let lab = chain_lab();
         // A node that was away holds the chain from before the promotion.
         let away = lab.node(&lab.other, NodeProfile::Worker).await;
-        let old = away.admin_trust.chain_version();
+        let old = away.admin_trust.version();
         lab.promote(&lab.member.1);
-        let new = lab.trust.chain_version();
+        let new = lab.trust.version();
         assert_ne!(old, new);
 
         // The principal is offline; another member announces the new version.
@@ -2547,47 +2181,18 @@ mod tests {
         );
 
         // Its copy is adopted although it does not come from the principal,
-        // because every signature in it is the principal's.
+        // because the roster in it is signed by the principal.
         away.auth.write().await.profile = NodeProfile::Worker;
-        adopt_trust_chain(&away, lab.trust.document(), false)
+        adopt_trust_chain(&away, lab.trust.document())
             .await
             .unwrap();
-        assert_eq!(away.admin_trust.chain_version(), new);
+        assert_eq!(away.admin_trust.version(), new);
         assert_eq!(away.network.trust_version().as_deref(), Some(new.as_str()));
 
         // A forged copy is refused whoever sends it.
         let mut forged = lab.trust.document();
-        forged.grants.last_mut().unwrap().subject = lab.other.1.clone();
-        assert!(adopt_trust_chain(&away, forged, true).await.is_err());
-    }
-
-    #[test]
-    fn two_copies_with_equal_counters_are_settled_by_the_principal_only() {
-        let lab = chain_lab();
-        let member = crate::admin_trust::AdminTrust::in_memory(lab.trust.document()).unwrap();
-        // The principal grants the same seat twice, in two histories: the
-        // counters match, the content does not.
-        let fork = crate::admin_trust::AdminTrust::in_memory(lab.trust.document()).unwrap();
-        for (trust, subject) in [(&lab.trust, &lab.member.1), (&fork, &lab.other.1)] {
-            let grant = trust
-                .signed_secondary_grant(&lab.principal_key, subject.clone(), "principal")
-                .unwrap();
-            trust
-                .record_secondary_grant(grant, &lab.principal_key)
-                .unwrap();
-        }
-        assert_ne!(lab.trust.chain_version(), fork.chain_version());
-        assert_eq!(
-            crate::admin_trust::version_counters(&lab.trust.chain_version()),
-            crate::admin_trust::version_counters(&fork.chain_version())
-        );
-
-        assert!(member.reconcile_from(lab.trust.document(), false).unwrap());
-        // The same copy again is a no-op.
-        assert!(!member.reconcile_from(lab.trust.document(), false).unwrap());
-        // The other history: refused from a member, accepted from the principal.
-        assert!(member.reconcile_from(fork.document(), false).is_err());
-        assert!(member.reconcile_from(fork.document(), true).unwrap());
-        assert_eq!(member.chain_version(), fork.chain_version());
+        forged.roster.seq += 1;
+        forged.roster.admins = vec![lab.other.1.clone()];
+        assert!(adopt_trust_chain(&away, forged).await.is_err());
     }
 }

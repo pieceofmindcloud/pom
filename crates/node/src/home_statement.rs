@@ -65,26 +65,22 @@ pub(crate) fn account_of(claims: &HomeClaims) -> String {
 
 /// Signs a statement for `document`'s network, when `key` is its principal.
 pub(crate) fn issue_for(
-    document: &crate::admin_trust::AdminTrustDocument,
+    document: &crate::network_authority::AuthorityDocument,
     key: &ed25519_dalek::SigningKey,
     node_id: &str,
     now: i64,
 ) -> Result<String> {
     let key_hex = hex::encode(key.verifying_key().as_bytes());
-    if document.primary.pubkey != key_hex || document.primary.node_id != node_id {
+    if document.key.0 != key_hex {
         bail!("only the home network's principal signs its statement");
     }
     let claims = HomeClaims {
         node: node_id.to_string(),
         node_key: key_hex.clone(),
-        net: document.anchor.cluster_id.clone(),
+        net: document.net().0.clone(),
         principal: node_id.to_string(),
         principal_key: key_hex,
-        history: document
-            .primary_history
-            .iter()
-            .map(|p| p.pubkey.clone())
-            .collect(),
+        history: vec![document.principal().pubkey],
         iat: now,
         exp: now + TTL_SECS,
     };
@@ -94,23 +90,19 @@ pub(crate) fn issue_for(
 /// Signs a statement for the member `node_id` (key `node_key`) of
 /// `document`'s network, when `key` is its principal.
 pub(crate) fn issue_for_member(
-    document: &crate::admin_trust::AdminTrustDocument,
+    document: &crate::network_authority::AuthorityDocument,
     key: &ed25519_dalek::SigningKey,
     node_id: &str,
     node_key: &str,
     now: i64,
 ) -> Result<String> {
-    if document.primary.pubkey != hex::encode(key.verifying_key().as_bytes()) {
+    if document.principal().pubkey != hex::encode(key.verifying_key().as_bytes()) {
         bail!("only the home network's principal signs its statements");
     }
-    let history = document
-        .primary_history
-        .iter()
-        .map(|p| p.pubkey.clone())
-        .collect();
+    let history = vec![document.principal().pubkey];
     sign_member(
         key,
-        &document.anchor.cluster_id,
+        &document.net().0,
         history,
         node_id,
         node_key,
@@ -206,8 +198,7 @@ fn stored(state: &crate::gateway::GatewayState) -> Option<String> {
 /// at startup, `install_issuer`).
 struct Issuer {
     key: std::sync::Arc<ed25519_dalek::SigningKey>,
-    trust: std::sync::Arc<crate::admin_trust::AdminTrust>,
-    node_id: String,
+    trust: std::sync::Arc<crate::network_authority::NetworkAuthority>,
 }
 
 static ISSUER: std::sync::OnceLock<Issuer> = std::sync::OnceLock::new();
@@ -216,7 +207,6 @@ pub(crate) fn install_issuer(state: &crate::gateway::GatewayState) {
     let _ = ISSUER.set(Issuer {
         key: state.authority_signing_key.clone(),
         trust: state.admin_trust.clone(),
-        node_id: state.network.node_id.clone(),
     });
 }
 
@@ -224,10 +214,10 @@ pub(crate) fn install_issuer(state: &crate::gateway::GatewayState) {
 /// its chain, or a worker it admitted after its last ban.
 pub(crate) fn may_hold_statement(
     chat: &crate::network_chat::NetworkChat,
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
     node_id: &str,
 ) -> bool {
-    if crate::admin_trust::is_admin_node(&trust.document(), node_id) {
+    if crate::network_authority::is_admin_node(&trust.document(), node_id) {
         return true;
     }
     chat.admitted_role(node_id, trust.revoked_node_at(node_id))
@@ -244,7 +234,7 @@ pub(crate) fn issue_for_lobby(
 ) -> std::result::Result<String, &'static str> {
     let issuer = ISSUER.get().ok_or("not_ready")?;
     let document = issuer.trust.document();
-    if document.primary.node_id != issuer.node_id {
+    if document.key.0 != hex::encode(issuer.key.verifying_key().as_bytes()) {
         return Err("not_principal");
     }
     if !may_hold_statement(chat, &issuer.trust, node_id) {
@@ -307,7 +297,7 @@ pub(crate) async fn internal_issue(
         }
     };
     let member = !revoked
-        && (crate::admin_trust::control_issuer_is_admin(&document, &caller)
+        && (crate::network_authority::control_issuer_is_admin(&document, &caller)
             || may_hold_statement(&state.network_chat, &state.admin_trust, &caller.node_id)
             || worker.await);
     if !member {
@@ -341,7 +331,7 @@ pub(crate) fn spawn_keeper(state: crate::gateway::GatewayState) {
         loop {
             ticker.tick().await;
             let document = state.admin_trust.document();
-            if document.primary.node_id == state.network.node_id {
+            if document.key.0 == state.authority_principal.pubkey {
                 continue;
             }
             if fresh_enough(&state) {
@@ -352,7 +342,7 @@ pub(crate) fn spawn_keeper(state: crate::gateway::GatewayState) {
                 .alive_peers()
                 .await
                 .into_iter()
-                .find(|p| p.node_id == document.primary.node_id)
+                .find(|p| p.pubkey == document.key.0)
             else {
                 continue;
             };

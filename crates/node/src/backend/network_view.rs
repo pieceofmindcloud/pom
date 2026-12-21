@@ -195,7 +195,7 @@ pub(crate) async fn network_deployments_route(
         return refuse(StatusCode::CONFLICT, "not_an_admin", "only an admin knows the network's deployments");
     }
     let document = state.admin_trust.document();
-    let viewer = if crate::admin_trust::control_issuer_is_admin(&document, principal) {
+    let viewer = if crate::network_authority::control_issuer_is_admin(&document, principal) {
         Viewer::Admin
     } else {
         let Some(peer) = state

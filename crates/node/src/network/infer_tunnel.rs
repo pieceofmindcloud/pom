@@ -51,9 +51,9 @@ pub enum TunnelTarget {
 ///
 /// Forwarding a tunnel call to the gateway makes it arrive there through
 /// `127.0.0.1`, and the gateway uses the socket address (`serve::PeerAddr`) to
-/// decide what is local: `install_trust_anchor` releases the network's administration
-/// based **only** on that. A tunnel that accepted any path would give
-/// any peer of the endpoint a way to become an administrator. That is why
+/// decide what is local: the loopback-only routes (the machine restore,
+/// the local CA install) trust **only** that. A tunnel that accepted any path
+/// would give any peer of the endpoint those routes. That is why
 /// there is no prefix or wildcard here: only the routes that admission and the
 /// policy gates need, each one already authenticated on its own.
 /// Header with which the tunnel forwarder marks the request it delivers to
@@ -782,9 +782,9 @@ pub async fn forward_loopback(
 mod tests {
     use super::*;
 
-    /// The escalation the closed list exists to prevent: `install_trust_anchor`
-    /// releases the network's administration looking only at whether the socket is loopback, and
-    /// everything that leaves the tunnel reaches the gateway through `127.0.0.1`.
+    /// The escalation the closed list exists to prevent: a loopback-only
+    /// route looks only at whether the socket is loopback, and everything
+    /// that leaves the tunnel reaches the gateway through `127.0.0.1`.
     #[test]
     fn the_tunnel_does_not_carry_an_administrative_route() {
         assert!(!gateway_path_is_allowed("/api/ui/trust/anchor"));

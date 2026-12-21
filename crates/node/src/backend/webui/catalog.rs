@@ -45,7 +45,7 @@ pub struct NodeInfo {
     /// be this machine's operator. Removing it from here left the browser
     /// without a credential and the screen reading `undefined.length`.
     pub connection_key: String,
-    pub authority_level: Option<crate::admin_trust::AdminLevel>,
+    pub authority_level: Option<crate::network_authority::AdminLevel>,
     pub authority_fingerprint: Option<String>,
     pub p2p_port: u16,
     /// UDP addresses announced by the node, needed for the plan to rebuild
@@ -239,22 +239,22 @@ pub(super) async fn node_info(
                 .admin_trust
                 .effective_authority(&state.authority_principal, cfg.profile)
                 .map(|authority| match authority {
-                    crate::admin_trust::EffectiveAuthority::Principal => {
-                        crate::admin_trust::AdminLevel::Primary
+                    crate::network_authority::EffectiveAuthority::Principal => {
+                        crate::network_authority::AdminLevel::Primary
                     }
-                    crate::admin_trust::EffectiveAuthority::Admin => {
-                        crate::admin_trust::AdminLevel::Secondary
+                    crate::network_authority::EffectiveAuthority::Admin => {
+                        crate::network_authority::AdminLevel::Secondary
                     }
                 }),
             (cfg.profile == crate::profile::NodeProfile::Admin)
-                .then(|| crate::admin_trust::fingerprint_of(&state.authority_principal.pubkey)),
+                .then(|| crate::network_authority::fingerprint_of(&state.authority_principal.pubkey)),
             cfg.node_name.clone(),
             cfg.advertise_addr.clone(),
             cfg.quic_enabled,
             state
                 .admin_trust
                 .effective_authority(&state.authority_principal, cfg.profile)
-                == Some(crate::admin_trust::EffectiveAuthority::Principal),
+                == Some(crate::network_authority::EffectiveAuthority::Principal),
             // Any admin turns the cluster's process logs on or off.
             state
                 .admin_trust
@@ -263,7 +263,7 @@ pub(super) async fn node_info(
             state
                 .admin_trust
                 .effective_authority(&state.authority_principal, cfg.profile)
-                == Some(crate::admin_trust::EffectiveAuthority::Principal),
+                == Some(crate::network_authority::EffectiveAuthority::Principal),
             cfg.thermal,
             cfg.admin_exposure,
             cfg.admin_access_token
@@ -298,7 +298,7 @@ pub(super) async fn node_info(
         validator: state.network.is_validator(),
         admin_delegated: state.network.is_admin_delegated(),
         network_name,
-        own_network: state.admin_trust.document().primary.pubkey
+        own_network: state.admin_trust.document().principal().pubkey
             == state.authority_principal.pubkey,
         // Retired with standby (plan 3.4); kept for older interfaces.
         standby_network: None,
@@ -598,7 +598,7 @@ pub(super) async fn local_is_primary(state: &GatewayState) -> bool {
     state
         .admin_trust
         .effective_authority(&state.authority_principal, profile)
-        == Some(crate::admin_trust::EffectiveAuthority::Principal)
+        == Some(crate::network_authority::EffectiveAuthority::Principal)
 }
 
 #[derive(Debug, Serialize)]
@@ -2117,7 +2117,7 @@ pub(super) async fn save_quic(
 /// A secondary admin's switch: the principal decides for the network, and
 /// this node applies the answer to itself right away.
 async fn forward_cluster_logs_to_principal(state: &GatewayState, enabled: bool) -> Response {
-    let primary = state.admin_trust.current_primary();
+    let primary = state.admin_trust.principal();
     let Some(principal) = crate::admin::principal_peer_for(&state.network, &primary).await else {
         return (
             StatusCode::BAD_GATEWAY,
@@ -2230,12 +2230,9 @@ async fn forward_network_chat_to_primary(
     state: &GatewayState,
     req: &SaveNetworkChatRequest,
 ) -> Response {
-    let primary = state.admin_trust.current_primary();
+    let primary = state.admin_trust.principal();
     let Some(peer) = state.all_peers().await.into_iter().find(|peer| {
-        peer.node_id == primary.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(primary.peer_id.as_str())
-            && peer.pubkey == primary.pubkey
+        peer.pubkey == primary.pubkey
             && peer.gateway_port.is_some()
     }) else {
         return bad_request("the principal node is not available to decide the network Chat");

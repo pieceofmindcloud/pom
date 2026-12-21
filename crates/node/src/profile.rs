@@ -8,7 +8,7 @@ use std::fmt;
 /// `Visitor` is a proxy that only routes inference requests to the workers
 /// and never holds a model nor makes an administrative call. `Admin` is a
 /// worker whose authority the trust chain confirms - the profile alone
-/// grants none (`AdminTrust::effective_authority`).
+/// grants none (`NetworkAuthority::effective_authority`).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeProfile {

@@ -1328,6 +1328,35 @@ the details card, with Details opening `EngineFailureDialog` - the engine,
 attempts, the whole message, the engine's last log lines and a copy button
 (`components/EngineFailure.tsx`). See `deployment.md`, "Why a load failed".
 
+## Branding (Business Pack)
+
+An operator with the Business Pack (the logs plugin, licensed with its
+`request_logs` feature) can show a machine's panel under their own identity:
+the logs plugin's Settings > Branding screen saves a product name, a tagline,
+a square mark and a logo per theme on the node (`webui/branding.rs`,
+`http-api.md`, `branding`). The node serves them at `GET /api/public/branding`
+only while the license is active, so the gate is the node's, not the screen's:
+without the license every page draws the product's own identity, and what was
+saved stays on disk for when the license comes back.
+
+The panel applies it before its first render (`main.tsx`, `lib/brand.ts`):
+the browser's last copy at once, or the node's answer within 1.5 s, and a
+changed branding remounts the app. Under a branding:
+
+- `brand.name`, `brand.tagline`, the logos and the mark are the operator's
+  (`applyBranding`), and so are the tab title and favicon. The slug is not:
+  it names the browser's saved preferences.
+- Every message names the branded product: `i18n/locales.ts` reads POM and
+  PoM as `{brand}` in each template (plugins' catalogs included).
+- The sign-in, password and first run screens, the Chat's opening screen, the
+  missing-piece puzzle, the network backdrop and the POM menu draw the
+  operator's art (`brandArt`, `brandMarkImage`); the Chat's opening line is
+  the tagline instead of the P-O-M phrases.
+
+The binary, the configuration file, the environment variables, the GGUF
+metadata, the network's records and the desktop apps keep `brand.json`'s
+identity: branding is a property of one machine's panel.
+
 ## Chat
 
 ### Talking to an ACP agent

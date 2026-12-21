@@ -163,6 +163,8 @@ const PLUGIN_ICONS: Readonly<Record<string, LucideIcon>> = {
   cpu: Cpu,
   activity: Activity,
   search: Search,
+  "key-round": KeyRound,
+  palette: Palette,
 };
 
 function pluginIcon(name?: string | null): LucideIcon {

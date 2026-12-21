@@ -50,6 +50,9 @@
  * and `plugin(code).llm.turn`, one micro-turn of a full-duplex voice call on
  * the model the Chat would use, whatever engine serves it (`lib/chatEngine.ts`,
  * `POST /v1/turn`).
+ * Version 17 adds `api.del` and `api.postRaw` (a file as the body) and
+ * `branding` (`current()`, `reload()`): the panel's branding, which the logs
+ * plugin's Branding screen edits (`lib/brand.ts`).
  */
 import * as React from "react";
 import * as ReactDOM from "react-dom";
@@ -61,8 +64,8 @@ import { Modal } from "../components/Confirm";
 import { TelemetryLine, type TelemetryLineProps } from "../components/TelemetryLine";
 import { Markdown } from "../components/Markdown";
 import { Terminal } from "../components/Terminal";
-import { api } from "./api";
-import { storageKey } from "./brand";
+import { api, postRaw } from "./api";
+import { brand, isBranded, reloadBranding, storageKey } from "./brand";
 import { useCluster } from "./queries";
 import { useTheme } from "./theme";
 import { useI18n } from "../i18n/provider";
@@ -77,7 +80,7 @@ import {
 } from "./pluginEvents";
 import { signalPluginReady } from "./pluginReady";
 
-export const PLUGIN_HOST_VERSION = 16;
+export const PLUGIN_HOST_VERSION = 17;
 
 /**
  * Compatibility for plugins built against host version 2, which rendered the
@@ -99,7 +102,12 @@ export function buildPluginHost() {
     format,
     components: { Modal, ExecutionTelemetry: ExecutionTelemetryCompat, TelemetryLine, Markdown, Terminal },
     hooks: { useI18n, useTheme, useCluster },
-    api: { get: api.get, post: api.post },
+    api: { get: api.get, post: api.post, del: api.del, postRaw },
+    /** The panel's branding: what is on screen, and read it again after a save. */
+    branding: {
+      current: () => ({ custom: isBranded(), name: brand.name, tagline: brand.tagline }),
+      reload: reloadBranding,
+    },
     storageKey,
     /** Events and commands contract between POM and plugins. */
     protocol: {

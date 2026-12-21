@@ -15,6 +15,7 @@ import { Button, Input, PageHeader, Panel, PanelHeader } from "../components/ui"
 import { FIXED_ON_DOCK, removeFromDock, showInDock, useDockPrefs } from "../lib/dockPrefs";
 import { SystemAppIcon, systemApps, useMenuSections } from "../components/pieces/systemApps";
 import markOnDark from "../assets/pom-mark-dark.png";
+import { brandArt } from "../lib/brand";
 import { useI18n } from "../i18n/provider";
 import { useToast } from "../lib/toast";
 import { isDemoUser } from "../lib/session";
@@ -144,7 +145,7 @@ export function Appearance() {
               </Tile>
               <Tile selected={choice.kind === "default" && choice.animation === "network"} label={t("appearance.network")} onClick={() => choose({ kind: "default", animation: "network" })}>
                 <span className="relative flex h-full w-full items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_50%,#140b2e_0%,#090616_60%,#030209_100%)]">
-                  <img src={markOnDark} alt="" className="relative h-10 w-auto opacity-90" />
+                  <img src={brandArt("dark") ?? markOnDark} alt="" className="relative h-10 w-auto opacity-90" />
                   <span className="absolute inset-3 rounded-full border border-iris/30" />
                   <span className="absolute left-3 top-4 h-1.5 w-1.5 rounded-full bg-aqua shadow-[0_0_8px] shadow-aqua" />
                   <span className="absolute bottom-4 right-5 h-1.5 w-1.5 rounded-full bg-iris shadow-[0_0_8px] shadow-iris" />

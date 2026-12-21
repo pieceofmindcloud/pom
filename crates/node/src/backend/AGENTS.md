@@ -482,6 +482,12 @@ boundary.
   `/api/ui/appearance*`): the choice, the operator's Unsplash key and the
   added images (raster only, sniffed by magic bytes, content-hash ids) under
   `<project root>/appearance/`. Contract in `http-api.md`.
+- `webui/branding.rs` - the panel's branding (Business Pack): name, tagline
+  and three images under `<project root>/branding/`, edited through the
+  `LocalOnly` `/api/ui/branding*` routes by the logs plugin's screen and
+  served publicly at `/api/public/branding*` only while the logs plugin's
+  `request_logs` feature is licensed (`branding_entitled`). Contract in
+  `http-api.md`.
 - `webui/https.rs` - the local CA for the interface (`LocalOnly`):
   `GET /api/ui/tls/ca` (fingerprint, trust state, a past refusal, whether this
   request may install), `GET /api/ui/tls/ca.crt` (the public certificate as a

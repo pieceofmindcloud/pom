@@ -1,4 +1,4 @@
-import { brand } from "../lib/brand";
+import { brand, isBranded } from "../lib/brand";
 import IntlMessageFormat from "intl-messageformat";
 import messagesCsv from "./messages.csv?raw";
 
@@ -101,11 +101,28 @@ for (const locale of SUPPORTED_LOCALES) {
   }
 }
 
+/**
+ * Under an operator's branding (`lib/brand.ts`) the product's name in a
+ * message, written POM or PoM, reads as `{brand}`, so every text - plugins'
+ * included - names the branded product. The formatters are dropped when the
+ * branding changes.
+ */
+const PRODUCT_NAME = /\b(?:POM|PoM)\b/g;
+let formattersBranded = false;
+
+export function brandedTemplate(message: string): string {
+  return isBranded() ? message.replace(PRODUCT_NAME, "{brand}") : message;
+}
+
 function formatter(locale: Locale, key: string, message: string): IntlMessageFormat {
+  if (formattersBranded !== isBranded()) {
+    messageFormatters.clear();
+    formattersBranded = isBranded();
+  }
   const cacheKey = `${locale}:${key}`;
   const cached = messageFormatters.get(cacheKey);
   if (cached) return cached;
-  const created = new IntlMessageFormat(message, locale);
+  const created = new IntlMessageFormat(brandedTemplate(message), locale);
   messageFormatters.set(cacheKey, created);
   return created;
 }

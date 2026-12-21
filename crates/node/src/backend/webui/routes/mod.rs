@@ -440,6 +440,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // The panel's branding (Business Pack) is this machine's own screens,
+    // its operator's whatever the role (`webui/branding.rs`).
+    RouteRule {
+        prefix: "/api/ui/branding",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // The first run guide belongs to whoever sits at this machine.
     RouteRule {
         prefix: "/api/ui/guide",

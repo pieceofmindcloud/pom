@@ -9,6 +9,7 @@ import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
 import { BrandLanguageSwitch } from "./BrandLanguageSwitch";
 import pomMark from "../assets/pom-mark-dark.png";
+import { brand, brandArt, brandSubtitle, isBranded } from "../lib/brand";
 
 /** The node's own rule (`admin_password_weakness`), checked here as the person types. */
 export const PASSWORD_MIN_CHARS = 10;
@@ -97,8 +98,8 @@ export function ChangePassword() {
       <BrandLanguageSwitch />
       <section className="pom-login-panel pom-setup-panel pom-setup-scope">
         <header className="pom-setup-brand">
-          <img className="pom-login-mark pom-setup-mark" src={pomMark} alt="POM" width={815} height={320} />
-          <p className="pom-login-sub pom-setup-sub">PIECE OF MIND</p>
+          <img className="pom-login-mark pom-setup-mark" src={brandArt("dark") ?? pomMark} alt={isBranded() ? brand.name : "POM"} width={815} height={320} />
+          <p className="pom-login-sub pom-setup-sub">{brandSubtitle()}</p>
         </header>
         <form onSubmit={(event) => void onSubmit(event)}>
           <div className="min-h-[200px]">

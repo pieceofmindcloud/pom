@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useEffect, useState } from "react";
 import markOnDark from "../assets/pom-mark-dark.png";
 import markOnLight from "../assets/pom-mark-light.png";
+import { brand, brandArt, brandSubtitle, isBranded } from "../lib/brand";
 import { useTheme } from "../lib/theme";
 
 /**
@@ -73,8 +74,8 @@ export function ChatHero({ children }: { children?: React.ReactNode }) {
     >
       <motion.img
         className="pom-chat-hero-mark"
-        src={theme === "dark" ? markOnDark : markOnLight}
-        alt="POM"
+        src={brandArt(theme) ?? (theme === "dark" ? markOnDark : markOnLight)}
+        alt={isBranded() ? brand.name : "POM"}
         width={815}
         height={320}
         data-testid="chat-hero-mark"
@@ -82,6 +83,19 @@ export function ChatHero({ children }: { children?: React.ReactNode }) {
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: MARK_DELAY, duration: MARK_RISE, ease: [0.16, 1, 0.3, 1] }}
       />
+      {/* Under an operator's branding the line is its tagline, still: the
+          phrases spell P, O and M. */}
+      {isBranded() ? (
+        <motion.p
+          initial={still ? false : { opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: AFTER_MARK, duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
+          className="pom-chat-hero-sub"
+          data-testid="chat-hero-phrase"
+        >
+          {brandSubtitle()}
+        </motion.p>
+      ) : (
       <motion.p
         initial={still ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
@@ -101,6 +115,7 @@ export function ChatHero({ children }: { children?: React.ReactNode }) {
           </span>
         ))}
       </motion.p>
+      )}
       <motion.span
         initial={still ? false : { opacity: 0 }}
         animate={{ opacity: 1 }}

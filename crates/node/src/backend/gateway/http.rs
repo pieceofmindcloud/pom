@@ -20,6 +20,14 @@ pub(crate) fn build_app(state: GatewayState) -> Router {
             axum::routing::any(crate::user_session::auth_http),
         )
         .route("/api/public/network", get(public_network))
+        .route(
+            crate::webui::PUBLIC_BRANDING_PATH,
+            get(crate::webui::public_branding),
+        )
+        .route(
+            "/api/public/branding/images/:slot",
+            get(crate::webui::public_branding_image),
+        )
         .route("/api/public/networks", get(public_networks))
         .route("/api/public/networks/locate", get(locate_public_network))
         .route(

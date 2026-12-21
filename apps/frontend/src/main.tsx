@@ -8,6 +8,7 @@ import { ProfileProvider } from "./lib/profile";
 import { ThemeProvider } from "./lib/theme";
 import { ToastProvider } from "./lib/toast";
 import { LocaleProvider } from "./i18n/provider";
+import { applyBranding, cachedBranding, onBrandingChange, refreshBranding } from "./lib/brand";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,26 +34,55 @@ if (pathname !== BASENAME && !pathname.startsWith(`${BASENAME}/`)) {
   window.location.replace(`${BASENAME}${pathname}${search}${hash}`);
 }
 
-createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <LocaleProvider>
-        <ProfileProvider>
-          <ThemeProvider>
-            <ToastProvider>
-              {/* Opt in to the v7 behaviour now: it is what this app already
-                  assumes, and it keeps the dev console free of deprecation
-                  noise so a real warning stands out. */}
-              <BrowserRouter
-                basename={BASENAME}
-                future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
-              >
-                <App />
-              </BrowserRouter>
-            </ToastProvider>
-          </ThemeProvider>
-        </ProfileProvider>
-      </LocaleProvider>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+/*
+ * The operator's branding (Business Pack, `lib/brand.ts`) is applied before the
+ * first render: from this browser's last copy at once, else after the node
+ * answers (bounded wait). A branding that changed since redraws the app.
+ */
+const root = createRoot(document.getElementById("root")!);
+let generation = 0;
+
+function render() {
+  root.render(
+    <StrictMode key={generation}>
+      <QueryClientProvider client={queryClient}>
+        <LocaleProvider>
+          <ProfileProvider>
+            <ThemeProvider>
+              <ToastProvider>
+                {/* Opt in to the v7 behaviour now: it is what this app already
+                    assumes, and it keeps the dev console free of deprecation
+                    noise so a real warning stands out. */}
+                <BrowserRouter
+                  basename={BASENAME}
+                  future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+                >
+                  <App />
+                </BrowserRouter>
+              </ToastProvider>
+            </ThemeProvider>
+          </ProfileProvider>
+        </LocaleProvider>
+      </QueryClientProvider>
+    </StrictMode>,
+  );
+}
+
+onBrandingChange(() => {
+  generation += 1;
+  render();
+});
+
+const cached = cachedBranding();
+if (cached) {
+  applyBranding(cached);
+  render();
+  void refreshBranding().then((changed) => {
+    if (changed) {
+      generation += 1;
+      render();
+    }
+  });
+} else {
+  void refreshBranding().finally(render);
+}

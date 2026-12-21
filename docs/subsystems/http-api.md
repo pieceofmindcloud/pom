@@ -1703,6 +1703,22 @@ content hash so the same bytes are one image, at most 48 per node;
 `GET appearance/images/:id` serves it with `nosniff`, `DELETE` removes it and
 a wallpaper that was it goes back to `default`. Kept under
 `<project root>/appearance/`),
+`branding` (the panel's branding, Business Pack, `LocalOnly`,
+`webui/branding.rs`, edited by the logs plugin's Branding screen: GET answers
+`{entitled, name, tagline, images, preview, defaults, limits}` also without
+the license; POST `{name, tagline}` - trimmed, no control characters, at most
+40 and 60 characters, empty goes back to the product's - and
+`POST branding/images/:slot` (slot `mark`, `logo_light` or `logo_dark`, the
+image as the raw body, up to 4 MB, PNG, JPEG, WebP, GIF or AVIF by its first
+bytes, never SVG) answer 403 `branding_requires_business_pack` unless the logs
+plugin is active with its `request_logs` feature; `DELETE branding/images/:slot`
+and `DELETE branding` (everything back to the product) work without it. Kept
+under `<project root>/branding/`. The public side is
+`GET /api/public/branding`, read by every page before sign-in: `{custom:
+false}` without the license or with nothing saved, else `{custom, name,
+tagline, images}` with one versioned link per image, served by
+`GET /api/public/branding/images/:slot` with `nosniff` and a 5 minute cache,
+404 without the license),
 `network/advertise-addr` (POST `{advertise_addr, advertise_only?}`, answers `advertise_only` and `advertise_only_restart`), `network/node-name` (POST `{node_name}`, at most 64
 characters and no control characters; empty goes back to the system hostname;
 it writes `node_name` to the config and renames the node live, answering

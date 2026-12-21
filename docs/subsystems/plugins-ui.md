@@ -207,6 +207,12 @@ served by that engine, and the serving plugin must declare the route in its
 installed manifest and running service. Route limits, quota and audit remain
 server-enforced. Other inference API keys still require an explicit
 `engine_scopes` grant.
+Version 17 adds `api.del(path)` and `api.postRaw(path, blob)` (a file as the
+request body, same credentials as `api.post`) and `branding` (`current()`,
+the name and tagline on screen and whether a branding is applied; `reload()`,
+which reads `/api/public/branding` again and redraws the panel when it
+changed). The logs plugin's Branding screen uses them (`http-api.md`,
+`branding`; `web-ui.md`, "Branding").
 
 The plugin's CSS uses the same color tokens (CSS variables) as POM.
 

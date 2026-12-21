@@ -203,19 +203,15 @@ last):
   `GET /api/ui/network/admissions` lists the requests with each candidate's
   declared hardware, measured latency and whether it connects through a relay,
   and `POST /api/ui/network/admissions` (`{node_id, decision}` with `approve`,
-  `reject` or `forget`) decides one. The list is the principal's, because the
-  lobby and the key rotation on a departure are: a secondary admin reads it
-  from the principal (`POST /api/internal/membership/roster`, kept as a
-  mirror every 30 s by `webui::spawn_roster_keeper`, which persists it in
-  `pom.db` so a secondary that restarts while the principal is offline keeps
-  the member list) and sends its decision
-  there (`POST /api/internal/membership/decide`), so with the principal
-  offline a secondary sees its last copy and cannot approve or reject. `forget`
-  on an approved machine is a ban, and needs no principal: the admin who
-  decides it signs a revocation (`webui::ban`, below) before anything else, so
-  it holds even when forwarding to the principal fails (the answer is then the
-  mirror). The principal also takes the member off its list and rotates the
-  key. An admin is not removed this way (`409 admin_target`). A browser's
+  `reject` or `forget`) decides one, on any admin, the principal offline
+  included. The list lives in the admins' shared database of the network
+  (`crate::network_db`, one SQLite file per network on each admin): a
+  decision is a signed row, pushed within a second to the admins in sight
+  (`POST /api/internal/network/rows`, admins only) and caught up by a digest
+  exchange with one admin every 30 s (`POST /api/internal/network/digest`).
+  `forget` on an approved machine is a ban: the admin who decides it also
+  signs a revocation (`webui::ban`, below). When the principal takes in a
+  row that ends a membership it rotates the key. An admin is not removed this way (`409 admin_target`). A browser's
   `Bearer` connection key (`ConnectionAuth`) is checked with
   `connection_key_accepted`, so the old key still opens the screens during a
   rotation's grace: the panel picks up the new key only on its next

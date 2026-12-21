@@ -1645,7 +1645,6 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
         args.auth.clone(),
         args.network_chat_enabled,
     );
-    network_chat.load_admissions();
     let (audit_tx, audit_rx) = mpsc::channel(reqlog::AUDIT_TRANSPORT_QUEUE_CAPACITY);
     audit.start_replication(net.clone(), audit_tx);
 
@@ -1845,7 +1844,8 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::webui::spawn_member_list_keeper(gw_state.clone());
     crate::webui::spawn_membership_keeper(gw_state.clone());
     crate::home_statement::spawn_keeper(gw_state.clone());
-    crate::webui::spawn_roster_keeper(gw_state.clone());
+    crate::webui::network_sync::ensure_shared(&gw_state);
+    crate::webui::network_sync::spawn_network_sync(gw_state.clone());
     crate::webui::spawn_revocation_keeper(gw_state.clone());
     crate::webui::spawn_remote_revocation_keeper(gw_state.clone());
     crate::webui::spawn_visitor_expiry(gw_state.clone());

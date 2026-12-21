@@ -1160,9 +1160,8 @@ pub(crate) async fn caller_may_consume(
 
 /// Whether an admin vouched that `peer` was admitted as a worker, rather
 /// than taking the peer's word for it. Since phase B the **roster** decides
-/// when it names the member: an approval on the admission list - the
-/// principal's own, or its mirror on a secondary (`spawn_roster_keeper`,
-/// persisted since B1) - newer than the node's last ban. Since phase C what
+/// when it names the member: an approval on the admission list every admin
+/// holds (`webui::network_sync`) - newer than the node's last ban. Since phase C what
 /// the local roster cannot name is decided by the roster's word carried to
 /// this node: a **vouch** - an admin's signature of the roster entry, kept
 /// fresh for every member by `spawn_vouch_keeper` and persisted beside the

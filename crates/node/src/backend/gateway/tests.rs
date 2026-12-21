@@ -4707,7 +4707,36 @@ pub(crate) mod testkit {
         state.admin_trust = Arc::new(admin_trust);
         state.cluster_logs.set_admin_receiver(true);
         state.audit.set_admin_receiver(true);
+        reattach_shared(&state);
         state
+    }
+
+    /// Gives `chat` an in-memory shared database of `authority`'s network,
+    /// as `webui::network_sync::ensure_shared` gives an admin a file.
+    pub(crate) fn attach_shared_in_memory(
+        chat: &crate::network_chat::NetworkChat,
+        authority: &crate::network_authority::NetworkAuthority,
+        signing_key: &Arc<ed25519_dalek::SigningKey>,
+        me: &crate::network_authority::AuthorityPrincipal,
+    ) {
+        let Some(net) = authority.network_id() else { return };
+        chat.attach_shared(Arc::new(crate::network_db::SharedStore::new(
+            crate::network_db::NetworkDb::in_memory(net).expect("in-memory network db"),
+            authority.clone(),
+            signing_key.clone(),
+            me.clone(),
+        )));
+    }
+
+    /// After a test swapped `state.admin_trust`: a fresh shared database of
+    /// the new network.
+    pub(crate) fn reattach_shared(state: &GatewayState) {
+        attach_shared_in_memory(
+            &state.network_chat,
+            &state.admin_trust,
+            &state.authority_signing_key,
+            &state.authority_principal,
+        );
     }
 
     /// A secondary admin with a valid trust chain, used to
@@ -4824,6 +4853,8 @@ pub(crate) mod testkit {
         }));
         let (network_chat, _) =
             crate::network_chat::NetworkChat::new(database.clone(), auth.clone(), false);
+        let authority_signing_key = Arc::new(authority_signing_key);
+        attach_shared_in_memory(&network_chat, &admin_trust, &authority_signing_key, &authority_principal);
         let plugins = crate::plugins::PluginManager::runtime(node_id);
         let pom_core_update = crate::pom_core_update::PomCoreUpdater::runtime(plugins.clone());
         GatewayState {
@@ -4860,7 +4891,7 @@ pub(crate) mod testkit {
             gateway_port: 8080,
             auth,
             admin_trust: Arc::new(admin_trust),
-            authority_signing_key: Arc::new(authority_signing_key),
+            authority_signing_key,
             authority_principal,
             admin_sessions: Arc::new(tokio::sync::Mutex::new(Default::default())),
             transfers: Default::default(),

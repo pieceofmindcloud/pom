@@ -149,14 +149,14 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             | "/api/internal/admin-trust/reconcile"
             | "/api/internal/admin-trust/complete-transfer"
             | "/api/internal/admin-trust/chain"
-            // The relay passes a member fetches from an admin, the admission list a
-            // secondary admin reads from the principal, the revocation
+            // The relay passes a member fetches from an admin, the revocation
             // exchange and the roster-vouch exchange (`webui/membership.rs`).
             | "/api/internal/membership/relays"
-            | "/api/internal/membership/roster"
-            | "/api/internal/membership/decide"
             | "/api/internal/membership/revocations"
             | "/api/internal/membership/vouches"
+            // The admins' shared database sync (`webui/network_sync.rs`).
+            | "/api/internal/network/rows"
+            | "/api/internal/network/digest"
             // The membership feed: a member's long-lived stream from an
             // admin (`webui/membership_feed.rs`), signed like the exchanges.
             | "/api/internal/membership/feed"

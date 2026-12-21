@@ -1907,8 +1907,8 @@ it.
 
 **Admission.** A machine joins a network by asking, and an admin decides
 later. `Admission { identity, card, role }` on the lobby protocol records the
-request on the principal (`NetworkChat::request_admission`, persisted in
-`local_settings` as `lobby_admissions`, at most 128); `role` must be one the
+request on the principal (`NetworkChat::request_admission`, persisted in the
+admins' shared database of the network, `crate::network_db`, at most 512); `role` must be one the
 network currently accepts. Every answer to that machine's `Post`, `Fetch` and
 `Admission` then carries `admission: { status, role, grant }`. The grant - the
 trust document, the **connection key**, the relay keys and the network's

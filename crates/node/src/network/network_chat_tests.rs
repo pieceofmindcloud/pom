@@ -268,6 +268,21 @@ async fn the_member_list_takes_admitted_peers_and_keeps_out_one_that_just_left()
     .unwrap();
     let auth = std::sync::Arc::new(tokio::sync::RwLock::new(config));
     let (chat, _receiver) = super::network_chat::NetworkChat::new(database.clone(), auth, true);
+    // The list lives in the admins' shared database of the network.
+    let key = std::sync::Arc::new(ed25519_dalek::SigningKey::from_bytes(&[5; 32]));
+    let me = crate::network_authority::AuthorityPrincipal::from_signing_key("me", "peer", &key);
+    let authority =
+        crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(me.clone(), &key).unwrap();
+    let shared_path = path.with_extension("network.db");
+    let store = || {
+        std::sync::Arc::new(crate::network_db::SharedStore::new(
+            crate::network_db::NetworkDb::open(&shared_path, authority.network_id().unwrap()).unwrap(),
+            authority.clone(),
+            key.clone(),
+            me.clone(),
+        ))
+    };
+    chat.attach_shared(store());
     use crate::config::EnrollmentRole::{Visitor, Worker};
     use crate::network_lobby::AdmissionStatus;
 
@@ -303,9 +318,11 @@ async fn the_member_list_takes_admitted_peers_and_keeps_out_one_that_just_left()
         )),
         true,
     );
-    reloaded.load_admissions();
+    reloaded.attach_shared(store());
     assert!(reloaded.admission_of("candidate").is_some());
+    assert!(reloaded.admission_of("old-member").is_none());
     let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(shared_path);
 }
 
 #[test]

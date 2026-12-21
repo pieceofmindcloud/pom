@@ -392,8 +392,8 @@ boundary.
   through `GET /api/ui/node`. Infer nodes can read a local-only network view;
   a role never changes in place. A secondary admin keeps management access
   but cannot promote another admin, and is not the principal: it decides
-  admissions and removes workers and visitors, but the admission list stays
-  on the principal, which it reads and sends its decisions to.
+  admissions and removes workers and visitors on the admission list every
+  admin holds in the shared database (`webui/network_sync.rs`).
 - `deploy/` - `/api/ui/deploy/*` + `POST /api/ui/undeploy`, split into
   `mod.rs`, `routes.rs`, `types.rs`, `survey.rs`, `planning.rs`, `preview.rs`,
   `launch.rs`, `lifecycle.rs`, `node.rs` and test fragments: the capacity survey,
@@ -449,10 +449,23 @@ boundary.
   (`serve::PeerAddr`) because it opens the system dialog of the node's own
   machine. The CA is `network/web_ca.rs`, the installers `src/trust_store.rs`.
 - `webui/sidecars.rs` - `GET/POST /api/ui/model-sidecar-links`: the
-  principal's model -> projector / MTP draft links (`model_sidecar_links` in
-  `pom.db`). A secondary reads them from the principal and keeps the last copy
-  (`stale`), and forwards a save there. `load_sidecar_links` is what the deploy
-  preview and launch read.
+  principal's model -> projector / MTP draft links, a table of the admins'
+  shared database (`network_db::SIDECAR_LINKS`), so every admin reads them
+  locally; a node that is not an admin reads them from the principal
+  (`stale` when it cannot), and a secondary forwards a save there.
+  `load_sidecar_links` is what the deploy preview and launch read.
+- `webui/network_sync.rs` - the admins' shared database of each network
+  (`crate::network_db`): `ensure_shared` opens it on an admin (the own
+  network's `.<slug>-network-<id>.db` at the project root, a remote one's
+  `networks/<id>/network.db`) and removes it when the node stops being one;
+  `spawn_network_sync` pushes the rows written here every second to the
+  admins in sight (`POST /api/internal/network/rows`, `internal_rows`), and
+  every 30 s writes the principal's roster and card rows and trades digests
+  with one admin (`POST /api/internal/network/digest`, `sync_with`), rows
+  only when they differ. `merge_rows` takes another admin's rows (adopting a
+  newer roster or card first), reloads the admission list and acts on it: a
+  member no longer approved loses its connections, and the principal
+  rotates the key. Both routes refuse a caller that is not an admin.
 - `deploy/sidecars.rs` - `attach_sidecars` fills `Plan.sidecars`: the
   compatible files of the network with every holder, the projector of the step
   that reads the prompt (`vision_reader`: the head under llama.cpp, the last stage
@@ -570,15 +583,11 @@ boundary.
   vouch naming this node yet), `connected` (the roster vouches this node) -
   with `since` (unix seconds, when the phase
   started), `last_error`, `peers` (other live peers in sight) and
-  `admin_in_sight`. On a secondary admin,
-  `spawn_roster_keeper` mirrors the principal's admission list
-  (`internal_roster`, persisted in `pom.db`'s `local_settings` so a restart
-  while the principal is offline keeps the member list), and
-  `forward_decision` sends its admission decisions
-  to the principal (`internal_decide`, applied by `apply_decision`, which
-  refuses to remove an admin). `NetworkChat::admitted_role` reads the own
-  list and the mirror, ignoring an approval not newer than the member's last
-  ban. `ban` signs a revocation on any admin and pushes it to every peer
+  `admin_in_sight`. Every admin holds the admission list in the shared
+  database (`webui/network_sync.rs`) and decides on it itself
+  (`apply_decision`, which refuses to remove an admin).
+  `NetworkChat::admitted_role` reads it, ignoring an approval not newer than
+  the member's last ban. `ban` signs a revocation on any admin and pushes it to every peer
   (`push_revocations`); `internal_revocations` merges a caller's list and
   answers with its own, and `spawn_revocation_keeper` trades lists with one
   admin per tick. `on_revoked` makes the principal forget the member and

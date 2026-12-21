@@ -31,6 +31,12 @@ pub fn authority_path() -> PathBuf {
         .unwrap_or_else(|_| project_root().join(authority_filename()))
 }
 
+/// The admins' shared database of the own network (`network_db.rs`), named
+/// by the network's id. A remote network's lives in its membership folder.
+pub fn network_db_path(net: &crate::memberships::NetworkId) -> PathBuf {
+    project_root().join(format!(".{}-network-{}.db", crate::brand::slug(), net.0))
+}
+
 /// The trust chain file of the builds before the network key identity
 /// (2026-12-20). Only removed at startup, never read.
 pub fn retired_trust_filename() -> String {

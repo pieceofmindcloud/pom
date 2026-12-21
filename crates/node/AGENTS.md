@@ -393,7 +393,7 @@ ledgers beside the file (`<file>.replay.json`, `.revocations.json`,
 rename).
 
 `network_db.rs` is what the admins of one network share (same spec, 4.6;
-not opened by the node yet, plan 3.5): one SQLite file per network and per admin,
+opened and synced by `backend/webui/network_sync.rs`): one SQLite file per network and per admin,
 one `rows` table of signed rows (`SharedRow`: table, key, JSON value,
 `updated_at` in ms, author, signature). `may_write` is the rule - the
 admission list any admin's, `roster`/`card`/`settings`/`sidecar_links` the
@@ -402,7 +402,13 @@ future; `merge` keeps the newer per key, the author key breaking ties;
 `digest`, `versions`, `newer_than`, `wanted_from` and `rows_for` drive the
 exchange. `local_seen` holds this admin's own `last_seen_at`, never synced.
 Typed access: `admissions`, `set_admission`, `singleton`, `set_singleton`,
-`sidecar_links`, `set_sidecar_links` (a removed link is written as `null`).
+`sidecar_links`, `set_sidecar_links` (a removed link, like a removed
+admission, is written as `null`). `SharedStore` is one admin's handle: the
+database, the network's live authority and this node's key; it writes the
+admission list a `NetworkChat` holds (`store_admissions`), the sidecar links
+and, on the principal, the roster and card rows (`publish_principal_state`),
+queues what it wrote for the sync (`take_outbox`) and merges another
+admin's rows, adopting a newer roster or card first (`merge`).
 
 `memberships.rs` holds the networks a node joined besides its own (spec
 `docs/superpowers/specs/2026-11-28-multi-network-membership-design.md`):

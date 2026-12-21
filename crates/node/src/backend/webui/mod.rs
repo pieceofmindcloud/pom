@@ -184,6 +184,7 @@ mod membership_feed;
 mod network_watch;
 pub(crate) mod network;
 mod networks;
+pub(crate) mod network_sync;
 mod params;
 mod routes;
 mod setup;

@@ -11,9 +11,6 @@
 //! Data one admin observes (`last_seen_at`) stays in a local table, never
 //! synced.
 
-// Wired into the node by phase 3 of the plan.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use crate::network_authority::AuthorityPrincipal;
 use crate::memberships::NetworkId;
 use crate::network_authority::{sign_bytes, verify_bytes, AuthorityDocument};
@@ -442,7 +439,7 @@ impl NetworkDb {
     /// admin's own sightings.
     pub(crate) fn admissions(&self) -> Result<Vec<crate::network_lobby::AdmissionRecord>> {
         let mut records = Vec::new();
-        for row in self.table(ADMISSIONS)? {
+        for row in self.table(ADMISSIONS)?.into_iter().filter(|row| row.value != "null") {
             let mut record: crate::network_lobby::AdmissionRecord = row.parse()?;
             record.last_seen_at = self.seen(&record.node_id)?;
             records.push(record);
@@ -450,8 +447,9 @@ impl NetworkDb {
         Ok(records)
     }
 
+    #[cfg(test)]
     pub(crate) fn admission(&self, node_id: &str) -> Result<Option<crate::network_lobby::AdmissionRecord>> {
-        let Some(row) = self.get(ADMISSIONS, node_id)? else {
+        let Some(row) = self.get(ADMISSIONS, node_id)?.filter(|row| row.value != "null") else {
             return Ok(None);
         };
         let mut record: crate::network_lobby::AdmissionRecord = row.parse()?;
@@ -459,6 +457,7 @@ impl NetworkDb {
         Ok(Some(record))
     }
 
+    #[cfg(test)]
     /// Writes one member's record. `last_seen_at` is kept locally, not
     /// signed into the row.
     pub(crate) fn set_admission(
@@ -476,10 +475,12 @@ impl NetworkDb {
         self.write(signing_key, author, document, ADMISSIONS, &record.node_id, &shared)
     }
 
+    #[cfg(test)]
     pub(crate) fn singleton<T: serde::de::DeserializeOwned>(&self, table: &str) -> Result<Option<T>> {
         self.get(table, "")?.map(|row| row.parse()).transpose()
     }
 
+    #[cfg(test)]
     pub(crate) fn set_singleton<T: Serialize>(
         &self,
         signing_key: &SigningKey,
@@ -525,6 +526,156 @@ impl NetworkDb {
             written.push(self.write(signing_key, author, document, SIDECAR_LINKS, &key, link)?);
         }
         Ok(written)
+    }
+}
+
+/// One network's shared database as this admin writes it: the database, the
+/// network's live authority (the roster a write is checked against), this
+/// node's key, and the rows written here that still have to reach the other
+/// admins (`take_outbox`, drained every second by `webui::network_sync`).
+pub(crate) struct SharedStore {
+    db: NetworkDb,
+    authority: crate::network_authority::NetworkAuthority,
+    signing_key: Arc<SigningKey>,
+    me: AuthorityPrincipal,
+    outbox: Mutex<Vec<SharedRow>>,
+}
+
+impl SharedStore {
+    pub(crate) fn new(
+        db: NetworkDb,
+        authority: crate::network_authority::NetworkAuthority,
+        signing_key: Arc<SigningKey>,
+        me: AuthorityPrincipal,
+    ) -> Self {
+        Self {
+            db,
+            authority,
+            signing_key,
+            me,
+            outbox: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub(crate) fn db(&self) -> &NetworkDb {
+        &self.db
+    }
+
+    fn queue(&self, rows: Vec<SharedRow>) {
+        if rows.is_empty() {
+            return;
+        }
+        self.outbox.lock().expect("outbox lock").extend(rows);
+    }
+
+    /// The rows written here since the last call.
+    pub(crate) fn take_outbox(&self) -> Vec<SharedRow> {
+        std::mem::take(&mut *self.outbox.lock().expect("outbox lock"))
+    }
+
+    /// Writes `value` signed as this admin and queues it for the others.
+    pub(crate) fn write<T: Serialize>(&self, table: &str, key: &str, value: &T) -> Result<SharedRow> {
+        let row = self.db.write(
+            &self.signing_key,
+            &self.me,
+            &self.authority.document(),
+            table,
+            key,
+            value,
+        )?;
+        self.queue(vec![row.clone()]);
+        Ok(row)
+    }
+
+    /// Makes the database hold `records` as the admission list: writes
+    /// each record whose shared part changed, and removes (a `null` row)
+    /// each one no longer listed. `last_seen_at` is noted locally.
+    pub(crate) fn store_admissions(&self, records: &[crate::network_lobby::AdmissionRecord]) -> Result<()> {
+        let shared_part = |record: &crate::network_lobby::AdmissionRecord| {
+            let mut record = record.clone();
+            record.last_seen_at = None;
+            record
+        };
+        let current = self.db.admissions()?;
+        for record in records {
+            if let Some(at) = record.last_seen_at {
+                self.db.note_seen(&record.node_id, at)?;
+            }
+            let unchanged = current
+                .iter()
+                .find(|held| held.node_id == record.node_id)
+                .is_some_and(|held| shared_part(held) == shared_part(record));
+            if !unchanged {
+                self.write(ADMISSIONS, &record.node_id, &shared_part(record))?;
+            }
+        }
+        for held in &current {
+            if !records.iter().any(|record| record.node_id == held.node_id) {
+                self.write(ADMISSIONS, &held.node_id, &serde_json::Value::Null)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces the sidecar link list (the principal's).
+    pub(crate) fn store_sidecar_links(&self, links: &[crate::catalog::SidecarLink]) -> Result<()> {
+        let rows = self.db.set_sidecar_links(
+            &self.signing_key,
+            &self.me,
+            &self.authority.document(),
+            links,
+        )?;
+        self.queue(rows);
+        Ok(())
+    }
+
+    /// On the principal: writes its roster and card where the database
+    /// holds older ones. Elsewhere does nothing.
+    pub(crate) fn publish_principal_state(&self) -> Result<()> {
+        let document = self.authority.document();
+        if document.key.0 != self.me.pubkey {
+            return Ok(());
+        }
+        let differs = |table: &str, value: &serde_json::Value| -> Result<bool> {
+            Ok(self
+                .db
+                .get(table, "")?
+                .and_then(|row| row.parse::<serde_json::Value>().ok())
+                .is_none_or(|held| &held != value))
+        };
+        let roster = serde_json::to_value(&document.roster)?;
+        if differs(ROSTER, &roster)? {
+            self.write(ROSTER, "", &roster)?;
+        }
+        if let Some(card) = document.card.as_ref() {
+            let card = serde_json::to_value(card)?;
+            if differs(CARD, &card)? {
+                self.write(CARD, "", &card)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes the rows another admin sent that verify and are newer, and
+    /// adopts a newer roster or card among them. Answers the rows taken.
+    pub(crate) fn merge(&self, rows: Vec<SharedRow>) -> Result<Vec<SharedRow>> {
+        // A roster row is checked against itself first: a newly promoted
+        // admin's rows only verify against the roster that names it.
+        for row in rows.iter().filter(|row| row.table == ROSTER || row.table == CARD) {
+            let document = self.authority.document();
+            if verify_row(row, &document, now_ms()).is_err() {
+                continue;
+            }
+            let adopted = if row.table == ROSTER {
+                row.parse().and_then(|roster| self.authority.adopt_roster(roster))
+            } else {
+                row.parse().and_then(|card| self.authority.adopt_card(card))
+            };
+            if let Err(error) = adopted {
+                tracing::debug!("a shared {} row was not adopted: {error:#}", row.table);
+            }
+        }
+        self.db.merge(rows, &self.authority.document())
     }
 }
 

@@ -189,7 +189,10 @@ Whisper's `level`.
    `tts.say` message and tool. Tests with a fake owner. Done on 2026-12-21
    (pom-plugin-whisper.cpp `bff4c92`, pom-plugin-tts `baaf4d2`), except the
    `say` MCP tool: an owner speaks with the `tts.say` message.
-2. Hermes as an owner, approvals by voice included.
+2. Hermes as an owner, approvals by voice included. Done on 2026-12-21
+   (pom-plugin-hermes `550afa7`): `voice_command` is listed like any tool,
+   since POM has no hidden tools; a spoken run raises no POM approval notice,
+   the approval is answered by voice.
 3. Jarvis on the hub when present, its own listener as the fallback.
 4. Hermes's own voice mode (its Webapp, voice notes from messaging platforms)
    on the network's speech: `stt.openai` and `tts.openai` pointed at the

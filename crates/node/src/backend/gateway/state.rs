@@ -1565,6 +1565,9 @@ pub(crate) async fn verify_control_request(
                 .into_response()
         }
     };
+    let body_refused = |error: anyhow::Error| {
+        debug!(issuer = %envelope.issuer.node_id, path = %path, "signed call refused: {error:#}");
+    };
     if crate::auth::validate_signed_control_metadata(&state, &parts.headers, &method, &path)
         .await
         .is_err()
@@ -1575,6 +1578,7 @@ pub(crate) async fn verify_control_request(
             &path,
             &bytes,
         )
+        .map_err(body_refused)
         .is_err()
     {
         return (

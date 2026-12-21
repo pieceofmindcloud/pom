@@ -789,6 +789,62 @@ async fn plan_by_delivery_time(
     Some((plan, estimate.return_mode))
 }
 
+/// The generations in flight on this gateway, by the machines of their plan.
+struct Running {
+    nodes: Vec<String>,
+    cancellation: crate::prefill::Cancellation,
+    tx: mpsc::Sender<GenEvent>,
+}
+
+fn running() -> &'static std::sync::Mutex<std::collections::HashMap<u64, Running>> {
+    static RUNNING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u64, Running>>> = std::sync::OnceLock::new();
+    RUNNING.get_or_init(Default::default)
+}
+
+/// A generation's entry in `running`, taken out when the generation ends.
+struct RunningGeneration(u64);
+
+impl RunningGeneration {
+    fn register(nodes: Vec<String>, cancellation: crate::prefill::Cancellation, tx: mpsc::Sender<GenEvent>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        running()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, Running { nodes, cancellation, tx });
+        Self(id)
+    }
+}
+
+impl Drop for RunningGeneration {
+    fn drop(&mut self) {
+        running().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// Ends every generation in flight whose plan runs through `node_id`, a
+/// machine the network just removed (`network_sync::settle_changes`): the
+/// client is told why and the rounds stop. Answers how many were stopped.
+pub(crate) fn stop_generations_through(node_id: &str) -> usize {
+    let stopped: Vec<Running> = {
+        let mut running = running().lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<u64> = running
+            .iter()
+            .filter(|(_, generation)| generation.nodes.iter().any(|node| node == node_id))
+            .map(|(id, _)| *id)
+            .collect();
+        ids.into_iter().filter_map(|id| running.remove(&id)).collect()
+    };
+    for generation in &stopped {
+        let _ = generation.tx.try_send(GenEvent::Failed(format!(
+            "machine {} of the pipeline was removed from the network",
+            crate::network::short(node_id)
+        )));
+        generation.cancellation.cancel();
+    }
+    stopped.len()
+}
+
 pub(super) async fn generate_stream_inner(
     input: GenerationInput,
     tx: mpsc::Sender<GenEvent>,
@@ -1473,6 +1529,14 @@ async fn generate_measured_stream(
         } else {
             "hub"
         },
+    );
+    // A ban or an expiry of a machine of this plan stops the generation at
+    // once (`stop_generations_through`), instead of letting the gateway
+    // drive rounds on a machine the network no longer admits.
+    let _running = RunningGeneration::register(
+        plan.steps.iter().map(|step| step.node_id.clone()).collect(),
+        cancellation.clone(),
+        tx.clone(),
     );
 
     let mut tokens_generated: u32 = 0;
@@ -3983,4 +4047,35 @@ pub async fn generate_blocking_with_stops(
     generate_blocking_output_with_stops(route, caller, input)
         .await
         .map(|(output, summary)| (output.text, summary))
+}
+
+#[cfg(test)]
+mod running_generation_tests {
+    use super::*;
+
+    /// A ban of a machine of the plan ends the generation with a reason the
+    /// client sees; a generation that does not run through it goes on, and
+    /// one that ended is no longer stopped.
+    #[tokio::test]
+    async fn a_removed_machine_stops_the_generations_through_it() {
+        let (tx, mut rx) = mpsc::channel(4);
+        let through = crate::prefill::Cancellation::new();
+        let guard = RunningGeneration::register(vec!["gw-test".into(), "banned-test".into()], through.clone(), tx);
+        let (other_tx, mut other_rx) = mpsc::channel(4);
+        let elsewhere = crate::prefill::Cancellation::new();
+        let _other = RunningGeneration::register(vec!["gw-test".into(), "kept-test".into()], elsewhere.clone(), other_tx);
+
+        assert_eq!(stop_generations_through("banned-test"), 1);
+        assert!(through.is_cancelled());
+        match rx.recv().await {
+            Some(GenEvent::Failed(message)) => assert!(message.contains("removed from the network"), "{message}"),
+            _ => panic!("the client is told why"),
+        }
+        assert!(!elsewhere.is_cancelled());
+        assert!(other_rx.try_recv().is_err());
+        assert_eq!(stop_generations_through("banned-test"), 0, "stopped once");
+        drop(guard);
+        drop(_other);
+        assert_eq!(stop_generations_through("kept-test"), 0, "an ended generation is not listed");
+    }
 }

@@ -203,12 +203,15 @@ fn an_envelope_from_an_admin_passes_and_a_strangers_does_not() {
     assert!(verify_control_envelope(&envelope, &document, "POST", "/y", b"{}").is_err());
     assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"[]").is_err());
 
-    let stranger = key(3);
+    // A member signs its calls too: the envelope proves who signed, and the
+    // route decides what that issuer may do.
+    let member = key(3);
     let envelope =
-        sign_control_envelope(&stranger, principal_of(&stranger), &document, "POST", "/x", b"{}")
+        sign_control_envelope(&member, principal_of(&member), &document, "POST", "/x", b"{}")
             .unwrap();
-    let error = verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").unwrap_err();
-    assert!(error.downcast_ref::<RosterBehind>().is_none());
+    assert!(verify_control_envelope(&envelope, &document, "POST", "/x", b"{}").is_ok());
+    assert!(!control_issuer_is_admin(&document, &envelope.issuer));
+    assert!(!roster_behind(&envelope, &document), "same roster: nothing to fetch");
 }
 
 #[test]
@@ -220,8 +223,9 @@ fn an_envelope_from_an_admin_this_node_does_not_know_yet_asks_for_the_roster() {
     let envelope =
         sign_control_envelope(&newer, principal_of(&newer), &issuer_view, "POST", "/x", b"{}")
             .unwrap();
-    let error = verify_control_envelope(&envelope, &receiver_view, "POST", "/x", b"{}").unwrap_err();
-    assert_eq!(error.downcast_ref::<RosterBehind>(), Some(&RosterBehind(1)));
+    assert!(verify_control_envelope(&envelope, &receiver_view, "POST", "/x", b"{}").is_ok());
+    assert!(roster_behind(&envelope, &receiver_view));
+    assert!(!roster_behind(&envelope, &issuer_view));
 }
 
 #[test]

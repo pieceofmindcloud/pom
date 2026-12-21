@@ -557,18 +557,12 @@ impl ControlEnvelope {
     }
 }
 
-/// A receiver whose roster is older than the issuer's and does not know the
-/// issuer: it should fetch the roster and check again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RosterBehind(pub(crate) u64);
-
-impl std::fmt::Display for RosterBehind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "the issuer holds a newer admin list (seq {})", self.0)
-    }
+/// Whether the receiver holding `document` should fetch the issuer's
+/// roster before it judges the call: the issuer is not an admin here and
+/// holds a newer roster, so it may be an admin promoted since.
+pub(crate) fn roster_behind(envelope: &ControlEnvelope, document: &AuthorityDocument) -> bool {
+    !control_issuer_is_admin(document, &envelope.issuer) && envelope.roster_seq > document.roster.seq
 }
-
-impl std::error::Error for RosterBehind {}
 
 pub(crate) fn sign_control_envelope(
     signing_key: &SigningKey,
@@ -644,14 +638,10 @@ pub(crate) fn verify_control_envelope_metadata(
     if (unix_now() - envelope.issued_at).abs() > CONTROL_WINDOW_SECS {
         bail!("control envelope outside the time window (clocks out of sync?)");
     }
-    verify_bytes(&envelope.issuer.pubkey, &envelope.message(), &envelope.signature)?;
-    if !control_issuer_is_admin(document, &envelope.issuer) {
-        if envelope.roster_seq > document.roster.seq {
-            return Err(RosterBehind(envelope.roster_seq).into());
-        }
-        bail!("the issuer is not an admin of the network");
-    }
-    Ok(())
+    // Who signed, not what it may do: a member signs its calls to an admin
+    // too (the feed, its entry, its relays), and the route's scope and the
+    // handler decide whether the issuer may make the call.
+    verify_bytes(&envelope.issuer.pubkey, &envelope.message(), &envelope.signature)
 }
 
 /// Founds the own network on this machine's key when there is no authority

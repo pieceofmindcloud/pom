@@ -1925,7 +1925,7 @@ mod tests {
             (Method::POST, "/api/ui/networks/custom"),
             (Method::POST, "/api/ui/network/join"),
             (Method::POST, "/api/ui/network-chat/lobby"),
-            (Method::GET, "/api/ui/network/trust-anchor"),
+            (Method::POST, "/api/ui/machine/backup"),
         ] {
             assert!(!user_may_call(&method, path, true), "{method} {path}");
         }

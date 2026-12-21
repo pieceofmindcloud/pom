@@ -127,10 +127,11 @@ Whisper, not a second microphone:
   speech run out, the person says a stop phrase, or says another target's
   wake word (the line moves there).
 - While the line is open Whisper tells the owner everything that happens on
-  it: `line.open {target, conversation}`, then each `utterance {text}` (the
-  sentence after a pause), and `line.closed {reason: released | silence |
-  stop | other_target}`. These go as `plugin.message` (so a backend owner such
-  as Hermes hears them) and on `pom-voice`.
+  it: `voice.line.open {target, conversation}`, then each `voice.utterance
+  {text}` (the sentence after a pause), and `voice.line.closed {reason:
+  released | silence | stop | other_target}`. These go as `plugin.message`
+  types (so a backend owner such as Hermes hears them) and on `pom-voice` as
+  `line.open`, `utterance` and `line.closed`.
 - With `live: true` Whisper also streams, on `pom-voice` only (a screen of the
   owner in the same tab), every tick: `partial {conversation, words, stable}`
   (the words the rolling window agrees on, `StreamAgreement`), `level {rms}`
@@ -185,7 +186,9 @@ Whisper's `level`.
 1. Whisper ear: slot, registry, Voice screen, dispatch and the open line,
    live partials included (porting the Jarvis listener's echo and
    hallucination guards and its `StreamAgreement`). TTS mouth: slot, queue,
-   `tts.say` message and tool. Tests with a fake owner.
+   `tts.say` message and tool. Tests with a fake owner. Done on 2026-12-21
+   (pom-plugin-whisper.cpp `bff4c92`, pom-plugin-tts `baaf4d2`), except the
+   `say` MCP tool: an owner speaks with the `tts.say` message.
 2. Hermes as an owner, approvals by voice included.
 3. Jarvis on the hub when present, its own listener as the fallback.
 4. Hermes's own voice mode (its Webapp, voice notes from messaging platforms)

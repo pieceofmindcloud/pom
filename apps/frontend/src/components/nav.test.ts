@@ -74,10 +74,18 @@ describe("navigation structure", () => {
     expect(entries).toContainEqual(["nav.about", "/config/about"]);
   });
 
-  it("keeps the network chat inside Networks and removes wizard and connection keys from the menu", () => {
+  it("keeps the network chat inside Networks and the wizard out of the menu", () => {
     expect(NAV.map((section) => section.labelKey)).not.toContain("nav.networkChat");
     expect(NAV.flatMap((section) => section.children ?? []).map((child) => child.labelKey)).not.toContain("nav.setupWizard");
-    expect(NAV.flatMap((section) => section.children ?? []).map((child) => child.labelKey)).not.toContain("nav.connectionKeys");
+  });
+
+  /** With the Sharing screen gone, the connection key has its own entry, the admin's only. */
+  it("offers the connection key to the admin only", () => {
+    const leaves = (profile: "admin" | "worker" | "visitor") =>
+      navForProfile(profile).flatMap((section) => (section.children ?? []).map((child) => child.to));
+    expect(leaves("admin")).toContain("/config/keys/connection");
+    expect(leaves("worker")).not.toContain("/config/keys/connection");
+    expect(leaves("visitor")).not.toContain("/config/keys/connection");
   });
 });
 

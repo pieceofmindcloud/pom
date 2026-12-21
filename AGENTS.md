@@ -262,7 +262,7 @@ breaks the whole product.
   (transfers, slicing, `apply`, being a deploy target), whoever asks, an admin
   included. What one node may ask of another depends on who signed the request:
   routes that govern the network take the principal, deploy routes take any admin
-  of the trust chain, routes of a serving node take a worker, and the
+  of the roster, routes of a serving node take a worker, and the
   connection key alone opens none of them - every member holds it. A machine's
   own operator routes (API keys, plugins, its name, networks, logs) are reached
   by no other node at all - except that a worker whose operator **delegated**
@@ -328,7 +328,10 @@ breaks the whole product.
   settings remodel is the fourth, dated 2026-12-20** (protocol 4): three
   questions (listing, admission, connections) replace visibility, access
   policy, relay policy and the LAN switches, the UDP auto-discovery and the
-  open admission mode are deleted, and old fields are ignored on load
+  open admission mode are deleted, and old fields are ignored on load; the
+  same break makes the network its principal's node key (no trust document,
+  transfer or anchoring; remote memberships re-joined, secondary admins
+  promoted again)
   (`docs/reports/2026-12-20-network-settings-release-notes.md`). Raise it
   with the next break. `frame/v1-batch` is the official inference contract; the v1/v2 frames
   from before the launch never shipped and still get no compatibility code.

@@ -196,7 +196,7 @@ with `/api/ui/cluster`: two **distinct** `node_id`s.
 Deploy Studio's **+ Instance** (`POST /api/ui/instances`, `{node_id}` of the
 host) makes the host create and supervise another POM process of the same
 binary in `<home>/instances/<n>/`, with its own key, the host's network,
-trust chain, connection key and plugins (symlinked, with a `run/` of its own
+network authority, connection key and plugins (symlinked, with a `run/` of its own
 per plugin) and the host's ports plus `n * 20` (P2P, gateway; inference HTTP
 gateway + 101, QUIC P2P + 1000/2000, endpoint P2P + 10000). The instance joins
 with a host certificate and needs no admission (`security-model.md`). The host
@@ -218,7 +218,7 @@ start (`pom.db` `instances`).
 
 An instance asked for from a network the host joined as a member (a remote
 membership, through that membership's router) belongs to that network: its
-config is the membership's (key, settings), its trust chain is that network's
+config is the membership's (key, settings), its roster and card are that network's
 (`networks/<id>/trust.json`, not the host's own chain), and it bootstraps on
 the members the host sees there besides the host's port
 (`instances::NetworkSeed`, `http::seed_of`). Before, it got the host's own

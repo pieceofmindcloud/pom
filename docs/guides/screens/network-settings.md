@@ -15,7 +15,7 @@ This screen is the portrait of the network this machine is in: who sees it, what
 
 :::steps
 ### Who sees this network
-**Private** is listed nowhere: a new machine comes in with an invite or the trust file. It fits a team or company cluster, or a machine alone, and is how a new installation starts. **Hidden - listed on this LAN** shows it in the Networks screen of every machine on the same local network, which then talks straight to its admins, with nothing going to the internet: a lab, an office, a home. **Public** is listed on the LAN and in the public directory, where any POM machine finds it. On a private network, **Show on this LAN for N minutes** opens a pairing window: the network is listed on the LAN until the window closes by itself, long enough to bring a machine in.
+**Private** is listed nowhere: a new machine finds it through its card, which **Share** on the Networks screen downloads. It fits a team or company cluster, or a machine alone, and is how a new installation starts. **Hidden - listed on this LAN** shows it in the Networks screen of every machine on the same local network, which then talks straight to its admins, with nothing going to the internet: a lab, an office, a home. **Public** is listed on the LAN and in the public directory, where any POM machine finds it. On a private network, **Show on this LAN for N minutes** opens a pairing window: the network is listed on the LAN until the window closes by itself, long enough to bring a machine in.
 ### Tell people about your network
 The public name, the organization, the description and the rules are what others read before asking to join. Description and rules accept Markdown.
 ### Who can join

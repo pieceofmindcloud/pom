@@ -43,7 +43,7 @@ A tela de Rede mostra o estado do NAT, os endereços diretos, os relés e os hol
 :::
 
 :::note Rede privada ou pública
-Uma rede privada exige a chave de conexão e o trust.json para entrar. Uma rede pública aparece no diretório de Redes públicas com nome, país e cidade, e exige o trust.json.
+Uma rede privada é encontrada pelo cartão dela, que uma máquina dessa rede compartilha, e uma máquina entra quando um admin aprova o pedido dela. Uma rede pública aparece no diretório de Redes públicas com nome, país e cidade; entrar nela se pede do mesmo jeito.
 :::
 
 :::note Criptografia entre os nós

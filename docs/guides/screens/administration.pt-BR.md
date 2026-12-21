@@ -8,20 +8,18 @@ order: 240
 ---
 
 :::lead
-Administradores mostra quem governa a rede: o administrador principal, os secundários e a cadeia assinada que diz quem promoveu quem. Também diz se esta máquina tem a mesma versão dessa cadeia que o resto da rede.
+Administradores mostra quem governa a rede: o administrador principal, cuja chave da máquina é a chave da rede, os secundários e o registro de quem promoveu quem.
 :::
 
-![Administradores: a versão do cluster da cadeia de confiança, o principal e um administrador secundário, e a cadeia de promoções.](../images/pt-BR/administration.webp)
+![Administradores: o principal e um administrador secundário, e a cadeia de promoções.](../images/pt-BR/administration.webp)
 
 :::cards
-### Versão do cluster
-A versão da cadeia de confiança que este nó conhece. Muda quando um administrador entra ou sai ou a rede troca de dono, e toda máquina deveria mostrar o mesmo valor. **Sincronizar agora** busca de novo.
 ### Principal
-A autoridade final: configurações, chaves, admins e cada mudança na cadeia de confiança vêm dele.
+A autoridade final: configurações, chaves e a lista de admins vêm dele. A rede é a chave da máquina dele, então o principal nunca troca de mãos; um backup dessa máquina é o que guarda a rede se ela se perder.
 ### Administradores secundários
 Implantam modelos, decidem admissões e removem workers e visitantes - e nada mais. Só o principal os promove ou rebaixa.
 ### Cadeia de promoções
-Cada admin secundário com o principal que o promoveu: o registro da rede, assinado, de quem promoveu quem.
+Cada admin secundário com o principal que o promoveu. O principal assina essa lista, e toda máquina a segue.
 :::
 
 :::diagram profiles
@@ -29,5 +27,5 @@ O admin principal governa a rede; o admin secundário implanta e admite; o worke
 :::
 
 :::deep docs/subsystems/security-model.md
-Papéis, a cadeia de confiança e o que cada um pode fazer
+Papéis, a lista de admins e o que cada um pode fazer
 :::

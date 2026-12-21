@@ -493,7 +493,7 @@ a node has one `NodeRuntime`, and a component must not unload the LLM it
 serves, so components are a registry of their own.
 
 - **On the serving node.** `POST /api/ui/components/apply` (any admin of the
-  trust chain, refused on a visitor like `apply`) takes a
+  admin roster, refused on a visitor like `apply`) takes a
   `ComponentAssignment` `{deploy_id, name, component, paths, plugin_code,
   options}`. Every path must be one of this node's image files (the catalog's
   `image_files`, without a `metadata_error`); `component` is `diffusion`,

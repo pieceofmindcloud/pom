@@ -16,19 +16,19 @@ The administrator creates the network and the invitation. The new machine finds 
 
 :::steps
 ### Start the binary
-Run the pom executable with no arguments. Without a configuration file, the node comes up in setup mode and waits for the browser.
+Run the pom executable with no arguments. Without a configuration file, the node creates a network of its own and goes straight to the interface.
 ### Open the interface
 Go to http://<machine>:8080/. The interface and the API always live on the gateway port, which is 8080 by default.
-### Pick the role
-The first machine picks Administrator. The wizard only asks for the machine name, the network name and whether it is private or public.
-### Keep the invitation
-On the last step the administrator gets the invitation: the connection key (on a private network) and the trust.json file. The other machines join with them.
+### Name the machine
+The first run asks one name, given to the machine and to its network. This machine is that network's principal administrator: the network is its key.
+### Let others find the network
+In Networks, the quick setup says who sees the network (private, listed on this LAN, or public) and who may join. A private network is found by its card: **Share** on your own row downloads it.
 ### Bring in the second machine
-On the other machine, run the same binary, open the interface and pick Node. On the same local network the wizard finds the administrator on its own; otherwise, paste the trust.json and the key.
+On the other machine, run the same binary and open Networks. Find the network on the LAN, in the public directory, or with **Add network** and the card, then **Ask to join** with a role. The administrator approves the request, and the machine joins with the key it is handed.
 :::
 
-:::note While the wizard runs, the administrator sees who arrives
-On the invitation step, each computer looking for the network shows up with its name, system, IP, CPU, RAM and GPU, and goes from joining to connected when it receives the root. Finishing with nobody is normal too.
+:::note The administrator sees who asks
+Each request shows up in the administrator's bell with the machine's name, role, connection and hardware, and is decided in its lobby thread.
 :::
 
 :::warn Change the default password
@@ -53,7 +53,7 @@ Not on the same local network: UDP discovery is enough. Across different network
 ### Can I run two nodes on one machine?
 Yes, as long as each has its own working directory (POM_HOME) and its own ports, for example --port 42778 --gateway-port 8091 on the second one.
 ### I lost the invitation. Now what?
-On the administrator, My Network > Sharing shows the trust root and the connection key again.
+On the administrator, My Network > Connection keys shows the connection key again; Networks > Share downloads the network's card.
 :::
 
 :::deep docs/subsystems/operations.md

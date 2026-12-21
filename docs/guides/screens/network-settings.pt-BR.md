@@ -15,7 +15,7 @@ Esta tela é o retrato da rede em que esta máquina está: quem a vê, o que ela
 
 :::steps
 ### Quem vê esta rede
-**Privada** não aparece em lugar nenhum: uma máquina nova entra com um convite ou o arquivo de confiança. Serve para o cluster de uma equipe ou empresa, ou uma máquina sozinha, e é como uma instalação nova começa. **Oculta - listada nesta rede local** aparece na tela Redes de toda máquina da mesma rede local, que então fala direto com os administradores, sem nada ir para a internet: um laboratório, um escritório, uma casa. **Pública** é listada na rede local e no diretório público, onde qualquer máquina POM a encontra. Numa rede privada, **Mostrar nesta rede local por N minutos** abre uma janela de pareamento: a rede fica listada na rede local até a janela fechar sozinha, tempo para trazer uma máquina.
+**Privada** não aparece em lugar nenhum: uma máquina nova a encontra pelo cartão dela, que **Compartilhar** na tela Redes baixa. Serve para o cluster de uma equipe ou empresa, ou uma máquina sozinha, e é como uma instalação nova começa. **Oculta - listada nesta rede local** aparece na tela Redes de toda máquina da mesma rede local, que então fala direto com os administradores, sem nada ir para a internet: um laboratório, um escritório, uma casa. **Pública** é listada na rede local e no diretório público, onde qualquer máquina POM a encontra. Numa rede privada, **Mostrar nesta rede local por N minutos** abre uma janela de pareamento: a rede fica listada na rede local até a janela fechar sozinha, tempo para trazer uma máquina.
 ### Conte sobre a sua rede
 O nome público, a organização, a descrição e as regras são o que os outros leem antes de pedir para entrar. Descrição e regras aceitam Markdown.
 ### Quem pode entrar

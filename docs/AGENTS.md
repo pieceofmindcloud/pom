@@ -82,7 +82,9 @@ separately). Layout:
 - `2026-12-14-directory-release-notes.md` - draft notes for the release that
   ships the directory without gossip, with the protocol 3 break.
 - `2026-12-20-network-settings-release-notes.md` - draft notes for the
-  release that ships the three network questions, with the protocol 4 break.
+  release that ships the three network questions and the network as its
+  principal's key, with the protocol 4 break (re-join remote memberships,
+  promote secondary admins again).
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.

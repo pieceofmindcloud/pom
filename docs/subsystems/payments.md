@@ -38,7 +38,7 @@ Every member that is not an admin hands `/v1/chat/completions`,
 check, `member_layer`) to an admin entry node with `POST /v1/gateway/delegate`,
 a signed peer call: a visitor and a worker alike (the `worker_delegation`
 escape hatch is gone: a worker never plans for itself). An admin never
-delegates - it is itself an entry node. Entry nodes are the admins the trust chain proves that announce
+delegates - it is itself an entry node. Entry nodes are the admins the roster names that announce
 `gateway/delegate-v1`, nearest by measured RTT; with none in sight the caller
 gets `503 no_entry_node`, it does not plan for itself. The entry node accepts
 only a signed caller its admission list
@@ -183,9 +183,6 @@ credits.
 
 ## Limits
 
-- A home network's principal transfer opens a new account: the statement's
-  earlier principals are claimed by its signer and cannot be checked by the
-  host, so they are not used to move an account.
 - Renewing a member's statement while it visits needs the home principal
   reachable through pkarr; offline, the statement runs out after a day.
 - Funding is the admin's (grants, approved credit requests); a payment

@@ -417,7 +417,11 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
   The vitest files listed above follow, and `npx tsc -b`, vitest and
   `npm run build` pass.
-- [ ] **5.3 Docs.**
+- [x] **5.3 Docs.** Also: the Sharing guide and its screenshots were
+  deleted, getting-started describes joining through Networks and the
+  lobby, and the connection key screen got its menu entry back (Sharing had
+  been its only way in). The Administrators screenshot still shows the
+  cluster version panel: retake it in the live run (7.2).
   - Subsystem docs: `security-model.md` (the trust chain section becomes
     "the network key, the admin roster and the card"), `p2p-network.md`,
     `http-api.md` (routes added and deleted), `web-ui.md`.
@@ -429,7 +433,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     paragraph.
   - Guides: `docs/guides/screens/{networks,administration,sharing}.md` and
     `concepts/profiles.md`, both locales.
-- [ ] **5.4 Release notes.** In
+- [x] **5.4 Release notes.** In
   `docs/reports/2026-12-20-network-settings-release-notes.md`, add:
   - the spec's section 6 table;
   - every remote membership must be re-joined;

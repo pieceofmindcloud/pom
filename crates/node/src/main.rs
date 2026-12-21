@@ -1332,8 +1332,8 @@ fn resolve_advertise_addr(
 }
 
 /// Keys this node must reach without knowing an address: those of
-/// `--pkarr-peers` and the principals (current and secondary) of the local
-/// trust chain. The authority key is the same as the pkarr record's.
+/// `--pkarr-peers` and the admins (principal and secondaries) of the local
+/// roster. The network key is the same as the principal's pkarr record's.
 fn pkarr_bootstrap_keys(
     admin_trust: &crate::network_authority::NetworkAuthority,
     extra: &[String],

@@ -16,19 +16,19 @@ O administrador cria a rede e gera o convite. A máquina nova acha o administrad
 
 :::steps
 ### Inicie o binário
-Rode o executável pom sem argumentos. Sem arquivo de configuração, o nó sobe em modo de configuração e espera pelo navegador.
+Rode o executável pom sem argumentos. Sem arquivo de configuração, o nó cria uma rede própria e vai direto para a interface.
 ### Abra a interface
 Acesse http://<máquina>:8080/. A interface e a API sempre ficam na porta do gateway, que é 8080 por padrão.
-### Escolha o papel
-A primeira máquina escolhe Administrador. O assistente pede só o nome da máquina, o nome da rede e se ela é privada ou pública.
-### Guarde o convite
-No último passo o administrador recebe o convite: a chave de conexão (em rede privada) e o arquivo trust.json. É com eles que as outras máquinas entram.
+### Dê um nome à máquina
+A primeira execução pede um nome, dado à máquina e à rede dela. Esta máquina é a administradora principal dessa rede: a rede é a chave dela.
+### Deixe a rede ser encontrada
+Em Redes, a configuração rápida diz quem vê a rede (privada, listada nesta rede local, ou pública) e quem pode entrar. Uma rede privada é encontrada pelo cartão dela: **Compartilhar** na sua própria linha baixa o cartão.
 ### Junte a segunda máquina
-Na outra máquina, rode o mesmo binário, abra a interface e escolha Nó. Na mesma rede local, o assistente acha o administrador sozinho; senão, cole o trust.json e a chave.
+Na outra máquina, rode o mesmo binário e abra Redes. Ache a rede na rede local, no diretório público, ou com **Adicionar rede** e o cartão, e então **Pedir para entrar** com um papel. O administrador aprova o pedido, e a máquina entra com a chave que recebe.
 :::
 
-:::note Enquanto o assistente roda, o administrador vê quem chega
-No passo do convite, cada computador procurando a rede aparece com nome, sistema, IP, CPU, RAM e GPU, e passa de entrando para conectado quando recebe a raiz. Terminar sem ninguém também é normal.
+:::note O administrador vê quem pede
+Cada pedido aparece no sino do administrador com o nome da máquina, o papel, a conexão e o hardware, e é decidido na conversa do lobby.
 :::
 
 :::warn Troque a senha padrão
@@ -53,7 +53,7 @@ Na mesma rede local, não: a descoberta por UDP basta. Entre redes diferentes, v
 ### Posso rodar dois nós na mesma máquina?
 Sim, desde que cada um tenha o próprio diretório de trabalho (POM_HOME) e portas próprias, por exemplo --port 42778 --gateway-port 8091 no segundo.
 ### Perdi o convite. E agora?
-No administrador, Minha Rede > Compartilhamento mostra de novo a raiz de confiança e a chave de conexão.
+No administrador, Minha Rede > Chaves de conexão mostra de novo a chave de conexão; Redes > Compartilhar baixa o cartão da rede.
 :::
 
 :::deep docs/subsystems/operations.md

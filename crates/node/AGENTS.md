@@ -187,7 +187,7 @@ The native windows load the port the gateway reports through
      `r` equal to `--serve-relay`, the path of a dedicated relay,
      `examples/relay-node/`) and republishes when the endpoint addresses change;
      every 30 s `spawn_pkarr_bootstrap` resolves by key and hands to
-     `Discovery` `--pkarr-peers` and the trust chain principals
+     `Discovery` `--pkarr-peers` and the networks' principals
      that are not alive yet, each key that stays out backing off up to
      10 min (`pkarr_bootstrap_wait`). `--no-pkarr` skips all of it; without it, a failed
      publication backs off from 15 s to 30 min and only warns at the 1st, 2nd,
@@ -417,7 +417,7 @@ admin's rows, adopting a newer roster or card first (`merge`).
 `visitor`/`worker`, that network's connection key and settings, delegation,
 quotas), the join rules (`check_join`: never the own network, one membership
 per network), the delegation limit and the labels that disambiguate
-colliding names. `Config.memberships` persists them; each one's trust chain
+colliding names. `Config.memberships` persists them; each one's roster and card
 lives under `<root>/networks/<id>/`. At startup `webui::standby::migrate_into_memberships`
 moves a node saved by an earlier release (own network in standby) onto them;
 it runs on a copy of the config, and a standby file it cannot read is left in

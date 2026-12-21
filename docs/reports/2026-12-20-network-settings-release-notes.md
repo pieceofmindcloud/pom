@@ -3,7 +3,8 @@
 Text for the notes of the POM release that ships the three network
 questions (spec
 `docs/superpowers/specs/2026-12-20-network-settings-remodel-design.md`,
-phases 1 to 4). **This release breaks compatibility with earlier builds and
+phases 1 to 4) and the network as its principal's key (spec
+`docs/superpowers/specs/2026-12-20-network-key-identity-design.md`). **This release breaks compatibility with earlier builds and
 with the network settings they saved**: read the first two sections first.
 
 ## Update every machine together
@@ -32,8 +33,8 @@ description, rules, location, accepted roles and members stay.
 
 Network information (and the quick setup on the Networks screen) asks:
 
-- **Who can see this network.** *Private*: listed nowhere, machines come in
-  with an invite or the trust file. *Hidden - listed on this LAN*: every
+- **Who can see this network.** *Private*: listed nowhere, machines find it
+  through its card, which Share on the Networks screen downloads. *Hidden - listed on this LAN*: every
   machine on the same local network sees it in its Networks screen and
   talks straight to its admins, with nothing going to the internet.
   *Public*: listed on the LAN and in the public directory. A private
@@ -55,9 +56,40 @@ Network information (and the quick setup on the Networks screen) asks:
 - The UDP auto-discovery that handed the connection key to a machine on the
   LAN during setup. A machine on the LAN now finds a hidden or public
   network in **On this LAN** and asks to join in its lobby.
-- The open admission mode where holding the trust anchor was enough to be a
-  member. A network that admits anyone uses *Automatic*.
+- The open admission mode where holding the network's trust document was
+  enough to be a member. A network that admits anyone uses *Automatic*.
 - The `local_auto_discovery` key in `pom.json`, dropped on load.
+
+## The network is its principal's key
+
+A network is now its principal machine's node key: there is no trust
+document, no trust root to install, no principal transfer and no
+resignation. The principal signs two things every machine follows - the
+**admin roster** (who the secondary admins are) and the **network card**
+(name, organization and the three answers) - and the admins share the
+admission list in a database of their own, synced between them. A member
+no longer keeps a list of revocations: it asks an admin whether a caller is
+a member, and a removed member is told on its membership feed.
+
+What this means after updating:
+
+| What | After the update |
+|---|---|
+| The own network's id, `pk:` key and LAN name | Kept: same key, same id |
+| Network settings | Kept; the first start signs card 1 from them |
+| The old trust chain file and its ledgers | Ignored |
+| The admission list | Moved into the admins' shared database at first start |
+| **Secondary admins** | **Lost: the principal promotes them again** |
+| **Remote memberships** | **Kept in `pom.json` but must be re-joined** from Networks; the network still has the machine on its admission list, so the request is approved like the first one |
+| Imported networks | Dropped: import the network's card again |
+| A network that was ever transferred to another principal | Gets a new id (it was the old trust root's); its members re-join |
+
+Keep a backup of the principal machine: the network is its key, and a lost
+principal is a lost network.
+
+The Sharing and Trust root screens are gone. **Share** on your own row of
+the Networks screen downloads the card, **Add network** imports one, and the
+connection key has its own entry under My Network for an admin.
 
 ## For integrators
 
@@ -70,3 +102,14 @@ Network information (and the quick setup on the Networks screen) asks:
 - `GET /api/ui/lan-networks` lists the networks heard on the LAN listing;
   each read keeps the node listening for a minute.
 - A closed network's lobby answers `lobby_disabled`.
+- Public network listings carry `card` (the signed `NetworkCard`) in place
+  of `trust_document`; `POST /api/ui/networks/custom` takes `{card}` and
+  refuses with `invalid_card`.
+- `GET /api/ui/network/card` replaces `GET /api/ui/network/trust-share`; the
+  trust anchor, trust sync, resignation and transfer routes are gone.
+- `NodeInfo.cluster_version` is `{roster_seq, card_seq}`, and a peer
+  announces `"<roster seq>.<card seq>"`.
+- The membership feed's `vouches` and `revocations` frames are replaced by
+  `you`, `member_dropped` and `removed`; a member asks an admin at
+  `POST /api/internal/network/member-status`. Timeline kinds `vouch.*`
+  became `standing.*`.

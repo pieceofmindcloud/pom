@@ -2754,7 +2754,7 @@ runs it through that plugin or fails.
   checks the route, the body size (413) and the media type (415), and posts
   the body to its engine's `POST /pom/route/<path>` with the bearer token of
   `engine.upstream`, the route's timeout (504) and the caller in `x-pom-*`
-  headers (role from the trust chain, key id, user id, gateway node, request
+  headers (role from the roster and the admission list, key id, user id, gateway node, request
   id). When another machine serves the model, the gateway posts a signed
   envelope (media type, body in base64, caller) to `POST
   /api/internal/plugins/:code/engine/route/*path` there (`internal_route`,

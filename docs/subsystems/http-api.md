@@ -339,7 +339,11 @@ last):
   no longer a member), `relays` (its relay passes, again at
   half their 10 min life), `settings` (the `NetworkSettingsEnvelope` with
   the key and a pending rotation's `key_effective_at`, from the principal
-  only), `access` (`full`, whether it sees every deployment) and
+  only), `access` (`full`, whether it sees every deployment), `models`
+  (`models`: `{id, context_length}` of every ready model the member may
+  call, built by the admin from the peers it sees; empty for a member that
+  may not consume, a worker while `workers_consume` is off; sent when it
+  changes, checked every 5 s) and
   `pkarr_relays` (`urls`: the pkarr relays the admin serves as a directory
   host, which the member pins to that admin and falls back on where the DHT
   does not answer it, `backend/pkarr_relays.rs`; empty while it serves none)
@@ -366,14 +370,16 @@ last):
   (`end_removed_membership`), settings only from the principal (`apply_settings_from_feed`; a remote
   membership's are kept in `memberships.remote[].network` and its context,
   `apply_remote_settings`, writing `settings.changed` in its timeline), and
-  `access` through `network_view::note_access`. A stream silent for 90 s is
+  `access` through `network_view::note_access`, and `models` as the
+  membership's model list (`membership_feed::offered_models_of`, read by
+  `/v1/models` and the network pick; the last one stays, unreachable,
+  while the feed is down). A stream silent for 90 s is
   dropped and reopened.
   **The directory** (spec `2026-12-13-directory-without-gossip-design.md`,
   phase 2): the feed also carries `directory {entries, gone}`, the members
   this member may know of as `Network::peer_list_for` decides on the admin
-  (need to know: a worker gets the admins and its successor, and with
-  `workers_consume` also the peers serving a model, which is where its model
-  list comes from; a visitor the admins) - the whole list in the first frame, then, checked every 5 s
+  (need to know: a worker gets the admins and its successor, a visitor the
+  admins) - the whole list in the first frame, then, checked every 5 s
   against a per-subscriber digest that leaves out `last_seen` and
   `memory_mb`, only the entries that changed and the ids that left. The
   member applies it as a `PeerList` (`Network::apply_peer_list`: admitted

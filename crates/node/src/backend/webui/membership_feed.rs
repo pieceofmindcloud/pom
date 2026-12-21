@@ -229,6 +229,10 @@ pub(crate) enum FeedFrame {
         #[serde(default)]
         gone: Vec<String>,
     },
+    /// The models this member may call, as the admin sees them (need to know:
+    /// a member never builds this from peers it may not know). Empty for a
+    /// member that may not consume. Sent when it changes.
+    Models { models: Vec<OfferedModel> },
     /// The pkarr relays this admin runs as a directory host, for a member to
     /// fall back on when the DHT does not answer it (network privacy spec,
     /// 4.2). The member pins each to the admin it subscribed to.
@@ -236,9 +240,19 @@ pub(crate) enum FeedFrame {
     Ping,
 }
 
+/// One model of a `models` frame: the id a client asks for and the context
+/// window the admin reads from the serving peers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct OfferedModel {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_length: Option<u32>,
+}
+
 /// What a feed already sent its subscriber, to send only what changed.
 #[derive(Default)]
 struct Sent {
+    models: Option<Vec<OfferedModel>>,
     roster: u64,
     card: u64,
     you: Option<crate::network::MemberStatus>,
@@ -354,6 +368,11 @@ async fn frames_for(
         sent.access = Some(full);
         frames.push(FeedFrame::Access { full });
     }
+    let models = if status.consume { offered_models(state).await } else { Vec::new() };
+    if sent.models.as_ref() != Some(&models) {
+        sent.models = Some(models.clone());
+        frames.push(FeedFrame::Models { models });
+    }
     let pkarr_relays = crate::directory_hosts::own_pkarr_relays(state).await;
     // Nothing to say until the admin serves a relay; afterwards each change,
     // an emptied list included.
@@ -369,6 +388,43 @@ async fn frames_for(
         frames.push(frame);
     }
     (frames, false)
+}
+
+/// The models of this network a member may call: every ready deployment
+/// this admin sees, with its context window.
+async fn offered_models(state: &GatewayState) -> Vec<OfferedModel> {
+    let peers = state.all_peers().await;
+    crate::openai::model_ids_from_peers(&peers)
+        .into_iter()
+        .map(|id| OfferedModel {
+            context_length: crate::gateway::context_length_from_peers(&peers, &crate::openai::lookup_id(&peers, &id)),
+            id,
+        })
+        .collect()
+}
+
+/// The last `models` frame of each network this node is a member of.
+fn offered() -> &'static Mutex<HashMap<String, Vec<OfferedModel>>> {
+    static OFFERED: OnceLock<Mutex<HashMap<String, Vec<OfferedModel>>>> = OnceLock::new();
+    OFFERED.get_or_init(Default::default)
+}
+
+/// What the admins last offered this member in `network_id`, and whether its
+/// feed is live (the list is current) or down (the last one known).
+pub(crate) fn offered_models_of(network_id: &str) -> Option<(Vec<OfferedModel>, bool)> {
+    let models = offered().lock().ok()?.get(network_id).cloned()?;
+    Some((models, feed_is_live(network_id)))
+}
+
+/// Test hook: an offer as a `models` frame leaves it, on a feed live or down.
+#[cfg(test)]
+pub(crate) fn set_offered_for_test(network_id: &str, models: Vec<OfferedModel>, live: bool) {
+    offered().lock().unwrap().insert(network_id.to_string(), models);
+    if live {
+        note_frame(network_id);
+    } else {
+        note_down(network_id);
+    }
 }
 
 /// The settings as the principal pushes them: the saved document with this
@@ -954,6 +1010,11 @@ async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, fr
             }
         }
         FeedFrame::Access { full } => crate::network_view::note_access(state, &target.network_id, full),
+        FeedFrame::Models { models } => {
+            if let Ok(mut offered) = offered().lock() {
+                offered.insert(target.network_id.clone(), models);
+            }
+        }
         FeedFrame::Directory { entries, gone } => {
             let listed: Vec<String> = entries.iter().map(|peer| peer.node_id.clone()).collect();
             target.context.apply_peer_list(entries).await;
@@ -1129,6 +1190,43 @@ mod tests {
             assert_eq!(lines.next().await.unwrap()["kind"], "hello");
         }
 
+        /// The admin builds a member's model list and pushes it: empty for a
+        /// worker while the network keeps workers from its models, every ready
+        /// model once `workers_consume` is on, and nothing again until it
+        /// changes.
+        #[tokio::test]
+        async fn the_admin_pushes_the_models_a_member_may_call() {
+            let worker = key(71);
+            let state = admin_with_worker(&worker).await;
+            let mut head = testkit::peer("serving-elsewhere", "serving-elsewhere", 9);
+            head.profile = crate::profile::NodeProfile::Worker;
+            head.model = "m".into();
+            head.deploy_id = "d1".into();
+            head.start_layer = 0;
+            head.end_layer = 19;
+            head.total_layers = 20;
+            head.idle = true;
+            state.network.insert_peer(head).await;
+            let member = signed(&worker).principal.unwrap();
+            let models_of = |frames: &[FeedFrame]| {
+                frames.iter().find_map(|frame| match frame {
+                    FeedFrame::Models { models } => Some(models.iter().map(|m| m.id.clone()).collect::<Vec<_>>()),
+                    _ => None,
+                })
+            };
+
+            let mut sent = Sent::default();
+            let (frames, _) = frames_for(&state, &member, &mut sent).await;
+            assert_eq!(models_of(&frames), Some(vec![]), "a worker that may not consume");
+
+            state.auth.write().await.network.workers_consume = true;
+            let (frames, _) = frames_for(&state, &member, &mut sent).await;
+            let models = models_of(&frames).expect("a new list");
+            assert!(models.contains(&"m".to_string()), "{models:?}");
+            let (frames, _) = frames_for(&state, &member, &mut sent).await;
+            assert_eq!(models_of(&frames), None, "unchanged, not sent again");
+        }
+
         /// A member promoted to admin gets the new roster and the end of the
         /// stream, never `removed`: taken as a removal it ended its own
         /// membership the moment it was promoted.
@@ -1250,7 +1348,7 @@ mod tests {
             let kinds: Vec<_> = snapshot.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
             assert_eq!(
                 kinds,
-                ["hello", "card", "you", "relays", "settings", "access", "directory"]
+                ["hello", "card", "you", "relays", "settings", "access", "models", "directory"]
             );
             assert_eq!(snapshot[0]["principal"], true);
             assert_eq!(snapshot[2]["status"]["role"], "worker");

@@ -162,9 +162,7 @@ from an admin, and only what it needs.
   another admin; to a worker, only the admins, the peers serving the layers
   right after the worker's in the same deployment (its successors) and the
   other nodes of its own machine (`instances`, which share its GPUs)
-  (`Network::needs_to_know`), plus, for a worker the network lets use its
-  models (`workers_consume`, spec 12.3), every peer serving a model that a
-  visitor would be told of; to a visitor, the admin entry nodes. A requester
+  (`Network::needs_to_know`); to a visitor, the admin entry nodes. A requester
   the admin does not know gets an empty list, and a member that is not an
   admin lists nobody to anybody.
 - **`PeerRequest`**: a member that is not an admin answers its admins only.

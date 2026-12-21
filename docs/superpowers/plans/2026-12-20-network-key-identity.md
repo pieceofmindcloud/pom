@@ -497,7 +497,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 ## 7. Verification
 
-- [ ] **7.1 Full suites.** The node suite, `cargo test --workspace`, and the
+- [x] **7.1 Full suites.** (2026-12-21: node 2718 passed, the other workspace crates green, frontend 1356 tests and the build.) The node suite, `cargo test --workspace`, and the
   frontend's tsc, vitest and build.
 - [ ] **7.2 Live run on three machines.**
   - A principal with one secondary, one worker and one visitor on another

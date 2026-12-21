@@ -162,6 +162,7 @@ mod macos_status;
 mod mcp;
 mod membership;
 mod memberships;
+mod network_authority;
 #[path = "backend/messages.rs"]
 mod messages;
 #[path = "backend/metering.rs"]

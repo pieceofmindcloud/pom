@@ -41,8 +41,8 @@ escape hatch is gone: a worker never plans for itself). An admin never
 delegates - it is itself an entry node. Entry nodes are the admins the trust chain proves that announce
 `gateway/delegate-v1`, nearest by measured RTT; with none in sight the caller
 gets `503 no_entry_node`, it does not plan for itself. The entry node accepts
-only a signed caller the roster or its vouch (`AdminTrust::vouched_role`)
-attests - a visitor or a worker; an admin caller is refused
+only a signed caller its admission list
+(`gateway::peer_role_is_attested`) attests - a visitor or a worker; an admin caller is refused
 `409 plan_locally`. **A worker membership only serves**
 (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 3.3):
 a caller that may not consume (`gateway::peer_may_consume`: a visitor, a

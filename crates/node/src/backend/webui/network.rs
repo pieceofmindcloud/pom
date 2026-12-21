@@ -465,12 +465,10 @@ async fn apply_network_settings_with_key(
     // The next policy round puts the relay map in line with it.
     state.network.relay_gate().set_policy(settings.connections);
     state.network.relay_gate().set_worker_relays(settings.worker_relays);
-    // "Workers may use the models" lives in every worker's vouch: an admin
-    // re-signs them now (the principal on its edit, a secondary admin when the
-    // edit reaches it), instead of waiting for the next vouch round.
-    if settings.workers_consume != workers_consume_before && super::membership::is_admin(state) {
-        let state = state.clone();
-        tokio::spawn(async move { super::membership::publish_vouches(&state).await });
+    // "Workers may use the models" is in every worker's standing: the feeds
+    // tell each worker its new one (`you`).
+    if settings.workers_consume != workers_consume_before {
+        super::feed_changed();
     }
 
     // The signed card follows the principal's edit, so what members, the
@@ -780,9 +778,18 @@ pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
             };
             let granted = match client.request(&key, request).await {
                 Ok(response) => {
-                    // A revocation of this machine reaches it here when the
+                    // A removal of this machine reaches it here when the
                     // admins already stopped counting it as a peer.
-                    super::membership::take_revocations(&state, response.revocations).await;
+                    if let Some(reason) = response.removed {
+                        state.network.set_own_status(Some(crate::network::MemberStatus::NOT_A_MEMBER));
+                        crate::network_journal::note(
+                            &state,
+                            crate::network_journal::Level::Error,
+                            "revocation.self",
+                            &format!("This machine was removed from the network ({reason})"),
+                            json!({ "reason": reason }),
+                        );
+                    }
                     response.admission.and_then(|view| view.grant)
                 }
                 Err(error) => {

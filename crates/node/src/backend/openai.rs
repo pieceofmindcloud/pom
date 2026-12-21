@@ -643,10 +643,9 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
         return Vec::new();
     }
     let registry = crate::registry::get();
-    // A worker of a network lists its models only when its own roster vouch
-    // there carries the consume right (the network's `workers_consume`); a
-    // worker that only serves never sees them (need-to-know workers, 3.3).
-    let now = chrono::Utc::now().timestamp();
+    // A worker of a network lists its models only when an admin told it it
+    // may consume there (`you`, the network's `workers_consume`); a worker
+    // that only serves never sees them (need-to-know workers, 3.3).
     let consumable: std::collections::HashSet<crate::memberships::NetworkId> = memberships
         .remote
         .iter()
@@ -654,8 +653,8 @@ async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelOb
             crate::memberships::RemoteRole::Visitor => true,
             crate::memberships::RemoteRole::Worker => registry
                 .and_then(|registry| registry.get(&m.network_id))
-                .and_then(|context| context.admission_parts())
-                .is_some_and(|(_, trust)| trust.vouched_consumer(&state.network.node_id, now)),
+                .and_then(|context| context.own_status())
+                .is_some_and(|own| own.member && own.consume),
         })
         .map(|m| m.network_id.clone())
         .collect();

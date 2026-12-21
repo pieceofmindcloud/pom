@@ -26,7 +26,7 @@ place is there, not here.
 | `plugins-ui.md` | menus, screens, routes, profiles and i18n provided by plugins (`pom-plugin-ui/v1` manifest) |
 | `enterprise-licensing.md` | independent plugins, licenses, lease, process host, GitHub repositories |
 | `payments.md` | charging visitors: member gateway, home statements, prepaid credit gate, leases |
-| `security-model.md` | roles, trust chain, roster vouches, revocation, mutual TLS, route scopes, local API keys |
+| `security-model.md` | roles, admin roster, admission list and bans, mutual TLS, route scopes, local API keys |
 | `audio.md` | speech to text: whisper catalog, audio deployments, `/v1/audio/*`, the Whisper plugin's `audio.*` contract |
 | `speech.md` | text to speech: the TTS plugin's `speech` service, voices, `/v1/audio/speech`, `/api/ui/chat/speak` |
 | `providers.md` | commercial model providers: per-owner keys sealed with the node key, `model@provider` in `/v1`, local-only and unlogged requests, the fallback model |
@@ -269,15 +269,15 @@ breaks the whole product.
   its management (`Config.admin_delegated`, picked when joining, changed on My
   Machine) lets any admin download models, manage its plugins and send it files
   (offers accepted by themselves); a worker
-  that did not delegate refuses even an admin's download. **The trust chain names the admins only**: a worker's
-  or a visitor's role travels in the roster - the admission list the admins
-  hold, and its entries signed as vouches that reach every node
-  (`AdminTrust::vouched_role`) - checked against the chain alone, so admitting
-  a member changes no trust document. The membership token that used to carry
+  that did not delegate refuses even an admin's download. **The admin roster names the admins only**: a worker's
+  or a visitor's role lives on the admission list the admins share
+  (`network_db.rs`), and a member asks an admin about a caller it does not
+  know (`Network::is_member_key`), so admitting a member changes no signed
+  document. The membership token that used to carry
   a role was retired on 2026-11-15, phase C3 of the admin-hub line (its
   decision 5, `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`). **A secondary admin deploys
   models, decides admissions and removes workers and visitors, and nothing
-  else**: settings, keys, admins and every change to the trust chain come from
+  else**: settings, keys, admins and every change to the roster come from
   the principal, on the screen and between nodes. The role is granted at
   admission and a machine admitted as a visitor stays one whatever it
   announces. → `http-api.md`
@@ -403,10 +403,10 @@ breaks the whole product.
   `http://localhost` keeps working for the operator. Each node's certificate is
   derived from its `.pom-node.key`, verified by `SHA256(pubkey) == node_id`, and
   presented on both ends, so a call authorized by the connection key also needs
-  the caller to be a member today: an admin of the chain, or a node the roster
-  vouches and no admin has banned. Every UDP announce is signed by the node
-  key. A ban is a revocation any admin signs, so it holds while the principal is
-  away. → `p2p-network.md` (2, 5), `http-api.md`
+  the caller to be a member today: an admin of the roster, or a machine the
+  admission list approves (asked of an admin by a member). Every UDP announce
+  is signed by the node key. A ban is a status any admin writes on the shared
+  admission list, so it holds while the principal is away. → `p2p-network.md` (2, 5), `http-api.md`
 - **Route tests use `gateway::testkit`**, never real UDP - the suite transmits on
   the LAN and could inject messages into a live cluster. → `http-api.md`
 

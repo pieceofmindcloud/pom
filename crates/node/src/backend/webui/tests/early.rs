@@ -616,94 +616,59 @@ mod leave_membership_tests {
     }
 
     #[tokio::test]
-    async fn a_ban_signed_in_b_lands_in_bs_chain_and_ends_only_b() {
+    async fn a_removal_from_b_ends_only_b() {
         let state = state_with("me", vec![]).await;
         {
             let mut config = state.auth.write().await;
             config.memberships.remote.push(membership("bbbb", "B"));
             config.memberships.remote.push(membership("cccc", "C"));
         }
-        // Not the testkit's key [7; 32]: that one is the own network's.
-        let key = ed25519_dalek::SigningKey::from_bytes(&[17; 32]);
-        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
-        let b_trust =
-            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(), &key)
-                .unwrap();
-        let ban = crate::membership::revoke(&key, &principal, &b_trust.document(), "me", 100).unwrap();
-        let added = b_trust.merge_revocations(vec![ban.clone()]);
-        // Revoked at 100: a ban for a membership joined before it...
-        assert!(bans_node(&added, "me", 50));
-        assert!(!bans_node(&added, "someone-else", 50));
-        // ...and the old ban an approval undid for one joined after it.
-        assert!(!bans_node(&added, "me", 150));
-        // B's admin signs nothing the own network accepts.
-        assert!(state.admin_trust.merge_revocations(vec![ban]).is_empty());
-
-        let resp = end_membership(&state, &NetworkId::new("bbbb"), false).await;
-        assert_eq!(resp.status(), StatusCode::OK);
+        end_removed_membership(&state, &NetworkId::new("bbbb"), crate::membership::REASON_BANNED).await;
         let config = state.auth.read().await;
         assert_eq!(config.memberships.remote.len(), 1);
         assert_eq!(config.memberships.remote[0].network_id.as_str(), "cccc");
+        assert_eq!(config.memberships.ended[0].reason, "banned");
     }
 
-    /// A network `b-net` with its principal's key, the chain, and an expiry of
-    /// `sub` at `revoked_at`, as `spawn_visitor_expiry` signs it.
-    fn expired_in_b(
-        sub: &str,
-        revoked_at: i64,
-    ) -> (crate::network_authority::NetworkAuthority, crate::membership::Revocation) {
-        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
-        let trust =
-            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(), &key)
-                .unwrap();
-        let expiry = crate::membership::revoke_for(
-            &key,
-            &principal,
-            &trust.document(),
-            sub,
-            revoked_at,
-            Some(crate::membership::REASON_EXPIRED),
-        )
-        .unwrap();
-        (trust, expiry)
+    /// The principal's answer to a `ClaimKey` says why the caller is no
+    /// longer a member, and only for a banned or expired row: it is how a
+    /// visitor that expired while it was away learns it, since the admins no
+    /// longer count it as a peer.
+    #[tokio::test]
+    async fn a_claim_key_answer_says_why_the_caller_was_removed() {
+        let state = state_with("principal", vec![]).await;
+        for (node, role) in [
+            ("me", crate::config::EnrollmentRole::Visitor),
+            ("banned", crate::config::EnrollmentRole::Worker),
+            ("member", crate::config::EnrollmentRole::Worker),
+        ] {
+            crate::gateway::testkit::admit(&state, node, role);
+        }
+        let chat = &state.network_chat;
+        assert!(chat.decide_admission("me", Some(crate::network_lobby::AdmissionStatus::Expired)));
+        assert!(chat.decide_admission("banned", Some(crate::network_lobby::AdmissionStatus::Banned)));
+        assert_eq!(crate::discovery::removal_of(chat, "me").as_deref(), Some("expired"));
+        assert_eq!(crate::discovery::removal_of(chat, "banned").as_deref(), Some("banned"));
+        assert_eq!(crate::discovery::removal_of(chat, "member"), None);
+        assert_eq!(crate::discovery::removal_of(chat, "nobody"), None);
     }
 
-    /// The principal's answer to a `ClaimKey` carries the revocations that name
-    /// the caller, and nobody else's: it is how a visitor that expired while it
-    /// was away learns it, since the admins no longer count it as a peer.
+    /// The field is optional on the wire: an answer without it says nothing.
     #[test]
-    fn a_claim_key_answer_carries_only_the_callers_revocations() {
-        let (trust, mine) = expired_in_b("me", 100);
-        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
-        let other =
-            crate::membership::revoke(&key, &principal, &trust.document(), "someone-else", 100).unwrap();
-        trust.merge_revocations(vec![mine.clone(), other]);
-
-        assert_eq!(crate::discovery::revocations_naming(&trust, "me"), vec![mine]);
-        assert!(crate::discovery::revocations_naming(&trust, "nobody").is_empty());
-    }
-
-    /// The field is optional on the wire: an older principal's answer, which
-    /// has none, still reads, and an answer without revocations says nothing.
-    #[test]
-    fn a_lobby_answer_without_revocations_stays_as_older_nodes_wrote_it() {
+    fn a_lobby_answer_without_a_removal_omits_it() {
         let older: crate::network_lobby::LobbyResponse =
             serde_json::from_str(r#"{"accepted":true,"node_id":"me"}"#).unwrap();
-        assert!(older.revocations.is_empty());
+        assert!(older.removed.is_none());
         let written = serde_json::to_value(&older).unwrap();
-        assert!(written.get("revocations").is_none(), "{written}");
-
-        let (_, expiry) = expired_in_b("me", 100);
+        assert!(written.get("removed").is_none(), "{written}");
         let answer = crate::network_lobby::LobbyResponse {
             accepted: true,
-            revocations: vec![expiry.clone()],
+            removed: Some("expired".into()),
             ..Default::default()
         };
         let read: crate::network_lobby::LobbyResponse =
             serde_json::from_str(&serde_json::to_string(&answer).unwrap()).unwrap();
-        assert_eq!(read.revocations, vec![expiry]);
+        assert_eq!(read.removed.as_deref(), Some("expired"));
     }
 
     /// An expiry heard from the principal ends that membership alone and
@@ -715,15 +680,10 @@ mod leave_membership_tests {
         let state = state_with("me", vec![]).await;
         {
             let mut config = state.auth.write().await;
-            let mut b = membership("bbbb", "B");
-            b.joined_at = 50;
-            config.memberships.remote.push(b);
+            config.memberships.remote.push(membership("bbbb", "B"));
             config.memberships.remote.push(membership("cccc", "C"));
         }
-        let (trust, expiry) = expired_in_b("me", 100);
-
-        settle_remote_revocations(&state, &NetworkId::new("bbbb"), &state.network, &trust, vec![expiry])
-            .await;
+        end_removed_membership(&state, &NetworkId::new("bbbb"), crate::membership::REASON_EXPIRED).await;
 
         let config = state.auth.read().await;
         assert_eq!(config.memberships.remote.len(), 1);
@@ -734,7 +694,7 @@ mod leave_membership_tests {
         assert_eq!(config.memberships.ended[0].reason, "expired");
         drop(config);
 
-        // The operator reads it in that network's timeline, newest first.
+        // The operator reads it in that network's timeline.
         let resp = crate::network_journal::list(
             ConnectionAuth,
             State(state.clone()),
@@ -750,38 +710,16 @@ mod leave_membership_tests {
             .iter()
             .map(|entry| entry["kind"].as_str().unwrap())
             .collect();
-        assert_eq!(kinds, vec!["membership.ended", "revocation.self"]);
+        assert_eq!(kinds, vec!["membership.ended"]);
         assert_eq!(body["entries"][0]["level"], "error");
         assert_eq!(body["entries"][0]["detail"]["reason"], "expired");
-        assert!(body["entries"][1]["summary"]
+        assert!(body["entries"][0]["summary"]
             .as_str()
             .unwrap()
             .contains("visitor approval expired"));
         // Another network's timeline does not see it.
         let other = crate::network_journal::read(&state.database, "cccc", &Default::default()).unwrap();
         assert!(other.is_empty());
-    }
-
-    /// An expiry older than the membership is the one a later approval
-    /// already undid: rejoining after an expiry must not end the new
-    /// membership when the principal answers with the old entry.
-    #[tokio::test]
-    async fn an_expiry_older_than_the_membership_is_ignored() {
-        let state = state_with("me", vec![]).await;
-        {
-            let mut config = state.auth.write().await;
-            let mut b = membership("bbbb", "B");
-            b.joined_at = 150;
-            config.memberships.remote.push(b);
-        }
-        let (trust, expiry) = expired_in_b("me", 100);
-
-        settle_remote_revocations(&state, &NetworkId::new("bbbb"), &state.network, &trust, vec![expiry])
-            .await;
-
-        let config = state.auth.read().await;
-        assert_eq!(config.memberships.remote.len(), 1);
-        assert!(config.memberships.ended.is_empty());
     }
 }
 

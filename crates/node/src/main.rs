@@ -1623,9 +1623,9 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
     // nothing and listens to nobody, the same state as a machine taken off
     // the network by its operator; another choice in Network settings, or a
     // member, brings it back (`NetworkSettings::stands_alone`).
-    let has_members = args
-        .admin_trust
-        .has_vouched_members(chrono::Utc::now().timestamp());
+    let has_members = args.admin_trust.network_id().is_some_and(|net| {
+        crate::network_db::NetworkDb::approves_members_at(&crate::config::network_db_path(&net), net)
+    });
     if args.auth.read().await.network.stands_alone(has_members) {
         net.detach().await;
     }
@@ -1846,10 +1846,8 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::home_statement::spawn_keeper(gw_state.clone());
     crate::webui::network_sync::ensure_shared(&gw_state);
     crate::webui::network_sync::spawn_network_sync(gw_state.clone());
-    crate::webui::spawn_revocation_keeper(gw_state.clone());
-    crate::webui::spawn_remote_revocation_keeper(gw_state.clone());
+    crate::webui::spawn_removal_check(gw_state.clone());
     crate::webui::spawn_visitor_expiry(gw_state.clone());
-    crate::webui::spawn_vouch_keeper(gw_state.clone());
     crate::webui::spawn_key_reclaimer(gw_state.clone());
     crate::webui::spawn_network_watch(gw_state.clone());
     crate::webui::spawn_membership_feeds(gw_state.clone());
@@ -2055,12 +2053,6 @@ async fn start_node(
     net.set_policy_principal_pubkey(admin_trust.principal().pubkey);
     net.set_trust_version(admin_trust.version());
     net.set_announce_key(authority_signing_key.clone());
-    {
-        let chat = network_chat.clone();
-        net.set_readmission(Arc::new(move |node_id, revoked_at| {
-            chat.admitted_role(node_id, Some(revoked_at)).is_some()
-        }));
-    }
     crate::auth::set_member_oracle(net.clone());
     cluster_logs.set_admin_receiver(local_is_admin);
     audit.set_admin_receiver(local_is_admin);

@@ -188,7 +188,7 @@ pub(crate) fn note_in(
 /// The kinds the bell shows as well (`GET /api/ui/memberships/notices`):
 /// what a network's admins changed about this machine's standing there, which
 /// a member would otherwise only notice by its effects.
-pub(crate) const NOTICE_KINDS: &[&str] = &["settings.changed", "access.deployments", "vouch.consume"];
+pub(crate) const NOTICE_KINDS: &[&str] = &["settings.changed", "access.deployments", "standing.consume"];
 /// How far back the notices go.
 pub(crate) const NOTICE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -386,12 +386,12 @@ mod tests {
     fn notices_are_the_notice_kinds_of_every_network_in_the_window() {
         let (_dir, db) = db();
         insert(&db, "a", 1_000, Level::Info, "settings.changed", "privacy off", &json!({})).unwrap();
-        insert(&db, "b", 2_000, Level::Info, "vouch.consume", "may use models", &json!({})).unwrap();
+        insert(&db, "b", 2_000, Level::Info, "standing.consume", "may use models", &json!({})).unwrap();
         insert(&db, "b", 3_000, Level::Info, "admin.seen", "admin back", &json!({})).unwrap();
         insert(&db, "c", 10, Level::Info, "access.deployments", "too old", &json!({})).unwrap();
         let notices = read_notices(&db, 500).unwrap();
         let kinds: Vec<_> = notices.iter().map(|n| (n["network_id"].as_str().unwrap(), n["kind"].as_str().unwrap())).collect();
-        assert_eq!(kinds, vec![("b", "vouch.consume"), ("a", "settings.changed")]);
+        assert_eq!(kinds, vec![("b", "standing.consume"), ("a", "settings.changed")]);
     }
 
     #[test]

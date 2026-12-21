@@ -540,6 +540,10 @@ pub struct NetworkChat {
     /// The admins' shared database of this network, on an admin
     /// (`crate::network_db::SharedStore`).
     shared: std::sync::RwLock<Option<Arc<crate::network_db::SharedStore>>>,
+    /// Members no longer approved, waiting to be acted on (`take_unapproved`).
+    unapproved: Mutex<Vec<String>>,
+    /// The last list written to the shared database, to tell what changed.
+    stored: Mutex<Vec<crate::network_lobby::AdmissionRecord>>,
     /// Nodes that left recently, kept off the member list for a while.
     departed: Mutex<HashMap<String, Instant>>,
     /// Departures heard on the lobby connection, waiting for the gateway to
@@ -590,6 +594,8 @@ impl NetworkChat {
                 directory_board: Default::default(),
                 admissions: Mutex::new(Vec::new()),
                 shared: std::sync::RwLock::new(None),
+                unapproved: Mutex::new(Vec::new()),
+                stored: Mutex::new(Vec::new()),
                 departed: Mutex::new(HashMap::new()),
                 rotations: Mutex::new(Vec::new()),
                 rotation_wanted: tokio::sync::Notify::new(),
@@ -677,12 +683,18 @@ impl NetworkChat {
     pub(crate) fn reload_admissions(&self) {
         let Some(store) = self.shared() else { return };
         match store.db().admissions() {
-            Ok(records) => *self.admissions.lock().expect("admissions lock") = records,
+            Ok(records) => {
+                let before = std::mem::replace(&mut *self.admissions.lock().expect("admissions lock"), records.clone());
+                self.note_unapproved(&before, &records);
+                *self.stored.lock().expect("stored lock") = records;
+            }
             Err(error) => tracing::warn!("could not read the admission list: {error:#}"),
         }
     }
 
     fn store_admissions(&self, records: &[crate::network_lobby::AdmissionRecord]) {
+        let before = std::mem::replace(&mut *self.stored.lock().expect("stored lock"), records.to_vec());
+        self.note_unapproved(&before, records);
         let Some(store) = self.shared() else { return };
         if let Err(error) = store.store_admissions(records) {
             tracing::warn!("could not write the admission list: {error:#}");
@@ -733,30 +745,46 @@ impl NetworkChat {
             .collect()
     }
 
-    /// The role `node_id` was admitted with, when its admission is approved
-    /// on the network's list. An
-    /// approval decided at or before `revoked_at` (the node's last ban,
-    /// `NetworkAuthority::revoked_node_at`) no longer counts.
-    pub fn admitted_role(
-        &self,
-        node_id: &str,
-        revoked_at: Option<i64>,
-    ) -> Option<crate::config::EnrollmentRole> {
-        let approved = |record: &crate::network_lobby::AdmissionRecord| {
-            record.node_id == node_id
-                && record.status == crate::network_lobby::AdmissionStatus::Approved
-                && revoked_at.is_none_or(|revoked| {
-                    record
-                        .decided_at
-                        .as_deref()
-                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                        .is_some_and(|at| at.timestamp() > revoked)
-                })
-        };
-        self.admissions()
-            .into_iter()
-            .find(approved)
+    /// The role `node_id` was admitted with, while its admission is
+    /// approved on the network's list (a ban or an expiry is a status of its
+    /// own, so it ends the approval).
+    pub fn admitted_role(&self, node_id: &str) -> Option<crate::config::EnrollmentRole> {
+        self.admission_of(node_id)
+            .filter(|record| record.status == crate::network_lobby::AdmissionStatus::Approved)
             .map(|record| record.role)
+    }
+
+    /// Whether the admission list approves any member.
+    pub(crate) fn has_approved_members(&self) -> bool {
+        self.admissions()
+            .iter()
+            .any(|record| record.status == crate::network_lobby::AdmissionStatus::Approved)
+    }
+
+    /// The machines that stopped being approved members since the last call,
+    /// by a decision here or a row from another admin
+    /// (`webui::network_sync::settle_changes` acts on them).
+    pub(crate) fn take_unapproved(&self) -> Vec<String> {
+        std::mem::take(&mut *self.unapproved.lock().expect("unapproved lock"))
+    }
+
+    fn note_unapproved(
+        &self,
+        before: &[crate::network_lobby::AdmissionRecord],
+        after: &[crate::network_lobby::AdmissionRecord],
+    ) {
+        let approved = |records: &[crate::network_lobby::AdmissionRecord]| {
+            records
+                .iter()
+                .filter(|record| record.status == crate::network_lobby::AdmissionStatus::Approved)
+                .map(|record| record.node_id.clone())
+                .collect::<std::collections::HashSet<_>>()
+        };
+        let now = approved(after);
+        let gone: Vec<String> = approved(before).into_iter().filter(|id| !now.contains(id)).collect();
+        if !gone.is_empty() {
+            self.unapproved.lock().expect("unapproved lock").extend(gone);
+        }
     }
 
     /// Records a candidate's request (`network_lobby::apply_admission_request`).

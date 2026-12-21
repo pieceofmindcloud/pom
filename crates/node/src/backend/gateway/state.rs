@@ -1062,22 +1062,12 @@ pub(crate) fn peer_is_visitor(state: &GatewayState, peer: &PeerInfo) -> bool {
     if let Some(record) = state.network_chat.admission_of(&peer.node_id) {
         return record.role == EnrollmentRole::Visitor;
     }
-    if let Some(role) = state.network_chat.admitted_role(
-        &peer.node_id,
-        state.admin_trust.revoked_node_at(&peer.node_id),
-    ) {
+    // Then what an admin answered about it, on a node that holds no list
+    // (network key identity spec, 4.5).
+    if let Some(role) = state.network.known_role(&peer.node_id) {
         return role == EnrollmentRole::Visitor;
     }
-    // Then the roster's word carried to this node: the vouch ledger decides
-    // on a node that holds no roster entry of its own (phase C of the
-    // admin-hub routing).
-    if let Some(role) = state
-        .admin_trust
-        .vouched_role(&peer.node_id, chrono::Utc::now().timestamp())
-    {
-        return role == EnrollmentRole::Visitor;
-    }
-    // With no roster and no vouch naming the member, its announce decides -
+    // With no list and no answer naming the member, its announce decides -
     // a member admitted before the lists existed, or one this node only
     // knows by its announce.
     peer.profile == crate::profile::NodeProfile::Visitor
@@ -1158,48 +1148,32 @@ pub(crate) async fn caller_may_consume(
     }
 }
 
-/// Whether an admin vouched that `peer` was admitted as a worker, rather
-/// than taking the peer's word for it. Since phase B the **roster** decides
-/// when it names the member: an approval on the admission list every admin
-/// holds (`webui::network_sync`) - newer than the node's last ban. Since phase C what
-/// the local roster cannot name is decided by the roster's word carried to
-/// this node: a **vouch** - an admin's signature of the roster entry, kept
-/// fresh for every member by `spawn_vouch_keeper` and persisted beside the
-/// chain (`NetworkAuthority::vouched_role`). On a network open to anyone with the
-/// anchor the announce is the admission, and it attests. The membership
-/// token this used to also accept was retired 2026-11-15 (phase C3).
+/// Whether the admins admitted `peer` as a worker, rather than taking the
+/// peer's word for it: the admission list every admin holds
+/// (`webui::network_sync`), or on a node without it an admin's answer
+/// (`Network::is_member_key`, asked here when this node holds none).
 pub(crate) async fn peer_role_is_attested(state: &GatewayState, peer: &PeerInfo) -> bool {
     use crate::config::EnrollmentRole;
-    state.network_chat.admitted_role(
-        &peer.node_id,
-        state.admin_trust.revoked_node_at(&peer.node_id),
-    ) == Some(EnrollmentRole::Worker)
-        || state
-            .admin_trust
-            .vouched_role(&peer.node_id, chrono::Utc::now().timestamp())
-            == Some(EnrollmentRole::Worker)
+    if state.network_chat.admitted_role(&peer.node_id) == Some(EnrollmentRole::Worker) {
+        return true;
+    }
+    if state.network.known_role(&peer.node_id).is_none() {
+        state.network.is_member_key(&peer.node_id, &peer.pubkey).await;
+    }
+    state.network.known_role(&peer.node_id) == Some(EnrollmentRole::Worker)
 }
 
 /// Whether `peer` may consume this network's models: a visitor, or a worker
 /// while the network lets workers use the models (`workers_consume`,
 /// need-to-know workers spec, 12.3). A worker membership alone only serves.
 /// The entry node reads the setting it holds (the principal's, synced to the
-/// network); the newest roster vouch carries the same grant, re-signed when the
-/// setting changes.
+/// network) for a worker its list names.
 pub(crate) async fn peer_may_consume(state: &GatewayState, peer: &PeerInfo) -> bool {
     if peer_is_visitor(state, peer) {
         return true;
     }
     let workers_consume = state.auth.read().await.network.workers_consume;
-    let now = chrono::Utc::now().timestamp();
-    let roster_worker = state.network_chat.admitted_role(
-        &peer.node_id,
-        state.admin_trust.revoked_node_at(&peer.node_id),
-    ) == Some(crate::config::EnrollmentRole::Worker);
-    if roster_worker {
-        return workers_consume;
-    }
-    state.admin_trust.vouched_consumer(&peer.node_id, now)
+    peer_role_is_attested(state, peer).await && workers_consume
 }
 
 /// Whether `issuer` is the principal of this node's trust chain.

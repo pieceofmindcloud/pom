@@ -68,7 +68,7 @@ dedicated or member, with iroh's hole punching), are in
 - `cluster_logs.rs` - bounded `tracing` capture and a separate request/response
   transport (`/pom/cluster-logs/1.0.0`); the queue discards under pressure, and
   each batch goes by fanout to every admin `Network::admin_peers` returns: a
-  live peer announced as admin that the trust chain also proves one
+  live peer announced as admin that the roster also names
   (principal or a secondary in force, never a recorded inference node). `CaptureLayer` uses
   `INFO` as the minimum level by default, configurable by
   `Config.cluster_logs_min_level`, without changing the console's filter. Storing
@@ -192,11 +192,11 @@ dedicated or member, with iroh's hole punching), are in
   `PeerRequest` answered in a membership must announce that membership's runtime
   assignment (empty for non-serving roles), never the own network's assignment.
   `start_membership` also runs `main::spawn_pkarr_bootstrap` for the
-  context, over its own trust chain, through the endpoint's dial channel
+  context, over its own roster, through the endpoint's dial channel
   (`install_dialer`): the membership's `bootstrap_nodes` stays empty and the
   grant carries no address, so without it the context never found its
   network. `network_of_caller` answers a header-less call from a caller no
-  table knows yet by the trust chain naming it as principal or secondary
+  table knows yet by the roster naming it as principal or secondary
   admin (`names_admin`): an older admin's `/handshake` probe comes before its
   announce is accepted. `for_call` maps a header naming this node's own
   network to the own context (`own_id`); it used to look only among the
@@ -241,7 +241,7 @@ dedicated or member, with iroh's hole punching), are in
   relayed path it does not allow.
 - `identity.rs` - the node's **only** Ed25519 key and the `node_id` (SHA256 of
   the pubkey). It lives in `<project_root>/.pom-node.key` (or `$POM_NODE_KEY`).
-  The endpoint id (`secret_key`, the hex of the pubkey), the trust chain's
+  The endpoint id (`secret_key`, the hex of the pubkey), the roster's
   `peer_id` (`trust_peer_id`: the libp2p `PeerId` text form signed chains carry,
   derived from the key; never the endpoint id), the
   pkarr key and the authority key also come from it; `Announce`/`PeerInfo` have a
@@ -407,7 +407,7 @@ dedicated or member, with iroh's hole punching), are in
   trust store side is `src/trust_store.rs`.
 - `quic_policy.rs` - the authenticated ratchet of the QUIC preference: the
   Announce's `quic` field only triggers `GET /api/cluster/quic`; the trigger is only
-  accepted when the `pubkey` identifies the anchored principal, never by
+  accepted when the `pubkey` identifies the network's principal, never by
   `profile: admin`; only the principal's answer is adopted and a failure preserves
   the local value.
 - `cluster_logs_policy.rs` applies the same discipline to the
@@ -758,7 +758,7 @@ dedicated or member, with iroh's hole punching), are in
   binary from another directory would create a second identity. There is no
   separate pkarr key.
 - `Identity::secret_key` / `peer_id` - the same seed as the iroh endpoint's secret
-  key; `peer_id` is `trust_peer_id`, the form the trust chain's tuples carry.
+  key; `peer_id` is `trust_peer_id`, the form the roster's tuples carry.
 
 `route.rs`:
 - `choose_route` - the best live candidate; it only swaps the current route if the
@@ -829,7 +829,7 @@ dedicated or member, with iroh's hole punching), are in
 - **Called by**: `main.rs` (builds `Network` + `Discovery`, hands each network's
   announce to `Discovery` when it changes and at least every 15 s, via
   `Network::gossip_announce_bytes` -> `self_announce`, with or without assignment;
-  `spawn_pkarr_bootstrap` resolves `--pkarr-peers` and the trust chain principals
+  `spawn_pkarr_bootstrap` resolves `--pkarr-peers` and the networks' principals
   by key and hands them to `Discovery`),
   `routing/pipeline.rs` (`resolve_step_url` uses `RouteTable`), `gateway/`
   (consumes `PeerInfo`/`alive_peers`).

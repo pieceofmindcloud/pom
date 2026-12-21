@@ -112,8 +112,9 @@ last):
   configured replicas), each in two ways: as a directory replica (signed
   records, merged with the cache) and as a node (`GET
   <address>/api/public/networks`, the networks that node lists). A listed
-  network is accepted only when its trust document matches its fingerprint and
-  `cluster_id`, and its publisher key is derived from that document
+  network is accepted only when its card verifies and the card key's id
+  (`NetworkId::of_key`) is its fingerprint and `cluster_id`, and its
+  publisher key is derived from that key
   (`gateway::validated_listed_network`). Entries of `replicas` that start with
   `pk:` are relay keys instead: together with `POM_DIRECTORY_RELAYS`, the
   built-in list and the `pk:` entries of the config's `relay_peers`, each is asked for its
@@ -150,14 +151,14 @@ last):
   whatever its listing, and the networks imported on this machine. Each
   entry is `{network, listing}` (`private`, `hidden` or `public`), `network` in the shape of
   `/api/public/networks` with `discovered_via: "custom"` for an imported one.
-  `POST /api/ui/networks/custom` takes `{trust_document}` (the JSON text of a
-  trust document), validates its signatures and stores it in `pom.db`; a
-  refusal carries `reason`: `invalid_document` (400), `own_network` or
+  `POST /api/ui/networks/custom` takes `{card}` (a network's signed card,
+  the file Share downloads), verifies it and stores it in `pom.db`; a
+  refusal carries `reason`: `invalid_card` (400), `own_network` or
   `too_many` (409, at most 64). Importing a known network again replaces its
   copy. `DELETE /api/ui/networks/custom/:fingerprint` forgets one (404 when
-  unknown). Importing joins nothing and never touches the trust root:
+  unknown). Importing joins nothing and never touches this machine's own network:
   admission is still asked through the lobby. An imported entry only knows
-  what the document signs (name at creation, organization, access policy,
+  what the card signs (name, organization, listing, admission,
   relay keys), and is assumed to have its lobby open.
 - **Published stats of another network**: `GET
   /api/ui/network-chat/lobby/info?key=pk:...` asks that network's principal for `{models, node_count,
@@ -194,12 +195,13 @@ last):
   or asking admission makes this node listen on that network's mDNS name for
   10 minutes. `POST /api/ui/network/join` (`{key}`) joins a network that
   approved this machine. The own network stays as it is: the grant becomes a
-  remote membership in `pom.json` (`memberships.remote`), its trust chain is
-  kept in `networks/<id>/trust.json` and its context starts beside the own
+  remote membership in `pom.json` (`memberships.remote`), its network
+  authority (the card and the roster) is kept in
+  `networks/<id>/authority.json` and its context starts beside the own
   network, with no restart (`{joined, restart: false, network_id}`; `202` with
   `started: false` when it is saved but its context did not start;
   `409 own_network` / `already_member` by the join rules; `409 not_approved` without a grant, `502 grant_invalid` when the granted
-  trust document is not that key's). On any admin, AnyAdmin:
+  card or roster is not that key's). On any admin, AnyAdmin:
   `GET /api/ui/network/admissions` lists the requests with each candidate's
   declared hardware, measured latency and whether it connects through a relay,
   and `POST /api/ui/network/admissions` (`{node_id, decision}` with `approve`,
@@ -236,7 +238,7 @@ last):
     control envelope signed by the **principal** (`reason:
     "signature_required"` for the key alone, `"principal_required"`
     otherwise). A `AnyAdmin` route needs it signed by any admin of the
-    trust chain, principal or secondary (`"admin_required"`). A
+    roster, principal or secondary (`"admin_required"`). A
     `ServingMember` route needs it signed by an admin or by a live peer
     admitted as a worker (`"visitor_caller"`, `"unknown_caller"`,
     `"role_unattested"`): the admission list decides on an admin, and on a
@@ -272,10 +274,9 @@ last):
     browser (`require_admin_for_surface` asks for `EffectiveAuthority::Principal`)
     and between nodes: `/admin/*` (block, remove, promote, demote, resign,
     regenerate the key, slots), network settings and their
-    fan-out, QUIC/logs policy, the trust share, slice release, the KV
+    fan-out, QUIC/logs policy, slice release, the KV
     cache, sidecar links, the cluster log. A secondary cannot demote itself:
-    demotion is a principal route. The one signature a secondary still gives is
-    its acceptance of a principal transfer the principal offered to it. Routes of
+    demotion is a principal route. Routes of
     the other scopes - `/v1`, `/api/generate`, the node's own description, the
     `/api/internal` and `/api/cluster` sync routes - are unchanged.
   `gateway::peer_is_visitor` is the one definition of "visitor": the
@@ -590,8 +591,7 @@ signed POST/PUT/DELETE in the local replay ledger, which forgets the entry when
 the envelope's window closes. Nodes whose clocks differ by more than 5 min make
 signed control fail. Inference frames stay outside
 that signature and depend on TLS transport. `/api/setup/hardware`,
-`/api/setup/models`, `/api/setup/admin-anchor/preview`,
-`/api/setup/trust-anchor`, `/api/setup/health`,
+`/api/setup/models`, `/api/setup/health`,
 `/api/setup/public-networks`,
 `/api/setup/lobby`, `/api/setup/lobby/info` and `/api/setup/save` only existed in the
 first access router, which is no longer started (see "Setup routes are not
@@ -820,8 +820,8 @@ describe that dormant code.
   `infer_tunnel::gateway_path_is_allowed`, which a peer behind NAT/CGNAT uses
   when no direct address answers. The list is checked on the receiver and the
   comparison is exact, because what comes out of the tunnel reaches the gateway
-  through `127.0.0.1`, and the loopback boundary is what allows installing the
-  administrative anchor. See `docs/subsystems/p2p-network.md`, "NAT
+  through `127.0.0.1`, and the loopback boundary is what `LocalOnly` routes
+  rest on. See `docs/subsystems/p2p-network.md`, "NAT
   traversal".
 - **`POST /v1/relay-result`** - where the **tail** of a pipeline delivers the
   direct result (`relay/v2-direct`). It does not use a client API key: it
@@ -1008,7 +1008,7 @@ call that carries the network header of a remote membership, or that comes
 without one from a caller (as mTLS or the tunnel proved it) only that
 membership knows, through a router built over that membership's state
 (`gateway::membership_dispatch`, `GatewayState::for_membership`): its
-runtime, context, config, trust chain and Chat. Every route - deploy,
+runtime, context, config, network authority and Chat. Every route - deploy,
 apply, unload, status, `/api/ui/node` - answers as a single-network member
 of that network would, with that network's role checks.
 
@@ -1047,8 +1047,8 @@ carries `removed` (`banned` or `expired`) when the caller's row has that
 status, and the membership ends as above.
 
 **Network timeline.** `GET /api/ui/memberships/journal/{id}?before=&limit=`
-(LocalOnly, under the memberships prefix; `id` is the network id, the
-anchor's fingerprint, for the own network as well as a membership or a
+(LocalOnly, under the memberships prefix; `id` is the network id,
+`NetworkId::of_key` of the principal's key, for the own network as well as a membership or a
 network only asked to join) answers `{network_id, entries}`, newest first
 (default 200, at most 1000; `before` pages back by `id`). Each entry is
 `{id, at_ms, last_at_ms, repeats, level: info|warn|error, kind, summary,
@@ -2405,17 +2405,13 @@ The node's local CA (`network/web_ca.rs`, `webui/https.rs`), `LocalOnly`:
 | `GET /api/ui/tls/ca.crt` | the CA certificate (PEM, `application/x-x509-ca-cert`, `attachment`), never a key |
 | `POST /api/ui/tls/ca/install` | asks the node machine's system to trust the CA and answers `{outcome, detail}` (`installed`, `already_trusted`, `declined`, `unavailable`); 403 `not_loopback` from anywhere else, since the dialog opens on the node's screen |
 
-`GET /api/ui/network/trust-share` is only for the authorized administrator. It
-returns the root document with the real file name for download and includes
-the `connection_key` only when the network is local or private. The root can be
-shared on any network; public networks distribute no secret. The document is
-the local signed chain with its `setup` metadata, which the principal keeps in
-line with the network's current name, organization, listing, admission and
-relay hints: re-signed on each settings save that changes them and again
-before the export (an old chain without the block gets one). A node that
-imports the file lists the network under that name. If the local authority
-cannot rebuild the data, the download fails instead of delivering an
-incomplete root.
+`GET /api/ui/network/card` (`webui/card.rs`) answers the own network's
+signed card as `{filename, card, connection_key, listing}`, with the
+`connection_key` only to the principal of a network that is not public. The
+principal re-signs the card on each settings save that changes what it carries
+(name, organization, listing, admission, connections, relay hints) and again
+before the export (`refresh_card`). A node that imports the card lists the
+network under that name.
 
 ### What a member sees of the network's deployments
 

@@ -480,7 +480,7 @@ local-only notice. Routes:
   icon, name and state), description, channels (links) and rules (always
   open) - nothing the row already shows, and no keys or fingerprints - with
   the network's actions at the bottom (quick setup, ask to join, lobby,
-  leave, more details, trust document, remove). "More details" opens a near full-screen window with every field,
+  leave, more details, the card export, remove). "More details" opens a near full-screen window with every field,
   technical ones included. A network whose record says `lobby_chat` (its
   Chat is on) offers "Talk" and a "Lobby" button. Every lobby
   (`LobbyChat` with `layout="page"`) replaces the list and the page header on
@@ -499,11 +499,12 @@ local-only notice. Routes:
   network this machine is in, tagged "Your network", shown even when it is
   not public; then the private networks added on this machine, tagged
   "Private - added here" with an amber band. "Add network" in the header
-  imports one from a JSON file holding its trust document
-  (`POST /api/ui/networks/custom`), and an added row can be removed from the
-  list. Only the row of this machine's own network exports its trust
-  document as `<name>-trust.json`, the file another machine imports; another
-  network's document is not offered for download. While the own network is
+  imports one from its card file, a JSON the network's machines export
+  (`POST /api/ui/networks/custom` with `{card}`), and an added row can be
+  removed from the list. Only the row of this machine's own network exports its
+  card (`GET /api/ui/network/card`, saved under the file name it answers),
+  the file another machine imports; another network's card is not offered
+  for download. While the own network is
   not public, its principal (`authority_level: primary` and `can_edit`) gets
   "Quick setup" in the header, on the row and in the side panel:
   `components/NetworkQuickSetup.tsx`, a step-by-step window asking the three
@@ -535,8 +536,8 @@ local-only notice. Routes:
   label) is shown only on a public network. The table groups by country/city and sorts
   by the approximate distance authorized in the browser; it shows the computed
   metrics when the local cluster matches the network and marks as unavailable
-  what the public catalog does not provide. The join button reuses the trust
-  screen without a public network secret. On the row of the network this node
+  what the public catalog does not provide. The join button asks admission in
+  the network's lobby; a public network hands out no secret. On the row of the network this node
   already belongs to, Join is replaced by "Leave network" for a member and by
   no action at all for the principal. A network whose `accepted_enrollments`
   is empty shows a disabled "Closed" button; with a partial list Join stays
@@ -594,7 +595,7 @@ local-only notice. Routes:
   releases (the site as fallback). When an update is available, the screen
   itself offers to apply and restart, or says why this node cannot (a
   container, a download that still needs an invitation); it also shows the catalog of everything a build ships (frontend packages and Rust crates, transitive ones included, plus the native libraries in `NATIVE` of `scripts/build-licenses.mjs`) grouped by license;
-  `/config/trust` gathers this machine, sharing and connection keys;
+  `/config/keys/connection` shows the connection key to an admin;
   `/config/keys/api` -> TokenKeys; `/config/storage` -> ModelPaths
   (`/config/folders` remains an alias). The slice folder is not on the screen
   any more (virtual slices serve ranges from the whole model; a received file
@@ -687,7 +688,7 @@ indicator. Inside the panel the dark theme tokens always apply
 
 The wizard does not require HTTP(S) ingresses of the federated directory for a
 public network. When configured through `POM_PUBLIC_DIRECTORY` or later in
-administration, they are persisted in the trust document.
+administration, they are persisted in the network settings.
 
 `routes/SetupWizard.tsx` and `components/setup-wizard/*` are still only the
 visual reference mock. They are not used by the real first access.
@@ -830,49 +831,23 @@ administrator (a secondary admin sees this screen and the rest of the
 interface as a node does, plus the deploy screens: the profile context
 carries `secondary`, and principal-only controls check it) can promote a
 node (never an inference node, which the
-candidate list leaves out; the "Cluster version" panel on this screen and on
-Administrators shows the trust chain version this node holds, marks it
-outdated when a peer announces a newer one and syncs by itself, and the
-participants list shows each machine's version, amber when it differs) with `POST /admin/nodes/{id}/promote-admin`;
-the gateway requires effective principal authority, and the target validates
-the Ed25519 grant in the chain of trust. The `connection_key` stays only the
+candidate list leaves out; the participants list shows each machine's
+`<roster seq>.<card seq>`, amber when it differs) with
+`POST /admin/nodes/{id}/promote-admin`; the gateway requires effective
+principal authority, and the target checks the admin roster the network key
+signed. The `connection_key` stays only the
 transport credential between nodes.
 
 
 
-`/config/administration` shows the principal, the secondary admins, the
-promotion chain and the successor's eligibility. Only the principal can promote
-or demote. Resigning shows the successor determined by the last promoted one
-and explicitly refuses the cases with no secondaries or no active secondary.
-The offer to transfer the principal role is answered by the successor in the
-bell; until acceptance, nothing changes and the principal stays principal. The
-page and the bell consume presentation contracts, without carrying key,
-signature or grant storage decisions.
-
-`/config/trust` is the machine's **trust root**, and it is the work that
-comes before everything above. It shows the state - **Anchored** or **Not yet
-anchored** - at a glance, and, when there is a root, the SHA-256 fingerprint in
-groups of eight, with a copy button, next to the cluster and the root's
-machine. That is the information the operator carries to check on another
-node; it is public and grants nothing.
-
-On a node with no root yet, the same screen shows the other side: a field to
-paste the content of the trust file coming from the admin and another to
-**type** the fingerprint the operator read there. The second field is never
-filled from the first - deriving it would cancel the check, which is the only
-thing that makes the pasted file worth anything. Outside loopback the form gives
-way to the explanation of why installing is local, but the decision is never the
-screen's: the server refuses missing loopback, an already anchored node and a
-fingerprint that does not match, and returns a stable code the screen
-translates (see `http-api.md`, "Anchoring the root from the UI").
-
-**It is open to all three profiles on purpose.** Before anchoring, a node with
-`profile: admin` has no effective admin capability and does not open the
-administrative surface - putting this screen behind the administrator profile
-would make it unreachable exactly in the state it exists to serve. And whoever
-receives the anchor is usually a `worker` or a `visitor`. That is why
-`/config/trust` is not in `RESTRICTED` (`lib/access.ts`), shows up in the
-Settings menu and is promoted to `visitor`'s main menu.
+`/config/administration` shows the principal, the secondary admins and the
+promotion chain. Only the principal can promote or demote. There is no
+principal transfer and no resignation: the network is the principal's node
+key, kept with a machine backup. The page consumes a presentation contract,
+without carrying key, signature or roster storage decisions. There is no
+trust root screen either: the network is founded with the machine's key at
+first start, and a joining machine checks what it is handed against the key
+of the card or listing it asked admission from.
 
 The `Topbar` header keeps the node's identification, profile, notifications and
 the native window shortcut; the `This node` button is not rendered. The node's
@@ -1019,8 +994,8 @@ be made - the node refused the key or did not answer - shows as "Could not
 check" (`unknown`), never as a network missing from the DHT. The details show the
 publisher key and the dedicated relays (`relay_hints`). The local cluster's metrics are computed from
 `ClusterView` when the network matches; the other fields show as unavailable
-because the current public catalog does not provide them. The trust document
-travels inside the signed federated record for a join without a secret. A
+because the current public catalog does not provide them. The network's signed
+card travels inside the signed federated record for a join without a secret. A
 private node queries the directory over outgoing HTTP(S), but does not use the
 private network to look for candidates. Joining a public network ends the current private network; two
 simultaneous P2P networks are not supported in v1.
@@ -1218,7 +1193,7 @@ and the setup wizard), and it follows four rules:
   anything: a more exact point than the chosen one is never written to
   `pom.json`, sent to members or published. The point reaches the node in the
   save and in the nearest-city lookup, which stores nothing.
-- **The location is not part of the trust document.** Country, city,
+- **The location is not part of the card's identity.** Country, city,
   coordinates and the discovery label are settings the principal changes at
   any time; they travel to members with the other network settings and to
   everyone else in the signed directory record. The location is declared, not
@@ -1238,7 +1213,6 @@ route) and that route's address - the relay's, when the hole punch did not
 close. The announced one stays in the row's `title`. See `p2p-network.md`,
 "Diagnosis".
 
-`/config/trust` gathers this machine, network sharing and connection keys.
 `/config/preferences` holds the administrative exposure, the `ThermalPanel`
 and the link to storage (the Hugging Face token is the plugin's Settings tab).
 `/config/preferences/admin` keeps the administrative preferences for TLS,
@@ -1959,13 +1933,9 @@ each other fail at one of a few steps, and before it finding out which one
 required `RUST_LOG=debug` on the right machine. An old binary's node does not
 send `traversal` and the panel simply does not show up.
 
-The same administrator has, on that screen, the controls to copy and download
-the `.pom-admin-trust.json` document. On a local or private network the
-connection key also shows up to copy or download. The real wizard offers the
-same materials on the invitation step, highlighting the connection key in the
-first card. The raw content of the trust and of the public key starts
-collapsed, but copying and downloading stay available without expanding the
-cards. `SetupWizard.tsx` is still only the visual prototype and takes no part in
+The network's card is exported from the Networks screen (Share on the own
+row) and the connection key is on `/config/keys/connection`, an admin's.
+`SetupWizard.tsx` is still only the visual prototype and takes no part in
 these calls.
 
 The panel also exposes `Forget network`, with a destructive confirmation. That

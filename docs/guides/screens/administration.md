@@ -8,20 +8,18 @@ order: 240
 ---
 
 :::lead
-Administrators shows who governs the network: the principal administrator, the secondary ones, and the signed chain that says who promoted whom. It also tells whether this machine has the same version of that chain as the rest of the network.
+Administrators shows who governs the network: the principal administrator, whose machine's key is the network's key, the secondary ones, and the record of who promoted whom.
 :::
 
-![Administrators: the cluster version of the trust chain, the principal and a secondary administrator, and the promotion chain.](../images/en/administration.webp)
+![Administrators: the principal and a secondary administrator, and the promotion chain.](../images/en/administration.webp)
 
 :::cards
-### Cluster version
-The version of the trust chain this node knows. It changes when an administrator is added or removed or the network changes hands, and every machine should show the same value. **Sync now** fetches it again.
 ### Principal
-The final authority: settings, keys, admins and every change to the trust chain come from it.
+The final authority: settings, keys and the list of admins come from it. The network is its machine's key, so the principal never changes hands; a backup of that machine is what keeps the network if the machine is lost.
 ### Secondary administrators
 They deploy models, decide admissions and remove workers and visitors - and nothing else. Only the principal promotes or demotes them.
 ### Promotion chain
-Every secondary admin with the principal that promoted it: the network's record, signed, of who promoted whom.
+Every secondary admin with the principal that promoted it. The principal signs that list, and every machine follows it.
 :::
 
 :::diagram profiles
@@ -29,5 +27,5 @@ The principal admin governs the network; the secondary admin deploys and admits;
 :::
 
 :::deep docs/subsystems/security-model.md
-Roles, the trust chain and what each one may do
+Roles, the admin roster and what each one may do
 :::

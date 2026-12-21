@@ -7,7 +7,7 @@ order: 30
 ---
 
 :::lead
-Toda rede tem um admin principal, quantos admins secundários ele promover e membros, que são workers ou visitantes. O papel de um membro é decidido na admissão; o de um admin vem da cadeia de confiança.
+Toda rede tem um admin principal, quantos admins secundários ele promover e membros, que são workers ou visitantes. O papel de um membro é decidido na admissão; o de um admin vem da lista de admins que o principal assina.
 :::
 
 :::diagram profiles
@@ -16,9 +16,9 @@ O admin principal governa a rede; o admin secundário implanta e admite; o worke
 
 :::cards
 ### Admin
-O principal da rede, provado pela cadeia de confiança. Faz tudo: configurações, chaves, promoções e rebaixamentos de admins, admissões, remoções e implantações.
+O principal da rede: a chave da máquina dele é a chave da rede. Faz tudo: configurações, chaves, promoções e rebaixamentos de admins, admissões, remoções e implantações.
 ### Admin secundário (promovido)
-Um admin que o principal promoveu, com a concessão assinada na cadeia de confiança. Implanta e desimplanta modelos, vê logs e telemetria, aprova ou recusa admissões e remove workers e visitantes. Configurações, chaves e mudanças de admins continuam com o principal.
+Um admin que o principal promoveu, nomeado na lista de admins que o principal assina. Implanta e desimplanta modelos, vê logs e telemetria, aprova ou recusa admissões e remove workers e visitantes. Configurações, chaves e mudanças de admins continuam com o principal.
 ### Worker
 Uma máquina admitida para processar: recebe fatias e serve a faixa de camadas que lhe cabe, mostra o modelo e a carga locais e pode sair da rede quando quiser. Um worker é **delegado** ou **não delegado**: delegado, os admins da rede podem baixar modelos, enviar arquivos sem pedir, e instalar, ativar, configurar e remover plugins nele a partir do próprio painel, para que um admin opere a rede inteira de uma tela só; não delegado, só o próprio operador faz isso.
 ### Visitante
@@ -45,7 +45,7 @@ Esconder um botão é só apresentação. A autorização de verdade é feita pe
 O papel é escolhido no pedido de admissão e o admin decide ao aprovar. Um worker também diz ali se é delegado, e o admin vê isso no pedido antes de decidir; o operador do worker pode mudar depois em Minha máquina, e o próprio worker recusa o que não delegou. Uma máquina admitida como visitante continua visitante, e o principal se recusa a promovê-la; só um worker pode ser promovido a admin secundário, em Minha Rede > Administradores.
 
 :::deep docs/subsystems/security-model.md
-Papéis, cadeia de confiança e atestações do roster
+Papéis, a lista de admins e a lista de admissão
 :::
 
 :::deep docs/subsystems/web-ui.md

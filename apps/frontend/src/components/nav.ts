@@ -118,6 +118,7 @@ export const NAV: NavSection[] = [
       { labelKey: "nav.networkParticipants", to: "/config/network/participants", icon: Network },
       { labelKey: "nav.myMachine", to: "/config/my-machine", icon: Laptop },
       { labelKey: "nav.administrators", to: "/config/administration", icon: ShieldCheck },
+      { labelKey: "nav.connectionKeys", to: "/config/keys/connection", icon: KeyRound },
       { labelKey: "nav.apiKeys", to: "/config/keys/api", icon: KeyRound },
       { labelKey: "nav.payments", to: "/config/payments", icon: KeyRound },
       { labelKey: "nav.credit", to: "/config/credit", icon: KeyRound },

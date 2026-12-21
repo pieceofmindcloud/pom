@@ -19,12 +19,12 @@ accepts a DNS name), never an exclusive endpoint; `addr_candidates` and
 
 **A node is an Ed25519 key** (`.pom-node.key`, see section 4). From it come the
 `node_id` (`SHA256(pubkey)`), the iroh endpoint id (the public key itself), the `pk:` key of the pkarr
-record, the authority key of the trust chain and the TLS certificate. **An IP
+record, the network key of a network this node founds and the TLS certificate. **An IP
 never identifies a node**: nodes behind NAT or with a dynamic IP change
 address, and an IP written into a document goes stale. Therefore:
 
-- the trust document (`TrustNetworkMetadata`) and the public directory record
-  (`PublicDirectoryNetwork`) carry **keys**, never addresses: the principal is
+- the network's signed card (`NetworkCard`), the admin roster and the public
+  directory record (`PublicDirectoryNetwork`) carry **keys**, never addresses: the principal is
   found by its own key, and the dedicated relays by `relay_hints` (relay URLs
   whose host is a DNS name, never an IP - `p2p::relay_hint`);
 - the Public networks screen lists nobody's IP; reachability is resolved by the
@@ -37,7 +37,7 @@ address, and an IP written into a document goes stale. Therefore:
 | Mechanism | Used for | Not used for |
 |---|---|---|
 | UDP + mDNS | the operator's `--bootstrap` nodes and mDNS addresses for the endpoint (each network's admins advertise to its members; a hidden or public network, or a private one with a pairing window open, is also listed on the LAN) | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
-| pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the trust document's principal, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
+| pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the network's admins by their keys, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
 | iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
 
@@ -248,10 +248,10 @@ container's interfaces and the other network could not reach its
   exact tuple `{node_id, peer_id, pubkey}` as the current principal or a
   non-demoted secondary grant) or a member by `Network::is_member_key` (the
   admission list on an admin, an admin's answer on a member; section 2 of
-  `security-model.md`). The `Announce`'s `cluster_id` is only a chain selector
+  `security-model.md`). The `Announce`'s `cluster_id` is only a network selector
   and can be forged; alone it does not pass the gate, and an `Announce` naming
-  another `cluster_id` than the local anchor's is refused before any probe.
-  There is no open mode where the anchor alone admits: the old
+  another `cluster_id` than this network's id is refused before any probe.
+  There is no open mode where the network key alone admits: the old
   `anyone_with_anchor` policy was deleted with protocol 4, and a network that
   admits anyone does it through its lobby (`Admission::Automatic`), which
   approves on arrival like any approval.
@@ -282,7 +282,7 @@ A JSON tagged enum (`serde(tag = "type")`) over UDP:
 
 - **`Announce`** - self-introduction: `node_id`, `pubkey` (the node's only
   key, which derives `node_id`, `endpoint_id` and the pkarr key),
-  `cluster_id` (if there is an anchored public chain), `endpoint_id`,
+  `cluster_id` (the network id, `NetworkId::of_key` of its key), `endpoint_id`,
   `endpoint_addrs`, `addr`, `addr_candidates`, `model`, `start_layer`,
   `end_layer`, `total_layers`, `memory_mb`, `timestamp`,
   `inference_port`, `inference_quic_port`, `inference_frame_capabilities`,
@@ -359,7 +359,7 @@ cross.
 builds used 30 s, which the 15 s floor still satisfies).
 
 The `Announce` is not the source of truth for the network metadata. After
-validating that the sender is the anchored principal, the node triggers a
+validating that the sender is the network's principal, the node triggers a
 signed read of `/api/cluster/network-settings` - through the principal's
 addresses and, last, through the p2p tunnel, like the other ratchets - and
 persists the full `NetworkSettings` for the Network Information screen. Until
@@ -738,8 +738,8 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   `MemoryLookup`; iroh tries all of them at once and keeps what answers.
 - **Relays.** The endpoint's relay map holds n0's public relays (iroh's
   default, off with `--no-default-relays`), the **dedicated** relays of
-  `relay_peers` (relay URLs; `--relay-peers` adds to them, and the setup of a
-  joining node copies the trust document's `relay_hints` in), and up to two
+  `relay_peers` (relay URLs; `--relay-peers` adds to them, and a joining node
+  copies the card's `relay_hints` in), and up to two
   **member** relays (`MEMBER_RELAYS`): other nodes of the cluster whose
   `Announce` carries a relay offer with a URL. The member relays are added and
   removed live (`Endpoint::insert_relay`/`remove_relay`) by the policy round.
@@ -995,8 +995,8 @@ one record in the DHT, so the two would overwrite each other.
   (`dial_addr`); iroh tries them all. `endpoint_id_from_uri` converts a `pk:`
   key into an endpoint id (the same key).
 - **Cold dial by key** (`main::spawn_pkarr_bootstrap`, every 30 s): resolves
-  `--pkarr-peers` and the principals (current and last secondary) of the local
-  trust chain that are not yet in `alive_peers`, and hands the address to
+  `--pkarr-peers` and the admins (principal and secondaries) of the local
+  roster that are not yet in `alive_peers`, and hands the address to
   `Discovery` (`dial_tx`), which adds it to the address book and to the
   announce hints (`PolicyState::hints`); the key is a target already, as a
   chain admin. It replaces the IP the trust
@@ -1053,7 +1053,7 @@ discover the network.
 ### Federated directory of public networks
 
 The global catalog, separate from the p2p transport, lives in `public_directory.rs`.
-The principal of a public network signs a record with the trust document,
+The principal of a public network signs a record with the network's card,
 description, rules and channels in Markdown, location, known ingresses and
 `relay_hints` (URLs of the dedicated relays whose host is a DNS name, at most
 8; an IP there, bare or in a URL, is refused by `validate_network`). **The record carries no address**: the
@@ -1172,7 +1172,7 @@ route list is closed - both are security invariants.** The forwarder
 (`infer_tunnel::serve_loopback`) hands the request to the gateway through
 `127.0.0.1`, and the gateway decides what is local by the socket address
 (`serve::PeerAddr`): in localhost mode, `AdminAuth` opens administration to
-whoever comes from loopback, and `install_trust_anchor` only looks at that.
+whoever comes from loopback, and every `LocalOnly` route only looks at that.
 With nothing else, any peer that reached a route through the tunnel would
 be an administrator. That is why the forwarder marks every request with
 `x-pom-tunnel-origin` and a random secret of this process (`tunnel_mark`),
@@ -1228,7 +1228,7 @@ all: they never leave the node that minted them.
 When none connects, the download falls back to the tunnel, in bounded pieces,
 and then one rule holds: **a file never crosses a public relay**. A public
 relay is one of n0's, one configured in `relay_peers` (which includes
-`--relay-peers` and the trust document's hints), or any relay whose URL is not
+`--relay-peers` and the card's hints), or any relay whose URL is not
 the announced relay of an admitted member of this cluster. A piece travels
 only when the connection's **selected path** is direct (dialed or hole
 punched) or goes through a member relay whose announce allows transfers
@@ -1420,16 +1420,15 @@ returns its hex, the same string as `public_key_hex`);
 `admin_trust::local_authority_identity` uses it as the authority key. That is
 why `Announce` and `PeerInfo` have a single `pubkey` field, and public
 admission checks `node_id == SHA256(pubkey)` and `endpoint_id == pubkey`. The
-trust chain's `AuthorityPrincipal::peer_id` keeps the libp2p `PeerId` text form
-(`12D3KooW...`), derived from the key alone by `identity::trust_peer_id`: every
-chain signed before the move to iroh records it that way and authority is
-matched on the whole `{node_id, peer_id, pubkey}` tuple. Taking the endpoint
+roster's `AuthorityPrincipal::peer_id` keeps the libp2p `PeerId` text form
+(`12D3KooW...`), derived from the key alone by `identity::trust_peer_id`, and
+authority is matched on the whole `{node_id, peer_id, pubkey}` tuple. Taking the endpoint
 id there instead stripped a principal of authority over its own network
 (every principal-only route answered 403). There is no
 `.pom.key` or `$POM_PKARR_KEY` any more; a `.pom.key` left over from an
 earlier version is ignored. Changing the key changes `node_id`, the endpoint
-id, `pk:` and the trust chain identity at once: a principal that changes its
-key needs a new chain. The lobby client is the one exception: it runs its own
+id, `pk:` and the network key at once: a principal that changes its key
+founds a new network. The lobby client is the one exception: it runs its own
 endpoint under a key derived from the node key (`network_lobby::transport_key`),
 because two endpoints under one key would knock each other off the relays.
 
@@ -1647,7 +1646,7 @@ network starts with it, and a config without the field reads as on) and only
 editable by the principal at `POST /api/ui/network/quic`. The announcement
 carries `quic` only as a trigger: the peer confirms the value at
 `GET /api/cluster/quic`, authenticated by the `connection_key`. The trigger is only accepted when the announced
-`pubkey` matches the locally anchored principal; a secondary admin
+`pubkey` matches the network's principal; a secondary admin
 can neither force the query nor revert the preference. A failed query keeps
 the local value. The switch is atomic and only applies to new calls;
 connections and inferences in progress are not interrupted.
@@ -1711,7 +1710,7 @@ confirmation of remote delivery.
 The process log uses its own endpoint request/response protocol,
 `/pom/cluster-logs/1.0.0`, separate from `infer_tunnel.rs`. Each node sends a
 copy of the batch to every live peer announced as admin **that the sender's
-trust chain also proves an admin** (`Network::admin_peers`): an announce alone,
+roster also names an admin** (`Network::admin_peers`): an announce alone,
 which any member can forge, would hand it the network's logs and prompts. The
 network Chat's `principal_peer` likewise takes only the chain's principal.
 Each effective admin
@@ -1912,13 +1911,13 @@ request on the principal (`NetworkChat::request_admission`, persisted in the
 admins' shared database of the network, `crate::network_db`, at most 512); `role` must be one the
 network currently accepts. Every answer to that machine's `Post`, `Fetch` and
 `Admission` then carries `admission: { status, role, grant }`. The grant - the
-trust document, the **connection key**, the relay keys and the network's
+network's card and admin roster, the **connection key**, the relay keys and the network's
 current settings - is present only once an admin approved, and it leaves the
 principal only there: in an answer to the node whose signature over the
 transport was just verified, on that Noise connection. Admission, the member list, key claims, departures and the
 published stats belong to the **principal** alone: a secondary admin has the
 `admin` profile but refuses them (`Network::is_principal` compares this
-node's key with the principal of the local trust chain, and the network chat
+node's key with the network's key, and the network chat
 relay uses the same test). A rejected machine may
 ask again after an hour, and is told how long is left: a rejected `admission`
 carries `retry_after_secs` (`admission_retry_after`, counted from the
@@ -1941,8 +1940,8 @@ for the admission it sees. An approval it did not ask for is a machine that
 was admitted before, left, and finds the network still holding its approval:
 that is reported as `standing`, raises no notification, and the lobby offers
 to switch in one click instead of announcing an answer. Joining is the operator's explicit act
-(`POST /api/ui/network/join`): the node checks the granted trust document
-belongs to the key it asked, keeps it in `networks/<id>/trust.json`, saves a
+(`POST /api/ui/network/join`): the node checks the granted card and roster
+belong to the key it asked, keeps them in `networks/<id>/authority.json`, saves a
 remote membership (role, connection key, settings, relays) in `pom.json` and
 starts that network's context on its own endpoint (`registry::start_membership`),
 with no restart.
@@ -2049,7 +2048,7 @@ notice.
 **What gates membership.** Every network, listed or not, is gated by the
 connection key (`admission_without_probe` falls through to the `/handshake`
 probe) and the membership checks of section 2; the open mode where the
-anchor alone admitted (`open_admission`, `anyone_with_anchor`) was deleted
+network key alone admitted (`open_admission`, `anyone_with_anchor`) was deleted
 with protocol 4. The key leaves the principal in three ways only: an approved admission grant, a
 `ClaimKey` answered to a node on the member list, and the admin-signed
 settings push to admitted peers. `network_settings_policy`, which answers
@@ -2057,7 +2056,7 @@ any well-formed signed envelope, never carries it.
 
 **Other networks are not probed.** Every network shares one announce topic,
 so a node hears the announces of all of them. A peer that announces another
-`cluster_id` than the one this node is anchored to is refused outright
+`cluster_id` than this node's network id is refused outright
 (`admission_without_probe`), with no `/handshake` probe: the probe falls back
 to a relay for a peer behind NAT, and under libp2p those circuits - which
 could never succeed - were what exhausted the relay.
@@ -2109,8 +2108,8 @@ data only and are answered by **any** node, principal or not:
   having to reach it: the network's **principal** dials the relay directly
   and hands over its own description every 90 s
   (`gateway::spawn_directory_publisher`). The relay keeps it for 5 minutes,
-  and only when the node key that signed for the connection is the primary of
-  the trust document published (`gateway::validated_publication`); what a
+  and only when the node key that signed for the connection is the key of
+  the card published (`gateway::validated_publication`); what a
   principal published is listed ahead of anything the relay gathered. This is
   the path that works when every node of a network is behind NAT - gathering
   needs the relay to reach a node it only knows by announce, and that fails. A network that turns discovery off simply stops
@@ -2125,8 +2124,8 @@ runs out; `pending: true` only happens before the first fill. An answer carries 
 2 MiB (`LobbyLimits::RESPONSE_BYTES`; requests are bounded at 768 KiB, sized
 for `Publish`), and the
 rate is the `Info` one. **An answer is a claim, not a fact**: the asker keeps
-an entry only when its trust document matches its fingerprint and
-`cluster_id`, and derives the publisher key from that document
+an entry only when its card verifies and the card key's id is its
+fingerprint and `cluster_id`, and derives the publisher key from that key
 (`gateway::validated_listed_network`). A relay can omit a network; it cannot
 forge one or point it at another key. The descriptive fields (name, city,
 `public_stats`) are as the answering node reports them.

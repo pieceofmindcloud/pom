@@ -43,7 +43,7 @@ The Network screen shows the NAT state, direct addresses, relays and hole punche
 :::
 
 :::note Private or public network
-A private network requires the connection key and the trust.json to join. A public network shows up in the Public networks directory with its name, country and city, and requires the trust.json.
+A private network is found by its card, which a machine of that network shares, and a machine joins it when an admin approves its request. A public network shows up in the Public networks directory with its name, country and city; joining it is asked the same way.
 :::
 
 :::note Encryption between nodes

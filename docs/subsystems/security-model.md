@@ -549,7 +549,7 @@ plugin never sees a cookie. Design:
   the operator; setting a panel password closes it (a session cookie is then
   required).
 
-Code: `crates/node/src/membership.rs`, `admin_trust.rs`,
+Code: `crates/node/src/membership.rs`, `network_authority.rs`, `network_db.rs`,
 `backend/webui/membership.rs`, `backend/gateway/state.rs` (`caller_may_ask`),
 `backend/auth.rs`, `backend/webui/routes/mod.rs`,
 `inference/infer_server/prefix.rs` (`require_inference_auth`).

@@ -784,7 +784,7 @@ plugin receives who is asking and decides what to hand over:
             "role": "admin"}}
 ```
 
-`role` is the caller's role as the trust chain proves it
+`role` is the caller's role as the roster and the admission list decide it
 (`plugin_services::caller_role`): `principal`, `admin`, `visitor` or `member`.
 The announced profile never makes a caller an admin, so a plugin that shares
 something only with the admins answers when `role` is `principal` or
@@ -888,7 +888,7 @@ reaches loopback may keep using `base_url`.
 
 | Route | Answer |
 |---|---|
-| `GET /api/plugin-host/node` | `{node_id, hostname, public_key, did_key, role, principal_node_id}`: the node key in hex and as a `did:key`, the node's role in the trust chain (`principal`, `admin`, `visitor` or `member`) |
+| `GET /api/plugin-host/node` | `{node_id, hostname, public_key, did_key, role, principal_node_id}`: the node key in hex and as a `did:key`, the node's role in its network (`principal`, `admin`, `visitor` or `member`) |
 | `GET /api/plugin-host/peers` | `{peers: [{node_id, hostname, principal, visitor}]}`: the live peers |
 | `GET /api/plugin-host/plugins` | `{plugins: [{code, version, lifecycle, running}]}`: the plugins installed (active) on this machine, the caller included, in code order; no license, path, token or preference. A plugin offers what depends on another one from it (Harness opens its Goose tab only while `goose` is installed) |
 | `POST /api/plugin-host/gpu/lease` | body `{gpu_ids: [String], active}` (1 to 16 card ids as `gpu_identity.rs` writes them) -> `{ok: true}`; 400 otherwise. Reports the cards the plugin uses (Jupyter). The lease expires after 30 s unless renewed (the plugin renews every 10 s); `active: false` drops it at once. Recorded per `(plugin_code, card)` in `gpu_arbiter.rs`; the runtime acts on it in a later change |

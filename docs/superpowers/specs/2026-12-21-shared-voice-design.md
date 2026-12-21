@@ -199,6 +199,15 @@ Whisper's `level`.
    node's `/v1/audio/*` by `pom_provider.py` when the profile chose none; the
    node's `/v1/audio/speech` learns `response_format: "pcm"`.
 
+Phase 3 done on 2026-12-21 (pom-plugin-jarvis `6aac0f0`, pom-plugin-whisper.cpp
+`f6f140b`): the Jarvis reads the ear's `ear` state on `pom-voice` to know it is
+listened for; its duplex call keeps its own listener and `claim`s the
+microphone from the ear instead of reading the ear's partials, and its own
+speech stays (posting `speaking`/`spoken`). Phase 4 done the same day: the node
+answers `pcm` and a compressed format as WAV, takes `whisper-1` as any ready
+audio model, and `pom_provider.py` points the main profile's `stt`/`tts` at the
+node while it chose no provider there.
+
 ## Open questions
 
 - A target answering nothing: Whisper says a stock "no answer" after a

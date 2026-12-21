@@ -774,10 +774,12 @@ boundary.
   `crates/node/src/audio.rs`: the whisper catalog, a node's assignments
   (`/api/ui/audio/apply|release`), the deployments
   (`/api/ui/audio-deploy`, `-deployments`, `-undeploy`, `-machines`), replica
-  routing, `/v1/audio/transcriptions|translations|models` and the Chat's
+  routing (OpenAI's model names take any ready model, `ANY_AUDIO_MODEL`),
+  `/v1/audio/transcriptions|translations|models` and the Chat's
   `/api/ui/chat/transcribe`. Contract: `docs/subsystems/audio.md`.
 - Voices (text to speech, the TTS plugin) live in `crates/node/src/speech.rs`:
-  the `speech` services' voices, replica routing, `/v1/audio/speech|voices`,
+  the `speech` services' voices, replica routing, `/v1/audio/speech|voices`
+  (`wav` or `pcm` samples, a compressed format answered as WAV),
   the panel's `/api/ui/chat/speak|voices` and the signed
   `/api/internal/plugins/tts/speech/speak`. Contract: `docs/subsystems/speech.md`.
 - `user_session.rs` - people on the node: the session principal

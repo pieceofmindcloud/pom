@@ -107,7 +107,10 @@ Routes:
 - `POST /v1/audio/transcriptions` and `POST /v1/audio/translations`
   (`ApiKeyAuth`, OpenAI multipart: `file`, `model`, `language`, `prompt`,
   `temperature`, `response_format` json|text|srt|vtt|verbose_json,
-  `timestamp_granularities[]=word`). The multipart body is split by
+  `timestamp_granularities[]=word`). OpenAI's own model names (`whisper-1`,
+  `gpt-4o-transcribe`, `gpt-4o-mini-transcribe`, `audio::ANY_AUDIO_MODEL`) take
+  any ready audio model unless a deployment carries that name, for clients
+  that cannot name this network's (Hermes Agent). The multipart body is split by
   `audio::parse_multipart` (no extra dependency). Errors use the OpenAI shape.
 - `GET /v1/audio/models` (`ApiKeyAuth`): the ready audio models, `type: "audio"`.
   They are not in `/v1/models`, so a chat client never offers them.

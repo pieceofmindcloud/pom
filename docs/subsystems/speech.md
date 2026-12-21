@@ -40,7 +40,7 @@ Piper 22.05 kHz).
 
 | Route | Auth | Body / answer |
 |---|---|---|
-| `POST /v1/audio/speech` | API key | OpenAI JSON `{model, input, voice, response_format?, speed?}`; `voice` is a string or `{id}`, the `model` names the voice when `voice` is absent; only `wav` (or no `response_format`); `audio/wav` back, errors in the OpenAI shape |
+| `POST /v1/audio/speech` | API key | OpenAI JSON `{model, input, voice, response_format?, speed?}`; `voice` is a string or `{id}`, the `model` names the voice when `voice` is absent; `response_format` `wav` (or none) answers `audio/wav`, `pcm` answers the WAV's 16-bit mono samples as `audio/pcm;rate=N` with `X-Audio-Sample-Rate` (`speech_format`, `wav_samples`: Hermes Agent's streaming voice), and a compressed format (`mp3`, `opus`, `aac`, `flac`) is answered as WAV, as other OpenAI-compatible servers do; errors in the OpenAI shape |
 | `GET /v1/audio/voices` | API key | `{object: "list", data: [{id, engine, name, lang, gender, machines}]}` |
 | `POST /api/ui/chat/speak` | chat key | `{text, voice, speed?}` -> `audio/wav`, `{error}` on refusal |
 | `GET /api/ui/chat/voices` | chat key | `{voices: [...]}` as above |
@@ -54,7 +54,7 @@ assistant (`pom-plugin-jarvis`) speaks its replies through it.
 ## Open items
 
 - No quota or request-log record per utterance; the call is a tracing line.
-- WAV only: no MP3/Opus encoding for `response_format`.
+- No MP3/Opus encoding: a compressed `response_format` gets WAV back, which clients that read the container (Hermes Agent) convert themselves.
 - `in_flight` is always 0: the node calls the engine directly, so the plugin
   does not count; balancing among machines is by node order on a tie.
 - No streaming: a long text is spoken whole before the answer starts (the

@@ -364,7 +364,7 @@ async fn frames_for(
 /// The settings as the principal pushes them: the saved document with this
 /// node's demonstration flag, and the key unless the network admits without
 /// one.
-async fn settings_envelope(state: &GatewayState) -> super::network::NetworkSettingsEnvelope {
+pub(crate) async fn settings_envelope(state: &GatewayState) -> super::network::NetworkSettingsEnvelope {
     let (configured, key) = {
         let config = state.auth.read().await;
         (config.network.clone(), config.connection_key.clone())

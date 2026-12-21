@@ -477,6 +477,7 @@ async fn apply_network_settings_with_key(
         if let Err(error) = super::card::refresh_card(state).await {
             warn!("could not re-sign the network card: {error:#}");
         }
+        super::network_sync::share_settings(state).await;
     }
 
     // A network that stands alone (`NetworkSettings::stands_alone`) announces

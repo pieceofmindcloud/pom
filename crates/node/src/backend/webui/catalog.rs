@@ -36,6 +36,8 @@ pub struct NodeInfo {
     /// This node's copy of the trust chain: `version`, whether a peer
     /// announces a newer one (`outdated`) and on which hosts (`newer_on`).
     pub cluster_version: serde_json::Value,
+    /// The last machine backup: `{last_at, stale}` (`webui/backup.rs`).
+    pub backup: serde_json::Value,
     /// This cluster's connection key. It is not screen decoration: the interface
     /// shows it under "Connection Key" **and** keeps it to authenticate the calls
     /// that require `ConnectionAuth` (`lib/queries.ts`, `useNode`). It is the
@@ -303,6 +305,7 @@ pub(super) async fn node_info(
         // Retired with standby (plan 3.4); kept for older interfaces.
         standby_network: None,
         cluster_version: crate::admin::chain_status(&state).await,
+        backup: super::backup_status(&state),
         connection_key,
         authority_level,
         authority_fingerprint,

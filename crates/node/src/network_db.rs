@@ -227,6 +227,24 @@ impl NetworkDb {
         &self.net
     }
 
+    /// A consistent copy of the whole file, taken through SQLite itself
+    /// (`VACUUM INTO`), so rows still in the write-ahead log are in it: what
+    /// a machine backup carries (`machine_backup.rs`).
+    pub(crate) fn snapshot(&self) -> Result<Vec<u8>> {
+        let copy = std::env::temp_dir().join(format!(
+            "{}-network-copy-{}.db",
+            crate::brand::slug(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        let taken = self
+            .lock()
+            .execute("VACUUM INTO ?1", params![copy.to_string_lossy()])
+            .context("could not copy the network database")
+            .and_then(|_| std::fs::read(&copy).context("could not read the network database copy"));
+        let _ = std::fs::remove_file(&copy);
+        taken
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.connection.lock().expect("network db lock")
     }

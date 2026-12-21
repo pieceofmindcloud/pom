@@ -443,7 +443,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 ## 6. Machine backup and restore (spec 4.4)
 
-- [ ] **6.1 The sealed format.** New file `crates/node/src/machine_backup.rs`:
+- [x] **6.1 The sealed format.** New file `crates/node/src/machine_backup.rs`:
   - `seal(payload, passphrase)` and `open(file, passphrase)` use Argon2id
     (the `argon2` crate, parameters in the file) and XChaCha20-Poly1305 (the
     `chacha20poly1305` crate). `version: 1`.
@@ -456,7 +456,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - a wrong passphrase fails;
   - a flipped byte fails;
   - a short passphrase is refused.
-- [ ] **6.2 Making a backup.** `POST /api/ui/machine/backup
+- [x] **6.2 Making a backup.** `POST /api/ui/machine/backup
   {passphrase, password}` (`LocalOnly`):
   - it verifies the human password against the Argon2id hash `auth.rs`
     keeps;
@@ -468,7 +468,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   Tests:
   - a wrong password gives 403;
   - a backup then an admission gives `stale: true`.
-- [ ] **6.3 Restoring.** `POST /api/ui/machine/restore` (multipart):
+- [x] **6.3 (as built: JSON body `{backup, passphrase}`, not multipart; the guard is the first run wizard's first screen, since `pom.json` exists from the first start; the payload also carries the authority document and the network settings) Restoring.** `POST /api/ui/machine/restore` (multipart):
   - It is accepted only while no `pom.json` exists, and only from loopback
     (`serve::PeerAddr`).
   - It writes `.pom-node.key`, `pom.json`, `pom.db`'s settings and the

@@ -441,6 +441,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // A machine backup and its restore belong to whoever sits at this
+    // machine: the backup is its identity, and the restore replaces it.
+    RouteRule {
+        prefix: "/api/ui/machine/",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // The first run guide belongs to whoever sits at this machine.
     RouteRule {
         prefix: "/api/ui/guide",

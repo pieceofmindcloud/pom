@@ -2405,6 +2405,19 @@ The node's local CA (`network/web_ca.rs`, `webui/https.rs`), `LocalOnly`:
 | `GET /api/ui/tls/ca.crt` | the CA certificate (PEM, `application/x-x509-ca-cert`, `attachment`), never a key |
 | `POST /api/ui/tls/ca/install` | asks the node machine's system to trust the CA and answers `{outcome, detail}` (`installed`, `already_trusted`, `declined`, `unavailable`); 403 `not_loopback` from anywhere else, since the dialog opens on the node's screen |
 
+**Machine backup** (`webui/backup.rs`, `LocalOnly`):
+`POST /api/ui/machine/backup {passphrase, password}` answers
+`<slug>-machine-backup.json` (passphrase at least 12 characters,
+`400 passphrase_too_short`; the panel password again, `403 password_wrong`,
+`409 password_not_set`). `POST /api/ui/machine/restore {backup, passphrase}`
+(JSON, not multipart: the file is JSON) is refused from anything but
+loopback (`403 not_loopback`) and once the machine was named on the first
+run wizard (`409 restore_closed`; `pom.json` always exists by then, so that
+is the guard instead of its absence); a wrong passphrase or damaged file is
+`400 backup_unreadable`. It answers `{restored, restart, network_id}` and
+the node restarts as the restored machine. `NodeInfo.backup` is
+`{last_at, stale}`.
+
 `GET /api/ui/network/card` (`webui/card.rs`) answers the own network's
 signed card as `{filename, card, connection_key, listing}`, with the
 `connection_key` only to the principal of a network that is not public. The

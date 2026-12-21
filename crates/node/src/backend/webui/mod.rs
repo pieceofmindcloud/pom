@@ -163,6 +163,8 @@ pub(crate) fn conditional_json_with_version<T: Serialize>(
 }
 
 mod appearance;
+mod backup;
+pub(crate) use backup::backup_status;
 #[path = "catalog.rs"]
 mod catalog_cache;
 mod cluster;

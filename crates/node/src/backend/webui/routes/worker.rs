@@ -34,6 +34,12 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(get_transport).post(save_transport),
         )
         .route("/api/ui/guide", get(get_guide).post(update_guide))
+        .route("/api/ui/machine/backup", post(super::super::backup::make_backup))
+        .route(
+            "/api/ui/machine/restore",
+            post(super::super::backup::restore_backup)
+                .layer(axum::extract::DefaultBodyLimit::max(super::super::backup::MAX_RESTORE_BYTES)),
+        )
         .route(
             "/api/ui/appearance",
             get(get_appearance).post(save_appearance),

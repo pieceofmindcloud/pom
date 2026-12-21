@@ -162,6 +162,7 @@ mod membership;
 mod memberships;
 mod network_authority;
 mod network_db;
+mod machine_backup;
 #[path = "backend/messages.rs"]
 mod messages;
 #[path = "backend/metering.rs"]

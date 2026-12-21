@@ -96,6 +96,17 @@ describe("FirstRunWizard", () => {
     ]);
   });
 
+  it("offers a restore from a backup in place of naming, and comes back", async () => {
+    serve();
+    mount();
+    await screen.findByTestId("wizard-name");
+    fireEvent.click(screen.getByTestId("wizard-restore"));
+    expect(await screen.findByTestId("restore-backup")).toBeTruthy();
+    expect(screen.queryByTestId("wizard-name")).toBeNull();
+    fireEvent.click(screen.getByText("Back"));
+    expect(await screen.findByTestId("wizard-name")).toBeTruthy();
+  });
+
   it("resumes on the welcome when the name was already saved", async () => {
     const fetchMock = serve(["names"]);
     mount();

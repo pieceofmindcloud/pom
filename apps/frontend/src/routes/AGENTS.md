@@ -215,6 +215,7 @@ Per-file list:
   Below the information panel, `../components/MeteringPanel` switches GPU
   work metering at run time (principal only, read-only for others, hidden on a
   visitor).
+- `MyMachine.tsx` machine backup: on the own network's principal (`own_network`) it mounts `components/MachineBackup.tsx` `MachineBackupPanel` below the memberships.
 - `MyMachine.tsx` admin delegation: on a worker, a panel shows whether the
   machine delegated its management to the admins (`node.admin_delegated`) and
   gives or withdraws it (`POST /api/ui/network/admin-delegation`).

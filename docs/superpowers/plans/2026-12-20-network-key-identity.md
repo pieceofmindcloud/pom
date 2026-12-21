@@ -480,7 +480,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - refused when `pom.json` exists;
   - refused off loopback;
   - a restore yields the same `NetworkId` and a higher `card.seq`.
-- [ ] **6.4 Screens.**
+- [x] **6.4 Screens.**
   - My Machine gets a "Back up this machine" card: passphrase twice,
     password, download, the last backup date and the "changed since" dot,
     plus the warning against running the old machine again.
@@ -488,7 +488,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     backup" beside naming the machine.
   - i18n in both locales. vitest covers the card's states and the wizard's
     branch.
-- [ ] **6.5 Docs.**
+- [x] **6.5 Docs.**
   - Guides: `docs/guides/screens/my-machine.md` and `.pt-BR.md`, the first
     run guide, and a `concepts/` paragraph saying the key file is the
     machine and its network.

@@ -464,6 +464,8 @@ export interface NodeInfo {
   standby_network?: string | null;
   /** The roster and card sequences this node holds. */
   cluster_version?: import("./clusterVersion").ClusterVersionStatus;
+  /** The last machine backup and whether the network changed since. */
+  backup?: import("../components/MachineBackup").BackupStatus;
   /**
    * The cluster's connection key, which this interface shows under "Connection
    * Key" and keeps to authenticate the calls that require it.

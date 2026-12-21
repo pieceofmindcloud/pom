@@ -95,7 +95,8 @@ pub(crate) struct PublicDirectoryNetwork {
     pub protocol: u32,
     pub name: String,
     pub fingerprint: String,
-    pub trust_document: String,
+    /// The network's signed public settings; its key is the publisher's.
+    pub card: crate::network_authority::NetworkCard,
     pub organization: String,
     pub description: String,
     pub rules: String,
@@ -268,7 +269,6 @@ fn validate_network(network: &PublicDirectoryNetwork) -> Result<()> {
         ("cluster_id", &network.cluster_id),
         ("name", &network.name),
         ("fingerprint", &network.fingerprint),
-        ("trust_document", &network.trust_document),
     ] {
         if value.trim().is_empty() {
             bail!("required public field missing: {label}");
@@ -277,6 +277,8 @@ fn validate_network(network: &PublicDirectoryNetwork) -> Result<()> {
             bail!("public field too large: {label}");
         }
     }
+    crate::network_authority::verify_card(&network.card)
+        .context("the record's network card does not verify")?;
     if network.directory_replicas.len() > PUBLIC_DIRECTORY_MAX_REPLICAS {
         bail!("the record announces too many tickets");
     }
@@ -373,7 +375,7 @@ impl PublicDirectoryNetwork {
             cluster_id: "cluster-test".to_string(),
             name: "Public test network".to_string(),
             fingerprint: "a".repeat(64),
-            trust_document: "{}".to_string(),
+            card: crate::network_authority::test_card("Public test network"),
             organization: "POM".to_string(),
             description: String::new(),
             rules: String::new(),

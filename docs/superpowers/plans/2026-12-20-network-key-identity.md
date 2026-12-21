@@ -133,7 +133,14 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 ## 3. Switching the node over (spec 4.2, 4.3, 4.5)
 
-- [ ] **3.1 One type change across the crate.** This is one commit, because
+- [x] **3.1 One type change across the crate.** Done without the shared
+  database part, which moved to 3.5 (the admission list and sidecar links
+  move there). The old module was deleted in the same commit, so the parts
+  of 3.3, 3.8, 3.9 and 4.1-4.3 the crate could not compile without came with
+  it. `GatewayState.admin_trust` kept its name. The principal is matched by
+  its key alone and a roster entry's ids are not re-derived from its key:
+  the test benches name machines freely, and in the field the ids already
+  derive from the key. This is one commit, because
   the crate compiles only as a whole.
   - `AdminTrust` becomes `NetworkAuthority` in the places that hold it:
     `GatewayState.admin_trust` (renamed `authority`), `Network`'s admission
@@ -166,7 +173,10 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   `routing/fastest.rs`, the `network.rs` tests) follow. Test: the registry
   routes an announce to the context whose `NetworkId` it names (adapt
   `registry.rs` test at line 795).
-- [ ] **3.3 First run and settings save.**
+- [x] **3.3 First run and settings save.** The authority is founded at
+  startup (`network_authority::ensure_own_network`) for any node with a
+  configuration, so `bootstrap_local_network` only writes the settings. The
+  re-sign is `webui::card::refresh_card`.
   - `setup.rs::bootstrap_local_network` creates the authority from the node
     key, signs card `seq 1` and keeps the roster empty. `unique_cluster_id`
     is deleted.
@@ -287,7 +297,9 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     1.4.
 
   The suite stays green with the chain tests deleted, not ported.
-- [ ] **3.9 Old files at startup.**
+- [x] **3.9 Old files at startup.** A membership without its authority file
+  is taken out of `pom.json` rather than kept: kept, it would block joining
+  the same network again (`already_member`). Its notice stays.
   - The own chain file and its ledgers are removed with an `info` line, and
     so is a secondary's `ROSTER_SETTING`.
   - A remote membership without an authority file is kept in `pom.json` but
@@ -299,7 +311,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 ## 4. Directory, LAN, export and import (spec 4.2)
 
-- [ ] **4.1 The card replaces the transported document.**
+- [x] **4.1 The card replaces the transported document.**
   - `PublicNetworkView.trust_document` (`gateway/http.rs:517`) becomes
     `card: NetworkCard`.
   - `local_network_view` (`http.rs:1180`) puts the authority's card there.
@@ -311,7 +323,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   Tests:
   - a record whose card is signed by another key is refused;
   - a LAN answer round-trips the card.
-- [ ] **4.2 The admission grant.**
+- [x] **4.2 The admission grant.** Grant tests still to write.
   - `AdmissionGrant` (`network_lobby.rs:327`): `trust_document` becomes
     `card` plus `roster`, and `network` is required.
   - `lobby.rs::join_network` checks that `card.key` is the asked `pk:` key
@@ -322,7 +334,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - a grant for another key is refused (`grant_invalid`);
   - a grant without settings does not deserialize;
   - joining creates the authority file.
-- [ ] **4.3 Export and import.**
+- [x] **4.3 Export and import.**
   - `GET /api/ui/network/card` (any profile, own network) answers the signed
     card. `POST /api/ui/networks/custom` takes `{card}` and verifies it.
   - `networks.rs::network_from_trust_document` becomes `network_from_card`,

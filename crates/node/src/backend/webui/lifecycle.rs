@@ -454,9 +454,9 @@ pub(crate) async fn end_membership(
     // Best effort, as for the own network: the principal forgets this
     // machine and rotates that network's key.
     if notify {
-        let trust_path = crate::memberships::membership_trust_path(&id);
-        if let Ok(trust) = crate::admin_trust::AdminTrust::load(&trust_path) {
-            super::network::notify_departure_over_lobby(&trust.current_primary().pubkey).await;
+        let trust_path = crate::memberships::membership_authority_path(&id);
+        if let Ok(trust) = crate::network_authority::NetworkAuthority::load(&trust_path) {
+            super::network::notify_departure_over_lobby(&trust.principal().pubkey).await;
         }
     }
     if notify {

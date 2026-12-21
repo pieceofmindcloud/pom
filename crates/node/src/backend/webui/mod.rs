@@ -191,7 +191,7 @@ mod sidecars;
 pub(crate) use sidecars::load_links as load_sidecar_links;
 mod slicing;
 pub(crate) mod standby;
-mod trust;
+mod card;
 
 pub use appearance::*;
 pub use catalog_cache::*;
@@ -217,7 +217,7 @@ pub use params::*;
 pub use routes::*;
 pub use setup::*;
 pub use slicing::*;
-pub use trust::*;
+pub use card::*;
 
 include!("tests/early.rs");
 include!("tests/core_a.rs");

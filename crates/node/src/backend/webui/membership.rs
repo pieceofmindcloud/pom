@@ -41,7 +41,7 @@ const MEMBERSHIP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether this node is an admin of its own chain.
 pub(crate) fn is_admin(state: &GatewayState) -> bool {
-    crate::admin_trust::control_issuer_is_admin(
+    crate::network_authority::control_issuer_is_admin(
         &state.admin_trust.document(),
         &state.authority_principal,
     )
@@ -49,7 +49,7 @@ pub(crate) fn is_admin(state: &GatewayState) -> bool {
 
 /// Whether this node is the chain's principal.
 pub(crate) fn is_principal(state: &GatewayState) -> bool {
-    is_admin(state) && state.admin_trust.current_primary() == state.authority_principal
+    is_admin(state) && state.admin_trust.principal().pubkey == state.authority_principal.pubkey
 }
 
 fn refused(reason: &'static str) -> Response {
@@ -63,7 +63,7 @@ fn refused(reason: &'static str) -> Response {
 /// The admin who signed `auth`, when it is one of the chain's.
 fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> bool {
     auth.principal().is_some_and(|issuer| {
-        crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer)
+        crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer)
     })
 }
 
@@ -71,7 +71,7 @@ fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> bool {
 /// gave it.
 async fn role_to_admit(
     state: &GatewayState,
-    caller: &crate::admin_trust::AuthorityPrincipal,
+    caller: &crate::network_authority::AuthorityPrincipal,
 ) -> Option<crate::config::EnrollmentRole> {
     state.network_chat.admitted_role(
         &caller.node_id,
@@ -83,7 +83,7 @@ async fn role_to_admit(
 /// (or no longer) admitted: what the membership feed checks on every look.
 pub(crate) async fn member_role(
     state: &GatewayState,
-    member: &crate::admin_trust::AuthorityPrincipal,
+    member: &crate::network_authority::AuthorityPrincipal,
 ) -> Option<crate::config::EnrollmentRole> {
     role_to_admit(state, member).await
 }
@@ -104,7 +104,7 @@ pub(crate) async fn internal_relays(
         return refused("not_an_admin");
     }
     let document = state.admin_trust.document();
-    if crate::admin_trust::control_issuer_is_admin(&document, &caller) {
+    if crate::network_authority::control_issuer_is_admin(&document, &caller) {
         return refused("admins_sign_their_own_passes");
     }
     if role_to_admit(&state, &caller).await.is_none() {
@@ -275,12 +275,7 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
     };
     let node_id = decision.node_id.trim();
     let document = state.admin_trust.document();
-    if std::iter::once(&document.primary)
-        .chain(document.grants.iter().map(|grant| &grant.subject))
-        .any(|admin| {
-            admin.node_id == node_id
-                && crate::admin_trust::control_issuer_is_admin(&document, admin)
-        })
+    if document.admins().iter().any(|admin| admin.node_id == node_id)
     {
         return (
             StatusCode::CONFLICT,
@@ -688,7 +683,7 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
         // An admin host's instance is the admin's own hardware: it serves as
         // a worker and consumes as the admin does. A member's instance takes
         // its host's grant whole.
-        let host_role = if crate::admin_trust::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
+        let host_role = if crate::network_authority::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
             Some((crate::config::EnrollmentRole::Worker, true))
         } else {
             newest
@@ -793,7 +788,7 @@ pub(crate) fn spawn_vouch_keeper(state: GatewayState) {
                 .filter(|peer| {
                     peer.node_id != state.network.node_id
                         && peer.gateway_port.is_some()
-                        && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                        && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
                 })
                 .collect();
             if admins.is_empty() {
@@ -856,7 +851,7 @@ pub(crate) fn spawn_revocation_keeper(state: GatewayState) {
                 .filter(|peer| {
                     peer.node_id != state.network.node_id
                         && peer.gateway_port.is_some()
-                        && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                        && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
                 })
                 .collect();
             if admins.is_empty() {
@@ -952,7 +947,7 @@ pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
                     .filter(|peer| {
                         peer.node_id != context.node_id
                             && peer.gateway_port.is_some()
-                            && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                            && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
                     })
                     .collect();
                 if admins.is_empty() {
@@ -1025,7 +1020,7 @@ async fn refresh_own_vouch(
     state: &GatewayState,
     context: &crate::network::Network,
     id: &crate::memberships::NetworkId,
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
     peer: &crate::network::PeerInfo,
 ) {
     let own: Vec<_> = own_vouches(trust.vouches(), &context.node_id);
@@ -1069,9 +1064,9 @@ const LOBBY_REVOCATION_CHECK: Duration = Duration::from_secs(60);
 /// network answers to a `ClaimKey` over the lobby, or `None` when it could
 /// not be asked or did not answer. An older principal answers none.
 async fn revocations_from_principal(
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
 ) -> Option<Vec<crate::membership::Revocation>> {
-    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.current_primary().pubkey)?;
+    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.principal().pubkey)?;
     let client = crate::network_lobby::client().await.ok()?;
     let request = crate::network_lobby::LobbyRequest::ClaimKey {
         identity: client.proof(),
@@ -1099,7 +1094,7 @@ pub(crate) async fn settle_remote_revocations(
     state: &GatewayState,
     id: &crate::memberships::NetworkId,
     context: &crate::network::Network,
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
     entries: Vec<crate::membership::Revocation>,
 ) {
     let added = trust.merge_revocations(entries);
@@ -1259,7 +1254,7 @@ pub(crate) async fn forward_decision(
 }
 
 async fn principal_peer(state: &GatewayState) -> anyhow::Result<crate::network::PeerInfo> {
-    let primary = state.admin_trust.current_primary();
+    let primary = state.admin_trust.principal();
     crate::admin::principal_peer_for(&state.network, &primary)
         .await
         .ok_or_else(|| anyhow::anyhow!("the principal is not reachable"))
@@ -1279,11 +1274,11 @@ async fn request_membership(
         .filter(|peer| {
             peer.node_id != state.network.node_id
                 && peer.gateway_port.is_some()
-                && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
         })
         .collect();
     // The principal first: it holds the list the others mirror.
-    admins.sort_by_key(|peer| peer.node_id != document.primary.node_id);
+    admins.sort_by_key(|peer| peer.pubkey != document.key.0);
     let mut last = anyhow::anyhow!("no admin of the network is reachable");
     for peer in admins {
         let sent = crate::admin::post_internal_json(
@@ -1422,7 +1417,7 @@ async fn admin_in_sight(state: &GatewayState) -> bool {
     state.network.alive_peers().await.iter().any(|peer| {
         peer.node_id != state.network.node_id
             && peer.gateway_port.is_some()
-            && crate::admin_trust::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+            && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
     })
 }
 
@@ -1506,7 +1501,7 @@ pub(crate) fn spawn_roster_keeper(state: GatewayState) {
 #[cfg(test)]
 mod connection_tests {
     use super::*;
-    use crate::admin_trust::AuthorityPrincipal;
+    use crate::network_authority::AuthorityPrincipal;
 
     /// A visitor of a principal's network walks the three phases as it hears
     /// the admin and then holds its vouch; an admin needs none of them.
@@ -1515,9 +1510,7 @@ mod connection_tests {
         let principal_key = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
         let principal =
             AuthorityPrincipal::from_signing_key("principal", "peer-principal", &principal_key);
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "connection-lab",
-            principal.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(),
             &principal_key,
         )
         .unwrap();
@@ -1525,7 +1518,7 @@ mod connection_tests {
         let admin = crate::gateway::testkit::state_with("peer-principal", vec![]).await;
         let mut admin = admin;
         admin.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(trust.document()).unwrap(),
         );
         admin.authority_principal = principal.clone();
         assert_eq!(
@@ -1536,7 +1529,7 @@ mod connection_tests {
         let visitor_key = ed25519_dalek::SigningKey::from_bytes(&[32; 32]);
         let mut visitor = crate::gateway::testkit::state_with("peer-visitor", vec![]).await;
         visitor.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(trust.document()).unwrap(),
         );
         visitor.authority_principal =
             AuthorityPrincipal::from_signing_key("visitor", "peer-visitor", &visitor_key);
@@ -1628,7 +1621,7 @@ mod visitor_expiry_tests {
 #[cfg(test)]
 mod relay_pass_tests {
     use super::*;
-    use crate::admin_trust::AuthorityPrincipal;
+    use crate::network_authority::AuthorityPrincipal;
     use crate::profile::NodeProfile;
 
     /// An admin hands out a pass for each visitor relay that takes passes,
@@ -1637,9 +1630,7 @@ mod relay_pass_tests {
     async fn an_admin_hands_out_passes_for_visitor_relays_only() {
         let key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
         let principal = AuthorityPrincipal::from_signing_key("principal", "peer-principal", &key);
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "pass-lab",
-            principal.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(),
             &key,
         )
         .unwrap();
@@ -1689,7 +1680,7 @@ mod relay_pass_tests {
         ];
         let mut admin = crate::gateway::testkit::state_with("peer-principal", peers).await;
         admin.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(trust.document()).unwrap(),
         );
         admin.authority_principal = principal;
         admin.authority_signing_key = std::sync::Arc::new(key);
@@ -1727,7 +1718,7 @@ mod relay_pass_tests {
         // The same node asking for itself while direct-only: the same answer.
         let mut self_direct = crate::gateway::testkit::state_with("self-direct", vec![]).await;
         self_direct.admin_trust = std::sync::Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(trust.document()).unwrap(),
         );
         self_direct.network.set_direct_only(true);
         let own = self_direct.network.node_id.clone();
@@ -1973,7 +1964,7 @@ mod vouch_tests {
     #[tokio::test]
     async fn the_relay_route_answers_only_members_the_roster_admits() {
         let state = testkit::state_with("principal", vec![]).await;
-        let member = crate::admin_trust::AuthorityPrincipal {
+        let member = crate::network_authority::AuthorityPrincipal {
             node_id: "member-1".into(),
             peer_id: String::new(),
             pubkey: "ab".repeat(32),

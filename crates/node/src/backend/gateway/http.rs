@@ -512,9 +512,10 @@ pub(crate) struct PublicNetworkView {
     /// `pk:` keys of the network's dedicated relays.
     #[serde(default)]
     pub relay_hints: Vec<String>,
-    /// The signed chain is public network metadata, not a shared secret. It
-    /// lets the public directory hand the join flow everything it needs.
-    pub trust_document: String,
+    /// The network's signed public settings. Its key is the network's: the
+    /// join flow asks admission of that key and checks what it is handed
+    /// against it.
+    pub card: crate::network_authority::NetworkCard,
     pub organization: String,
     pub description: String,
     pub rules: String,
@@ -611,7 +612,7 @@ fn directory_network_from_view(
         cluster_id: view.cluster_id.clone(),
         name: view.name.clone(),
         fingerprint: view.fingerprint.clone(),
-        trust_document: view.trust_document.clone(),
+        card: view.card.clone(),
         organization: view.organization.clone(),
         description: view.description.clone(),
         rules: view.rules.clone(),
@@ -645,7 +646,7 @@ fn view_from_directory_record(
         fingerprint: network.fingerprint,
         publisher_key,
         relay_hints: network.relay_hints,
-        trust_document: network.trust_document,
+        card: network.card,
         organization: network.organization,
         description: network.description,
         rules: network.rules,
@@ -681,16 +682,16 @@ fn directory_records_url(base: &str) -> String {
 fn validate_public_directory_semantics(
     record: &crate::public_directory::SignedPublicDirectoryRecord,
 ) -> Result<()> {
-    let document = crate::admin_trust::parse_transported(&record.network.trust_document)
-        .map_err(|error| anyhow::anyhow!("invalid public chain: {error:#}"))?;
-    if document.anchor.cluster_id != record.network.cluster_id
-        || crate::admin_trust::anchor_fingerprint(&document) != record.network.fingerprint
-    {
+    let card = &record.network.card;
+    crate::network_authority::verify_card(card)
+        .map_err(|error| anyhow::anyhow!("invalid network card: {error:#}"))?;
+    let net = crate::network_authority::NetworkId::of_key(&card.key);
+    if net.0 != record.network.cluster_id || net.0 != record.network.fingerprint {
         return Err(anyhow::anyhow!(
-            "the record does not match the announced trust root"
+            "the record does not match the network its card names"
         ));
     }
-    if document.primary.pubkey != record.publisher_pubkey {
+    if card.key.as_str() != record.publisher_pubkey {
         return Err(anyhow::anyhow!(
             "only the principal of the network can publish its record"
         ));
@@ -734,32 +735,29 @@ pub(crate) async fn directory_public_networks(
 const LISTED_NETWORKS_MAX: usize = 256;
 
 /// Accepts a network another node listed only if it certifies itself: the
-/// trust document must be the one the fingerprint and the `cluster_id` name.
-/// The publisher key is derived from that document, never taken from the
+/// card must verify and name the network the fingerprint and the
+/// `cluster_id` name. The publisher key is the card's, never taken from the
 /// listing, so a node cannot point someone else's network at its own key.
 /// The descriptive fields stay as listed; they are not signed on this path.
 pub(crate) fn validated_listed_network(mut view: PublicNetworkView) -> Option<PublicNetworkView> {
-    let document = crate::admin_trust::parse_transported(&view.trust_document).ok()?;
-    if document.anchor.cluster_id != view.cluster_id
-        || crate::admin_trust::anchor_fingerprint(&document) != view.fingerprint
-    {
+    crate::network_authority::verify_card(&view.card).ok()?;
+    let net = crate::network_authority::NetworkId::of_key(&view.card.key);
+    if net.0 != view.cluster_id || net.0 != view.fingerprint {
         return None;
     }
-    view.publisher_key =
-        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.primary.pubkey)?;
+    view.publisher_key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(view.card.key.as_str())?;
     view.discovered_via = "node".to_string();
     Some(view)
 }
 
 /// Accepts a network published to this relay only from its own principal:
-/// on top of certifying itself, the trust document's primary key must be
-/// `publisher_pubkey`, the node key that signed for the connection.
+/// on top of certifying itself, the card's key must be `publisher_pubkey`,
+/// the node key that signed for the connection.
 pub(crate) fn validated_publication(
     view: PublicNetworkView,
     publisher_pubkey: &str,
 ) -> Option<PublicNetworkView> {
-    let document = crate::admin_trust::parse_transported(&view.trust_document).ok()?;
-    if document.primary.pubkey != publisher_pubkey {
+    if view.card.key.as_str() != publisher_pubkey {
         return None;
     }
     let mut view = validated_listed_network(view)?;
@@ -1187,21 +1185,21 @@ pub(crate) async fn local_network_view(state: &GatewayState) -> Option<PublicNet
         .flatten()
         .unwrap_or(configured_network);
     let document = state.admin_trust.document();
-    let fingerprint = crate::admin_trust::anchor_fingerprint(&document);
-    let trust_document = serde_json::to_string_pretty(&document).ok()?;
+    let fingerprint = crate::network_authority::anchor_fingerprint(&document);
+    let card = document.card.clone()?;
     let directory_replicas = directory_settings(state).replicas;
-    let relay_hints = crate::webui::relay_hint_keys(&state.auth.read().await.relay_peers);
+    let relay_hints = crate::network_authority::relay_hint_keys(&state.auth.read().await.relay_peers);
     Some(PublicNetworkView {
         protocol: crate::network::NETWORK_PROTOCOL,
-        cluster_id: document.anchor.cluster_id.clone(),
+        cluster_id: document.net().0.clone(),
         name: network.public_name.clone(),
         fingerprint,
         publisher_key: crate::pkarr_node::PkarrNode::public_key_uri_from_hex(
-            &document.primary.pubkey,
+            &document.principal().pubkey,
         )
         .unwrap_or_default(),
         relay_hints,
-        trust_document,
+        card,
         organization: network.organization.clone(),
         description: network.description.clone(),
         rules: network.rules.clone(),
@@ -1323,7 +1321,7 @@ async fn locatable_keys(state: &GatewayState) -> std::collections::HashSet<Strin
         .collect();
     if state.admin_trust.is_anchored() {
         keys.extend(crate::pkarr_node::PkarrNode::public_key_uri_from_hex(
-            &state.admin_trust.current_primary().pubkey,
+            &state.admin_trust.principal().pubkey,
         ));
     }
     keys.extend(

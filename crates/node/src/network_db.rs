@@ -14,7 +14,7 @@
 // Wired into the node by phase 3 of the plan.
 #![cfg_attr(not(test), allow(dead_code))]
 
-use crate::admin_trust::AuthorityPrincipal;
+use crate::network_authority::AuthorityPrincipal;
 use crate::memberships::NetworkId;
 use crate::network_authority::{sign_bytes, verify_bytes, AuthorityDocument};
 use anyhow::{bail, Context, Result};
@@ -50,7 +50,7 @@ pub(crate) fn may_write(table: &str, author: &AuthorityPrincipal, document: &Aut
     if !TABLES.contains(&table) {
         return false;
     }
-    if *author == document.principal() {
+    if author.pubkey == document.key.0 {
         return true;
     }
     table == ADMISSIONS && crate::network_authority::control_issuer_is_admin(document, author)

@@ -5,7 +5,7 @@
 //! The trust chain names the admins and nobody else. A machine that is not
 //! an admin holds its role through the roster: the admission lists, and the
 //! **vouches** - the admins' signatures of those entries - that the keepers
-//! carry to every node (`AdminTrust::vouched_role`). A removed member is cut
+//! carry to every node (`NetworkAuthority::vouched_role`). A removed member is cut
 //! by a **revocation**: an admin's signed ban that any admin can issue and
 //! every node honors. The membership token this replaced was retired
 //! 2026-11-15 (phase C3 of the admin-hub routing,
@@ -16,7 +16,7 @@
 //! under a header of its own, so the two kinds of token cannot stand in for
 //! each other.
 
-use crate::admin_trust::{AdminTrustDocument, AuthorityPrincipal};
+use crate::network_authority::{AuthorityDocument, AuthorityPrincipal};
 use crate::config::EnrollmentRole;
 use anyhow::{bail, Context, Result};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -148,7 +148,7 @@ fn revocation_bytes(revocation: &Revocation) -> Vec<u8> {
 pub(crate) fn revoke(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     subject_node_id: &str,
     now: i64,
 ) -> Result<Revocation> {
@@ -159,7 +159,7 @@ pub(crate) fn revoke(
 pub(crate) fn revoke_for(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     subject_node_id: &str,
     now: i64,
     reason: Option<&str>,
@@ -168,7 +168,7 @@ pub(crate) fn revoke_for(
         bail!("the signing key is not the issuer's");
     }
     let mut revocation = Revocation {
-        net: document.anchor.cluster_id.clone(),
+        net: document.net().0.clone(),
         sub: subject_node_id.to_string(),
         revoked_at: now,
         iss: issuer.node_id.clone(),
@@ -185,23 +185,18 @@ pub(crate) fn revoke_for(
 /// an admin the chain names today, and not aimed at an admin.
 pub(crate) fn verify_revocation(
     revocation: &Revocation,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
 ) -> Result<()> {
-    if revocation.net != document.anchor.cluster_id {
+    if revocation.net != document.net().0 {
         bail!("the revocation belongs to another network");
     }
     if revocation.sub.is_empty() {
         bail!("a revocation names its member");
     }
-    if !crate::admin_trust::is_admin_key(document, &revocation.iss, &revocation.iss_key) {
+    if !crate::network_authority::is_admin_key(document, &revocation.iss, &revocation.iss_key) {
         bail!("the revocation was not signed by an admin of the trust chain");
     }
-    if std::iter::once(&document.primary)
-        .chain(document.grants.iter().map(|grant| &grant.subject))
-        .any(|admin| {
-            admin.node_id == revocation.sub
-                && crate::admin_trust::control_issuer_is_admin(document, admin)
-        })
+    if document.admins().iter().any(|admin| admin.node_id == revocation.sub)
     {
         bail!("an admin is not revoked this way");
     }
@@ -281,7 +276,7 @@ fn vouch_bytes(vouch: &Vouch) -> Vec<u8> {
 pub(crate) fn sign_vouch(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     subject_node_id: &str,
     role: EnrollmentRole,
     admitted_at: i64,
@@ -296,7 +291,7 @@ pub(crate) fn sign_vouch(
 pub(crate) fn sign_vouch_as(
     signing_key: &SigningKey,
     issuer: &AuthorityPrincipal,
-    document: &AdminTrustDocument,
+    document: &AuthorityDocument,
     subject_node_id: &str,
     role: EnrollmentRole,
     also_visitor: bool,
@@ -306,23 +301,18 @@ pub(crate) fn sign_vouch_as(
     if issuer.pubkey != hex::encode(signing_key.verifying_key().as_bytes()) {
         bail!("the signing key is not the issuer's");
     }
-    if !crate::admin_trust::control_issuer_is_admin(document, issuer) {
+    if !crate::network_authority::control_issuer_is_admin(document, issuer) {
         bail!("only an admin of the trust chain vouches a member");
     }
     if subject_node_id.is_empty() {
         bail!("a vouch names its member");
     }
-    if std::iter::once(&document.primary)
-        .chain(document.grants.iter().map(|grant| &grant.subject))
-        .any(|admin| {
-            admin.node_id == subject_node_id
-                && crate::admin_trust::control_issuer_is_admin(document, admin)
-        })
+    if document.admins().iter().any(|admin| admin.node_id == subject_node_id)
     {
         bail!("an admin is not vouched: its role is the chain's");
     }
     let mut vouch = Vouch {
-        net: document.anchor.cluster_id.clone(),
+        net: document.net().0.clone(),
         sub: subject_node_id.to_string(),
         role,
         also_visitor: also_visitor && role == EnrollmentRole::Worker,
@@ -340,10 +330,10 @@ pub(crate) fn sign_vouch_as(
 /// Whether `vouch` holds against `document` now: this network, signed by an
 /// admin the chain names today, not aimed at one, and renewed within the
 /// vouch window. The ban cut is not checked here - it belongs to the ledger
-/// lookup (`AdminTrust::vouched_role`), like a revocation cuts a roster
+/// lookup (`NetworkAuthority::vouched_role`), like a revocation cuts a roster
 /// record.
-pub(crate) fn verify_vouch(vouch: &Vouch, document: &AdminTrustDocument, now: i64) -> Result<()> {
-    if vouch.net != document.anchor.cluster_id {
+pub(crate) fn verify_vouch(vouch: &Vouch, document: &AuthorityDocument, now: i64) -> Result<()> {
+    if vouch.net != document.net().0 {
         bail!("the vouch belongs to another network");
     }
     if vouch.sub.is_empty() {
@@ -355,15 +345,10 @@ pub(crate) fn verify_vouch(vouch: &Vouch, document: &AdminTrustDocument, now: i6
     if now - CLOCK_LEEWAY_SECS > vouch.issued_at + VOUCH_FRESH_SECS {
         bail!("the vouch is too old to hold: it stopped being renewed");
     }
-    if !crate::admin_trust::is_admin_key(document, &vouch.iss, &vouch.iss_key) {
+    if !crate::network_authority::is_admin_key(document, &vouch.iss, &vouch.iss_key) {
         bail!("the vouch was not signed by an admin of the trust chain");
     }
-    if std::iter::once(&document.primary)
-        .chain(document.grants.iter().map(|grant| &grant.subject))
-        .any(|admin| {
-            admin.node_id == vouch.sub
-                && crate::admin_trust::control_issuer_is_admin(document, admin)
-        })
+    if document.admins().iter().any(|admin| admin.node_id == vouch.sub)
     {
         bail!("an admin is not vouched");
     }

@@ -260,10 +260,5 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/ui/network-chat/lobby/requests/forget",
             post(lobby_request_forget),
         )
-        // Anchoring admin trust is the only job that needs a screen
-        // **before** any authority exists: see the header of `webui/trust.rs`.
-        .route(
-            "/api/ui/network/trust-anchor",
-            get(trust_anchor).post(install_trust_anchor),
-        )
+        .route("/api/ui/network/card", get(network_card))
 }

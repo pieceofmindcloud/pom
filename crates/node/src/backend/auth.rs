@@ -492,18 +492,18 @@ pub struct ConnectionAuth;
 /// A private network may add its shared connection key as a transport guard.
 /// It is never accepted by inference middleware.
 pub struct InternalNodeAuth {
-    pub(crate) principal: Option<crate::admin_trust::AuthorityPrincipal>,
+    pub(crate) principal: Option<crate::network_authority::AuthorityPrincipal>,
 }
 
 impl InternalNodeAuth {
-    pub(crate) fn principal(&self) -> Option<&crate::admin_trust::AuthorityPrincipal> {
+    pub(crate) fn principal(&self) -> Option<&crate::network_authority::AuthorityPrincipal> {
         self.principal.as_ref()
     }
 }
 
 async fn known_control_principal(
     state: &crate::gateway::GatewayState,
-    issuer: &crate::admin_trust::AuthorityPrincipal,
+    issuer: &crate::network_authority::AuthorityPrincipal,
 ) -> bool {
     if issuer == &state.authority_principal {
         return true;
@@ -524,15 +524,15 @@ pub(crate) async fn validate_signed_control_metadata(
     headers: &HeaderMap,
     method: &Method,
     path: &str,
-) -> Result<crate::admin_trust::AuthorityPrincipal, AuthRejection> {
+) -> Result<crate::network_authority::AuthorityPrincipal, AuthRejection> {
     let raw = headers
         .get(CONTROL_SIGNATURE_HEADER)
         .and_then(|value| value.to_str().ok())
         .ok_or(AuthRejection::MissingHeader)?;
-    let envelope: crate::admin_trust::ControlEnvelope =
+    let envelope: crate::network_authority::ControlEnvelope =
         serde_json::from_str(raw).map_err(|_| AuthRejection::InvalidKey)?;
     let document = state.admin_trust.document();
-    crate::admin_trust::verify_control_envelope_metadata(
+    crate::network_authority::verify_control_envelope_metadata(
         &envelope,
         &document,
         method.as_str(),
@@ -1395,21 +1395,20 @@ mod registry_membership_tests {
         seed: u8,
         dir: &std::path::Path,
     ) -> (
-        std::sync::Arc<crate::admin_trust::AdminTrust>,
+        std::sync::Arc<crate::network_authority::NetworkAuthority>,
         String,
         String,
     ) {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
         let node_id = crate::identity::NodeId::from_pubkey(&key.verifying_key()).0;
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             node_id.clone(),
             crate::p2p::secret_key(&key).public().to_string(),
             &key,
         );
         let pubkey = principal.pubkey.clone();
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary(
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary(
             dir.join(format!("trust-{seed}.json")),
-            format!("net-{seed}"),
             principal,
             &key,
         )
@@ -1419,7 +1418,7 @@ mod registry_membership_tests {
 
     async fn network(
         node: &str,
-        trust: std::sync::Arc<crate::admin_trust::AdminTrust>,
+        trust: std::sync::Arc<crate::network_authority::NetworkAuthority>,
     ) -> std::sync::Arc<crate::network::Network> {
         let auth: AuthState = std::sync::Arc::new(tokio::sync::RwLock::new(
             serde_json::from_value(serde_json::json!({"profile": "admin"})).unwrap(),

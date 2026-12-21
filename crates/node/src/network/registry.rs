@@ -380,11 +380,12 @@ pub(crate) async fn restore_membership_slices() {
 /// Set once by the binary, with the own network. A test bench that never
 /// sets it keeps the connection key alone (`auth::caller_is_member`).
 /// Whether a trust chain names `node_id` as its principal or secondary admin.
-fn names_admin(trust: &crate::admin_trust::AdminTrust, node_id: &str) -> bool {
-    trust.current_primary().node_id == node_id
-        || trust
-            .latest_secondary()
-            .is_some_and(|admin| admin.node_id == node_id)
+fn names_admin(trust: &crate::network_authority::NetworkAuthority, node_id: &str) -> bool {
+    trust
+        .document()
+        .admins()
+        .iter()
+        .any(|admin| admin.node_id == node_id)
 }
 
 /// The endpoint's cold-dial channel and pkarr client, so each membership
@@ -475,14 +476,14 @@ pub(crate) fn membership_config(
 
 /// Builds a remote membership's context on the own network's socket
 /// (plan task 3.1): its admission reads the membership's config and the
-/// trust chain kept in `networks/<id>/trust.json`. Not started.
+/// network authority kept in `networks/<id>/authority.json`. Not started.
 pub(crate) fn attach_membership(
     own: &Network,
     own_config: &crate::config::Config,
     membership: &crate::memberships::RemoteMembership,
 ) -> anyhow::Result<Arc<Network>> {
-    let trust_path = crate::memberships::membership_trust_path(&membership.network_id);
-    let trust = crate::admin_trust::AdminTrust::load(&trust_path)?;
+    let trust_path = crate::memberships::membership_authority_path(&membership.network_id);
+    let trust = crate::network_authority::NetworkAuthority::load(&trust_path)?;
     attach_with_trust(own, own_config, membership, Arc::new(trust))
 }
 
@@ -490,7 +491,7 @@ fn attach_with_trust(
     own: &Network,
     own_config: &crate::config::Config,
     membership: &crate::memberships::RemoteMembership,
-    trust: Arc<crate::admin_trust::AdminTrust>,
+    trust: Arc<crate::network_authority::NetworkAuthority>,
 ) -> anyhow::Result<Arc<Network>> {
     let found = NetworkId::of_document(&trust.document());
     if found != membership.network_id {
@@ -508,8 +509,8 @@ fn attach_with_trust(
         .with_admission(auth, trust.clone());
     attached.set_profile(membership.role.profile());
     attached.set_validator(membership.validator);
-    attached.set_policy_principal_pubkey(trust.current_primary().pubkey);
-    attached.set_trust_version(trust.chain_version());
+    attached.set_policy_principal_pubkey(trust.principal().pubkey);
+    attached.set_trust_version(trust.version());
     Ok(Arc::new(attached))
 }
 
@@ -631,17 +632,27 @@ mod tests {
         assert!(registry.remote_ids().is_empty());
     }
 
-    fn trust(cluster: &str, seed: u8) -> Arc<crate::admin_trust::AdminTrust> {
+    /// A network named `_name` in the test's words; its id is its key's.
+    fn trust(_name: &str, seed: u8) -> Arc<crate::network_authority::NetworkAuthority> {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             format!("p{seed}"),
             format!("e{seed}"),
             &key,
         );
         Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(cluster, principal, &key)
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal, &key)
                 .unwrap(),
         )
+    }
+
+    /// The id of the network `trust(_, seed)` founds.
+    fn net_of(seed: u8) -> String {
+        crate::network_authority::NetworkKey::of_signing_key(&ed25519_dalek::SigningKey::from_bytes(
+            &[seed; 32],
+        ))
+        .id()
+        .0
     }
 
     fn auth() -> crate::auth::AuthState {
@@ -691,7 +702,7 @@ mod tests {
         let src: std::net::SocketAddr = "127.0.0.1:9".parse().unwrap();
         // With no remote membership everything is the own network's.
         let context = registry
-            .context_for_message(&announce(Some("b-net")).await, src, Some(&own_assignment))
+            .context_for_message(&announce(Some(&net_of(2))).await, src, Some(&own_assignment))
             .await;
         assert!(Arc::ptr_eq(&context.network, &own));
         assert_eq!(
@@ -711,7 +722,7 @@ mod tests {
         registry.insert(NetworkId::new("c"), c.clone());
 
         let context = registry
-            .context_for_message(&announce(Some("b-net")).await, src, Some(&own_assignment))
+            .context_for_message(&announce(Some(&net_of(2))).await, src, Some(&own_assignment))
             .await;
         assert!(Arc::ptr_eq(&context.network, &b));
         assert_eq!(
@@ -727,7 +738,7 @@ mod tests {
             "b-model"
         );
         let context = registry
-            .context_for_message(&announce(Some("own-net")).await, src, Some(&own_assignment))
+            .context_for_message(&announce(Some(&net_of(1))).await, src, Some(&own_assignment))
             .await;
         assert!(Arc::ptr_eq(&context.network, &own));
         assert_eq!(
@@ -798,7 +809,7 @@ mod tests {
                 end_layer,
                 ..
             } => {
-                assert_eq!(cluster_id.as_deref(), Some("b-net"));
+                assert_eq!(cluster_id.as_deref(), Some(net_of(2).as_str()));
                 assert_eq!(model, "b-model");
                 assert_eq!((start_layer, end_layer), (0, 47));
             }
@@ -852,7 +863,7 @@ mod tests {
         let b_trust = trust("b-net", 2);
         let b = own.attach().with_admission(auth(), b_trust.clone());
         let principal = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(
-            &b_trust.current_primary().pubkey,
+            &b_trust.principal().pubkey,
         )
         .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri))
         .unwrap();
@@ -945,7 +956,7 @@ mod tests {
     }
 
     fn membership_of(
-        trust: &crate::admin_trust::AdminTrust,
+        trust: &crate::network_authority::NetworkAuthority,
     ) -> crate::memberships::RemoteMembership {
         crate::memberships::RemoteMembership {
             network_id: NetworkId::of_document(&trust.document()),
@@ -992,7 +1003,7 @@ mod tests {
         let b = attach_with_trust(&own, &own_config, &membership, b_trust).unwrap();
         assert_eq!(b.profile(), crate::profile::NodeProfile::Worker);
         assert_eq!(b.node_id, own.node_id);
-        assert_eq!(b.cluster_id(), Some("b-net".to_string()));
+        assert_eq!(b.cluster_id(), Some(net_of(2)));
         // A chain kept for another network is refused.
         let wrong = attach_with_trust(&own, &own_config, &membership, trust("c-net", 3));
         assert!(wrong.is_err());
@@ -1053,7 +1064,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({"profile": "admin"})).unwrap();
         let b = attach_with_trust(&own, &config, &membership, chain.clone()).unwrap();
         registry.insert(membership.network_id.clone(), b);
-        let principal = chain.current_primary().node_id;
+        let principal = chain.principal().node_id;
         assert_eq!(
             registry.network_of_caller(&principal).await,
             Some(membership.network_id.clone())

@@ -248,7 +248,7 @@ fn instance_config(
 /// identity, config, database, journal and logs.
 fn private_entry(name: &str) -> bool {
     name == "instances"
-        || name == crate::config::admin_trust_filename()
+        || name == crate::config::authority_filename()
         || name.starts_with(&format!(".{}-", crate::brand::slug()))
         || name.starts_with(&crate::brand::config_filename())
         || name.starts_with(crate::db::DATABASE_FILENAME)
@@ -331,7 +331,7 @@ fn copy_plugin_settings(host: &crate::db::PomDb, instance: &crate::db::PomDb) ->
 /// the instance got the host's own chain and only the host's own port, held
 /// another network's key against them and never connected.
 pub struct NetworkSeed {
-    pub trust: crate::admin_trust::AdminTrustDocument,
+    pub trust: crate::network_authority::AuthorityDocument,
     pub bootstrap: Vec<String>,
 }
 
@@ -369,12 +369,12 @@ pub fn create(
         }
     }
     cfg.write_to(&home.join(crate::brand::config_filename()))?;
-    let instance_trust = home.join(crate::config::admin_trust_filename());
+    let instance_trust = home.join(crate::config::authority_filename());
     match seed {
         Some(seed) => std::fs::write(&instance_trust, serde_json::to_vec_pretty(&seed.trust)?)
             .context("writing the network's trust chain")?,
         None => {
-            let trust = crate::config::admin_trust_path();
+            let trust = crate::config::authority_path();
             if trust.exists() {
                 std::fs::copy(&trust, &instance_trust).context("copying the trust chain")?;
             }
@@ -826,7 +826,7 @@ pub(crate) mod http {
     /// chain (`GatewayState::for_membership`), kept somewhere else than the
     /// host's own chain. `None` on the host's own network.
     async fn seed_of(state: &GatewayState) -> Option<NetworkSeed> {
-        let own = crate::config::admin_trust_path();
+        let own = crate::config::authority_path();
         if state.admin_trust.path().is_none_or(|path| path == own) {
             return None;
         }

@@ -89,7 +89,7 @@ pub struct AnonymousRelay {
 
 /// The chain a relay checks passes against; opaque in `Debug`.
 #[derive(Clone)]
-struct PassTrust(Arc<crate::admin_trust::AdminTrust>);
+struct PassTrust(Arc<crate::network_authority::NetworkAuthority>);
 
 impl std::fmt::Debug for PassTrust {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -206,7 +206,7 @@ impl RelayGate {
     pub(crate) fn with_anonymous(
         self,
         anonymous: bool,
-        trust: Arc<crate::admin_trust::AdminTrust>,
+        trust: Arc<crate::network_authority::NetworkAuthority>,
     ) -> Self {
         self.anonymous.store(anonymous, Ordering::Relaxed);
         if let Ok(mut passes) = self.passes.write() {
@@ -685,7 +685,7 @@ struct NetworkInit {
 
 struct PeerAdmission {
     auth: crate::auth::AuthState,
-    trust: Arc<crate::admin_trust::AdminTrust>,
+    trust: Arc<crate::network_authority::NetworkAuthority>,
 }
 
 struct AdmissionCacheEntry {
@@ -953,7 +953,7 @@ pub enum P2PMessage {
         #[serde(default)]
         cluster_id: Option<String>,
         /// The version of the trust chain this node holds
-        /// (`AdminTrust::chain_version`). Only a hint of who may have a
+        /// (`NetworkAuthority::chain_version`). Only a hint of who may have a
         /// newer chain: the chain itself is fetched and verified.
         #[serde(default)]
         trust_version: Option<String>,
@@ -2328,7 +2328,7 @@ impl Network {
     pub(crate) fn with_admission(
         mut self,
         auth: crate::auth::AuthState,
-        trust: Arc<crate::admin_trust::AdminTrust>,
+        trust: Arc<crate::network_authority::NetworkAuthority>,
     ) -> Self {
         self.admission = Some(Arc::new(PeerAdmission { auth, trust }));
         self.admission_cache
@@ -2342,7 +2342,7 @@ impl Network {
     /// membership's are that network's (`registry::attach_membership`).
     pub(crate) fn admission_parts(
         &self,
-    ) -> Option<(crate::auth::AuthState, Arc<crate::admin_trust::AdminTrust>)> {
+    ) -> Option<(crate::auth::AuthState, Arc<crate::network_authority::NetworkAuthority>)> {
         self.admission
             .as_ref()
             .map(|admission| (admission.auth.clone(), admission.trust.clone()))
@@ -3114,7 +3114,8 @@ impl Network {
     pub(crate) fn cluster_id(&self) -> Option<String> {
         self.admission
             .as_ref()
-            .and_then(|admission| admission.trust.cluster_id())
+            .and_then(|admission| admission.trust.network_id())
+            .map(|net| net.0)
     }
 
     /// The handle the inference server writes when it did (not) manage to
@@ -3482,7 +3483,7 @@ impl Network {
     /// announces it. Without admission (a test bench), the announce decides.
     pub(crate) fn peer_is_admin(&self, peer: &PeerInfo) -> bool {
         match self.admission.as_ref() {
-            Some(admission) => crate::admin_trust::is_admin_key(
+            Some(admission) => crate::network_authority::is_admin_key(
                 &admission.trust.document(),
                 &peer.node_id,
                 &peer.pubkey,
@@ -3550,7 +3551,7 @@ impl Network {
     /// test bench), its profile decides.
     pub(crate) fn self_is_admin(&self) -> bool {
         match self.admission.as_ref() {
-            Some(admission) => crate::admin_trust::is_admin_key(
+            Some(admission) => crate::network_authority::is_admin_key(
                 &admission.trust.document(),
                 &self.node_id,
                 &self.pubkey,
@@ -3595,7 +3596,7 @@ impl Network {
             return false;
         }
         match self.admission.as_ref() {
-            Some(admission) => !crate::admin_trust::is_admin_key(
+            Some(admission) => !crate::network_authority::is_admin_key(
                 &admission.trust.document(),
                 &self.node_id,
                 &self.pubkey,
@@ -3859,7 +3860,7 @@ impl Network {
         if node_id == self.node_id && pubkey == self.pubkey {
             return true;
         }
-        if crate::admin_trust::is_admin_key(&admission.trust.document(), node_id, pubkey) {
+        if crate::network_authority::is_admin_key(&admission.trust.document(), node_id, pubkey) {
             return true;
         }
         let vouched = admission
@@ -3885,9 +3886,9 @@ impl Network {
             .filter(|peer| {
                 document.as_ref().is_none_or(|document| {
                     crate::identity::trust_peer_id_from_hex(&peer.pubkey).is_some_and(|peer_id| {
-                        crate::admin_trust::control_issuer_is_admin(
+                        crate::network_authority::control_issuer_is_admin(
                             document,
-                            &crate::admin_trust::AuthorityPrincipal {
+                            &crate::network_authority::AuthorityPrincipal {
                                 node_id: peer.node_id.clone(),
                                 peer_id,
                                 pubkey: peer.pubkey.clone(),
@@ -3911,7 +3912,7 @@ impl Network {
             .admission
             .as_ref()
             .filter(|admission| admission.trust.is_anchored())
-            .map(|admission| admission.trust.current_primary().pubkey);
+            .map(|admission| admission.trust.principal().pubkey);
         let peers = self.peers.read().await;
         peers
             .values()
@@ -4780,13 +4781,17 @@ impl Network {
     /// The handshake's `challenge_required` answer already proves the shared
     /// key; completing the nonce signature would be an additional identity
     /// proof, not necessary for the current private admission.
-    /// The network's signed trust document, as an admission grant carries it.
-    pub(crate) fn trust_document_json(&self) -> Option<String> {
+    /// The network's signed card and admin roster, as an admission grant
+    /// carries them.
+    pub(crate) fn signed_card_and_roster(
+        &self,
+    ) -> Option<(
+        crate::network_authority::NetworkCard,
+        crate::network_authority::AdminRoster,
+    )> {
         let admission = self.admission.as_ref()?;
-        if !admission.trust.is_anchored() {
-            return None;
-        }
-        serde_json::to_string(&admission.trust.document()).ok()
+        let document = admission.trust.document();
+        Some((document.card?, document.roster))
     }
 
     pub(crate) async fn admit_peer(&self, peer: &PeerInfo) -> bool {
@@ -5116,7 +5121,7 @@ impl Network {
             .as_deref()
             .filter(|id| !id.trim().is_empty())
         {
-            if admission.trust.is_anchored() && !admission.trust.anchors_cluster(theirs) {
+            if admission.trust.network_id().is_some_and(|net| net.0 != theirs) {
                 return Some(false);
             }
         }
@@ -5558,7 +5563,7 @@ mod tests {
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
         let secondary_key = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
         let principal_of = |node_id: &str, key: &ed25519_dalek::SigningKey| {
-            crate::admin_trust::AuthorityPrincipal::from_signing_key(
+            crate::network_authority::AuthorityPrincipal::from_signing_key(
                 node_id,
                 crate::identity::trust_peer_id(key.verifying_key().as_bytes()),
                 key,
@@ -5566,16 +5571,11 @@ mod tests {
         };
         let primary = principal_of("primary", &primary_key);
         let secondary = principal_of("secondary", &secondary_key);
-        let trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "test-cluster",
-            primary.clone(),
+        let trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
             &primary_key,
         )
         .unwrap();
-        let grant = trust
-            .signed_secondary_grant(&primary_key, secondary.clone(), &primary.node_id)
-            .unwrap();
-        trust.record_secondary_grant(grant, &primary_key).unwrap();
+        trust.add_admin(&primary_key, secondary.clone()).unwrap();
         let net = Network::testkit("local".into(), "pk".into(), vec![], None, None)
             .await
             .expect("UDP socket on an ephemeral port")
@@ -5583,7 +5583,7 @@ mod tests {
                 admission_config("key", crate::config::NetworkListing::Private),
                 Arc::new(trust),
             );
-        let announced_admin = |principal: &crate::admin_trust::AuthorityPrincipal, port: u16| {
+        let announced_admin = |principal: &crate::network_authority::AuthorityPrincipal, port: u16| {
             let mut peer = dummy_peer(&principal.node_id, &format!("127.0.0.1:{port}"));
             peer.pubkey = principal.pubkey.clone();
             peer.endpoint_id = Some(principal.pubkey.clone());
@@ -6994,7 +6994,7 @@ mod tests {
         .unwrap()
         .with_admission(
             admission_config("wrong", crate::config::NetworkListing::Private),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
+            Arc::new(crate::network_authority::NetworkAuthority::empty()),
         );
         wrong
             .insert_peer(admission_peer_for(gateway_port, &responder.signing_key))
@@ -7012,7 +7012,7 @@ mod tests {
         .unwrap()
         .with_admission(
             admission_config("correct", crate::config::NetworkListing::Private),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
+            Arc::new(crate::network_authority::NetworkAuthority::empty()),
         );
         valid
             .insert_peer(admission_peer_for(gateway_port, &responder.signing_key))
@@ -7698,15 +7698,13 @@ mod tests {
     #[test]
     fn an_anonymous_relay_admits_by_pass_alone() {
         let key = ed25519_dalek::SigningKey::from_bytes(&[51; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "principal",
             "peer-principal",
             &key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "gate-lab",
-                principal.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(),
                 &key,
             )
             .unwrap(),
@@ -7914,7 +7912,7 @@ mod tests {
         .unwrap()
         .with_admission(
             admission_config("correct", crate::config::NetworkListing::Private),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
+            Arc::new(crate::network_authority::NetworkAuthority::empty()),
         );
         // Port 1: nothing listens there, the direct probe fails.
         let peer = admission_peer(1);
@@ -7956,7 +7954,7 @@ mod tests {
         .unwrap()
         .with_admission(
             admission_config("network-secret", crate::config::NetworkListing::Private),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
+            Arc::new(crate::network_authority::NetworkAuthority::empty()),
         );
         let outsider = admission_peer(gateway_port);
         let admitted = network.admit_peer(&outsider).await;
@@ -8032,7 +8030,7 @@ mod tests {
         .unwrap()
         .with_admission(
             admission_config("correct", crate::config::NetworkListing::Private),
-            Arc::new(crate::admin_trust::AdminTrust::empty()),
+            Arc::new(crate::network_authority::NetworkAuthority::empty()),
         );
         let peer = admission_peer_for(gateway_port, &responder.signing_key);
         assert!(network.admit_peer(&peer).await);
@@ -8080,7 +8078,7 @@ mod tests {
             .unwrap()
             .with_admission(
                 admission_config("correct", crate::config::NetworkListing::Private),
-                Arc::new(crate::admin_trust::AdminTrust::empty()),
+                Arc::new(crate::network_authority::NetworkAuthority::empty()),
             ),
         );
         let peer = admission_peer_for(gateway_port, &responder.signing_key);
@@ -8453,15 +8451,13 @@ mod tests {
     #[tokio::test]
     async fn a_worker_is_a_member_to_itself() {
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
             crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
             &primary_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "test-cluster",
-                primary,
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary,
                 &primary_key,
             )
             .unwrap(),
@@ -8487,15 +8483,13 @@ mod tests {
     #[tokio::test]
     async fn a_vouched_member_is_a_member_without_a_token() {
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
             crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
             &primary_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "test-cluster",
-                primary.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
                 &primary_key,
             )
             .unwrap(),
@@ -8565,15 +8559,13 @@ mod tests {
     async fn the_vouch_outranks_the_announce_in_the_peers_view() {
         use crate::config::EnrollmentRole;
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
             crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
             &primary_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "test-cluster",
-                primary.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
                 &primary_key,
             )
             .unwrap(),
@@ -8627,15 +8619,13 @@ mod tests {
     #[tokio::test]
     async fn a_banned_node_approved_again_is_admitted_to_fetch_its_token() {
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
             crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
             &primary_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "test-cluster",
-                primary.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
                 &primary_key,
             )
             .unwrap(),

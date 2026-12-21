@@ -1,12 +1,12 @@
 use super::*;
-use crate::admin_trust::AdminTrust;
+use crate::network_authority::NetworkAuthority;
 
 fn principal_of(node_id: &str, key: &SigningKey) -> AuthorityPrincipal {
     AuthorityPrincipal::from_signing_key(node_id, &format!("peer-{node_id}"), key)
 }
 
 struct Chain {
-    trust: AdminTrust,
+    trust: NetworkAuthority,
     primary_key: SigningKey,
     primary: AuthorityPrincipal,
     secondary_key: SigningKey,
@@ -16,15 +16,15 @@ struct Chain {
 fn chain() -> Chain {
     let primary_key = SigningKey::from_bytes(&[3; 32]);
     let secondary_key = SigningKey::from_bytes(&[4; 32]);
-    let primary = principal_of("primary", &primary_key);
+    // The principal's ids are its key's: the network names it by that key.
+    let primary = crate::network_authority::NetworkKey::of_signing_key(&primary_key)
+        .principal()
+        .unwrap();
     let secondary = principal_of("secondary", &secondary_key);
     let trust =
-        AdminTrust::bootstrap_primary_in_memory("test-cluster", primary.clone(), &primary_key)
+        NetworkAuthority::bootstrap_primary_in_memory(primary.clone(), &primary_key)
             .unwrap();
-    let grant = trust
-        .signed_secondary_grant(&primary_key, secondary.clone(), &primary.node_id)
-        .unwrap();
-    trust.record_secondary_grant(grant, &primary_key).unwrap();
+    trust.add_admin(&primary_key, secondary.clone()).unwrap();
     Chain {
         trust,
         primary_key,
@@ -49,7 +49,7 @@ fn a_revocation_holds_only_from_an_admin_against_a_member() {
         &chain.secondary_key,
         &chain.secondary,
         &document,
-        "primary",
+        &chain.primary.node_id,
         NOW
     )
     .is_err());
@@ -209,7 +209,7 @@ fn a_vouch_from_an_admin_the_chain_demotes_holds_nothing() {
     verify_vouch(&vouch, &document, NOW).unwrap();
     chain
         .trust
-        .demote_secondary(&chain.primary_key, chain.secondary.clone())
+        .remove_admin(&chain.primary_key, &chain.secondary)
         .unwrap();
     // The check is against the chain as it stands now.
     assert!(verify_vouch(&vouch, &chain.trust.document(), NOW).is_err());

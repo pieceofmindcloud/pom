@@ -62,8 +62,6 @@ mod user_session;
 // use them. See `docs/subsystems/build-and-run.md`.
 use ::brand;
 pub use llama_engine::{collective, gguf, kv_budget, llm, mtp, multipart, sysmon, wire};
-#[path = "admin_trust.rs"]
-mod admin_trust;
 #[path = "network/anon_tunnel.rs"]
 mod anon_tunnel;
 mod audio;
@@ -326,7 +324,7 @@ mod windows_firewall_tests;
 mod windows_status;
 mod workspace_files;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use clap::Parser;
 use clap::Subcommand;
 use discovery::Discovery;
@@ -347,32 +345,6 @@ enum Command {
     #[command(name = "undeploy")]
     Undeploy,
 
-    /// Create or install the operator-anchored administrator trust file.
-    #[command(name = "admin-anchor")]
-    AdminAnchor {
-        /// Stable operator-chosen identifier for this cluster. Required when
-        /// creating the root locally, optional when importing a root document.
-        #[arg(long)]
-        cluster_id: Option<String>,
-
-        /// SHA-256 fingerprint printed by the first invocation. It is required
-        /// together with --confirm so the operator performs the manual check.
-        #[arg(long)]
-        fingerprint: Option<String>,
-
-        /// Existing signed trust document transported out of band from the
-        /// anchored primary to another node.
-        #[arg(long = "from", value_name = "FILE")]
-        from_file: Option<std::path::PathBuf>,
-
-        /// Confirm that the displayed fingerprint was checked by the operator.
-        #[arg(long)]
-        confirm: bool,
-
-        /// Replace an existing local trust file after the same explicit check.
-        #[arg(long)]
-        replace: bool,
-    },
 }
 
 #[derive(Parser, Debug)]
@@ -773,121 +745,7 @@ fn run_command(command: &Command) -> Result<()> {
             info!("automatic deployment resume blocked");
             Ok(())
         }
-        Command::AdminAnchor {
-            cluster_id,
-            fingerprint,
-            from_file,
-            confirm,
-            replace,
-        } => anchor_admin(
-            cluster_id.as_deref(),
-            fingerprint.as_deref(),
-            from_file.as_deref(),
-            *confirm,
-            *replace,
-        ),
     }
-}
-
-fn anchor_admin(
-    cluster_id: Option<&str>,
-    fingerprint: Option<&str>,
-    from_file: Option<&std::path::Path>,
-    confirm: bool,
-    replace: bool,
-) -> Result<()> {
-    let destination = config::admin_trust_path();
-    if destination.exists() && !replace {
-        bail!(
-            "the administrative chain already exists in {}; use --replace only for an explicit manual re-anchoring",
-            destination.display()
-        );
-    }
-
-    let (document, local_root) = if let Some(source) = from_file {
-        let source_store = crate::admin_trust::AdminTrust::load(source).with_context(|| {
-            format!(
-                "could not read the transported chain in {}",
-                source.display()
-            )
-        })?;
-        let document = source_store.document();
-        if let Some(expected_cluster) = cluster_id {
-            if expected_cluster != document.anchor.cluster_id {
-                bail!(
-                    "the cluster of the transported chain is {}, not {}",
-                    document.anchor.cluster_id,
-                    expected_cluster
-                );
-            }
-        }
-        (document, false)
-    } else {
-        let cluster_id = cluster_id
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| {
-                anyhow::anyhow!("--cluster-id is required when creating the local root")
-            })?;
-        let (_signing_key, principal) = crate::admin_trust::local_authority_identity()?;
-        let anchor =
-            crate::admin_trust::TrustAnchor::for_principal(cluster_id.to_string(), principal);
-        let root_principal = anchor.principal.clone();
-        let document = crate::admin_trust::AdminTrustDocument {
-            version: crate::admin_trust::TRUST_VERSION,
-            anchor,
-            authority_epoch: 0,
-            promotion_seq: 0,
-            primary: root_principal.clone(),
-            primary_history: vec![root_principal],
-            grants: Vec::new(),
-            demotions: Vec::new(),
-            pending_transfer: None,
-            completed_transfers: Vec::new(),
-            setup: None,
-            setup_signature: String::new(),
-        };
-        (document, true)
-    };
-
-    let expected = crate::admin_trust::anchor_fingerprint(&document);
-    println!("authority fingerprint: {expected}");
-    // The same check the interface makes. Two would be two policies.
-    if !fingerprint.is_some_and(|typed| crate::admin_trust::fingerprint_matches(typed, &expected)) {
-        bail!(
-            "the fingerprint was not confirmed; check the line above and run again with --fingerprint {expected} --confirm"
-        );
-    }
-    if !confirm {
-        bail!("the fingerprint needs explicit confirmation; run again with --confirm");
-    }
-
-    if local_root {
-        let (signing_key, principal) = crate::admin_trust::local_authority_identity()?;
-        let anchor = crate::admin_trust::TrustAnchor::manual(
-            document.anchor.cluster_id.clone(),
-            principal,
-            expected,
-        )?;
-        crate::admin_trust::AdminTrust::bootstrap_primary_with_anchor(
-            &destination,
-            anchor,
-            &signing_key,
-        )?;
-        if config::Config::exists() {
-            let mut config = config::Config::load()?;
-            if config.profile != crate::profile::NodeProfile::Admin {
-                config.profile = crate::profile::NodeProfile::Admin;
-                config.save()?;
-            }
-        }
-    } else {
-        crate::admin_trust::AdminTrust::install_document(&destination, document)?;
-    }
-    println!(
-        "administrative anchor installed in {}",
-        destination.display()
-    );
-    Ok(())
 }
 
 /// Whether the gateway serves TLS, so the native windows load it over
@@ -1069,6 +927,18 @@ async fn async_main(
                 "ignoring the standby file of an earlier release ({}): {err:#}",
                 crate::webui::standby::standby_path().display()
             ),
+        }
+        // A membership joined before the network key identity kept only the
+        // retired trust chain: it is joined again (spec 2026-12-20, 4.7).
+        let retired = config
+            .memberships
+            .retire_without_authority(&config::project_root(), chrono::Utc::now().timestamp());
+        if !retired.is_empty() {
+            warn!(
+                "join these networks again from the Networks screen (joined before the network key identity): {}",
+                retired.join(", ")
+            );
+            config.save()?;
         }
         // A machine serves one network: a development state with several
         // worker memberships keeps the first (single-network workers spec).
@@ -1271,8 +1141,8 @@ fn force_setup_mode() -> anyhow::Result<()> {
     };
     let candidates = [
         config::Config::config_path(),
-        config::admin_trust_path(),
-        crate::admin_trust::replay_path_for(&config::admin_trust_path()),
+        config::authority_path(),
+        crate::network_authority::replay_path_for(&config::authority_path()),
         database.clone(),
         with_suffix("-wal"),
         with_suffix("-shm"),
@@ -1412,18 +1282,9 @@ async fn start_setup_mode(
         .route("/api/setup/geo/cities", get(webui::get_setup_geo_cities))
         .route("/api/setup/geo/nearest", get(webui::get_setup_geo_nearest))
         .route(
-            "/api/setup/admin-anchor/preview",
-            axum::routing::post(webui::preview_setup_anchor),
-        )
-        .route(
-            "/api/setup/trust-anchor",
-            axum::routing::post(webui::install_setup_trust_anchor),
-        )
-        .route(
             "/api/setup/health",
             axum::routing::post(webui::get_setup_health),
         )
-        .route("/api/setup/save", axum::routing::post(webui::save_setup))
         .route(
             "/api/setup/public-networks",
             get(webui::setup_public_networks),
@@ -1474,14 +1335,12 @@ fn resolve_advertise_addr(
 /// `--pkarr-peers` and the principals (current and secondary) of the local
 /// trust chain. The authority key is the same as the pkarr record's.
 fn pkarr_bootstrap_keys(
-    admin_trust: &crate::admin_trust::AdminTrust,
+    admin_trust: &crate::network_authority::NetworkAuthority,
     extra: &[String],
 ) -> Vec<String> {
     let mut keys: Vec<String> = extra.to_vec();
     if admin_trust.is_anchored() {
-        let principals =
-            std::iter::once(admin_trust.current_primary()).chain(admin_trust.latest_secondary());
-        for principal in principals {
+        for principal in admin_trust.document().admins() {
             if let Some(uri) = pkarr_node::PkarrNode::public_key_uri_from_hex(&principal.pubkey) {
                 if !keys.contains(&uri) {
                     keys.push(uri);
@@ -1519,7 +1378,7 @@ pub(crate) fn spawn_pkarr_bootstrap(
     node: Arc<pkarr_node::PkarrNode>,
     dial_tx: mpsc::Sender<p2p::EndpointAddr>,
     net: Arc<Network>,
-    admin_trust: Arc<crate::admin_trust::AdminTrust>,
+    admin_trust: Arc<crate::network_authority::NetworkAuthority>,
     extra_keys: Vec<String>,
 ) {
     let own = node.public_key_uri();
@@ -1610,7 +1469,7 @@ struct P2pStackArgs {
     cluster_logs_enabled: bool,
     network_chat_enabled: bool,
     auth: Arc<RwLock<config::Config>>,
-    admin_trust: Arc<crate::admin_trust::AdminTrust>,
+    admin_trust: Arc<crate::network_authority::NetworkAuthority>,
     database: Arc<db::PomDb>,
     /// Dedicated relay URLs (`relay_peers` plus `--relay-peers`).
     relay_urls: Vec<String>,
@@ -2065,9 +1924,24 @@ async fn start_node(
     let gateway_quic_port = crate::quic::gateway_quic_port(app_config.p2p_port);
     peer_client::set_quic_enabled(app_config.quic_enabled);
     let auth_state: Arc<RwLock<config::Config>> = Arc::new(RwLock::new(app_config.clone()));
-    let admin_trust = Arc::new(crate::admin_trust::AdminTrust::load_or_empty(
-        config::admin_trust_path(),
+    crate::network_authority::retire_old_trust_files();
+    let admin_trust = Arc::new(crate::network_authority::NetworkAuthority::load_or_empty(
+        config::authority_path(),
     ));
+    // The own network is this machine's key: a node that has a configuration
+    // but no authority yet (one updated from the trust chain) founds it here
+    // and signs its card from the saved settings.
+    if config::Config::config_path().exists() {
+        if let Err(error) = crate::network_authority::ensure_own_network(
+            &admin_trust,
+            &identity.signing_key,
+            &app_config.network,
+            &app_config.relay_peers,
+            &node_display_name,
+        ) {
+            warn!("could not found the own network's authority: {error:#}");
+        }
+    }
     let stack = start_p2p_stack(P2pStackArgs {
         node_id: node_id.clone(),
         pubkey: pubkey.clone(),
@@ -2085,7 +1959,7 @@ async fn start_node(
         cluster_logs: cluster_logs.clone(),
         audit: audit.clone(),
         plugins: plugins.clone(),
-        primary_authority_pubkey: admin_trust.current_primary().pubkey.clone(),
+        primary_authority_pubkey: admin_trust.principal().pubkey.clone(),
         cluster_logs_enabled: app_config.cluster_logs_enabled,
         network_chat_enabled: app_config.network_chat_enabled,
         auth: auth_state.clone(),
@@ -2104,23 +1978,13 @@ async fn start_node(
     let authority_signing_key = Arc::new(stack.authority_signing_key.clone());
     // The chain's `peer_id` form, never the endpoint id: see
     // `identity::trust_peer_id`.
-    let authority_principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+    let authority_principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
         node_id.clone(),
         identity.peer_id(),
         &stack.authority_signing_key,
     );
-    if app_config.profile == crate::profile::NodeProfile::Admin
-        && admin_trust
-            .effective_authority(&authority_principal, app_config.profile)
-            .is_none()
-    {
-        warn!(
-            "admin profile without a valid administrative grant; the effective capability stays node. To anchor the first principal on this machine: `pom admin-anchor --cluster-id <name>`, check the fingerprint shown and repeat with `--fingerprint <value> --confirm`. For a node whose cluster already has a principal, copy {} from the admin through a channel of your own and run `pom admin-anchor --from <file> --fingerprint <value> --confirm`",
-            config::admin_trust_filename()
-        );
-    }
     let net = stack.net;
-    net.set_policy_principal_pubkey(admin_trust.current_primary().pubkey);
+    net.set_policy_principal_pubkey(admin_trust.principal().pubkey);
     let assignment_shared = stack.assignment_shared;
     let tunnel_tx = stack.tunnel_tx;
     let cluster_logs = stack.cluster_logs;
@@ -2189,8 +2053,8 @@ async fn start_node(
     let local_is_admin = admin_trust
         .effective_authority(&authority_principal, app_config.profile)
         .is_some();
-    net.set_policy_principal_pubkey(admin_trust.current_primary().pubkey);
-    net.set_trust_version(admin_trust.chain_version());
+    net.set_policy_principal_pubkey(admin_trust.principal().pubkey);
+    net.set_trust_version(admin_trust.version());
     net.set_announce_key(authority_signing_key.clone());
     {
         let chat = network_chat.clone();

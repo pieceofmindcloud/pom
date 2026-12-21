@@ -367,7 +367,7 @@ mod tests {
             fingerprint: fingerprint.to_string(),
             publisher_key: format!("pk:{fingerprint}"),
             relay_hints: Vec::new(),
-            trust_document: String::new(),
+            card: crate::network_authority::test_card(name),
             organization: String::new(),
             description: format!("Rede de {city}"),
             rules: String::new(),

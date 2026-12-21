@@ -805,6 +805,7 @@ impl PomDb {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn save_public_directory_settings(
         &self,
         settings: &crate::public_directory::PublicDirectorySettings,

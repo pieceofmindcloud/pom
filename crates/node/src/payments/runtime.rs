@@ -149,7 +149,7 @@ pub(crate) fn install(state: &GatewayState) {
 }
 
 pub(crate) fn is_principal(state: &GatewayState) -> bool {
-    state.admin_trust.document().primary.node_id == state.network.node_id
+    state.admin_trust.document().key.0 == state.authority_principal.pubkey
 }
 
 pub(crate) async fn settings(state: &GatewayState) -> crate::config::NetworkSettings {
@@ -191,7 +191,7 @@ pub(crate) fn release(account: &str, hold: i64) {
 }
 
 async fn to_principal(state: &GatewayState, path: &str, body: &Value) -> Result<Value, String> {
-    let principal = state.admin_trust.document().primary.node_id;
+    let principal = state.admin_trust.document().principal().node_id;
     let peer = state
         .network
         .alive_peers()
@@ -572,7 +572,7 @@ pub(crate) async fn price_route(
         )
             .into_response();
     };
-    if !crate::admin_trust::is_admin_node(&state.admin_trust.document(), &caller.node_id) {
+    if !crate::network_authority::is_admin_node(&state.admin_trust.document(), &caller.node_id) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error": "only an admin deploys"})),
@@ -1065,7 +1065,7 @@ pub(crate) async fn decide_credit(
 
 /// What this visitor spent on the network it visits, newest first.
 fn own_spend(state: &GatewayState) -> Vec<Value> {
-    let host = state.admin_trust.document().primary.node_id;
+    let host = state.admin_trust.document().principal().node_id;
     state
         .database
         .with_read("visitor spend", |c| {

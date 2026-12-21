@@ -473,11 +473,11 @@ async fn apply_network_settings_with_key(
         tokio::spawn(async move { super::membership::publish_vouches(&state).await });
     }
 
-    // The signed copy in the trust document follows the principal's edit, so
-    // an exported document names the network as it is now.
+    // The signed card follows the principal's edit, so what members, the
+    // directory and an exported card show is the network as it is now.
     if !changes.is_empty() {
-        if let Err(error) = super::trust::refresh_setup_block(state).await {
-            warn!("could not update the trust document's network data: {error:#}");
+        if let Err(error) = super::card::refresh_card(state).await {
+            warn!("could not re-sign the network card: {error:#}");
         }
     }
 
@@ -625,7 +625,7 @@ pub(crate) async fn member_left(
     State(state): State<GatewayState>,
     Json(body): Json<MemberLeft>,
 ) -> Response {
-    if state.admin_trust.current_primary().pubkey != state.authority_principal.pubkey {
+    if state.admin_trust.principal().pubkey != state.authority_principal.pubkey {
         return network_error(
             StatusCode::CONFLICT,
             "not_principal",
@@ -722,7 +722,7 @@ pub(crate) fn spawn_member_list_keeper(state: GatewayState) {
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
         loop {
             ticker.tick().await;
-            if state.admin_trust.current_primary().pubkey != state.authority_principal.pubkey {
+            if state.admin_trust.principal().pubkey != state.authority_principal.pubkey {
                 continue;
             }
             for peer in state.network.alive_peers().await {
@@ -755,7 +755,7 @@ pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
             if state.network.is_detached() {
                 continue;
             }
-            let primary = state.admin_trust.current_primary();
+            let primary = state.admin_trust.principal();
             if primary.pubkey == state.authority_principal.pubkey {
                 continue;
             }
@@ -980,7 +980,7 @@ pub(crate) fn spawn_network_settings_ratchet(state: GatewayState) {
         let own_principal = state
             .admin_trust
             .effective_authority(&state.authority_principal, profile)
-            == Some(crate::admin_trust::EffectiveAuthority::Principal);
+            == Some(crate::network_authority::EffectiveAuthority::Principal);
         if let Some(allowed) = crate::user_session::demo_authorization(
             crate::user_session::demo_mode_active_env(),
             served,
@@ -1196,7 +1196,7 @@ pub(crate) fn spawn_demo_membership_authorizer(state: GatewayState) {
             let own_principal = state
                 .admin_trust
                 .effective_authority(&state.authority_principal, profile)
-                == Some(crate::admin_trust::EffectiveAuthority::Principal);
+                == Some(crate::network_authority::EffectiveAuthority::Principal);
             if let Some(allowed) = authorizer.tick(
                 seen,
                 crate::user_session::demo_mode_active_env(),
@@ -1230,7 +1230,7 @@ pub(crate) fn spawn_demo_membership_authorizer(state: GatewayState) {
 /// The `demo_mode_active` the principal of `member`'s network answers, or
 /// `None` when it is not in sight or does not answer.
 async fn demo_allowed_by_principal(member: &GatewayState) -> Option<bool> {
-    let primary = member.admin_trust.current_primary();
+    let primary = member.admin_trust.principal();
     let peer = member
         .network
         .alive_peers()
@@ -1266,7 +1266,7 @@ async fn network_info_view(state: &GatewayState) -> NetworkInfoView {
     let can_edit = state
         .admin_trust
         .effective_authority(&state.authority_principal, config.profile)
-        == Some(crate::admin_trust::EffectiveAuthority::Principal);
+        == Some(crate::network_authority::EffectiveAuthority::Principal);
     NetworkInfoView { network, can_edit }
 }
 
@@ -1468,11 +1468,11 @@ mod tests {
         assert_eq!(body["cities"][0]["name"], "Curitiba");
     }
 
-    /// The exported trust document names the network as its principal last
-    /// saved it, not the machine name it was created with: that is what a
-    /// node importing the file shows in its network list.
+    /// The exported card names the network as its principal last saved it,
+    /// not the machine name it was created with: that is what a node
+    /// importing the file shows in its network list.
     #[tokio::test]
-    async fn an_exported_document_carries_the_saved_name() {
+    async fn an_exported_card_carries_the_saved_name() {
         let _env_lock = crate::config::TEST_ENVIRONMENT_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1496,10 +1496,11 @@ mod tests {
         std::env::set_var("POM_CONFIG", &config_path);
 
         let exported_name = |state: GatewayState| async move {
-            let body = body_of(super::super::trust::trust_share(State(state)).await).await;
-            let document = body["document"].as_str().unwrap_or_else(|| panic!("the exported document: {body}"));
-            super::super::networks::network_from_trust_document(document)
-                .expect("the exported document imports")
+            let body = body_of(super::super::card::network_card(State(state)).await).await;
+            let card = serde_json::from_value(body["card"].clone())
+                .unwrap_or_else(|error| panic!("the exported card: {error} {body}"));
+            super::super::networks::network_from_card(card)
+                .expect("the exported card imports")
                 .network
                 .name
         };
@@ -1531,10 +1532,10 @@ mod tests {
         )
         .await
         .expect("the rename");
-        let setup = state.admin_trust.document().setup.expect("a signed setup block");
-        assert_eq!(setup.public_name, "Lab cluster", "re-signed on save");
-        assert_eq!(setup.organization, "Lab");
-        assert_eq!(setup.visibility, "hidden");
+        let card = state.admin_trust.card().expect("a signed card");
+        assert_eq!(card.name, "Lab cluster", "re-signed on save");
+        assert_eq!(card.organization, "Lab");
+        assert_eq!(card.listing, NetworkListing::Hidden);
         assert_eq!(exported_name(state.clone()).await, "Lab cluster");
         let _ = std::fs::remove_file(&config_path);
     }

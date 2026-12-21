@@ -118,8 +118,10 @@ dedicated or member, with iroh's hole punching), are in
   (`DirectoryBoard::accept_publication`) - the listing path that needs no relay.
   `default_directory_relays` is the relay list a fresh installation asks (`DEFAULT_DIRECTORY_RELAYS`,
   empty - no third party is built in - and `POM_DIRECTORY_RELAYS`). Admission lives here too: `LobbyRequest::Admission`,
-  `AdmissionRecord` / `AdmissionView` / `AdmissionGrant`, `apply_admission_request` (pending is
-  refreshed, approved is kept, rejected waits an hour) and `NetworkChat::{request_admission,
+  `AdmissionRecord` / `AdmissionView` / `AdmissionGrant` (the network's signed card and admin
+  roster, its settings and connection key; the joiner checks the card's key is the one it asked),
+  `apply_admission_request` (pending is refreshed, approved is kept, rejected waits an hour,
+  banned is refused, expired asks again) and `NetworkChat::{request_admission,
   admission_of, admissions, decide_admission}`. `LobbyRequest::ClaimKey` hands the current key to
   a node on the member list (`NetworkChat::{record_member, member_departed}` keep it), and
   answers any caller with the revocations naming it (`discovery::revocations_naming`,
@@ -272,29 +274,29 @@ dedicated or member, with iroh's hole punching), are in
   3), and `discovery.rs` sends the sealed announce over `AnnounceCodec`
   (`pom/announce-direct/1`). A remote membership's announce
   goes only to that membership's targets (`membership_of_announce`,
-  `announce_targets` on its context). The `cluster_id` only selects the
-  chain (one naming another network than the anchor's is refused before any
-  probe, `AdminTrust::anchors_cluster`) and the peer must be a member: the
-  tuple `{node_id, peer_id, pubkey}` an active concession in `admin_trust.rs`,
-  or a node the roster vouches; the open mode where the anchor alone admitted
+  `announce_targets` on its context). The `cluster_id` carries the network
+  id (`NetworkId`, the network key's) and only selects the context (one
+  naming another network is refused before any probe) and the peer must be a
+  member: an admin of the network's authority (`network_authority.rs`: the
+  principal's key or a roster entry), or a node the roster vouches; the open mode where the anchor alone admitted
   was deleted with protocol 4. The `profile` field
   never grants access. The `PeerList` is revalidated, and `connection_verified` is
   only written by the local gate. The profile announced by `with_identity` can be
   updated by `set_profile`, and the announced name the same way: it is
   read with `hostname()` and changed live with `set_hostname` (the My machine
-  screen), never through the field; `trust_version` is the trust chain version
-  each node announces (`set_trust_version`), a hint of who has a newer chain
-  and never proof; `pom_version`/`pom_build` are the release
+  screen), never through the field; `trust_version` is the authority version
+  each node announces (`set_trust_version`, `<roster seq>.<card seq>`), a
+  hint of who has a newer roster or card and never proof; `pom_version`/`pom_build` are the release
   (`pom_core_update::RELEASE_VERSION`) and the build commit the node runs,
   copied into `PeerInfo` and `/admin/nodes` for the participants screen and
   never used for a decision; the `membership` announce field and this node's
   token store were retired 2026-11-15 (admin-hub routing C3): membership is
-  what the roster vouch ledger says (`AdminTrust::vouched_role`), never
+  what the roster vouch ledger says (`NetworkAuthority::vouched_role`), never
   something a node carries; `is_principal` / `peer_is_principal` tell the
   principal from any admin (a secondary has the profile, not the principal's
-  duties: chat relay, lobby, member list), by the key the local trust chain
-  names; the admin capability does not come from the announcement but
-  from the chain in `admin_trust.rs`. The `idle` field is also announced per peer
+  duties: chat relay, lobby, member list), by the network key; the admin
+  capability does not come from the announcement but from the network's
+  authority (`network_authority.rs`). The `idle` field is also announced per peer
   to tell an unloaded model from a deployment that is down; it does not change the
   liveness rule. `lent` (`set_lent`/`is_lent`) rides beside it while a plugin's
   GPU lease (Jupyter) holds the deployment; it is skipped from the announce
@@ -413,7 +415,7 @@ dedicated or member, with iroh's hole punching), are in
   TLS policy aligned.
 - `network_chat_enabled` follows the same contract. The trigger is only accepted as
   a decision of the principal whose `pubkey` was confirmed by the
-  `AdminTrust`; the announced profile does not identify authority. A switch opened
+  `NetworkAuthority`; the announced profile does not identify authority. A switch opened
   on a secondary admin routes the mutation to the principal and only its write
   changes the authoritative policy. The Network Chat relay is a star: the
   principal admits an action by the sender's transport and membership and checks

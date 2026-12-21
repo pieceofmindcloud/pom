@@ -140,7 +140,7 @@ boundary.
   each iteration.
 - `webui/` - the `/api/ui/*` control API behind the dashboard, split into
   `mod.rs`, `routes/` (common, infer, node and admin), `catalog.rs`, `cluster.rs`, `params.rs`, `jobs.rs`,
-  `jobs_apply.rs`, `slicing.rs`, `lifecycle.rs`, `setup.rs`, `trust.rs` and test fragments:
+  `jobs_apply.rs`, `slicing.rs`, `lifecycle.rs`, `setup.rs`, `card.rs` and test fragments:
   catalog, cluster view, slicing, apply/launch, merge, jobs, release, leave,
   storage paths, model-file deletion (`POST /api/ui/models/delete`: only
   catalog-eligible GGUF/image files; 409 warnings cover active model/multipart
@@ -208,24 +208,13 @@ boundary.
   node's role in place (infer-to-node and node-to-infer were removed): a role
   is set at admission. Authority offers share the offers feed so the browser's bell does not
   choose the granting or signing mechanism.
-  **The trust anchor predates all of that** and lives in `webui/trust.rs`:
-  `GET/POST /api/ui/network/trust-anchor` shows the anchor's fingerprint and the anchored/not
-  yet anchored state, and installs the chain the operator
-  carried over. The route is `HandlerAuth` on purpose - an unanchored `profile: admin`
-  does not pass `PrincipalOnly`, which is exactly the state where the operator needs it - and it
-  does not demand the cluster's connection key, for the reason recorded in the file's header.
-  The installation's three locks are the server's: loopback measured in `serve::PeerAddr` (never
-  `admin_exposure`, which may be open to the network, and never `X-Forwarded-For`), a node still
-  without an anchor, and the fingerprint typed by the operator checked against the chain pasted.
-  The validation and the check are `admin_trust`'s
-  (`parse_transported`, `fingerprint_matches`, `adopt_anchor`), the same ones
-  `pom admin-anchor` uses: there is no second policy.
-  `GET /api/ui/network/trust-share` serializes the local chain, including the
-  signed `setup` block. Before the download, `trust::refresh_setup_block`
-  brings that block in line with the current settings in `pom.json`/`pom.db`
-  (or writes it on an old chain without one) and re-signs it, on the anchor's
-  principal while it is the primary; a secondary authority cannot fabricate
-  that metadata and exports its synced copy.
+  The network's card lives in `webui/card.rs`: `GET /api/ui/network/card`
+  answers the own network's signed card (`network_authority::NetworkCard`),
+  with the connection key only for the principal of a network that is not
+  public, and `refresh_card` re-signs it on the principal when a saved
+  setting the card carries changed (called on every settings save that
+  changes something and before the export). There is no anchoring screen:
+  the network is the principal's node key, founded at startup.
   `POST /api/ui/chat-key` is allowed to `node` because it only creates the local
   key `pom-<node_id>`, which stays on this node like every key (the secret in
   `local_secrets`, `PomDb::node_api_key`, swapped when it no longer matches an
@@ -405,48 +394,6 @@ boundary.
   but cannot promote another admin, and is not the principal: it decides
   admissions and removes workers and visitors, but the admission list stays
   on the principal, which it reads and sends its decisions to.
-- `admin_trust.rs` - the protected, durable Ed25519 authority chain. It stores
-  the manually anchored root, one-level secondary grants, signed demotions,
-  transfer offer and acceptance state, and full-chain reconciliation. Consumed
-  nonces live in a local replay ledger beside the chain
-  (`replay_path_for`: `<chain>.replay.json`), never in the shared document:
-  control-envelope entries expire with the envelope's `CONTROL_WINDOW_SECS`
-  (5 min) window, admin-mutation entries (grants, demotions, transfers, infer
-  promotion) have no clock and are kept. `ControlEnvelope.issued_at` is signed
-  and checked against that window on both verify paths. The chain and its
-  ledgers are written through a temporary file and a rename (`persist_json`):
-  a failed write removes its temporary file, and each write sweeps that
-  file's leftovers older than a minute (`remove_stale_temps`). A profile set to `admin` without a valid local chain remains
-  without administrative capability. `is_anchored`/`anchor_file_exists` are the
-  anchored-versus-not judgement the UI shows; `parse_transported`,
-  `anchor_fingerprint` and `fingerprint_matches` are the single manual check
-  shared by `pom admin-anchor` and the screen (it normalises only human
-  transcription - spaces, colons, case - never the value); `adopt_anchor`
-  writes a transported chain onto a node that has none and refuses a node that
-  already has one, because replacing a root is manual re-anchoring on the
-  machine (`--replace`), not an interface gesture. A chain created by first
-  access also carries a signed `setup` block with the network name, listing,
-  admission, `relay_hints` (dedicated relay URLs with host names, never IPs)
-  and federated-directory replicas, so a joining node does not retype network
-  identity data. The network's location is not in it: country, city,
-  coordinates and the discovery label are settings the principal changes at
-  any time and advertises in the directory record. The block carries no IP: a joining node finds
-  the principal by its key through pkarr (`main::spawn_pkarr_bootstrap`), and
-  setup copies `relay_hints` into its `relay_peers`. The block follows the
-  network: `refresh_setup_metadata` re-signs it when the principal's saved
-  name, organization, listing, admission or relay hints differ from it
-  (`webui::trust::refresh_setup_block`, called on every settings save that
-  changes something and before an export), only when the local principal is
-  the anchor's and the current primary; the directory replicas signed at
-  creation are kept. The changed chain reaches the members through the chain
-  keeper (the principal's copy wins at equal counters). Before this, a renamed
-  network exported the machine name it was created with. Beside the chain lives the roster vouch
-  ledger of phase C of the admin-hub routing (`vouches_path_for`:
-  `<chain>.vouches.json`, `merge_vouches`, `vouched_role`): one
-  `crate::membership::Vouch` per member - an admin's signature of the role
-  its roster approved, the approval's decision time, and the issuer's
-  renewal - kept newest per member, verified against the chain on every
-  read, and cut by the member's last ban exactly as an approval is.
 - `deploy/` - `/api/ui/deploy/*` + `POST /api/ui/undeploy`, split into
   `mod.rs`, `routes.rs`, `types.rs`, `survey.rs`, `planning.rs`, `preview.rs`,
   `launch.rs`, `lifecycle.rs`, `node.rs` and test fragments: the capacity survey,
@@ -566,7 +513,7 @@ boundary.
   `GET /api/ui/lan-discovery` (what this machine does per network),
   `GET /api/ui/lan-networks` (`lan_networks`: the networks heard on the LAN
   listing, each read keeping the browse on for a minute, `member` read from
-  the own and the registry's trust chains) and `spawn_lan_address_keeper`
+  the own and the registry's network authorities) and `spawn_lan_address_keeper`
   (started with the gateway companions), which saves each network's admins'
   LAN addresses every minute and offers them to the endpoint at startup
   (`registry::dial_hint`). `webui/lobby.rs` listens for a network when its
@@ -808,23 +755,25 @@ boundary.
   directory of public networks".
 - `admin.rs` - the operator's control plane: nodes, blocking, keys and
   authority. `promote_node_to_admin` refuses an inference target before
-  signing, records the grant, delivers the chain to the target and takes the
-  grant back with a signed demotion when the target answers without becoming
-  an admin; silence leaves the grant standing (202, `pending`).
-  `adopt_trust_chain` is how any member takes a newer chain and sets its
-  profile from it (an inference node never rises). `spawn_trust_fanout` sends
-  the chain to every member after a promotion or demotion.
-  `publish_chain_version` announces the local `chain_version` (counters plus
-  content hash); `spawn_trust_chain_keeper` compares it every 30 s with what
-  the peers announce and fetches the chain from whoever is ahead
-  (`chain_sources`, `POST /api/internal/admin-trust/chain`) - any member, so
-  it works with the principal offline. The chain names admins only: a
-  worker's or visitor's role is decided by the admission roster when it names
-  the member - the principal's own list, or its mirror on a secondary
-  (`webui/membership.rs` below) - and otherwise by the roster vouch that
-  reached this node (`AdminTrust::vouched_role`, `peer_role_is_attested`); a
-  non-admin caller of a
-  `ServingMember` route needs the roster or the vouch (`caller_may_ask`). `chain_status` feeds
+  signing, signs an admin roster with the target (`add_admin`), delivers the
+  authority to the target and signs a roster without it when the target
+  answers without becoming an admin; silence leaves the roster standing
+  (202, `pending`). `demote_secondary` signs a roster without the admin.
+  There is no principal transfer and no resignation. `adopt_trust_chain` is
+  how any member takes a newer roster or card (`NetworkAuthority::reconcile`)
+  and sets its profile from it (an inference node never rises).
+  `spawn_trust_fanout` sends the authority to every member after a promotion
+  or demotion. `publish_chain_version` announces the local `version`
+  (`<roster seq>.<card seq>`); `spawn_trust_chain_keeper` compares it every
+  30 s with what the peers announce and fetches the authority from whoever
+  is ahead (`chain_sources`, `POST /api/internal/admin-trust/chain`) - any
+  member, so it works with the principal offline. The roster names admins
+  only: a worker's or visitor's role is decided by the admission roster when
+  it names the member - the principal's own list, or its mirror on a
+  secondary (`webui/membership.rs` below) - and otherwise by the roster vouch
+  that reached this node (`NetworkAuthority::vouched_role`,
+  `peer_role_is_attested`); a non-admin caller of a `ServingMember` route
+  needs the roster or the vouch (`caller_may_ask`). `chain_status` feeds
   `NodeInfo.cluster_version` and `POST /api/ui/network/trust-sync`.
 - Image models live outside this folder, in `crates/node/src/`:
   `components.rs` (a node serves components, `POST /api/ui/components/apply|release`;
@@ -1022,7 +971,7 @@ boundary.
   carries `membership_dispatch`, which sends a call naming a remote membership
   (or coming from a caller only it knows) to a router built over
   `GatewayState::for_membership` - that network's runtime, context, config,
-  trust chain and Chat - so a membership's deploys run with its own role
+  network authority and Chat - so a membership's deploys run with its own role
   checks on its own runtime (plan 5.0).
 - `serve.rs` - the accept loop: it spies on the first byte, keeps the `PeerAddr` in the
   request (`request_origin`: a request from the loopback carrying the p2p tunnel's mark becomes
@@ -1069,7 +1018,7 @@ with an API key. `POST /api/ui/network/chat` writes on the real principal; when 
 interface is on a secondary admin, the route forwards the authenticated mutation
 to that principal. The policy route between nodes is
 `GET /api/cluster/network-chat`, and the probe only treats the `authority_pubkey`
-confirmed by the `AdminTrust` as the principal, not the announced profile.
+confirmed by the `NetworkAuthority` as the principal, not the announced profile.
 The policy GETs (`/api/cluster/logs` and `/api/cluster/network-chat`) demand
 `InternalNodeAuth`: a `connection_key` plus `x-pom-internal-node: 1`, from a
 caller the transport proves is a member; they are not a human-token surface.
@@ -1170,7 +1119,7 @@ change lands in the right place.
   config, health or readiness, so a node can still use it after repeated load failures.
   `merge_parts`, `run_apply`/`run_slice`/`release_slice`, `apply_cluster_policy` and the reads
   `crate::reqlog::list_requests` / `stats_requests` live here too. The setup handlers for
-  hardware, models, trust-anchor, health and save are deliberately NOT registered here - they
+  hardware, models and health are deliberately NOT registered here - they
   belong to the deprecated wizard's router in `main.rs` (`start_setup_mode`), which nothing starts
   any more.
 - `deploy/` - `DeployKind` (`shards` | `whole` | `tensor_parallel`) chooses which inventory the
@@ -1228,10 +1177,8 @@ change lands in the right place.
   advertises. **The wizard is deprecated and unreachable**: nothing starts its router, so none of
   the `/api/setup/*` handlers below is served; they are kept until the wizard is removed for good.
   Setup mode exposed `/api/setup/hardware`, `/api/setup/models`,
-  `/api/setup/geo/{countries,cities,nearest}`, `/api/setup/admin-anchor/preview`,
-  `/api/setup/trust-anchor`, `/api/setup/health` and `/api/setup/save` on its loopback-only
-  router; saving installed the trust document, persisted network details in both `pom.json` and
-  `pom.db`, and respawned. `setup_pending` keeps that router active after leaving, and
+  `/api/setup/geo/{countries,cities,nearest}` and `/api/setup/health` on its loopback-only
+  router; its anchoring and save handlers were deleted with the trust document (2026-12-20). `setup_pending` keeps that router active after leaving, and
   `setup_public_networks`, `setup-backups/<date>/`, `Config::first_run_guide` and `advance_guide`
   belong to the same dormant code.
 - `webui/network.rs` - `GET /api/ui/network/info` delivers the `network` block the interface
@@ -1240,7 +1187,8 @@ change lands in the right place.
   `gateway::listed_public_networks`, `gateway::directory_public_networks`,
   `gateway::local_network_view`, `local_public_network`, `pinned_networks`,
   `remember_listed_publishers`, `pkarr_publisher`, `relay_directory`, `PomDb::custom_networks`,
-  `known_networks_page` and `import_document` are the network/listing side of `webui`. The joining
+  `known_networks_page`, `import_document` and `network_from_card` (an imported network is
+  its signed card) are the network/listing side of `webui`. The joining
   rules are `docs/subsystems/web-ui.md` and `docs/subsystems/p2p-network.md`.
 - `devupdate.rs` - `ENV_GATE=POM_DEV_UPDATE`, `ENV_FEATURES=POM_DEV_FEATURES`, the `Pending` job
   state and `gate_rejection`: the development-only update/feature gate, with `dev/update` forwarded
@@ -1250,9 +1198,8 @@ change lands in the right place.
   (`sk-pom-` prefix), `api_key_hash` / `api_key_identity` / `api_key_hint` / `key_hint` (the hint is
   non-secret and survives the hash), `migrate_api_key_secrets` for records written before the
   secret existed, `IssuedApiKey` as the one-time answer, `ApiKey.id` and `connection_key_accepted`
-  for the key-vs-credential distinction. `decide_admission`, `issuer_is_principal`,
-  `outbound_connection_key`, `set_aside_orphan_trust`,
-  `admin_trust::parse_transported` and `network_from_trust_document` are the trust-chain side. The
+  for the key-vs-credential distinction. `decide_admission`, `issuer_is_principal` and
+  `outbound_connection_key` are the authority side. The
   whole authorization model is `docs/subsystems/http-api.md`.
 - `reqlog.rs` - `AuditLog::begin` records the exact prompt, request body, resolved model, entry
   node, API-key identity and arrival time before generation when the Enterprise host is

@@ -1026,7 +1026,7 @@ pub(crate) async fn local_role(state: &crate::gateway::GatewayState) -> &'static
         .admin_trust
         .effective_authority(&state.authority_principal, profile)
     {
-        Some(crate::admin_trust::EffectiveAuthority::Principal) => "principal",
+        Some(crate::network_authority::EffectiveAuthority::Principal) => "principal",
         Some(_) => "admin",
         None if profile == crate::profile::NodeProfile::Visitor => "visitor",
         None => "member",
@@ -1038,14 +1038,14 @@ pub(crate) async fn local_role(state: &crate::gateway::GatewayState) -> &'static
 /// `member`. The announced profile alone never makes a caller an admin.
 pub(crate) fn caller_role(
     state: &crate::gateway::GatewayState,
-    issuer: &crate::admin_trust::AuthorityPrincipal,
+    issuer: &crate::network_authority::AuthorityPrincipal,
     peer: &crate::network::PeerInfo,
 ) -> &'static str {
     if crate::gateway::peer_is_visitor(state, peer) {
         "visitor"
     } else if crate::gateway::issuer_is_principal(state, issuer) {
         "principal"
-    } else if crate::admin_trust::control_issuer_is_admin(&state.admin_trust.document(), issuer) {
+    } else if crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer) {
         "admin"
     } else {
         "member"

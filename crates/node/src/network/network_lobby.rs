@@ -317,23 +317,27 @@ pub enum AdmissionStatus {
     Pending,
     Approved,
     Rejected,
+    /// An admin removed the member.
+    Banned,
+    /// A visitor unseen for `membership::VISITOR_EXPIRY_SECS`.
+    Expired,
 }
 
-/// What an approved candidate needs to join: the network's trust document and
-/// its connection key. It only ever travels in an answer to the candidate
+/// What an approved candidate needs to join: the network's signed card and
+/// admin roster, its settings and its connection key. It only ever travels in an answer to the candidate
 /// whose signed identity an admin approved, over the QUIC connection that
 /// identity was proven on.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub struct AdmissionGrant {
-    pub trust_document: String,
+    /// The network's signed card: its key is the network's.
+    pub card: crate::network_authority::NetworkCard,
+    /// The admins besides the principal, signed by the principal.
+    pub roster: crate::network_authority::AdminRoster,
     pub connection_key: String,
     #[serde(default)]
     pub relay_peers: Vec<String>,
-    /// The network's settings as they are now. The copy inside the trust
-    /// document is the one signed when the network was created - a network
-    /// that started local would be joined with discovery off.
-    #[serde(default)]
-    pub network: Option<crate::config::NetworkSettings>,
+    /// The network's settings as they are now, beyond what the card carries.
+    pub network: crate::config::NetworkSettings,
     /// The machine was admitted as a validator: it sets `Config.validator`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub validator: bool,
@@ -432,8 +436,11 @@ pub fn apply_admission_request(
                 record.card = card;
                 record.role = role;
             }
-            AdmissionStatus::Rejected => {
-                if admission_retry_after(record, now).is_some() {
+            AdmissionStatus::Banned => return Err("admission_banned"),
+            AdmissionStatus::Rejected | AdmissionStatus::Expired => {
+                if record.status == AdmissionStatus::Rejected
+                    && admission_retry_after(record, now).is_some()
+                {
                     return Err("admission_rejected");
                 }
                 record.card = card;
@@ -1575,7 +1582,7 @@ mod tests {
             "cluster_id": name,
             "name": name,
             "fingerprint": format!("fp-{name}"),
-            "trust_document": "{}",
+            "card": crate::network_authority::test_card_json(),
             "organization": "",
             "description": description,
             "rules": "",

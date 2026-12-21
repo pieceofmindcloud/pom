@@ -130,9 +130,7 @@ pub(crate) async fn announce_targets(
         std::collections::HashMap::new();
     if let Some((_, trust)) = network.admission_parts() {
         if trust.is_anchored() {
-            let admins =
-                std::iter::once(trust.current_primary()).chain(trust.latest_secondary());
-            for admin in admins {
+            for admin in trust.document().admins() {
                 let id = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&admin.pubkey)
                     .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri));
                 if let Some(id) = id {
@@ -1891,7 +1889,7 @@ async fn accept_original_chat(
 /// The revocations in `trust` that name `node_id`, for the answer to a
 /// `ClaimKey`: a member removed while it was away hears of it nowhere else.
 pub(crate) fn revocations_naming(
-    trust: &crate::admin_trust::AdminTrust,
+    trust: &crate::network_authority::NetworkAuthority,
     node_id: &str,
 ) -> Vec<crate::membership::Revocation> {
     trust
@@ -1913,12 +1911,13 @@ async fn lobby_admission_view(
         Some(record) => {
             let grant = if record.status == crate::network_lobby::AdmissionStatus::Approved {
                 let (connection_key, relay_peers, settings) = chat.grant_secrets().await;
-                network.trust_document_json().map(|trust_document| {
+                network.signed_card_and_roster().map(|(card, roster)| {
                     crate::network_lobby::AdmissionGrant {
-                        trust_document,
+                        card,
+                        roster,
                         connection_key,
                         relay_peers,
-                        network: Some(settings),
+                        network: settings,
                         validator: record.validator,
                     }
                 })
@@ -2376,15 +2375,15 @@ mod tests {
 
     use super::*;
 
-    fn privacy_trust(cluster: &str, seed: u8) -> Arc<crate::admin_trust::AdminTrust> {
+    fn privacy_trust(_name: &str, seed: u8) -> Arc<crate::network_authority::NetworkAuthority> {
         let key = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             format!("p{seed}"),
             format!("e{seed}"),
             &key,
         );
         Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(cluster, principal, &key)
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal, &key)
                 .unwrap(),
         )
     }
@@ -2400,8 +2399,8 @@ mod tests {
     }
 
     /// The endpoint id a trust document's principal is dialed by.
-    fn principal_endpoint(trust: &crate::admin_trust::AdminTrust) -> EndpointId {
-        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.current_primary().pubkey)
+    fn principal_endpoint(trust: &crate::network_authority::NetworkAuthority) -> EndpointId {
+        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.principal().pubkey)
             .and_then(|uri| crate::pkarr_node::endpoint_id_from_uri(&uri))
             .unwrap()
     }
@@ -2425,7 +2424,7 @@ mod tests {
             serde_json::from_value(serde_json::json!({ "profile": "admin" })).unwrap(),
         ));
         let trust = privacy_trust("n", 1);
-        let principal = trust.document().primary.node_id;
+        let principal = trust.document().principal().node_id;
         let net = Network::testkit("n".into(), "n-pk".into(), vec![], None, None)
             .await
             .unwrap()
@@ -2481,7 +2480,7 @@ mod tests {
     #[tokio::test]
     async fn an_admin_announces_to_its_members_and_no_stranger() {
         let trust = privacy_trust("own-net", 1);
-        let principal = trust.current_primary();
+        let principal = trust.principal();
         let admin = Network::testkit(
             principal.node_id.clone(),
             principal.pubkey.clone(),
@@ -2514,7 +2513,7 @@ mod tests {
     #[tokio::test]
     async fn an_announce_is_believed_only_from_its_author_and_in_its_network() {
         let trust = privacy_trust("own-net", 1);
-        let principal = trust.current_primary();
+        let principal = trust.principal();
         let worker = Network::testkit("w".into(), "w-pk".into(), vec![], None, None)
             .await
             .unwrap()
@@ -2598,15 +2597,13 @@ mod tests {
     #[tokio::test]
     async fn an_anonymous_tunnel_names_no_node_to_the_relay() {
         let admin_key = ed25519_dalek::SigningKey::from_bytes(&[61; 32]);
-        let admin = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let admin = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "principal",
             "peer-principal",
             &admin_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "anon-lab",
-                admin.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(admin.clone(),
                 &admin_key,
             )
             .unwrap(),
@@ -2695,15 +2692,13 @@ mod tests {
     #[tokio::test]
     async fn an_anonymous_tunnel_refuses_a_non_member() {
         let admin_key = ed25519_dalek::SigningKey::from_bytes(&[62; 32]);
-        let admin = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let admin = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "principal",
             "peer-principal",
             &admin_key,
         );
         let trust = Arc::new(
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-                "anon-lab-2",
-                admin.clone(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(admin.clone(),
                 &admin_key,
             )
             .unwrap(),

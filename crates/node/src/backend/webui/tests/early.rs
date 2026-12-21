@@ -623,10 +623,11 @@ mod leave_membership_tests {
             config.memberships.remote.push(membership("bbbb", "B"));
             config.memberships.remote.push(membership("cccc", "C"));
         }
-        let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
+        // Not the testkit's key [7; 32]: that one is the own network's.
+        let key = ed25519_dalek::SigningKey::from_bytes(&[17; 32]);
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
         let b_trust =
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory("b-net", principal.clone(), &key)
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(), &key)
                 .unwrap();
         let ban = crate::membership::revoke(&key, &principal, &b_trust.document(), "me", 100).unwrap();
         let added = b_trust.merge_revocations(vec![ban.clone()]);
@@ -650,11 +651,11 @@ mod leave_membership_tests {
     fn expired_in_b(
         sub: &str,
         revoked_at: i64,
-    ) -> (crate::admin_trust::AdminTrust, crate::membership::Revocation) {
+    ) -> (crate::network_authority::NetworkAuthority, crate::membership::Revocation) {
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
         let trust =
-            crate::admin_trust::AdminTrust::bootstrap_primary_in_memory("b-net", principal.clone(), &key)
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal.clone(), &key)
                 .unwrap();
         let expiry = crate::membership::revoke_for(
             &key,
@@ -675,7 +676,7 @@ mod leave_membership_tests {
     fn a_claim_key_answer_carries_only_the_callers_revocations() {
         let (trust, mine) = expired_in_b("me", 100);
         let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let principal = crate::admin_trust::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key("pb", "eb", &key);
         let other =
             crate::membership::revoke(&key, &principal, &trust.document(), "someone-else", 100).unwrap();
         trust.merge_revocations(vec![mine.clone(), other]);

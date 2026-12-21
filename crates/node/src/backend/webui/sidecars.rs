@@ -7,12 +7,9 @@ const LINKS_PATH: &str = "/api/ui/model-sidecar-links";
 
 /// The principal as a peer this node can reach, when it is not this node.
 async fn primary_peer(state: &GatewayState) -> Option<crate::network::PeerInfo> {
-    let primary = state.admin_trust.current_primary();
+    let primary = state.admin_trust.principal();
     state.all_peers().await.into_iter().find(|peer| {
-        peer.node_id == primary.node_id
-            && crate::identity::trust_peer_id_from_hex(&peer.pubkey).as_deref()
-                == Some(primary.peer_id.as_str())
-            && peer.pubkey == primary.pubkey
+        peer.pubkey == primary.pubkey
             && peer.gateway_port.is_some()
     })
 }

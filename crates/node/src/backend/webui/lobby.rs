@@ -106,8 +106,7 @@ impl CandidateRequest {
                 || self
                     .grant
                     .as_ref()
-                    .and_then(|grant| grant.network.as_ref())
-                    .is_some_and(|network| network.workers_consume),
+                    .is_some_and(|grant| grant.network.workers_consume),
         })
     }
 }
@@ -584,41 +583,27 @@ pub(super) async fn join_network(
             "the network has not approved this machine".into(),
         );
     };
-    let document = match crate::admin_trust::parse_transported(&grant.trust_document) {
-        Ok(document) => document,
-        Err(error) => {
-            return refuse(
-                StatusCode::BAD_GATEWAY,
-                "grant_invalid",
-                format!("the granted trust document is invalid: {error:#}"),
-            )
-        }
-    };
-    // The grant must be for the network that was asked: the one whose
-    // principal key is `key`.
-    let granted_key =
-        crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.primary.pubkey);
+    // The grant must be for the network that was asked: the one whose key
+    // is `key`. The card and the roster are checked against it.
+    let granted_key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(grant.card.key.as_str());
     if granted_key.as_deref() != Some(key.as_str()) {
         return refuse(
             StatusCode::BAD_GATEWAY,
             "grant_invalid",
-            "the granted trust document belongs to another network".into(),
+            "the grant belongs to another network".into(),
         );
     }
-    let metadata = document.setup.clone();
-    // The settings in the grant are the network's current ones; the copy in
-    // the trust document dates from when the network was created.
-    let Some(network) = grant.network.clone().or_else(|| {
-        metadata
-            .as_ref()
-            .map(super::setup::network_from_trust_metadata)
-    }) else {
+    let mut document = crate::network_authority::AuthorityDocument::new(grant.card.key.clone());
+    document.roster = grant.roster.clone();
+    document.card = Some(grant.card.clone());
+    if let Err(error) = document.validate() {
         return refuse(
             StatusCode::BAD_GATEWAY,
             "grant_invalid",
-            "the grant carries no network settings".into(),
+            format!("the granted card or admin roster is invalid: {error:#}"),
         );
-    };
+    }
+    let network = grant.network.clone();
     if grant.connection_key.trim().is_empty() {
         return refuse(
             StatusCode::BAD_GATEWAY,
@@ -637,10 +622,7 @@ pub(super) async fn join_network(
         crate::config::EnrollmentRole::Visitor => crate::memberships::RemoteRole::Visitor,
     };
     let mut relay_peers: Vec<String> = Vec::new();
-    let relay_hints = metadata
-        .map(|metadata| metadata.relay_hints)
-        .unwrap_or_default();
-    for relay in relay_hints.iter().chain(grant.relay_peers.iter()) {
+    for relay in grant.card.relay_hints.iter().chain(grant.relay_peers.iter()) {
         if !relay_peers.contains(relay) {
             relay_peers.push(relay.clone());
         }
@@ -699,7 +681,7 @@ pub(super) async fn join_network(
     {
         return journal_refuse(StatusCode::CONFLICT, refusal.code(), refusal.to_string());
     }
-    let trust_path = crate::memberships::membership_trust_path(&target_id);
+    let trust_path = crate::memberships::membership_authority_path(&target_id);
     if let Some(dir) = trust_path.parent() {
         if let Err(error) = std::fs::create_dir_all(dir) {
             return journal_refuse(
@@ -710,11 +692,13 @@ pub(super) async fn join_network(
         }
     }
     let _ = std::fs::remove_file(&trust_path);
-    if let Err(error) = crate::admin_trust::AdminTrust::install_document(&trust_path, document) {
+    if let Err(error) =
+        crate::network_authority::NetworkAuthority::empty_at(Some(trust_path.clone())).adopt(document)
+    {
         return journal_refuse(
             StatusCode::INTERNAL_SERVER_ERROR,
             "trust_not_saved",
-            format!("could not keep the granted trust chain: {error:#}"),
+            format!("could not keep the granted network authority: {error:#}"),
         );
     }
     let mut updated = config.clone();

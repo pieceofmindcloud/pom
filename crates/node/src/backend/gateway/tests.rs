@@ -445,7 +445,7 @@ mod tests {
         let mut infer = testkit::peer("infer", "infer", 8091);
         infer.profile = crate::profile::NodeProfile::Visitor;
         let state = testkit::state_with("principal", vec![worker, infer]).await;
-        let principal_of = |node_id: &str| crate::admin_trust::AuthorityPrincipal {
+        let principal_of = |node_id: &str| crate::network_authority::AuthorityPrincipal {
             node_id: node_id.into(),
             peer_id: String::new(),
             pubkey: format!("pubkey-of-{node_id}"),
@@ -602,7 +602,7 @@ mod tests {
         let mut worker = testkit::peer("worker", "worker", 8090);
         worker.profile = crate::profile::NodeProfile::Worker;
         let state = testkit::state_with("principal", vec![worker]).await;
-        let principal_of = |node_id: &str| crate::admin_trust::AuthorityPrincipal {
+        let principal_of = |node_id: &str| crate::network_authority::AuthorityPrincipal {
             node_id: node_id.into(),
             peer_id: String::new(),
             pubkey: format!("pubkey-of-{node_id}"),
@@ -697,7 +697,7 @@ mod tests {
             testkit::state_with("member", vec![vouched_worker, vouched_visitor, legacy]).await;
         let mut member = member;
         member.admin_trust = Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(principal.admin_trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(principal.admin_trust.document()).unwrap(),
         );
         let now = chrono::Utc::now().timestamp();
         let document = principal.admin_trust.document();
@@ -717,7 +717,7 @@ mod tests {
             .unwrap();
             member.admin_trust.merge_vouches(vec![vouch]);
         }
-        let principal_of = |node_id: &str| crate::admin_trust::AuthorityPrincipal {
+        let principal_of = |node_id: &str| crate::network_authority::AuthorityPrincipal {
             node_id: node_id.into(),
             peer_id: String::new(),
             pubkey: format!("pubkey-of-{node_id}"),
@@ -851,13 +851,13 @@ mod tests {
 
         let mut worker = testkit::state_with("worker", vec![seen.clone()]).await;
         worker.admin_trust =
-            Arc::new(crate::admin_trust::AdminTrust::in_memory(chain.clone()).unwrap());
+            Arc::new(crate::network_authority::NetworkAuthority::in_memory(chain.clone()).unwrap());
         assert_eq!(ask(worker).await.0, StatusCode::OK);
 
         // The target is the principal: an admin, removed by nobody else.
         let mut admin = testkit::state_with("primary", vec![seen]).await;
-        admin.authority_principal = chain.primary.clone();
-        admin.admin_trust = Arc::new(crate::admin_trust::AdminTrust::in_memory(chain).unwrap());
+        admin.authority_principal = chain.principal();
+        admin.admin_trust = Arc::new(crate::network_authority::NetworkAuthority::in_memory(chain).unwrap());
         let (status, reason) = ask(admin).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert_eq!(reason, "principal_required");
@@ -876,7 +876,7 @@ mod tests {
         seen.pubkey = secondary.pubkey.clone();
         seen.endpoint_id = Some(secondary.pubkey.clone());
         let mut worker = testkit::state_with("worker", vec![seen]).await;
-        worker.admin_trust = Arc::new(crate::admin_trust::AdminTrust::in_memory(chain).unwrap());
+        worker.admin_trust = Arc::new(crate::network_authority::NetworkAuthority::in_memory(chain).unwrap());
         worker.auth.write().await.profile = crate::profile::NodeProfile::Worker;
         let paths = [
             "/api/ui/plugins/activate",
@@ -1401,7 +1401,13 @@ mod tests {
         let principal = testkit::state_with("principal", vec![]).await;
         let mut disguised = testkit::peer("visitor", "visitor", 8091);
         disguised.profile = crate::profile::NodeProfile::Worker;
-        let visitor = crate::admin_trust::AuthorityPrincipal {
+        // Its own key: the testkit's default one is the network's.
+        disguised.pubkey = hex::encode(
+            ed25519_dalek::SigningKey::from_bytes(&[31; 32])
+                .verifying_key()
+                .as_bytes(),
+        );
+        let visitor = crate::network_authority::AuthorityPrincipal {
             node_id: "visitor".into(),
             peer_id: String::new(),
             pubkey: disguised.pubkey.clone(),
@@ -1409,7 +1415,7 @@ mod tests {
         let member = testkit::state_with("member", vec![disguised]).await;
         let mut member = member;
         member.admin_trust = Arc::new(
-            crate::admin_trust::AdminTrust::in_memory(principal.admin_trust.document()).unwrap(),
+            crate::network_authority::NetworkAuthority::in_memory(principal.admin_trust.document()).unwrap(),
         );
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&visitor)).await,
@@ -1417,7 +1423,7 @@ mod tests {
             "the announce alone attests nothing"
         );
 
-        let before = principal.admin_trust.chain_version();
+        let before = principal.admin_trust.version();
         principal
             .network_chat
             .request_admission(
@@ -1430,7 +1436,7 @@ mod tests {
             "visitor",
             Some(crate::network_lobby::AdmissionStatus::Approved),
         );
-        assert_eq!(principal.admin_trust.chain_version(), before);
+        assert_eq!(principal.admin_trust.version(), before);
 
         // The vouch keeper carries the principal's signature of that
         // approval to the member node. The vouch decides there even though
@@ -1460,7 +1466,7 @@ mod tests {
             caller_may_ask(
                 &member,
                 ServingMember,
-                Some(&crate::admin_trust::AuthorityPrincipal {
+                Some(&crate::network_authority::AuthorityPrincipal {
                     node_id: "another-node".into(),
                     peer_id: String::new(),
                     pubkey: "another-key".into(),
@@ -1520,9 +1526,9 @@ mod tests {
         let secondary_node = testkit::state_with_secondary_admin("secondary", vec![]).await;
         let chain = secondary_node.admin_trust.document();
         let secondary = secondary_node.authority_principal.clone();
-        let principal = chain.primary.clone();
+        let principal = chain.principal();
         let mut member = testkit::state_with("member", vec![]).await;
-        member.admin_trust = Arc::new(crate::admin_trust::AdminTrust::in_memory(chain).unwrap());
+        member.admin_trust = Arc::new(crate::network_authority::NetworkAuthority::in_memory(chain).unwrap());
 
         // Between nodes: the secondary's signature opens the deploy routes
         // and a node's routes, and none of the routes that govern the network.
@@ -1811,7 +1817,7 @@ mod tests {
     #[tokio::test]
     async fn an_admin_profile_without_a_trust_grant_has_no_admin_capability() {
         let mut state = testkit::state_with("connection-secret", vec![]).await;
-        state.admin_trust = Arc::new(crate::admin_trust::AdminTrust::empty());
+        state.admin_trust = Arc::new(crate::network_authority::NetworkAuthority::empty());
         {
             let mut auth = state.auth.write().await;
             auth.profile = crate::profile::NodeProfile::Admin;
@@ -4309,7 +4315,7 @@ mod replicated_admin_logs_tests {
             "cluster_id": "remote",
             "name": "Rede remota",
             "fingerprint": "fp-remote",
-            "trust_document": "{}",
+            "card": crate::network_authority::test_card_json(),
             "organization": "",
             "description": "",
             "rules": "",
@@ -4344,7 +4350,7 @@ mod replicated_admin_logs_tests {
                 "cluster_id": "rede",
                 "name": "Rede",
                 "fingerprint": "f",
-                "trust_document": "",
+                "card": crate::network_authority::test_card_json(),
                 "organization": "",
                 "description": "",
                 "rules": "",
@@ -4380,12 +4386,12 @@ mod replicated_admin_logs_tests {
         let document = state.admin_trust.document();
         let view = |fingerprint: String, publisher_key: &str| super::PublicNetworkView {
             protocol: crate::network::NETWORK_PROTOCOL,
-            cluster_id: document.anchor.cluster_id.clone(),
+            cluster_id: document.net().0.clone(),
             name: "Rede listada".into(),
             fingerprint,
             publisher_key: publisher_key.into(),
             relay_hints: Vec::new(),
-            trust_document: serde_json::to_string(&document).unwrap(),
+            card: document.card.clone().unwrap(),
             organization: String::new(),
             description: String::new(),
             rules: String::new(),
@@ -4403,12 +4409,12 @@ mod replicated_admin_logs_tests {
             discovered_via: "pkarr".into(),
             directory_replicas: Vec::new(),
         };
-        let fingerprint = crate::admin_trust::anchor_fingerprint(&document);
+        let fingerprint = crate::network_authority::anchor_fingerprint(&document);
         let expected_key =
-            crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.primary.pubkey)
+            crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.principal().pubkey)
                 .unwrap();
 
-        // The key in the listing is ignored: it comes from the trust document.
+        // The key in the listing is ignored: it comes from the card.
         let accepted =
             super::validated_listed_network(view(fingerprint.clone(), "pk:someone-else")).unwrap();
         assert_eq!(accepted.publisher_key, expected_key);
@@ -4417,7 +4423,7 @@ mod replicated_admin_logs_tests {
         assert!(super::validated_listed_network(view("not-the-fingerprint".into(), "")).is_none());
         // A relay keeps a publication only from the network's own principal.
         let published =
-            super::validated_publication(view(fingerprint.clone(), ""), &document.primary.pubkey)
+            super::validated_publication(view(fingerprint.clone(), ""), &document.principal().pubkey)
                 .unwrap();
         assert_eq!(published.discovered_via, "published");
         assert_eq!(published.publisher_key, expected_key);
@@ -4425,7 +4431,7 @@ mod replicated_admin_logs_tests {
         assert!(super::validated_publication(view(fingerprint.clone(), ""), &stranger).is_none());
 
         let mut broken = view(fingerprint, "");
-        broken.trust_document = "{}".into();
+        broken.card.name = "edited after signing".into();
         assert!(super::validated_listed_network(broken).is_none());
     }
 
@@ -4433,15 +4439,13 @@ mod replicated_admin_logs_tests {
     async fn private_node_lists_a_federated_record_without_private_p2p_candidates() {
         let state = testkit::state_with("private-node", vec![]).await;
         state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
-        let trust_document = serde_json::to_string(&state.admin_trust.document())
-            .expect("test document must serialize");
         let network = crate::public_directory::PublicDirectoryNetwork {
             withdrawn: false,
             protocol: crate::network::NETWORK_PROTOCOL,
-            cluster_id: "test-cluster".into(),
+            cluster_id: state.admin_trust.document().net().0,
             name: "Rede federada".into(),
-            fingerprint: crate::admin_trust::anchor_fingerprint(&state.admin_trust.document()),
-            trust_document,
+            fingerprint: crate::network_authority::anchor_fingerprint(&state.admin_trust.document()),
+            card: state.admin_trust.card().unwrap(),
             organization: "Teste".into(),
             description: "Registro remoto".into(),
             rules: "- Respeite os peers".into(),
@@ -4537,10 +4541,10 @@ mod replicated_admin_logs_tests {
         let network = crate::public_directory::PublicDirectoryNetwork {
             withdrawn: false,
             protocol: crate::network::NETWORK_PROTOCOL,
-            cluster_id: document.anchor.cluster_id.clone(),
+            cluster_id: document.net().0.clone(),
             name: "Listed".into(),
-            fingerprint: crate::admin_trust::anchor_fingerprint(&document),
-            trust_document: serde_json::to_string(&document).unwrap(),
+            fingerprint: crate::network_authority::anchor_fingerprint(&document),
+            card: document.card.clone().unwrap(),
             organization: String::new(),
             description: String::new(),
             rules: String::new(),
@@ -4684,24 +4688,17 @@ pub(crate) mod testkit {
     ) -> GatewayState {
         let mut state = state_with(node_id, peers).await;
         let primary_signing_key = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
-        let primary = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
             crate::identity::trust_peer_id(primary_signing_key.verifying_key().as_bytes()),
             &primary_signing_key,
         );
         let secondary = state.authority_principal.clone();
-        let admin_trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "test-cluster",
-            primary.clone(),
+        let admin_trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
             &primary_signing_key,
         )
         .expect("test root grant");
-        let grant = admin_trust
-            .signed_secondary_grant(&primary_signing_key, secondary.clone(), &primary.node_id)
-            .expect("test secondary grant");
-        admin_trust
-            .apply_secondary_grant(grant, &secondary, crate::profile::NodeProfile::Worker)
-            .expect("application of the test secondary grant");
+        admin_trust.add_admin(&primary_signing_key, secondary.clone()).expect("test secondary admin");
 
         state
             .network
@@ -4761,14 +4758,12 @@ pub(crate) mod testkit {
             crate::cluster_logs::LogCapture::new(crate::cluster_logs::LOG_CAPTURE_QUEUE_CAPACITY);
         let cluster_logs = crate::cluster_logs::ClusterLogs::new(capture, receiver);
         let authority_signing_key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
-        let authority_principal = crate::admin_trust::AuthorityPrincipal::from_signing_key(
+        let authority_principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
             node_id,
             crate::identity::trust_peer_id(authority_signing_key.verifying_key().as_bytes()),
             &authority_signing_key,
         );
-        let admin_trust = crate::admin_trust::AdminTrust::bootstrap_primary_in_memory(
-            "test-cluster",
-            authority_principal.clone(),
+        let admin_trust = crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(authority_principal.clone(),
             &authority_signing_key,
         )
         .expect("test root grant");

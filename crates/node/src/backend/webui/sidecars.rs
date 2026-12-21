@@ -1,6 +1,7 @@
 //! Model -> sidecar links: which vision projector and which MTP draft belong to
-//! a model. The principal owns the list; every other node reads it from there
-//! and keeps the last copy for when the principal does not answer.
+//! a model. The principal writes the list into the admins' shared database
+//! (`crate::network_db`), so every admin reads it locally; a node that is not
+//! an admin reads it from the principal.
 use super::*;
 
 const LINKS_PATH: &str = "/api/ui/model-sidecar-links";
@@ -14,16 +15,14 @@ async fn primary_peer(state: &GatewayState) -> Option<crate::network::PeerInfo> 
     })
 }
 
-/// The network's links: the principal's own list here, or read from it.
+/// The network's links: on an admin its shared database's, elsewhere read
+/// from the principal.
 ///
-/// A secondary that cannot reach the principal answers with its last copy and
-/// says so (`stale`), instead of an empty list that would read as "no links".
+/// A node that cannot read them answers an empty list and says so (`stale`),
+/// instead of a list that would read as "no links".
 pub(crate) async fn load_links(state: &GatewayState) -> (Vec<crate::catalog::SidecarLink>, bool) {
-    if local_is_primary(state).await {
-        return (
-            state.database.model_sidecar_links().unwrap_or_default(),
-            false,
-        );
+    if let Some(store) = state.network_chat.shared() {
+        return (store.db().sidecar_links().unwrap_or_default(), false);
     }
     if let Some(peer) = primary_peer(state).await {
         if let Ok(response) = state.control_get(&peer, LINKS_PATH, PEER_TIMEOUT).await {
@@ -32,19 +31,13 @@ pub(crate) async fn load_links(state: &GatewayState) -> (Vec<crate::catalog::Sid
                     if let Some(links) = body.get("links").cloned().and_then(|value| {
                         serde_json::from_value::<Vec<crate::catalog::SidecarLink>>(value).ok()
                     }) {
-                        if let Err(error) = state.database.replace_model_sidecar_links(&links) {
-                            warn!("could not mirror the vision and MTP links: {error:#}");
-                        }
                         return (links, false);
                     }
                 }
             }
         }
     }
-    (
-        state.database.model_sidecar_links().unwrap_or_default(),
-        true,
-    )
+    (Vec::new(), true)
 }
 
 pub(super) async fn sidecar_links(
@@ -93,7 +86,13 @@ pub(super) async fn save_sidecar_link(
     }
     link.updated_at = chrono::Utc::now().to_rfc3339();
     link.updated_by = state.network.node_id.clone();
-    if let Err(error) = state.database.save_model_sidecar_link(&link) {
+    let Some(store) = state.network_chat.shared() else {
+        return bad_request("this node holds no shared database of its network");
+    };
+    let mut links = store.db().sidecar_links().unwrap_or_default();
+    links.retain(|held| !(held.model_key == link.model_key && held.kind == link.kind));
+    links.push(link);
+    if let Err(error) = store.store_sidecar_links(&links) {
         return bad_request(format!("could not store the link: {error:#}"));
     }
     let (links, stale) = load_links(&state).await;

@@ -533,15 +533,13 @@ pub struct NetworkChat {
     /// What this node answers about public networks to whoever asks by key
     /// (`network_lobby::DirectoryBoard`).
     directory_board: crate::network_lobby::DirectoryBoard,
-    /// Admission requests this node holds as principal. Loaded from the
-    /// database and written back on every change.
+    /// The network's admission list, as this admin holds it: read from the
+    /// admins' shared database when attached (`attach_shared`) and written
+    /// back to it on every change. Off an admin it stays empty.
     admissions: Mutex<Vec<crate::network_lobby::AdmissionRecord>>,
-    /// On a secondary admin: the principal's admission list, as last read
-    /// from it (`webui::spawn_roster_keeper`). It is what lets a
-    /// secondary vouch admitted roles; the last read is persisted in
-    /// `pom.db` (`local_settings` key `roster_mirror`) so a restart while the
-    /// principal is offline keeps the member list.
-    roster_mirror: Mutex<Vec<crate::network_lobby::AdmissionRecord>>,
+    /// The admins' shared database of this network, on an admin
+    /// (`crate::network_db::SharedStore`).
+    shared: std::sync::RwLock<Option<Arc<crate::network_db::SharedStore>>>,
     /// Nodes that left recently, kept off the member list for a while.
     departed: Mutex<HashMap<String, Instant>>,
     /// Departures heard on the lobby connection, waiting for the gateway to
@@ -591,7 +589,7 @@ impl NetworkChat {
                 public_stats: Default::default(),
                 directory_board: Default::default(),
                 admissions: Mutex::new(Vec::new()),
-                roster_mirror: Mutex::new(Vec::new()),
+                shared: std::sync::RwLock::new(None),
                 departed: Mutex::new(HashMap::new()),
                 rotations: Mutex::new(Vec::new()),
                 rotation_wanted: tokio::sync::Notify::new(),
@@ -655,16 +653,39 @@ impl NetworkChat {
         )
     }
 
-    /// Reads the persisted admission requests. Called once at startup.
-    pub fn load_admissions(&self) {
-        if let Ok(records) = self.database.lobby_admissions() {
-            *self.admissions.lock().expect("admissions lock") = records;
+    /// Holds the admins' shared database from now on and reads the
+    /// admission list from it.
+    pub(crate) fn attach_shared(&self, store: Arc<crate::network_db::SharedStore>) {
+        *self.shared.write().expect("shared lock") = Some(store);
+        self.reload_admissions();
+    }
+
+    /// Lets go of the shared database (this node is no longer an admin) and
+    /// forgets the list.
+    pub(crate) fn detach_shared(&self) -> Option<Arc<crate::network_db::SharedStore>> {
+        let store = self.shared.write().expect("shared lock").take();
+        self.admissions.lock().expect("admissions lock").clear();
+        store
+    }
+
+    pub(crate) fn shared(&self) -> Option<Arc<crate::network_db::SharedStore>> {
+        self.shared.read().expect("shared lock").clone()
+    }
+
+    /// Reads the admission list again from the shared database, after rows
+    /// from another admin were merged.
+    pub(crate) fn reload_admissions(&self) {
+        let Some(store) = self.shared() else { return };
+        match store.db().admissions() {
+            Ok(records) => *self.admissions.lock().expect("admissions lock") = records,
+            Err(error) => tracing::warn!("could not read the admission list: {error:#}"),
         }
     }
 
     fn store_admissions(&self, records: &[crate::network_lobby::AdmissionRecord]) {
-        if let Err(error) = self.database.save_lobby_admissions(records) {
-            eprintln!("lobby admissions persistence failed: {error:#}");
+        let Some(store) = self.shared() else { return };
+        if let Err(error) = store.store_admissions(records) {
+            tracing::warn!("could not write the admission list: {error:#}");
         }
     }
 
@@ -702,29 +723,18 @@ impl NetworkChat {
             .cloned()
     }
 
-    /// Replaces the mirror of the principal's admission list.
-    pub fn set_roster_mirror(&self, records: Vec<crate::network_lobby::AdmissionRecord>) {
-        *self.roster_mirror.lock().expect("roster lock") = records;
-    }
-
-    pub fn roster_mirror(&self) -> Vec<crate::network_lobby::AdmissionRecord> {
-        self.roster_mirror.lock().expect("roster lock").clone()
-    }
-
-    /// Candidates whose request an admin already approved or declined, on
-    /// this node's own list or the mirror of the principal's. The lobby
-    /// leaves them out until they ask again (which makes them pending).
+    /// Candidates whose request an admin already decided. The lobby leaves
+    /// them out until they ask again (which makes them pending).
     pub fn decided_candidates(&self) -> std::collections::HashSet<String> {
         self.admissions()
             .into_iter()
-            .chain(self.roster_mirror())
             .filter(|record| record.status != crate::network_lobby::AdmissionStatus::Pending)
             .map(|record| record.node_id)
             .collect()
     }
 
-    /// The role `node_id` was admitted with, when its admission is approved:
-    /// on this node's own list (the principal's) or on the mirror of it. An
+    /// The role `node_id` was admitted with, when its admission is approved
+    /// on the network's list. An
     /// approval decided at or before `revoked_at` (the node's last ban,
     /// `NetworkAuthority::revoked_node_at`) no longer counts.
     pub fn admitted_role(
@@ -743,10 +753,7 @@ impl NetworkChat {
                         .is_some_and(|at| at.timestamp() > revoked)
                 })
         };
-        if let Some(record) = self.admissions().into_iter().find(approved) {
-            return Some(record.role);
-        }
-        self.roster_mirror()
+        self.admissions()
             .into_iter()
             .find(approved)
             .map(|record| record.role)

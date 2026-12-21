@@ -864,7 +864,8 @@ folder, often the folder of another quantization. Three pieces handle that.
   listed as models. `Sidecar::compatible_with` is the one rule: a projector
   matches the model's `embedding_length`; a draft also its architecture.
 - **Link.** `SidecarLink` (`model_key`, `kind`, `mode` = file / embedded /
-  none, file name + size) is kept on the principal in `model_sidecar_links`.
+  none, file name + size) is written by the principal into the admins' shared
+  database (`network_db::SIDECAR_LINKS`), which every admin holds.
   `model_key` is the model label, the same string for a slice set
   (`model_label`) and a whole model (`name`). A file is named by name + size,
   never by path, because each machine keeps it in its own folder.

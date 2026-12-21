@@ -1,15 +1,14 @@
-//! Membership at run time (`crate::membership`): the secondary admins keep
-//! a copy of the principal's admission list so they can decide and vouch
-//! too, every admin signs the admitted roles as **vouches** and the keepers
+//! Membership at run time (`crate::membership`): every admin holds the
+//! network's admission list in the admins' shared database
+//! (`network_sync.rs`) so it can decide and vouch, every admin signs the admitted roles as **vouches** and the keepers
 //! carry them to every node, and the members keep their relay passes fresh
 //! by asking an admin. The membership token was retired 2026-11-15
 //! (phase C3 of the admin-hub routing, decision 5: no compatibility
 //! bridge): the roster and its vouches are what prove a member.
 //!
-//! The admission list stays the principal's: the lobby is the principal's,
-//! and so is rotating the connection key when a member leaves. A secondary
-//! reads it (`/api/internal/membership/roster`) and sends its decisions to
-//! the principal (`/api/internal/membership/decide`).
+//! The lobby is the principal's, and so is rotating the connection key when
+//! a member leaves; a decision any admin takes reaches the principal as a
+//! row of the shared database.
 //!
 //! A ban does not wait for the principal: the admin who removes a member
 //! signs a revocation (`membership::Revocation`) and pushes it to every
@@ -25,8 +24,6 @@ use serde_json::Value;
 use tracing::{debug, warn};
 
 pub(crate) const RELAYS_PATH: &str = "/api/internal/membership/relays";
-pub(crate) const ROSTER_PATH: &str = "/api/internal/membership/roster";
-pub(crate) const DECIDE_PATH: &str = "/api/internal/membership/decide";
 pub(crate) const REVOCATIONS_PATH: &str = "/api/internal/membership/revocations";
 pub(crate) const VOUCHES_PATH: &str = "/api/internal/membership/vouches";
 /// How often a member renews its relay passes and a secondary rereads the
@@ -60,8 +57,8 @@ fn refused(reason: &'static str) -> Response {
         .into_response()
 }
 
-/// The admin who signed `auth`, when it is one of the chain's.
-fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> bool {
+/// The admin who signed `auth`, when it is one of the network's.
+pub(crate) fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> bool {
     auth.principal().is_some_and(|issuer| {
         crate::network_authority::control_issuer_is_admin(&state.admin_trust.document(), issuer)
     })
@@ -224,38 +221,7 @@ mod relay_url_tests {
     }
 }
 
-/// `POST /api/internal/membership/roster` - on the principal: its admission
-/// list, for a secondary admin.
-pub(crate) async fn internal_roster(
-    auth: InternalNodeAuth,
-    State(state): State<GatewayState>,
-) -> Response {
-    if !admin_caller(&state, &auth) {
-        return refused("admin_required");
-    }
-    if !is_principal(&state) {
-        return refused("not_the_principal");
-    }
-    Json(state.network_chat.admissions()).into_response()
-}
-
-/// `POST /api/internal/membership/decide` - on the principal: a secondary
-/// admin's decision on one admission, applied as the principal's own.
-pub(crate) async fn internal_decide(
-    auth: InternalNodeAuth,
-    State(state): State<GatewayState>,
-    Json(decision): Json<AdmissionDecision>,
-) -> Response {
-    if !admin_caller(&state, &auth) {
-        return refused("admin_required");
-    }
-    if !is_principal(&state) {
-        return refused("not_the_principal");
-    }
-    apply_decision(&state, decision).await
-}
-
-/// Applies one decision on this node's admission list - the principal's.
+/// Applies one decision on the network's admission list, on any admin.
 /// Forgetting a machine that was approved takes its membership away, and it
 /// still holds the connection key: same treatment as a departure. An admin
 /// is not removed this way: its role is the chain's, and only the principal
@@ -306,7 +272,9 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
             );
         }
         state.network_chat.member_departed(node_id);
-        state.network_chat.request_rotation(node_id);
+        if is_principal(state) {
+            state.network_chat.request_rotation(node_id);
+        }
     } else if !state.network_chat.decide_admission(node_id, status) {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -355,17 +323,6 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
         });
     }
     Json(state.network_chat.admissions()).into_response()
-}
-
-/// Whether `node_id` is an approved member on this node's list or on its
-/// mirror of the principal's.
-pub(crate) fn is_approved_member(state: &GatewayState, node_id: &str) -> bool {
-    state
-        .network_chat
-        .admissions()
-        .into_iter()
-        .chain(state.network_chat.roster_mirror())
-        .any(|record| record.node_id == node_id && record.status == AdmissionStatus::Approved)
 }
 
 /// Bans `node_id`: signs its revocation with this admin's key, keeps it and
@@ -628,7 +585,6 @@ pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership:
         .network_chat
         .admissions()
         .into_iter()
-        .chain(state.network_chat.roster_mirror())
     {
         if record.status != AdmissionStatus::Approved {
             continue;
@@ -1157,109 +1113,6 @@ pub(crate) fn ended_reason(revocation: &crate::membership::Revocation) -> &'stat
     }
 }
 
-/// Reads the principal's admission list into the mirror. Returns it.
-pub(crate) async fn refresh_roster(state: &GatewayState) -> anyhow::Result<Vec<AdmissionRecord>> {
-    let peer = principal_peer(state).await?;
-    let response =
-        crate::admin::post_internal_json(state, &peer, ROSTER_PATH, &json!({}), MEMBERSHIP_TIMEOUT)
-            .await?;
-    if !response.status().is_success() {
-        anyhow::bail!("the principal answered {}", response.status());
-    }
-    let records: Vec<AdmissionRecord> = response.json().await?;
-    state.network_chat.set_roster_mirror(records.clone());
-    persist_roster_mirror(state, &records);
-    Ok(records)
-}
-
-/// `local_settings` key of the secondary's persisted mirror.
-const ROSTER_SETTING: &str = "roster_mirror";
-
-/// Writes the mirror last read from the principal, so a secondary admin that
-/// restarts while the principal is offline still knows who the network
-/// admitted (admin-hub design, con 3:
-/// `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`). A failure
-/// is only logged: the in-memory mirror already serves this turn.
-fn persist_roster_mirror(state: &GatewayState, records: &[AdmissionRecord]) {
-    if let Err(error) = state.database.save_local_setting(ROSTER_SETTING, records) {
-        debug!("could not persist the roster mirror: {error:#}");
-    }
-}
-
-/// Brings back the last mirror persisted on this machine. The revocation guard
-/// still applies on read: `admitted_role` ignores an approval not newer than
-/// the node's last ban, and revocations are durable in the trust chain.
-fn restore_roster_mirror(state: &GatewayState) {
-    let Ok(Some(raw)) = state.database.local_setting_json(ROSTER_SETTING) else {
-        return;
-    };
-    match serde_json::from_str::<Vec<AdmissionRecord>>(&raw) {
-        Ok(records) if !records.is_empty() => {
-            state.network_chat.set_roster_mirror(records);
-        }
-        Ok(_) => {}
-        Err(error) => {
-            debug!("the persisted roster mirror is unreadable: {error:#}");
-            let _ = state.database.delete_local_setting(ROSTER_SETTING);
-        }
-    }
-}
-
-/// Sends a secondary's decision to the principal and returns the list as
-/// the principal has it afterwards.
-pub(crate) async fn forward_decision(
-    state: &GatewayState,
-    decision: &AdmissionDecision,
-) -> Response {
-    let peer = match principal_peer(state).await {
-        Ok(peer) => peer,
-        Err(error) => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "error": format!("{error:#}"), "reason": "principal_unreachable" })),
-            )
-                .into_response()
-        }
-    };
-    let sent =
-        crate::admin::post_internal_json(state, &peer, DECIDE_PATH, decision, MEMBERSHIP_TIMEOUT)
-            .await;
-    match sent {
-        Ok(response) if response.status().is_success() => {
-            match response.json::<Vec<AdmissionRecord>>().await {
-                Ok(records) => {
-                    state.network_chat.set_roster_mirror(records.clone());
-                    persist_roster_mirror(state, &records);
-                    Json(records).into_response()
-                }
-                Err(error) => (
-                    StatusCode::BAD_GATEWAY,
-                    Json(json!({ "error": format!("{error:#}") })),
-                )
-                    .into_response(),
-            }
-        }
-        Ok(response) => {
-            let status =
-                StatusCode::from_u16(response.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let body = response.json::<Value>().await.unwrap_or(Value::Null);
-            (status, Json(body)).into_response()
-        }
-        Err(error) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "error": format!("{error:#}"), "reason": "principal_unreachable" })),
-        )
-            .into_response(),
-    }
-}
-
-async fn principal_peer(state: &GatewayState) -> anyhow::Result<crate::network::PeerInfo> {
-    let primary = state.admin_trust.principal();
-    crate::admin::principal_peer_for(&state.network, &primary)
-        .await
-        .ok_or_else(|| anyhow::anyhow!("the principal is not reachable"))
-}
-
 /// Ask admins in order until one hands over the relay passes it signs
 /// for this node.
 async fn request_membership(
@@ -1472,30 +1325,6 @@ pub(super) async fn connection_status(State(state): State<GatewayState>) -> Json
         "visitors": visitors,
         "admin_in_sight": admin_in_sight(&state).await,
     }))
-}
-
-/// On a secondary admin: keeps the mirror of the principal's admission
-/// list. Off a secondary the mirror is empty. The mirror is restored from
-/// `pom.db` at the start and written back on every read, so a secondary that
-/// restarts while the principal is offline keeps knowing the member list.
-pub(crate) fn spawn_roster_keeper(state: GatewayState) {
-    tokio::spawn(async move {
-        if is_admin(&state) && !is_principal(&state) {
-            restore_roster_mirror(&state);
-        }
-        let mut ticker = tokio::time::interval(KEEPER_TICK);
-        loop {
-            ticker.tick().await;
-            if !is_admin(&state) || is_principal(&state) {
-                state.network_chat.set_roster_mirror(Vec::new());
-                let _ = state.database.delete_local_setting(ROSTER_SETTING);
-                continue;
-            }
-            if let Err(error) = refresh_roster(&state).await {
-                debug!("could not read the principal's admission list: {error:#}");
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -1723,66 +1552,6 @@ mod relay_pass_tests {
         self_direct.network.set_direct_only(true);
         let own = self_direct.network.node_id.clone();
         assert!(relay_passes(&self_direct, &own).await.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod roster_mirror_tests {
-    use super::*;
-
-    /// The mirror survives the process: a secondary admin that restarts while
-    /// the principal is offline reads the member list back from `pom.db`
-    /// (admin-hub design, con 3:
-    /// `docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`).
-    #[tokio::test]
-    async fn the_roster_mirror_comes_back_from_the_database() {
-        let state = crate::gateway::testkit::state_with_secondary_admin("secondary", vec![]).await;
-        let records = vec![AdmissionRecord {
-            node_id: "worker-1".into(),
-            card: Default::default(),
-            role: crate::config::EnrollmentRole::Worker,
-            status: AdmissionStatus::Approved,
-            requested_at: "2026-11-14T00:00:00Z".into(),
-            decided_at: Some("2026-11-14T00:01:00Z".into()),
-            account: None,
-            validator: false,
-            admin_delegated: false,
-            last_seen_at: None,
-        }];
-        persist_roster_mirror(&state, &records);
-
-        // A restart empties the in-memory mirror before the first read of a
-        // principal that is not reachable yet.
-        state.network_chat.set_roster_mirror(Vec::new());
-        assert!(state.network_chat.roster_mirror().is_empty());
-
-        restore_roster_mirror(&state);
-        let mirror = state.network_chat.roster_mirror();
-        assert_eq!(mirror.len(), 1);
-        assert_eq!(mirror[0].node_id, "worker-1");
-        // The restored mirror is the roster a serving gate consults.
-        assert_eq!(
-            state.network_chat.admitted_role("worker-1", None),
-            Some(crate::config::EnrollmentRole::Worker)
-        );
-    }
-
-    /// An unreadable persisted mirror is erased, not trusted: the next read of
-    /// the principal replaces it.
-    #[tokio::test]
-    async fn an_unreadable_mirror_is_erased_and_not_restored() {
-        let state = crate::gateway::testkit::state_with_secondary_admin("secondary", vec![]).await;
-        state
-            .database
-            .save_local_setting(ROSTER_SETTING, &"not a list")
-            .unwrap();
-        restore_roster_mirror(&state);
-        assert!(state.network_chat.roster_mirror().is_empty());
-        assert!(state
-            .database
-            .local_setting_json(ROSTER_SETTING)
-            .unwrap()
-            .is_none());
     }
 }
 

@@ -155,8 +155,8 @@ carries no credential of its own.
 | `admitted_at` | The approval's decision time - cut by the member's last ban, exactly as the roster entry is |
 | `issued_at` | When this admin last signed it - renewed by the keepers |
 
-1. **Sign**: every admin signs a vouch for every approval it sees - its own
-   list, its mirror of the principal's on a secondary - newer than the last
+1. **Sign**: every admin signs a vouch for every approval on the admission
+   list, which every admin holds in the shared database, newer than the last
    ban. On a network open to anyone with the anchor the admin signs what a
    live peer announces instead, the way it used to issue those peers tokens,
    and a peer carrying any revocation is never signed again - the ban is as

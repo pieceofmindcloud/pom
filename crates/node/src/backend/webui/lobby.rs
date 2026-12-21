@@ -791,19 +791,12 @@ pub(super) async fn join_network(
 /// `GET /api/ui/network/admissions` - the admission requests this network
 /// received, for an admin to decide. Each carries the candidate's declared
 /// hardware, the latency it measured and whether it reaches the principal
-/// directly or through a relay. On a secondary admin it is its copy of the
-/// principal's list, read again first when the principal answers.
+/// directly or through a relay. Every admin holds the list (`network_sync`).
 pub(super) async fn admissions(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
 ) -> Response {
-    if super::is_principal(&state) {
-        return Json(state.network_chat.admissions()).into_response();
-    }
-    match super::refresh_roster(&state).await {
-        Ok(records) => Json(records).into_response(),
-        Err(_) => Json(state.network_chat.roster_mirror()).into_response(),
-    }
+    Json(state.network_chat.admissions()).into_response()
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -817,42 +810,17 @@ pub struct AdmissionDecision {
     pub grant_micro: Option<i64>,
 }
 
-/// `POST /api/ui/network/admissions` - an admin's decision on one request.
-/// Approving does not send anything: the candidate collects the grant on its
-/// next poll. A secondary admin's decision goes to the principal, which
-/// keeps the list (`membership::forward_decision`).
-///
-/// Removing an approved member is a ban, and a secondary signs that itself
-/// before forwarding (`membership::ban`): it holds on every node even when
-/// the principal is unreachable, and the principal applies it to its list
-/// when it hears of it.
+/// `POST /api/ui/network/admissions` - an admin's decision on one request,
+/// on any admin: it becomes a row of the shared database and reaches the
+/// other admins from there. Approving does not send anything: the candidate
+/// collects the grant on its next poll. Removing an approved member is a
+/// ban (`membership::ban`).
 pub(super) async fn decide_admission(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
     Json(decision): Json<AdmissionDecision>,
 ) -> Response {
-    if super::is_principal(&state) {
-        return super::apply_decision(&state, decision).await;
-    }
-    let node_id = decision.node_id.trim().to_string();
-    let banned =
-        decision.decision == "forget"
-            && super::is_approved_member(&state, &node_id)
-            && match super::ban(&state, &node_id).await {
-                Ok(_) => true,
-                Err(error) => return (
-                    StatusCode::CONFLICT,
-                    Json(json!({ "error": format!("{error:#}"), "reason": "revocation_refused" })),
-                )
-                    .into_response(),
-            };
-    let response = super::forward_decision(&state, &decision).await;
-    if banned && !response.status().is_success() {
-        // The ban already holds; the principal catches up from the
-        // revocation exchange when it is back.
-        return Json(state.network_chat.roster_mirror()).into_response();
-    }
-    response
+    super::apply_decision(&state, decision).await
 }
 
 /// `GET /api/setup/lobby?key=pk:...` - the same, from the setup wizard.

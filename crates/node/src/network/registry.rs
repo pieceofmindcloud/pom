@@ -531,6 +531,10 @@ fn attach_with_trust(
         .with_admission(auth, trust.clone());
     attached.set_profile(profile);
     attached.set_validator(membership.validator);
+    // A delegated worker announces `admin/delegated-v1` to that network:
+    // without it the admins list the machine as not delegated and offer no
+    // management of its plugins.
+    attached.set_admin_delegated(membership.delegated);
     attached.set_policy_principal_pubkey(trust.principal().pubkey);
     attached.set_trust_version(trust.version());
     Ok(Arc::new(attached))
@@ -1051,6 +1055,9 @@ mod tests {
             serde_json::from_value(serde_json::json!({"profile": "admin"})).unwrap();
         let b = attach_with_trust(&own, &own_config, &membership, b_trust).unwrap();
         assert_eq!(b.profile(), crate::profile::NodeProfile::Worker);
+        // The delegation the operator picked when joining is announced there.
+        assert!(b.is_admin_delegated());
+        assert!(!own.is_admin_delegated());
         assert_eq!(b.node_id, own.node_id);
         assert_eq!(b.net_id(), Some(net_of(2)));
         // A chain kept for another network is refused.

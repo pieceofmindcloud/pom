@@ -225,7 +225,7 @@ dedicated or member, with iroh's hole punching), are in
   the per-membership router runs in. The own
   network's receive loop and `discovery::handle_announce` (gossip and direct
   announces) hand each message to `registry::context_for_message`: an
-  announce goes by the `cluster_id` it claims, a peer request or heartbeat to
+  announce goes by the `net_id` (network id) it claims, a peer request or heartbeat to
   the context that knows the sender, a peer list to the one that knows its
   address, everything else to the own network. UDP dispatch returns that context
   with its assignment, so a membership cannot announce the own network's empty
@@ -274,7 +274,7 @@ dedicated or member, with iroh's hole punching), are in
   3), and `discovery.rs` sends the sealed announce over `AnnounceCodec`
   (`pom/announce-direct/1`). A remote membership's announce
   goes only to that membership's targets (`membership_of_announce`,
-  `announce_targets` on its context). The `cluster_id` carries the network
+  `announce_targets` on its context). The `net_id` carries the network
   id (`NetworkId`, the network key's) and only selects the context (one
   naming another network is refused before any probe) and the peer must be a
   member: an admin of the network's authority (`network_authority.rs`: the

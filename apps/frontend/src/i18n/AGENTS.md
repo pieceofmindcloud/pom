@@ -49,9 +49,8 @@ as raw text at build time and interprets the messages synchronously with
 - The messages `chat.thinkToggle` and `chat.thinkToggleHint` name the Chat's
   persistent thinking control in both languages.
 - The `adminAuthority.*` group covers the principal's screen and the read-only
-  views of secondary admins and nodes: roster, promotion chain, successor,
-  concrete refusals, confirmations and the outcome of the actions. The
-  `notifications.*` group also names succession offers. The keys of the
+  views of secondary admins and nodes: roster, promotion chain,
+  concrete refusals, confirmations and the outcome of the actions. The keys of the
   removed in-place role changes (`notifications.nodePromotion*`,
   `notifications.nodeRelinquish*`, `network.requestNode*`,
   `network.relinquishNode*`) are still in the table and unused, and so are the
@@ -83,10 +82,9 @@ as raw text at build time and interprets the messages synchronously with
   raw default, so an omitted variable does not take the screen down. All
   existing keys and texts, including the deployment logs, preferences, telemetry
   and remote models groups, live in the CSV.
-- The `trustAnchor.*` group covers the trust root screen: anchored and pending
-  state, the fingerprint and its copy, the install form, and the five server
-  refusals by code (`trustAnchor.refusal.*`). The screen shows the translated
-  refusal and only falls back to the server text for a code it does not know.
+- The `trustAnchor.*`, `trustGuide.*`, Sharing and principal transfer keys
+  left with the network key identity; `locales.equivalence.test.ts` lists
+  them as removed.
 - The `remoteModels.*` group covers the compact login status, search, trending
   public models, details, unknown license, confirmation, queue, progress,
   cancellation, retry and provider errors in both languages. Do not put CLI text

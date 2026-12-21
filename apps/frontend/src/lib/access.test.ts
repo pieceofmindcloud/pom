@@ -57,18 +57,6 @@ describe("canAccessRoute", () => {
     expect(homeRoute("worker")).toBe("/");
   });
 
-  /**
-   * The trust-root screen is the work that precedes authority: an
-   * `admin` node yet to be anchored has no admin capability yet, and whoever receives the
-   * anchor is usually `node` or `infer`. Closing it to some profile would leave the
-   * operator with no path precisely where they need it.
-   */
-  it("opens the trust root for the three profiles", () => {
-    for (const profile of ["admin", "worker", "visitor"] as const) {
-      expect(canAccessRoute("/config/trust", profile)).toBe(true);
-    }
-    expect(routeProfiles("/config/trust")).toBeNull();
-  });
 
   it("keeps infer on the local network, conversation, documentation and its key", () => {
     expect(canAccessRoute("/chat", "visitor")).toBe(true);
@@ -76,7 +64,6 @@ describe("canAccessRoute", () => {
     expect(canAccessRoute("/config/keys/api", "visitor")).toBe(true);
     expect(canAccessRoute("/config/network", "visitor")).toBe(true);
     expect(canAccessRoute("/documentation", "visitor")).toBe(true);
-    expect(canAccessRoute("/config/trust", "visitor")).toBe(true);
     for (const path of ["/models", "/deploy", "/config/keys/connection", "/config/network/participants", "/config/preferences/admin"]) {
       expect(canAccessRoute(path, "visitor")).toBe(false);
     }

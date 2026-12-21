@@ -17,6 +17,23 @@ const dump = reference as ReferenceDump;
 // The dump is the frozen pre-ICU baseline. Keep intentional product-copy
 // revisions here rather than rewriting the generated 1.8 MB single-line file.
 const copyUpdates: Record<string, string> = {
+  // The network is its principal's key; what another machine imports is the network's card.
+  "en:network.trustDocument": "Network card",
+  "pt-BR:network.trustDocument": "Cartão da rede",
+  "en:publicNetworks.addDetail": "Add a network from its card, a JSON file a machine of that network exports.",
+  "pt-BR:publicNetworks.addDetail": "Adicione uma rede a partir do cartão dela, um arquivo JSON que uma máquina dessa rede exporta.",
+  "en:publicNetworks.exportTrust": "Export the card of {name}",
+  "pt-BR:publicNetworks.exportTrust": "Exportar o cartão de {name}",
+  "en:publicNetworks.exportTrustDetail": "Share this network: downloads its card so another machine can add it",
+  "pt-BR:publicNetworks.exportTrustDetail": "Compartilhar esta rede: baixa o cartão dela para que outra máquina a adicione",
+  "en:publicNetworks.removeDescription": "{name} leaves this machine's list. Nothing changes on that network, and its card can be imported again.",
+  "pt-BR:publicNetworks.removeDescription": "{name} sai da lista desta máquina. Nada muda naquela rede, e o cartão dela pode ser importado de novo.",
+  "en:quickSetup.listing.privateDetail": "Listed nowhere. New machines come in with an invite or the network's card. For a team or company cluster, or a machine alone.",
+  "pt-BR:quickSetup.listing.privateDetail": "Não aparece em lugar nenhum. Máquinas novas entram com um convite ou o cartão da rede. Para o cluster de uma equipe ou empresa, ou uma máquina sozinha.",
+  "en:network.clusterVersionDiffers": "This machine holds a different roster or card than this node",
+  "pt-BR:network.clusterVersionDiffers": "Esta máquina tem um rol de admins ou um cartão diferente dos deste nó",
+  "en:network.clusterVersionSame": "Same roster and card as this node",
+  "pt-BR:network.clusterVersionSame": "Mesmo rol de admins e cartão deste nó",
   // Deploy is a single menu entry; History opens from the deploy screen.
   "en:nav.deployments": "Deploy",
   "pt-BR:nav.deployments": "Implantar",
@@ -167,6 +184,11 @@ const removed = (key: string) =>
   // The inference engine selector, retired with the own MoE engine: llama.cpp runs every model.
   /^inspector\.(engine\.(auto|dense|moe)|inferenceMode|inferenceModeHint)$/.test(key) ||
   key === "deployStudio.moeNeedsMetadata" ||
+  // The trust document, its anchoring screen, Sharing, the principal transfer
+  // and the trust chain's version panel, retired with the network key identity.
+  /^(trustGuide\.|trustAnchor\.|adminAuthority\.(resign|successor|pending|noSecondarySuccessor|noActiveSuccessor)|notifications\.(principalTransfer|viewAdministration))/.test(key) ||
+  /^network\.(clusterVersion(Current|Eyebrow|NewerOn|NoChange|Outdated|Subtitle|Sync|SyncFailed|Synced|Title)|sharingSubtitle|sharingTitle|shareSubtitle)$/.test(key) ||
+  /^(nav\.(sharing|trustAnchor|trustMachine)|sidebar\.leaveNetworkDescription)$/.test(key) ||
   // The slice folder left the Storage screen with virtual slices.
   /^paths\.(maxShardGb|maxShardGbHint|received|shardDetail|shardFolder|defaultHint|usageAria|usedOf)$/.test(key);
 const moved = (key: string) =>

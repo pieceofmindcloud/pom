@@ -1,28 +1,15 @@
-// The version of the trust chain a node holds, as the node reports it:
-// `<transfers>.<grants>.<demotions and role records>.<open transfer>-<content hash>`
-// (`AdminTrust::chain_version`). The counters order two versions; the hash
-// tells apart two the counters call equal.
-
-import { api } from "./api";
+// The version of the network's signed state a node holds, as the node
+// reports it: `<roster seq>.<card seq>` (`NetworkAuthority::version`). The
+// roster says who the admins are, the card the network's public settings;
+// both are signed by the network's key and only grow.
 
 export interface ClusterVersionStatus {
-  version: string;
-  /** A peer announces a newer chain than this node holds. */
-  outdated: boolean;
-  /** Hosts announcing that newer chain. */
-  newer_on: string[];
-  /** Only in the answer to a sync: the chain changed. */
-  updated?: boolean;
+  roster_seq: number;
+  /** Absent while the principal has not signed a card yet. */
+  card_seq?: number | null;
 }
 
-/** `1.4.2 · 9f3c21ab`: the counters and the start of the hash. */
+/** `4.2`: the roster and card sequences, as announced. */
 export function formatClusterVersion(version: string | null | undefined): string {
-  if (!version) return "";
-  const [counters, hash = ""] = version.split("-");
-  const numbers = counters.split(".").slice(0, 3).join(".");
-  return hash ? `${numbers} · ${hash.slice(0, 8)}` : numbers;
+  return version ?? "";
 }
-
-export const clusterVersionApi = {
-  sync: () => api.post<ClusterVersionStatus>("/api/ui/network/trust-sync"),
-};

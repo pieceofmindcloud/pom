@@ -389,7 +389,9 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
 
 ## 5. Frontend and docs (spec 4.3)
 
-- [ ] **5.1 Types and calls.**
+- [x] **5.1 Types and calls.** `ClusterVersion.tsx` was deleted rather
+  rewritten: with no sync to ask for, a peer's `<roster>.<card>` on
+  Participants is all that is left of it.
   - `lib/types.ts`: `trust_document` becomes `card` on public networks;
     delete `AdminTransferOffer`, `AdminResignationState` and
     `pending_transfer`.
@@ -397,7 +399,11 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - `lib/clusterVersion.ts` and `components/ClusterVersion.tsx`: read
     `{card_seq, roster_seq}`, and delete the trust-sync button.
   - `lib/queries.ts` follows.
-- [ ] **5.2 Screens.**
+- [x] **5.2 Screens.** Share downloads the card at once and Add network
+  opens the picker at once (no guide dialog). `routes/Setup.tsx` keeps its
+  trust step: the whole wizard is deprecated and unreachable, and is removed
+  as one piece or not at all. The Sharing screen (`/config/sharing`) went with
+  `TrustAnchor.tsx`.
   - `components/AdminAuthorityPanel.tsx`: delete the resignation block.
   - `components/Notifications.tsx`: delete the authority offer rows.
   - `routes/PublicNetworks.tsx`: export downloads the card from

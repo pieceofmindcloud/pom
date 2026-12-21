@@ -83,20 +83,14 @@ adminAuthority.eyebrow,Authority,Autoridade
 adminAuthority.finalAuthority,final authority,autoridade final
 adminAuthority.grantBy,Promoted by {hostname},Promovido por {hostname}
 adminAuthority.inactive,not active,inativo
-adminAuthority.noActiveSuccessor,No secondary administrator is active to receive the principal role.,Nenhum admin secundário está ativo para suceder o principal.
 adminAuthority.noPromotionCandidates,No active node can be promoted right now.,Nenhum nó ativo pode ser promovido agora.
 adminAuthority.noSecondary,No secondary administrators,Nenhum admin secundário
 adminAuthority.noSecondaryDetail,The principal is the only administrator in this network.,O principal é o único administrador nesta rede.
-adminAuthority.noSecondarySuccessor,There are no secondary administrators to receive the principal role.,Não há admins secundários para suceder o principal.
 adminAuthority.nodeReadOnly,Only administrators can change this authority chain.,Somente administradores podem alterar esta cadeia de autoridade.
 adminAuthority.pageFailed,The authority state could not be loaded.,Não foi possível carregar o estado da autoridade.
 adminAuthority.pageLoading,Loading authority state,Carregando o estado da autoridade
 adminAuthority.pageSubtitle,Review administrators and make the changes allowed for this node.,Revise os administradores e faça as mudanças permitidas para este nó.
 adminAuthority.pageTitle,Administrator authority,Autoridade dos administradores
-adminAuthority.pendingNoChange,"Nothing has changed yet. {hostname} remains the principal until the successor accepts.",Nada mudou ainda. {hostname} continua sendo o principal até o sucessor aceitar.
-adminAuthority.pendingSubtitle,The successor has not accepted the signed offer yet.,O sucessor ainda não aceitou a oferta assinada.
-adminAuthority.pendingTitle,Principal transfer pending,Transferência de principal pendente
-adminAuthority.pendingTo,Offer sent to {hostname},Oferta enviada para {hostname}
 adminAuthority.principal,principal,principal
 adminAuthority.principalCanChange,Only the principal can promote or demote administrators.,Somente o principal pode promover ou despromover administradores.
 adminAuthority.promote,Promote to administrator,Promover a administrador
@@ -105,19 +99,9 @@ adminAuthority.promoteConfirmTitle,Promote {hostname}?,Promover {hostname}?
 adminAuthority.promoteSubtitle,"Choose an active node. Secondary administrators can manage the network, but cannot promote anyone.","Escolha um nó ativo. Admins secundários podem administrar a rede, mas não podem promover ninguém."
 adminAuthority.promoteTitle,Promote a node,Promover um nó
 adminAuthority.promotionTarget,Node to promote,Nó para promover
-adminAuthority.resign,Transfer principal role,Transferir papel de principal
-adminAuthority.resignConfirmDescription,"The offer will be sent to {hostname}. Nothing changes until that administrator accepts it.","A oferta será enviada para {hostname}. Nada muda até esse administrador aceitá-la."
-adminAuthority.resignConfirmTitle,Transfer the principal role to {hostname}?,Transferir o papel de principal para {hostname}?
-adminAuthority.resignRefused,The principal role cannot be transferred,Não é possível transferir o papel de principal
-adminAuthority.resignSubtitle,The successor is determined by the last node promoted by this principal.,O sucessor é determinado pelo último nó promovido por este principal.
-adminAuthority.resignTitle,Resign as principal,Resignar do papel de principal
-adminAuthority.resignationSent,Transfer offer sent,Oferta de transferência enviada
-adminAuthority.resignationSentDetail,The principal role is unchanged until the successor accepts.,O papel de principal não muda até o sucessor aceitar.
 adminAuthority.secondary,secondary,secundário
 adminAuthority.secondaryReadOnly,Only the principal administers the administrator chain.,Somente o principal administra a cadeia de administradores.
 adminAuthority.subtitle,"See the principal, secondary administrators, and the verified promotion chain.","Veja o principal, os admins secundários e a cadeia de promoções verificadas."
-adminAuthority.successorLabel,Successor,Sucessor
-adminAuthority.successorRule,This is the last node promoted by the principal. You cannot choose another one.,Este é o último nó promovido pelo principal. Não é possível escolher outro.
 adminAuthority.title,Network administration,Administração da rede
 app.topbarFailed,The top bar failed. The rest of the interface is still available.,A barra superior falhou. O resto da interface continua.
 appearance.addImages,Add images,Adicionar imagens
@@ -2342,11 +2326,8 @@ nav.sendFile,Send a file,Enviar um arquivo
 nav.settings,Settings,Configurações
 nav.setupWizard,Setup wizard,Wizard de configuração
 nav.shareNetwork,Share network access,Compartilhar acesso à rede
-nav.sharing,Sharing,Compartilhamento
 nav.statistics,Statistics,Estatísticas
 nav.storage,Storage,Armazenamento
-nav.trustAnchor,Trust root,Raiz de confiança
-nav.trustMachine,This machine,Esta máquina
 network.acceptedEnrollments,Accepting new members,Aceitando novos membros
 network.acceptedEnrollmentsHint,"The roles a machine may ask to join with. With none selected the network shows as closed and nobody can ask to join it. Current members are not affected.","Os papéis com que uma máquina pode pedir para entrar. Sem nenhum marcado, a rede aparece como fechada e ninguém consegue pedir para entrar. Os membros atuais não são afetados."
 network.addrEffective,Currently advertising,Anunciando agora
@@ -2390,19 +2371,9 @@ network.chooseCity,Choose a city,Escolha uma cidade
 network.chooseCountry,Choose a country,Escolha um país
 network.city,City,Cidade
 network.cityRequired,Required for a public network,Obrigatório para uma rede pública
-network.clusterVersionCurrent,Up to date,Atualizada
-network.clusterVersionDiffers,This machine holds a different cluster version than this node,Esta máquina tem uma versão do cluster diferente da deste nó
-network.clusterVersionEyebrow,Trust chain,Cadeia de confiança
-network.clusterVersionNewerOn,Newer version seen on: {hosts},Versão mais nova vista em: {hosts}
-network.clusterVersionNoChange,This node already has the newest version it can reach,Este nó já tem a versão mais nova que consegue alcançar
-network.clusterVersionOutdated,Outdated - syncing,Desatualizada - sincronizando
-network.clusterVersionSame,Same cluster version as this node,Mesma versão do cluster deste nó
+network.clusterVersionDiffers,This machine holds a different roster or card than this node,Esta máquina tem um rol de admins ou um cartão diferente dos deste nó
+network.clusterVersionSame,Same roster and card as this node,Mesmo rol de admins e cartão deste nó
 network.clusterVersionShort,version {version},versão {version}
-network.clusterVersionSubtitle,"Which administrators this node knows. It changes when an administrator is added, removed or the network changes hands, and every machine should show the same value.","Quais administradores este nó conhece. Muda quando um administrador entra, sai ou a rede troca de dono, e toda máquina deve mostrar o mesmo valor."
-network.clusterVersionSync,Sync now,Sincronizar agora
-network.clusterVersionSyncFailed,Could not sync the cluster version,Não foi possível sincronizar a versão do cluster
-network.clusterVersionSynced,Cluster version updated,Versão do cluster atualizada
-network.clusterVersionTitle,Cluster version,Versão do cluster
 network.connected,connected,conectado
 network.connectionKey,Connection key,Chave de conexão
 network.connections,Connections,Conexões
@@ -2612,10 +2583,7 @@ network.routeViaRelay,relay {address},relé {address}
 network.rules,Network rules,Regras da rede
 network.shareEyebrow,Share network access,Compartilhar acesso à rede
 network.shareLoading,Loading the sharing materials,Carregando os materiais para compartilhar
-network.shareSubtitle,Download the trust document for any network. Private networks also have a connection key.,Baixe o documento de confiança de qualquer rede. Redes privadas também têm uma chave de conexão.
 network.shareTitle,Give another node what it needs,Entregue a outro nó o que ele precisa
-network.sharingSubtitle,"Trust root, this machine, and connection key in one place.","Raiz de confiança, esta máquina e chave de conexão em um só lugar."
-network.sharingTitle,Sharing,Compartilhamento
 network.subtitle,Which machines this node sees and which it refuses to serve.,"Quem este nó enxerga, e quem ele se recusa a atender."
 network.thermalCooldownInvalid,The cooldown must be at most 60 seconds.,O tempo de resfriamento deve ser de no máximo 60 segundos.
 network.thermalCooldownLabel,Cooldown (seconds),Tempo de resfriamento (segundos)
@@ -2658,7 +2626,7 @@ network.traversalNat.unknown,Not determined yet,Ainda não determinado
 network.traversalReservations,Relays connected,Relés conectados
 network.traversalSubtitle,"Where NAT traversal stands for this node: what it can publish, which relays accepted it, and whether hole punching works.","Em que pé está a travessia de NAT deste nó: o que ele consegue publicar, que relés o aceitaram e se o hole punch funciona."
 network.traversalTitle,NAT traversal,Travessia de NAT
-network.trustDocument,Trust document,Documento de confiança
+network.trustDocument,Network card,Cartão da rede
 network.unblock,Unblock,Liberar
 network.unblockFailed,The node was not unblocked,O nó não foi liberado
 network.unblocked,Node unblocked,Nó liberado
@@ -2769,12 +2737,6 @@ notifications.pluginNoticeExpired,No longer takes an answer,Não aceita mais res
 notifications.pluginNoticeLocal,This interface,Nesta interface
 notifications.pluginNoticeNetwork,From the network,Da rede
 notifications.pluginNoticeNew,New,Nova
-notifications.principalTransferAccepted,Principal role accepted,Papel de principal aceito
-notifications.principalTransferAcceptedDetail,{host} accepted the principal role offer.,{host} aceitou a oferta do papel de principal.
-notifications.principalTransferDetail,"{host} offered you the principal role. Until you accept, {host} remains the principal.","{host} ofereceu a você o papel de principal. Até você aceitar, {host} continua sendo o principal."
-notifications.principalTransferRejected,Principal transfer rejected,Transferência de principal recusada
-notifications.principalTransferRejectedDetail,{host} rejected the principal role offer. The principal role did not change.,{host} recusou a oferta do papel de principal. O papel de principal não mudou.
-notifications.principalTransferTitle,Principal role offered,Papel de principal oferecido
 notifications.reject,Reject,Recusar
 notifications.requestApproved,{name} approved this machine,{name} aprovou esta máquina
 notifications.requestRejected,{name} declined this machine,{name} recusou esta máquina
@@ -2786,7 +2748,6 @@ notifications.title,Activity,Atividade
 notifications.transferFrom,from {host},de {host}
 notifications.transferStarted,Transfer started,Transferência iniciada
 notifications.transferTo,to {host},para {host}
-notifications.viewAdministration,View administration,Ver administração
 participants.incompatibleDetail,"They announce another network protocol, so this network does not admit them until they update.","Elas anunciam outro protocolo de rede, então esta rede não as admite até que atualizem."
 participants.incompatibleRow,{name} · {version} · protocol {protocol},{name} · {version} · protocolo {protocol}
 participants.incompatibleTitle,Machines on another release,Máquinas em outra versão
@@ -3248,7 +3209,7 @@ providers.title,AI providers,Provedores de IA
 publicNetworks.accepting,Accepting,Aceitando
 publicNetworks.action,Action,Ação
 publicNetworks.add,Add network,Adicionar rede
-publicNetworks.addDetail,"Add a private network from its trust document, a JSON file its administrator exports.","Adicione uma rede privada a partir do documento de confiança, um arquivo JSON que o administrador dela exporta."
+publicNetworks.addDetail,"Add a network from its card, a JSON file a machine of that network exports.","Adicione uma rede a partir do cartão dela, um arquivo JSON que uma máquina dessa rede exporta."
 publicNetworks.allCities,All cities,Todas as cidades
 publicNetworks.allCountries,All countries,Todos os países
 publicNetworks.askToJoin,Ask to join,Pedir para entrar
@@ -3279,8 +3240,9 @@ publicNetworks.emptyTitle,No networks found,Nenhuma rede encontrada
 publicNetworks.enrollmentClosed,Closed to new members,Fechada para novos membros
 publicNetworks.enrollmentOpen,Accepting new members,Aceitando novos membros
 publicNetworks.expandDetails,Open all details,Abrir todos os detalhes
-publicNetworks.exportTrust,Export the trust document of {name},Exportar o documento de confiança de {name}
-publicNetworks.exportTrustDetail,Share this network: downloads its trust document so another machine can add it,Compartilhar esta rede: baixa o documento de confiança para que outra máquina a adicione
+publicNetworks.exportFailed,Could not export the network card,Não foi possível exportar o cartão da rede
+publicNetworks.exportTrust,Export the card of {name},Exportar o cartão de {name}
+publicNetworks.exportTrustDetail,Share this network: downloads its card so another machine can add it,Compartilhar esta rede: baixa o cartão dela para que outra máquina a adicione
 publicNetworks.failed,Could not load the networks,Não foi possível carregar as redes
 publicNetworks.filters,Filters,Filtros
 publicNetworks.fingerprint,Fingerprint,Impressão digital
@@ -3351,7 +3313,7 @@ publicNetworks.reachUnresolved,Not found on the DHT,Não encontrada na DHT
 publicNetworks.refresh,Refresh,Atualizar
 publicNetworks.relayHints,Dedicated relays,Relés dedicados
 publicNetworks.remove,Remove from the list,Remover da lista
-publicNetworks.removeDescription,"{name} leaves this machine's list. Nothing changes on that network, and its trust document can be imported again.","{name} sai da lista desta máquina. Nada muda naquela rede, e o documento de confiança pode ser importado de novo."
+publicNetworks.removeDescription,"{name} leaves this machine's list. Nothing changes on that network, and its card can be imported again.","{name} sai da lista desta máquina. Nada muda naquela rede, e o cartão dela pode ser importado de novo."
 publicNetworks.removeFailed,Could not remove the network,Não foi possível remover a rede
 publicNetworks.removeNamed,Remove {name} from the list,Remover {name} da lista
 publicNetworks.removeTitle,Remove this network from the list?,Remover esta rede da lista?
@@ -3410,7 +3372,7 @@ quickSetup.lead.review,Check the choices below. You can change any of them later
 quickSetup.listing.hidden,Hidden - listed on this LAN,Oculta - listada nesta rede local
 quickSetup.listing.hiddenDetail,"Machines on the same local network see it in their Networks screen and connect straight to its admins. Nothing goes to the internet. For a lab, an office or a home.","As máquinas da mesma rede local a veem na tela Redes e se conectam direto aos administradores dela. Nada vai para a internet. Para um laboratório, um escritório ou uma casa."
 quickSetup.listing.private,Private,Privada
-quickSetup.listing.privateDetail,"Listed nowhere. New machines come in with an invite or the trust document. For a team or company cluster, or a machine alone.","Não aparece em lugar nenhum. Máquinas novas entram com um convite ou o documento de confiança. Para o cluster de uma equipe ou empresa, ou uma máquina sozinha."
+quickSetup.listing.privateDetail,"Listed nowhere. New machines come in with an invite or the network's card. For a team or company cluster, or a machine alone.","Não aparece em lugar nenhum. Máquinas novas entram com um convite ou o cartão da rede. Para o cluster de uma equipe ou empresa, ou uma máquina sozinha."
 quickSetup.listing.public,Public,Pública
 quickSetup.listing.publicDetail,Listed on this LAN and in the public directory: any POM machine finds it and asks to join. For an open community network.,Listada nesta rede local e no diretório público: qualquer máquina POM a encontra e pede para entrar. Para uma rede aberta à comunidade.
 quickSetup.nameRequired,Give the network a public name to continue,Dê um nome público à rede para continuar
@@ -3676,7 +3638,6 @@ sidebar.buildTitle,Commit this node''s binary was built from. Compare it across 
 sidebar.collapse,Minimize menu,Minimizar menu
 sidebar.expand,Expand menu,Expandir menu
 sidebar.leaveNetworkConfirm,Leave network,Sair da rede
-sidebar.leaveNetworkDescription,"This removes the trust document and private network secret from this node, keeps local preferences, and restarts the first-access setup.","Isso remove o documento de confiança e o segredo privado da rede deste nó, preserva as preferências locais e reinicia a configuração inicial."
 sidebar.leaveNetworkFailed,The node could not leave the network,Não foi possível sair da rede
 sidebar.leaveNetworkNamed,Leave the network {name},Sair da rede {name}
 sidebar.newVersion,New version,Nova versão
@@ -3849,65 +3810,6 @@ transfers.sendFile,Send a file,Enviar um arquivo
 transfers.sendingTo,sending to {host},enviando para {host}
 transfers.subtitle,"Files an older admin sends to this machine. Model downloads moved to Search Models, the Hugging Face plugin''s screen.","Arquivos que um admin mais antigo envia para esta máquina. Os downloads de modelos foram para Procurar Modelos, a tela do plugin do Hugging Face."
 transfers.title,Transfers,Transferências
-trustAnchor.anchored,This node has a trust root,Este nó tem raiz de confiança
-trustAnchor.anchoredElsewhereDetail,The root was brought in by the operator and this node checks the administrators' chain against it.,A raiz foi trazida pelo operador e este nó confere a cadeia dos administradores contra ela.
-trustAnchor.anchoredHereDetail,The root is this machine's own key. Its fingerprint is what the operator carries to every other node.,A raiz é a chave desta máquina. A impressão digital dela é o que o operador leva a cada outro nó.
-trustAnchor.badgeAnchored,Anchored,Ancorado
-trustAnchor.badgeUnanchored,Not anchored,Por ancorar
-trustAnchor.clusterLabel,Cluster,Cluster
-trustAnchor.copied,Copied,Copiada
-trustAnchor.copy,Copy,Copiar
-trustAnchor.documentHint,Paste the whole content of {file} from the administrator node.,Cole o conteúdo inteiro do {file} vindo do nó administrador.
-trustAnchor.documentLabel,Signed chain,Cadeia assinada
-trustAnchor.documentPlaceholder,Paste the file content here,Cole aqui o conteúdo do arquivo
-trustAnchor.fingerprintCalculated,Calculated from the document,Calculada a partir do documento
-trustAnchor.fingerprintConfirm,I confirm that I checked this fingerprint against the trusted channel,Confirmo que conferi esta impressão digital pelo canal confiável
-trustAnchor.fingerprintFootnote,The fingerprint is public and grants nothing on its own. Carry it to the other node and type it there by hand: it is the check that anchors the trust.,A impressão digital é pública e não concede nada sozinha. Leve-a ao outro nó e digite-a lá à mão: é a conferência que ancora a confiança.
-trustAnchor.fingerprintLabel,Anchor fingerprint (SHA-256),Impressão digital da âncora (SHA-256)
-trustAnchor.fingerprintWaiting,Paste a valid document to calculate its fingerprint.,Cole um documento válido para calcular a impressão digital.
-trustAnchor.installAction,Install trust root,Instalar a raiz de confiança
-trustAnchor.installCaution,"Installing is only possible from this machine, and only once.","Instalar só é possível a partir desta máquina, e só uma vez."
-trustAnchor.installEyebrow,Receive the root,Receber a raiz
-trustAnchor.installFailed,The trust root could not be installed.,Não foi possível instalar a raiz de confiança.
-trustAnchor.installSubtitle,"Copy {file} from the administrator node through a channel you trust, paste it here and confirm the fingerprint calculated from it.","Copie o {file} do nó administrador por um canal seu, cole aqui e confirme a impressão digital calculada a partir dele."
-trustAnchor.installTitle,Install the chain from the administrator,Instalar a cadeia vinda do administrador
-trustAnchor.installed,Trust root installed,Raiz de confiança instalada
-trustAnchor.installedDetail,This node now checks administrative commands against the anchored chain.,Este nó passa a conferir os comandos administrativos contra a cadeia ancorada.
-trustAnchor.pageFailed,The anchoring state could not be loaded.,Não foi possível carregar o estado de ancoragem.
-trustAnchor.pageLoading,Loading the anchoring state,Carregando o estado de ancoragem
-trustAnchor.pageSubtitle,"Where this node's administrative authority comes from, and how it gets here.","De onde vem a autoridade administrativa deste nó, e como ela chega aqui."
-trustAnchor.pageTitle,Trust root,Raiz de confiança
-trustAnchor.refusal.already_anchored,"This node already has a trust root. Replacing it is manual re-anchoring on the machine, not a screen action.","Este nó já tem raiz de confiança. Substituí-la é reancoragem manual na máquina, não uma ação de tela."
-trustAnchor.refusal.fingerprint_mismatch,The fingerprint you typed does not match the pasted chain. Check the value on the administrator node before trying again.,A impressão digital digitada não corresponde à cadeia colada. Confira o valor no nó administrador antes de tentar de novo.
-trustAnchor.refusal.install_failed,The trust root could not be written. Nothing was changed.,Não foi possível gravar a raiz de confiança. Nada foi alterado.
-trustAnchor.refusal.invalid_document,The pasted content is not a valid signed chain.,O conteúdo colado não é uma cadeia assinada válida.
-trustAnchor.refusal.not_loopback,The trust root is only installed from the machine itself. Open this screen on that machine.,A raiz de confiança só é instalada a partir da própria máquina. Abra esta tela nela.
-trustAnchor.remoteOnly,"You are looking at this node from another machine. The trust root is only installed locally, so that reaching a browser is never enough to choose who administers the network.","Você está vendo este nó de outra máquina. A raiz de confiança só é instalada localmente, para que alcançar um navegador nunca baste para escolher quem administra a rede."
-trustAnchor.rootNodeLabel,Root machine,Máquina da raiz
-trustAnchor.stateEyebrow,This machine,Esta máquina
-trustAnchor.typedFingerprintHint,Type it from what you read on the administrator node. It is never filled in from the pasted content.,Digite a partir do que leu no nó administrador. Ela nunca é preenchida a partir do conteúdo colado.
-trustAnchor.typedFingerprintLabel,Fingerprint you checked,Impressão digital que você conferiu
-trustAnchor.typedFingerprintPlaceholder,64 hexadecimal digits,64 dígitos hexadecimais
-trustAnchor.unanchored,This node has no trust root yet,Este nó ainda não tem raiz de confiança
-trustAnchor.unanchoredDetail,"Without an anchored chain no node here has administrative capability, whatever its profile says.","Sem cadeia ancorada, nenhum nó aqui tem capacidade administrativa, diga o perfil o que disser."
-trustAnchor.unanchoredFootnote,"The authority lives in {file}, next to the configuration and never inside it: editing the profile cannot manufacture a grant.","A autoridade vive no {file}, ao lado da configuração e nunca dentro dela: editar o perfil não fabrica concessão."
-trustGuide.add1,"On a machine of the network you want, open Networks, click Share on that network and download its trust file.","Numa máquina da rede que você quer, abra Redes, clique em Compartilhar nessa rede e baixe o arquivo de confiança."
-trustGuide.add2,"Bring it to this machine through a channel you trust: a USB drive, scp, an encrypted message. The file holds no secret, but it must arrive unaltered.","Traga o arquivo para esta máquina por um canal em que você confia: pendrive, scp, uma mensagem cifrada. O arquivo não tem segredo, mas precisa chegar sem alteração."
-trustGuide.add3,"Click Choose file below. POM checks the network's signature and lists it here, ready to talk and ask to join.","Clique em Escolher arquivo abaixo. O POM confere a assinatura da rede e a mostra aqui, pronta para conversar e pedir para entrar."
-trustGuide.addIntro,"A network that is not listed is added from its trust file, which comes from a machine of that network. It is the same trip as Share, seen from this end.","Uma rede que não aparece na lista é adicionada pelo arquivo de confiança dela, que vem de uma máquina daquela rede. É o mesmo caminho do Compartilhar, visto deste lado."
-trustGuide.addTitle,Add a network,Adicionar uma rede
-trustGuide.choose,Choose file,Escolher arquivo
-trustGuide.download,Download file,Baixar arquivo
-trustGuide.file,trust file,arquivo de confiança
-trustGuide.networkMachine,A machine of that network,Uma máquina daquela rede
-trustGuide.otherMachine,Another machine,Outra máquina
-trustGuide.share1,Download this network's trust file here.,Baixe aqui o arquivo de confiança desta rede.
-trustGuide.share2,"Take it to the other machine through a channel you trust: a USB drive, scp, an encrypted message. The file holds no secret, but it must arrive unaltered.","Leve o arquivo até a outra máquina por um canal em que você confia: pendrive, scp, uma mensagem cifrada. O arquivo não tem segredo, mas precisa chegar sem alteração."
-trustGuide.share3,"On the other machine, open Networks, click Add network and choose the file. The network shows up there, ready to talk and ask to join.","Na outra máquina, abra Redes, clique em Adicionar rede e escolha o arquivo. A rede aparece lá, pronta para conversar e pedir para entrar."
-trustGuide.shareIntro,Another machine adds this network from its trust file. Download it here and take it there; the steps are the same ones that machine sees under Add network.,Outra máquina adiciona esta rede pelo arquivo de confiança dela. Baixe o arquivo aqui e leve até lá; os passos são os mesmos que aquela máquina vê em Adicionar rede.
-trustGuide.shareTitle,Share this network,Compartilhar esta rede
-trustGuide.thisMachine,This machine,Esta máquina
-trustGuide.youAreHere,You are here,Você está aqui
 undeploy.adminOnly,Only the administrator can undeploy a deployment.,Somente o administrador pode desimplantar uma implantação.
 undeploy.allReleased,"{count, plural, =1 {1 machine released its memory.} other {{count} machines released their memory.}}","{count, plural, =1 {1 máquina liberou a memória.} other {{count} máquinas liberaram a memória.}}"
 undeploy.button,Undeploy,Desimplantar

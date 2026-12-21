@@ -15,7 +15,6 @@ import {
   Undo2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { ClusterVersion } from "../components/ClusterVersion";
 import { Confirm } from "../components/Confirm";
 import { formatClusterVersion } from "../lib/clusterVersion";
 import { MachineIcon } from "../components/MachineIcon";
@@ -215,7 +214,6 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
 
         {isAdmin && <AdmittedMachines t={t} />}
 
-        <ClusterVersion />
 
         <NetworkMetricsPanel metrics={metrics} t={t} />
 

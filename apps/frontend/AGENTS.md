@@ -111,7 +111,7 @@ claims the route); request logs and statistics open only once an active plugin
 serves them, with its own node's requests, and never as the advertising
 fallback. Its preferences hide
 the GPU thermal protection. The cluster's connection
-key shows only to `admin` (`/config/keys/connection` and the Sharing screen). The value
+key shows only to `admin` (`/config/keys/connection`). The value
 comes from `/api/ui/node`, it is a persisted property of the node, and it appears
 in the toolbar. This does not replace backend authorization: the server also
 limits the network answer and the promotions.
@@ -182,9 +182,9 @@ a choice.
 - `/documentation` -> Documentation (full-bleed, two tabs, each with its search: the guides for people (markdown under `docs/guides/` and `docs/human/`, rendered by `src/guides/`) and the repository's living markdown embedded by `scripts/build-docs.mjs`; see `src/routes/AGENTS.md` and `src/guides/AGENTS.md`). On mobile the sidebar takes the whole screen and the reader disappears until an explicit selection or a deep link; selecting opens the reader with a Back button at the top, which only closes the mobile view (the selection in `?doc=`/`?guide=` remains).
 - `/config/network` -> NetworkSettings; the main My Network section also gathers
   `/config/network/participants`, `/config/administration` (Administrators),
-  `/config/sharing` (TrustAnchor with machine, root and connection key)
-  and `/config/keys/api`. The old route `/config/trust` remains as a compatible
-  alias of the trust root screen.
+  and `/config/keys/api`. There is no Sharing or trust root screen: the
+  network is its principal's key, and the Networks screen's Share exports
+  the network's signed card.
 - `/plugins` -> Plugins, lists every plugin in the catalog, active or not, with
   license-key activation that identifies the plugins granted by that key,
   per-plugin version updates and deactivation. With

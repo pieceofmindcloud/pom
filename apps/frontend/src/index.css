@@ -213,19 +213,6 @@ body {
     .pom-marquee-on .pom-marquee-copy[aria-hidden], .pom-marquee-on .pom-marquee-gap { display: none; }
   }
 
-  /* The trust file travelling from one machine to the other (TrustTransferGuide). */
-  .trust-travel { animation: trust-travel 2.8s ease-in-out infinite; }
-  @keyframes trust-travel {
-    0%, 12% { left: 0%; opacity: 0; }
-    22% { opacity: 1; }
-    78% { opacity: 1; }
-    88%, 100% { left: 100%; opacity: 0; }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    /* Still: the file rests between the two machines instead of vanishing. */
-    .trust-travel { animation: none !important; left: 50%; opacity: 1; }
-  }
-
   .panel {
     @apply rounded-xl border border-line bg-surface shadow-panel;
   }

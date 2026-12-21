@@ -71,17 +71,6 @@ function renderNotifications(offers: NetworkOffer[]) {
   );
 }
 
-const principalTransfer: NetworkOffer = {
-  kind: "principal_transfer",
-  id: "transfer-1",
-  from_node_id: "principal-1",
-  from_host: "captain",
-  target_node_id: "secondary-1",
-  target_host: "salem",
-  status: "pending",
-  issued_at: "2026-09-07T00:00:00Z",
-};
-
 describe("Notifications network offers", () => {
   afterEach(() => {
     cleanup();
@@ -300,30 +289,6 @@ describe("Notifications network offers", () => {
     expect(resolve).toHaveBeenCalledWith("cancelled");
     expect(pendingPluginConfirms()).toEqual([]);
     expect(api.post).not.toHaveBeenCalled();
-  });
-
-  it("shows principal transfer actions and preserves the no-change warning", async () => {
-    vi.mocked(api.post).mockResolvedValue(undefined);
-    renderNotifications([principalTransfer]);
-
-    fireEvent.click(screen.getByRole("button", { name: /atividade/i }));
-    expect(screen.getByText("Papel de principal oferecido")).toBeTruthy();
-    expect(screen.getByText(/até você aceitar/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar" }));
-
-    await waitFor(() =>
-      expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/transfer/offers/transfer-1/accept"),
-    );
-  });
-
-  it("shows a rejected principal transfer as a terminal outcome", () => {
-    renderNotifications([{ ...principalTransfer, status: "rejected" }]);
-
-    fireEvent.click(screen.getByRole("button", { name: /atividade/i }));
-    expect(screen.getByText("Transferência de principal recusada")).toBeTruthy();
-    expect(screen.getByText(/o papel de principal não mudou/i)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Aceitar" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Recusar" })).toBeNull();
   });
 
   it("shows an admission request with what the admin needs to decide, and opens its thread", async () => {

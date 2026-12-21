@@ -78,16 +78,11 @@ const INFER_ROUTES = [
   "/config/budget",
   // A visitor's credit on the network it visits.
   "/config/credit",
-  "/config/sharing",
   "/config/preferences",
   // The Pieces wallpaper is this browser's.
   "/config/appearance",
   // The panel password belongs to every profile's own machine.
   "/config/password",
-  // Anchoring trust precedes authority and is not the privilege of any
-  // profile: an `infer` also receives the admin's anchor. The lock on this screen belongs
-  // to the server (loopback, node yet to be anchored, fingerprint checked).
-  "/config/trust",
 ] as const;
 
 const INFER_DENIED_ROUTES = [

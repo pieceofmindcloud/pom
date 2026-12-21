@@ -392,12 +392,10 @@ Per-file list:
   Tests in `nav.test.ts`.
   The main My Network section (`nav.network`, "My Network", so it does not read
   as a twin of "Networks") contains Information, Participants, My Machine,
-  Administrators, Sharing and API Keys. Usage is not in the menu: it is
+  Administrators and API Keys. Usage is not in the menu: it is
   `UsageButton`, beside the bell. Settings contains Preferences,
   Storage, Administrative Preferences and About, always in this order; About
-  is the last leaf and opens `/config/about`. Sharing is the single screen
-  that reuses `TrustAnchor` for the trust root, this machine and the connection
-  key.
+  is the last leaf and opens `/config/about`.
   A plugin manifest may replace the Lucide icon with `icon_image`, a PNG
   served by the assets endpoint; `Sidebar` keeps the icon declared in the menu
   as a fallback if the image fails.
@@ -562,14 +560,9 @@ Per-file list:
   (`POST /api/ui/tls/ca/install`, only when `can_install`, i.e. the request
   came from the node's own machine) and the manual steps per system and for
   harnesses. Tests in `HttpsCertificatePanel.test.tsx`.
-- `ClusterVersion.tsx` - Panel with the trust chain version this node holds
-  (`NodeInfo.cluster_version`, formatted by `lib/clusterVersion.ts`), an
-  outdated badge with the hosts announcing a newer one, and "Sync now"
-  (`POST /api/ui/network/trust-sync`). When outdated it asks for one sync by
-  itself per version. Mounted on Network settings and Administrators.
 - `AdminAuthorityPanel.tsx` - Readable authority roster for the principal,
-  secondary admins and promotion chain. It exposes promotion, demotion and
-  succession controls only when the presentation contract says this viewer is
+  secondary admins and promotion chain. It exposes promotion and demotion
+  controls only when the presentation contract says this viewer is
   the principal; refusal states remain explicit. Inference nodes are left out
   of the promotion candidates (the node refuses them as well).
 - `DemoMode.tsx` - a visit to a demonstration node (`lib/session.ts`
@@ -682,14 +675,12 @@ Per-file list:
   the decision is taken in that thread, not in the bell; for a candidate, the answer to its own requests, with
   "Join now" when approved. All state is read back from
   the node, so a reload in the middle of a transfer shows the same bar.
-  It also renders principal-transfer offers from the same `useOffers()`
-  response, and the pending plugin confirmations
+  It also renders the pending plugin confirmations
   (`usePendingPluginConfirms`, `lib/pluginInbox.ts`) with Aceitar and
   Recusar (Accept and Refuse); answering resolves the plugin's `notification.confirm`. Plugin
   notices (`usePluginNotices`) are message-only rows that count as unread
   until the bell opens, then get marked read and can be removed. Node-to-infer changes are amber notices without
-  action buttons. Authority offers keep their pending state in the bell and
-  link to `/config/administration` for the roster.
+  action buttons.
   Finished jobs (a deploy, a slicing run; not a model download, whose panel
   has its own outcome) stay with their outcome for `RECENTLY_FINISHED_MS`
   (`lib/finishedJobs.ts`): unread until the bell opens, removable with an X,
@@ -1048,12 +1039,6 @@ Per-file list:
   (nearly the whole window, the Networks screen's full details); the panel is a
   flex column capped at `max-h-[calc(100vh-2rem)]` whose body scrolls
   (`min-h-0 flex-1 overflow-y-auto`) instead of the old `max-h-[70vh]`.
-- `TrustTransferGuide.tsx` - the dialog behind the Networks screen's "Share"
-  and "Add network": the same two-machine diagram (`TrustTransferDiagram`,
-  the trust file travelling, `.trust-travel` in `index.css`, still under
-  reduced motion) with "You are here" on the side the operator stands, three
-  steps and the action (download the file, or choose it). The file is public
-  but must arrive unaltered; the text asks for a trusted channel.
 - `LeaveNode.tsx` - Take **one** machine off the network. Not rendered by any
   screen today (the machine card dropped it); kept with its test for a future caller. Same act as the top bar's "Este nó › Sair da rede" ("This node - Leave the network"), but that one
   only ever detached the machine the panel is open on; reaching each machine's

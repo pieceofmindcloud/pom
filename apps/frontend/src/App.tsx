@@ -316,8 +316,6 @@ export const routeLoaders = {
   providers: () => import("./routes/Providers").then(({ Providers }) => Providers),
   mcpServers: () => import("./routes/McpServers").then(({ McpServers }) => McpServers),
   adminAuthority: () => import("./routes/AdminAuthority").then(({ AdminAuthority }) => AdminAuthority),
-  trustAnchor: () => import("./routes/TrustAnchor").then(({ TrustAnchor }) => TrustAnchor),
-  networkSharing: () => import("./routes/NetworkSharing").then(({ NetworkSharing }) => NetworkSharing),
   preferences: () => import("./routes/Preferences").then(({ Preferences }) => Preferences),
   about: () => import("./routes/About").then(({ About }) => About),
   appearance: () => import("./routes/Appearance").then(({ Appearance }) => Appearance),
@@ -355,8 +353,6 @@ const MyCredit = lazyRoute(routeLoaders.myCredit);
 const Payments = lazyRoute(routeLoaders.payments);
 const MyBudget = lazyRoute(routeLoaders.myBudget);
 const AdminAuthority = lazyRoute(routeLoaders.adminAuthority);
-const TrustAnchor = lazyRoute(routeLoaders.trustAnchor);
-const NetworkSharing = lazyRoute(routeLoaders.networkSharing);
 const Preferences = lazyRoute(routeLoaders.preferences);
 const About = lazyRoute(routeLoaders.about);
 const Appearance = lazyRoute(routeLoaders.appearance);
@@ -595,8 +591,6 @@ function RouteContent() {
                 <Route path="/config/mcp-servers" element={<Page><McpServers /></Page>} />
                 <Route path="/config/budget" element={<Navigate to="/config/usage" replace />} />
                 <Route path="/config/administration" element={<Page><AdminAuthority /></Page>} />
-                <Route path="/config/sharing" element={<Page><NetworkSharing /></Page>} />
-                <Route path="/config/trust" element={<Page><TrustAnchor /></Page>} />
                 <Route path="/config/preferences" element={<Page><Preferences /></Page>} />
                 <Route path="/config/preferences/admin" element={<Page><Preferences administrative /></Page>} />
                 <Route path="/config/about" element={<Page><About /></Page>} />

@@ -197,9 +197,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
 - `peerSpeed.ts` - `rateSpeed`: the decode/prefill tone of a slice from its
   ratio to the fastest of the same model; with a single measurement, `solo`.
 - `networkPeers.ts` - how the panel reads the peer list: who serves the active model (pipeline order) vs who is on the network without a slice.
-- `clusterVersion.ts` - the trust chain version a node reports
-  (`ClusterVersionStatus`), `formatClusterVersion` (counters plus the start of
-  the hash) and the sync call.
+- `clusterVersion.ts` - `ClusterVersionStatus` (`{roster_seq, card_seq}`,
+  `NodeInfo.cluster_version`) and `formatClusterVersion`, which shows a peer's
+  announced `<roster seq>.<card seq>` as it is.
 - `admissions.ts` - admission requests on both sides: `useAdmissions` (what
   this network received, admin only), `useAdmissionRequests` (what this node
   asked of other networks) and `admissionsApi` (`decide`, `join`, `forget`).
@@ -546,18 +546,10 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   returned by the node planner, not display-only estimates.
 - `UndeployOutcome` / `UndeployReport` - per-machine result of an undeploy: `released` is `true` only when that machine confirmed, `error` carries the reason otherwise.
 - `TransferOffer.md5` is documented as always empty: verifying the file is the receiver's job after accepting (`/api/transfer/manifest`), because computing the digest to offer held the notification up for the whole file read (3 min 23 s of MD5 on a 4.2 GB slice).
-- `AdminAuthorityView` and the authority offer types describe the principal,
-  secondary admins, promotion chain, resignation eligibility and notification
-  states. `adminAuthority.ts` keeps mutations behind a contract and does not
+- `AdminAuthorityView` describes the principal, the secondary admins and the
+  promotion chain (no transfer, no resignation). `adminAuthority.ts` keeps mutations behind a contract and does not
   encode key, signature or grant-storage decisions.
-- `TrustAnchorView` and `TrustAnchorRefusal` describe the trust root: whether
-  the node is anchored, the public fingerprint, the cluster and the machine of
-  the root, whether the link is loopback and whether installing is possible now.
-  `trustAnchorApi`
-  (also in `adminAuthority.ts`) sends the pasted chain and the typed
-  fingerprint; the screen never derives the second from the first, and
-  `can_install` is presentation - the server is the one that refuses.
-- `trustFingerprint.ts` - `fingerprintFromTrustDocument` computes the public
+- `trustFingerprint.ts` - used only by the deprecated `Setup.tsx`: `fingerprintFromTrustDocument` computes the public
   fingerprint (SHA-256 of `anchor.principal.pubkey`), the same as the Rust
   module, and returns `null` for anything that is not a trust document. It uses
   `crypto.subtle` when it exists and, outside a secure context (the wizard
@@ -621,12 +613,8 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   is a question waiting on a human, not a progress bar. With the sender no
   longer hashing the file before offering, the active cadence keeps that
   question responsive without charging an idle tab the same rate.
-- `useTrustAnchor()` reads the anchoring state once, without polling: a trust
-  root changes by an act of the operator, and the screen redoes the read when
-  installing.
 - `useAdminAuthority()` reads the authority presentation contract every 8s;
-  `useOffers()` normalizes legacy slice offers and also carries principal
-  transfer states for the activity bell.
+  `useOffers()` normalizes legacy slice offers for the activity bell.
 - `invalidateAfterAction(qc)` / `useInvalidate()` - after a mutation, refetch node, cluster, jobs, admin-nodes and models at once.
 
 ### chatStore.ts

@@ -625,95 +625,58 @@ pub(crate) fn remote_listings(
     out
 }
 
-/// What each membership offered when last reachable.
-fn remote_last_seen(
-) -> &'static std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>>
-{
-    static SEEN: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>>,
-    > = std::sync::OnceLock::new();
-    SEEN.get_or_init(Default::default)
-}
-
-/// A remote membership's live peers with this machine among them: a worker
-/// that serves a model of that network (the whole of it or a part) lists and
-/// routes it too, and the context's `alive_peers` never holds the local node.
-async fn membership_peers(
-    state: &GatewayState,
-    id: &crate::memberships::NetworkId,
-    context: &crate::network::Network,
-) -> Vec<crate::network::PeerInfo> {
-    match state.for_membership(id) {
-        Some(membership) => membership.all_peers().await,
-        None => context.alive_peers().await,
+/// The models the admins of each remote membership offer this node over
+/// its membership feed (`membership_feed::offered_models_of`): the ones
+/// offered on a live feed, the last offer of every membership, and each
+/// model's context window. The admins build it; this node never reads a
+/// network's models from peers it may not know (need to know).
+pub(crate) fn remote_offers(
+    memberships: &crate::memberships::Memberships,
+) -> (
+    Vec<RemoteModels>,
+    std::collections::HashMap<crate::memberships::NetworkId, Vec<String>>,
+    std::collections::HashMap<(crate::memberships::NetworkId, String), u32>,
+) {
+    let mut live = Vec::new();
+    let mut last = std::collections::HashMap::new();
+    let mut contexts = std::collections::HashMap::new();
+    for m in &memberships.remote {
+        let Some((models, current)) = crate::webui::membership_feed::offered_models_of(m.network_id.as_str()) else {
+            continue;
+        };
+        for model in &models {
+            if let Some(length) = model.context_length {
+                contexts.insert((m.network_id.clone(), model.id.clone()), length);
+            }
+        }
+        let ids: Vec<String> = models.into_iter().map(|model| model.id).collect();
+        if current {
+            live.push(RemoteModels {
+                network: m.network_id.clone(),
+                label: memberships_label(memberships, m),
+                ids: ids.clone(),
+            });
+        }
+        last.insert(m.network_id.clone(), ids);
     }
+    (live, last, contexts)
 }
 
-/// The remote memberships' models as model objects, each with its
-/// network's context window read from that network's peers.
+/// The remote memberships' models as model objects, as their admins offer
+/// them, each with the context window the admin read.
 async fn remote_model_objects(state: &GatewayState, created: i64) -> Vec<ModelObject> {
     let memberships = state.auth.read().await.memberships.clone();
     if memberships.is_empty() {
         return Vec::new();
     }
-    let registry = crate::registry::get();
-    // A worker of a network lists its models only when an admin told it it
-    // may consume there (`you`, the network's `workers_consume`); a worker
-    // that only serves never sees them (need-to-know workers, 3.3).
-    let consumable: std::collections::HashSet<crate::memberships::NetworkId> = memberships
-        .remote
-        .iter()
-        .filter(|m| match m.role {
-            crate::memberships::RemoteRole::Visitor => true,
-            crate::memberships::RemoteRole::Worker => registry
-                .and_then(|registry| registry.get(&m.network_id))
-                .and_then(|context| context.own_status())
-                .is_some_and(|own| own.member && own.consume),
-        })
-        .map(|m| m.network_id.clone())
-        .collect();
-    let mut live = Vec::new();
-    let mut peers_of = std::collections::HashMap::new();
-    if let Some(registry) = registry {
-        for m in memberships
-            .remote
-            .iter()
-            .filter(|m| consumable.contains(&m.network_id))
-        {
-            if let Some(context) = registry.get(&m.network_id) {
-                let peers = membership_peers(state, &m.network_id, &context).await;
-                live.push(RemoteModels {
-                    network: m.network_id.clone(),
-                    label: memberships_label(&memberships, m),
-                    ids: model_ids_from_peers(&peers),
-                });
-                peers_of.insert(m.network_id.clone(), peers);
-            }
-        }
-    }
-    let listings = {
-        let mut seen = remote_last_seen().lock().unwrap_or_else(|e| e.into_inner());
-        for r in &live {
-            if !r.ids.is_empty() {
-                seen.insert(r.network.clone(), r.ids.clone());
-            }
-        }
-        seen.retain(|id, _| memberships.get(id).is_some());
-        remote_listings(&memberships, &live, &seen)
-    };
-    listings
+    let (live, last, contexts) = remote_offers(&memberships);
+    remote_listings(&memberships, &live, &last)
         .into_iter()
-        .filter(|listing| consumable.contains(&listing.network))
         .map(|listing| {
-            let context_length = peers_of
-                .get(&listing.network)
-                .filter(|_| listing.available)
-                .and_then(|peers| {
-                    crate::gateway::context_length_from_peers(
-                        peers,
-                        &lookup_id(peers, &listing.model),
-                    )
-                });
+            let context_length = contexts
+                .get(&(listing.network.clone(), listing.model.clone()))
+                .copied()
+                .filter(|_| listing.available);
             let mut model = model_object(
                 listing.id,
                 created,
@@ -1699,19 +1662,7 @@ pub(crate) async fn resolve_target(
             || labels.contains(name)
             || crate::deployment::split_selector(name).1.is_some()
     };
-    let mut remotes = Vec::new();
-    if let Some(registry) = crate::registry::get() {
-        for m in &memberships.remote {
-            if let Some(context) = registry.get(&m.network_id) {
-                let peers = membership_peers(state, &m.network_id, &context).await;
-                remotes.push(RemoteModels {
-                    network: m.network_id.clone(),
-                    label: memberships_label(&memberships, m),
-                    ids: model_ids_from_peers(&peers),
-                });
-            }
-        }
-    }
+    let (remotes, _, _) = remote_offers(&memberships);
     let own_name = state.auth.read().await.network.public_name.clone();
     let own_id = crate::memberships::NetworkId::of_document(&state.admin_trust.document());
     let own_names = [own_name.as_str(), own_id.as_str(), own_id.short()];
@@ -4373,49 +4324,37 @@ mod network_pick_tests {
         }
     }
 
-    /// A worker that serves a model of a network it joined lists it: the
-    /// membership's peers hold this machine itself, which the context's
-    /// `alive_peers` never does.
-    #[tokio::test]
-    async fn a_worker_lists_the_model_it_serves_in_a_joined_network() {
-        let own = crate::gateway::testkit::state_with("me", vec![]).await;
-        crate::registry::install(std::sync::Arc::new(crate::registry::NetworkRegistry::new(
-            own.network.clone(),
-        )));
-        let registry = crate::registry::get().expect("registry");
-        let id = NetworkId::new("served-by-me-network");
-        let auth: crate::auth::AuthState =
-            std::sync::Arc::new(tokio::sync::RwLock::new(own.auth.read().await.clone()));
-        let context = std::sync::Arc::new(
-            own.network
-                .attach()
-                .with_admission(auth.clone(), own.admin_trust.clone()),
-        );
-        let assignment = std::sync::Arc::new(tokio::sync::RwLock::new(Some(
-            crate::model::LayerAssignment {
-                model: "m".into(),
-                deploy_id: "d-1".into(),
-                deployment_name: String::new(),
-                total_layers: 24,
-                start_layer: 0,
-                end_layer: 23,
-                layers_count: 24,
-                memory_used_mb: 0.0,
-                memory_allocated_mb: 0.0,
-            },
-        )));
-        registry.insert_with_assignment(id.clone(), context.clone(), assignment.clone());
-        let journal = std::env::temp_dir().join(format!("pom-test-{}.last-slice.json", std::process::id()));
-        registry.insert_runtime(
-            id.clone(),
-            crate::runtime::NodeRuntime::for_membership(context.clone(), assignment, None, auth, journal),
-        );
-        context.set_idle(true);
+    /// A membership's models are what its admins offer over the feed: listed
+    /// with the admin's context window while the feed is live, kept as
+    /// unreachable while it is down, and nothing before the first offer.
+    #[test]
+    fn remote_models_are_what_the_admins_offer() {
+        let memberships = Memberships {
+            remote: vec![member("offered-network-aaaa", "A"), member("silent-network-bbbb", "B")],
+            ..Default::default()
+        };
+        let offer = |live| {
+            crate::webui::membership_feed::set_offered_for_test(
+                "offered-network-aaaa",
+                vec![crate::webui::membership_feed::OfferedModel { id: "m".into(), context_length: Some(8192) }],
+                live,
+            )
+        };
+        offer(true);
+        let (live, last, contexts) = remote_offers(&memberships);
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].ids, vec!["m".to_string()]);
+        assert_eq!(contexts.get(&(NetworkId::new("offered-network-aaaa"), "m".into())), Some(&8192));
+        let listed = remote_listings(&memberships, &live, &last);
+        assert_eq!(listed.len(), 1, "the silent membership offers nothing");
+        assert!(listed[0].available);
 
-        assert!(context.alive_peers().await.is_empty(), "the context alone holds no local node");
-        let peers = membership_peers(&own, &id, &context).await;
-        assert!(peers.iter().any(|p| p.node_id == own.network.node_id && p.model == "m"));
-        assert!(model_ids_from_peers(&peers).contains(&"m".to_string()));
+        offer(false);
+        let (live, last, _) = remote_offers(&memberships);
+        assert!(live.is_empty());
+        let listed = remote_listings(&memberships, &live, &last);
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].available, "the last offer stays, unreachable");
     }
 
     fn setup() -> (Memberships, Vec<RemoteModels>) {

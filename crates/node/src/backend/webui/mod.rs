@@ -182,7 +182,7 @@ mod lifecycle;
 mod lobby;
 mod membership;
 mod memberships_ui;
-mod membership_feed;
+pub(crate) mod membership_feed;
 mod network_watch;
 pub(crate) mod network;
 mod networks;

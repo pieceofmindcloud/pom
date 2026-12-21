@@ -3758,20 +3758,10 @@ impl Network {
                 return Vec::new();
             };
             if !self.peer_is_visitor(requester) {
-                // A worker the network lets use its models (`workers_consume`)
-                // is a visitor too (spec 12.3): it also learns the serving
-                // peers a visitor would, or it lists no model to call.
-                let consumes = self.list_entry(from, Some(requester)).is_some_and(|entry| {
-                    entry.consume && entry.status == crate::network_lobby::AdmissionStatus::Approved
-                });
                 return peers
                     .values()
                     .filter(|p| p.is_alive() && p.node_id != from)
-                    .filter(|p| {
-                        !self.peer_is_visitor(p)
-                            && (self.needs_to_know(requester, p)
-                                || (consumes && !p.model.is_empty() && !self.withheld_from_visitors(p)))
-                    })
+                    .filter(|p| !self.peer_is_visitor(p) && self.needs_to_know(requester, p))
                     .cloned()
                     .map(|mut p| {
                         p.anon_tunnel = None;
@@ -7909,7 +7899,6 @@ mod tests {
         *admin.profile.write().unwrap() = NodeProfile::Admin;
         let serving = |id: &str, deploy: &str, start: u32, end: u32| {
             let mut peer = dummy_peer(id, "127.0.0.1:9");
-            peer.model = "m".into();
             peer.deploy_id = deploy.into();
             peer.start_layer = start;
             peer.end_layer = end;
@@ -7936,24 +7925,6 @@ mod tests {
         assert_eq!(ids(admin.peer_list_for("head").await), vec!["admin-b", "next"]);
         assert_eq!(ids(admin.peer_list_for("next").await), vec!["admin-b", "tail"]);
         assert_eq!(ids(admin.peer_list_for("tail").await), vec!["admin-b"]);
-        // A worker the network lets use its models also learns every peer
-        // serving one, as a visitor does (spec 12.3).
-        let idle = dummy_peer("idle", "127.0.0.1:9");
-        admin.peers.write().await.insert(idle.node_id.clone(), idle.clone());
-        for (consume, expected) in [
-            (false, vec!["admin-b"]),
-            (true, vec!["admin-b", "elsewhere", "head", "next"]),
-        ] {
-            admin.set_member_source(Some(Arc::new(move |_: &str| {
-                Some(ListEntry {
-                    status: crate::network_lobby::AdmissionStatus::Approved,
-                    role: crate::config::EnrollmentRole::Worker,
-                    consume,
-                })
-            })));
-            assert_eq!(ids(admin.peer_list_for("tail").await), expected);
-        }
-        admin.set_member_source(None);
         // A worker lists nobody.
         let worker = Network::testkit("worker".into(), String::new(), vec![], None, None)
             .await

@@ -575,7 +575,8 @@ boundary.
   `POST /api/internal/membership/feed` to an admin, which pushes the roster
   and card (`admins`, `card` frames), the member's own standing (`you`), the
   members it asked about that were dropped (`member_dropped`), relay passes, the principal's
-  settings, the deployment view, the member directory (`directory`
+  settings, the deployment view, the models it may call (`models`, built
+  by the admin, `offered_models_of` on the member), the member directory (`directory`
   frames, need to know, diffed per subscriber) and the admin's own pkarr
   relays (`pkarr_relays`, `backend/pkarr_relays.rs`) as NDJSON lines when they
   change (`feed_changed`, called from the hooks that change them); the
@@ -1125,10 +1126,11 @@ change lands in the right place.
   explicit `<model>@<deploy_id>` selector still pending gossip, refusing anything else with 404
   before generation starts; with remote memberships `pick_network` first decides which
   network serves the name (`model@network`, `x_pom.network`, a unique remote match;
-  `remote_model_objects` lists a membership's models only where this node may consume:
-  a visitor, or a worker an admin told it may consume, `Network::own_status`;
-  read from the membership's peers with this machine among them,
-  `membership_peers`, so a worker lists and routes a model it serves itself) and
+  `remote_model_objects` and `pick_network` read a membership's models from what its
+  admins push over the membership feed (`remote_offers`, the `models` frame: the admin
+  builds the list, empty for a member that may not consume, so a member never reads a
+  network's models from peers it may not know; while the feed is down the last offer
+  stays, unreachable) and
   answers a typed `ModelRefusal` (`ambiguous_model` with `choices`, `unknown_network`,
   `not_transitive`: a remote target that reaches a handler came from another node, since a
   local client's is sent on by `delegation::member_layer`, decision 6). `chat_completions`/`completions` -> `blocking_response` or

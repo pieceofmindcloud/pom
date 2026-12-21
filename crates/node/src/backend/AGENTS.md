@@ -547,8 +547,8 @@ boundary.
   `GET /api/ui/memberships/notices` (`notices`) is the bell's share of it
   (`NOTICE_KINDS`). Kinds and contract: `http-api.md`, "Network timeline".
 - `webui/membership_feed.rs` - the membership feed: a member's long-lived
-  `POST /api/internal/membership/feed` to an admin, which pushes the chain,
-  revocations, the member's own vouch, relay passes, the principal's
+  `POST /api/internal/membership/feed` to an admin, which pushes the roster
+  and card (`admins`, `card` frames), revocations, the member's own vouch, relay passes, the principal's
   settings, the deployment view, the member directory (`directory`
   frames, need to know, diffed per subscriber) and the admin's own pkarr
   relays (`pkarr_relays`, `backend/pkarr_relays.rs`) as NDJSON lines when they
@@ -771,19 +771,22 @@ boundary.
   There is no principal transfer and no resignation. `adopt_trust_chain` is
   how any member takes a newer roster or card (`NetworkAuthority::reconcile`)
   and sets its profile from it (an inference node never rises).
-  `spawn_trust_fanout` sends the authority to every member after a promotion
-  or demotion. `publish_chain_version` announces the local `version`
-  (`<roster seq>.<card seq>`); `spawn_trust_chain_keeper` compares it every
-  30 s with what the peers announce and fetches the authority from whoever
-  is ahead (`chain_sources`, `POST /api/internal/admin-trust/chain`) - any
-  member, so it works with the principal offline. The roster names admins
-  only: a worker's or visitor's role is decided by the admission roster when
-  it names the member - the principal's own list, or its mirror on a
-  secondary (`webui/membership.rs` below) - and otherwise by the roster vouch
-  that reached this node (`NetworkAuthority::vouched_role`,
+  `spawn_trust_fanout` sends the roster and card to every member after a
+  promotion or demotion over `POST /api/internal/network/admins`
+  (`ADMINS_PATH`, `internal_admins`: any member reads them, only an admin
+  hands one over); `fetch_roster_from` asks a caller for its roster when its
+  signed call names an admin this node does not know and its envelope
+  carries a newer `roster_seq` (`auth.rs` checks the call again after);
+  `post_in_network` is `post_internal_json` in the network a state serves.
+  `publish_chain_version` announces `<roster seq>.<card seq>` as a hint;
+  there is no chain keeper: members keep in step through the membership
+  feed, admins through the shared database. The roster names admins only: a
+  worker's or visitor's role is decided by the admission list every admin
+  holds (`webui/network_sync.rs`) and otherwise by the roster vouch that
+  reached this node (`NetworkAuthority::vouched_role`,
   `peer_role_is_attested`); a non-admin caller of a `ServingMember` route
-  needs the roster or the vouch (`caller_may_ask`). `chain_status` feeds
-  `NodeInfo.cluster_version` and `POST /api/ui/network/trust-sync`.
+  needs the list or the vouch (`caller_may_ask`). `chain_status` feeds
+  `NodeInfo.cluster_version` (`{roster_seq, card_seq}`).
 - Image models live outside this folder, in `crates/node/src/`:
   `components.rs` (a node serves components, `POST /api/ui/components/apply|release`;
   the live view `GET /api/ui/image-deployments`; undeploy; replica routing of

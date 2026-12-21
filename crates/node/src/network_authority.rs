@@ -785,12 +785,6 @@ pub(crate) fn version_of(document: &AuthorityDocument) -> String {
     )
 }
 
-/// The two sequences of a version string, for comparing with one a peer
-/// announces. `None` for anything that is not a version.
-pub(crate) fn version_counters(version: &str) -> Option<(u64, u64)> {
-    let (roster, card) = version.split_once('.')?;
-    Some((roster.parse().ok()?, card.parse().ok()?))
-}
 
 /// The file a network's authority is kept in: `{key, roster, card}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1337,15 +1331,6 @@ impl NetworkAuthority {
             .any(|vouch| self.vouched_role(&vouch.sub, now).is_some())
     }
 
-    /// How many entries the local replay ledger holds.
-    #[cfg(test)]
-    pub(crate) fn replay_len(&self) -> usize {
-        self.replay
-            .lock()
-            .expect("replay ledger lock poisoned")
-            .entries
-            .len()
-    }
 
 
     fn persist(&self, document: &AuthorityDocument) -> Result<()> {

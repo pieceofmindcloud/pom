@@ -231,7 +231,12 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     secondary, and the principal when it comes back;
   - the principal's settings change reaches the secondaries;
   - a member caller of `/rows` gets 403.
-- [ ] **3.6 Keeping members in step.**
+- [x] **3.6 Keeping members in step.** The chain keeper went with it (a
+  part of 3.8): `/api/internal/network/admins` replaces
+  `/api/internal/admin-trust/{reconcile,chain}` both for asking and for an
+  admin handing a roster over, `trust-sync` and `chain_sources` are gone,
+  and `cluster_version` is `{roster_seq, card_seq}`. The `RosterBehind`
+  fetch has no route test: it needs a second node answering over HTTP.
   - The membership feed (`webui/membership_feed.rs`) gets `card` and
     `admins` frames, sent on change through `feed_changed`, and the member
     side applies them with `adopt_card` / `adopt_roster`.

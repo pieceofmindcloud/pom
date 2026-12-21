@@ -343,10 +343,11 @@ last):
   internal call, so it goes over a direct HTTPS address or the streamed p2p
   tunnel like the others; the admin refuses an unsigned caller, another
   admin (`admins_keep_their_own`) and a caller its roster does not admit
-  (`not_admitted`). The body `{have_chain}` names the member's chain
-  version. The answer is NDJSON, one `{"kind": ...}` object per line:
+  (`not_admitted`). The body `{have_roster, have_card}` names the `seq` of
+  the roster and card the member holds. The answer is NDJSON, one `{"kind": ...}` object per line:
   `hello` (`admin`, `principal`), then only what the member lacks and later
-  each change - `trust` (the chain document, when the version differs),
+  each change - `admins` (the signed roster) and `card` (the signed card),
+  each when its `seq` differs,
   `revocations` (the whole list), `vouches` (the member's own vouch only,
   again when renewed an hour later), `relays` (its relay passes, again at
   half their 10 min life), `settings` (the `NetworkSettingsEnvelope` with
@@ -357,7 +358,7 @@ last):
   does not answer it, `backend/pkarr_relays.rs`; empty while it serves none)
   - and a `ping` on a 30 s tick with nothing to send. The admin looks at once when
   something changes (`feed_changed`: a revocation learned, vouches
-  published, the chain adopted or fanned out, settings saved, the key
+  published, the roster or card adopted or fanned out, settings saved, the key
   rotated) and ends the stream after a ban, after which the member's
   revocations frame has arrived, or after 20 min, when the member opens
   another. The member applies each frame as the exchanges would: the chain
@@ -631,86 +632,56 @@ do not define the key, signature or storage of grants.
 
 `connection_key` is a transport credential between private nodes and a local
 credential of the administrative surface. On a public network, it is neither an
-admission secret nor shared. Admin capability comes from the separate file
-`config::admin_trust_path()`, protected with mode 0600 and containing the manual
-anchor, the root grant, the chain of secondary grants, demotions and
-succession. Consumed nonces are **not** kept in that document, which is shared
-and replaced wholesale by `reconcile`: they live in the local replay ledger next
-to it (`<chain>.replay.json`, also 0600), state of a single node.
-A node holds at most one grant in force: it can be promoted again only after
-its earlier grant was demoted, and the new promotion is a new grant in the
-chain. Every change to the chain is validated and written to disk on a copy
-before it replaces the one in memory (`AdminTrust::commit`), so a refused
-change leaves the node anchored and at the version it had.
-`profile: admin` alone creates no capability:
-without a valid chain the node stays without access to the `admin-only` routes
-and emits a diagnostic at startup.
+admission secret nor shared. Admin capability comes from the network's
+authority (`network_authority.rs`): the network is its principal's node key,
+and the file `config::authority_path()` (`.<slug>-authority.json`, mode 0600;
+a membership's in `networks/<id>/authority.json`) holds that key, the admin
+roster the key signs and the network's signed card. The own network is
+founded on the node key at startup (`ensure_own_network`); there is no
+anchoring, no principal transfer and no resignation. Consumed control nonces
+are not kept in that file: they live in the local replay ledger beside it
+(`<file>.replay.json`, also 0600). `profile: admin` alone creates no
+capability: a node the roster does not name has no access to the admin-only
+routes.
 
-`GET /api/ui/network/admin-authority` only exposes the presentation view. The
-principal promotes with `POST /admin/nodes/:id/promote-admin`; the delivery
-carries the full signed chain to the target, and then to every other member. `POST /admin/authority/resign`
-opens a signed offer to the last active secondary, and
-`POST /api/transfer/offers/{id}/accept` only completes when the successor
-presents the signed acceptance. `POST /admin/authority/secondaries/:id/demote`
-is exclusive to the principal. A machine's role (`worker` or `visitor`) is not
-changed by a request between nodes: it is set when an admin admits the
-machine and travels in the roster, as the approval's vouch (2 above).
+`GET /api/ui/network/admin-authority` only exposes the presentation view (the
+roster and what this node may do: `promote`, `demote`). The principal promotes
+with `POST /admin/nodes/:id/promote-admin`: it signs a roster naming the
+target (`NetworkAuthority::add_admin`) and hands it to the target over
+`POST /api/internal/network/admins` (`{document}`, signed with the control
+envelope), then to every other member (`spawn_trust_fanout`). The call goes
+through `admin::post_internal_json`, which tries each of the target's gateway
+addresses in turn and, last, the p2p tunnel. An inference node is refused
+before anything is signed (409, reason `visitor_target`): its role is set at
+admission. If the target answers and does not become an admin, the principal
+signs a roster without it; if the target does not answer, the answer is 202
+with `pending: true` and the roster stands until the target gets it.
+`POST /admin/authority/secondaries/:id/demote` is the principal's alone and
+signs a roster without the admin. A machine's role (`worker` or `visitor`) is
+not changed by a request between nodes: it is set when an admin admits the
+machine.
 
-The promotion is one signed delivery. `POST /admin/nodes/:id/promote-admin`
-signs the secondary grant on the principal, records it in the chain and posts
-the whole chain to the target over `POST /api/internal/admin-trust/reconcile`,
-signed with the control envelope; `spawn_trust_fanout` then sends it to every
-other member. The call goes through `admin::post_internal_json`, which tries
-each of the target's gateway addresses in turn and, last, the libp2p tunnel
-(`peer_client::send_to_gateway_over`); an HTTP answer is kept as an explicit refusal, only a transport failure
-moves to the next address. When the target answers without becoming an admin,
-the principal takes the grant back with a signed demotion; silence leaves the
-grant standing (`202`, `pending`).
+**Every member holds the current roster**, not only the promoted or demoted
+node: a member that does not know a secondary admin refuses its commands. The
+roster and the card reach a member three ways: the fanout above, the
+membership feed's `admins` and `card` frames (below), and, when a signed call
+names an admin the receiver does not know and the caller's envelope carries a
+newer `roster_seq` (`RosterBehind`), a fetch from that caller
+(`admin::fetch_roster_from`: `POST /api/internal/network/admins` with no
+document, at most once per caller every 10 s) before the call is checked
+again. `POST /api/internal/network/admins` answers any member
+`{profile, node_id, document}`; a document in the body is taken only from an
+admin. The receiver sets its profile from the roster it adopts: `admin` while
+the roster names it, `worker` when it no longer does, and a visitor stays
+one. Between admins the roster and card also travel as rows of the shared
+database (`webui/network_sync.rs`). A newer roster or card wins by its `seq`;
+both are signed by the network key, so a copy from any member is checked the
+same way. `GET /api/ui/node` reports `cluster_version: {roster_seq,
+card_seq}`, and each node announces `<roster seq>.<card seq>` as its
+`trust_version`, a hint for the interface only.
 
 Inference frames get no per-frame administrative signature; the peer is
 authenticated by the p2p transport (QUIC under its key) and control stays separate.
-
-### Anchoring the root from the UI
-
-`pom admin-anchor` is still the operator's gesture on the machine. The UI
-mirrors both sides of it at `GET/POST /api/ui/network/trust-anchor`
-(`crates/node/src/backend/webui/trust.rs`).
-
-The `GET` shows what the operator must check: `anchored`, the anchored key's
-`fingerprint`, `cluster_id`, `anchor_node_id`, `is_anchor` (the root is this
-node's key), `loopback` and `can_install`. All of it is public - the
-fingerprint exists to be carried and checked, and knowing it grants nothing.
-
-The `POST` receives `{ document, fingerprint }`: the pasted content of the trust
-file and the fingerprint **typed by the operator**. The refusals, all on the
-server, none of them bypassable by the browser:
-
-| `reason` | HTTP | when |
-|---|---|---|
-| `not_loopback` | 403 | the connection did not come from loopback |
-| `already_anchored` | 409 | the node already has a root, or there is already a file on disk |
-| `invalid_document` | 400 | the pasted content is not a valid signed chain |
-| `fingerprint_mismatch` | 400 | the typed value is not the pasted anchor's |
-| `install_failed` | 409 | writing failed; nothing was changed |
-
-Loopback is measured on the socket's real address (`serve::PeerAddr`), **not**
-on `admin_exposure`, which may be deliberately open to the network, and never
-on `X-Forwarded-For` or the like, which the client writes. An already anchored
-node refuses because replacing the root is a manual re-anchoring
-(`pom admin-anchor --replace`), not a UI gesture. And the file does not
-validate itself: the signature only proves the chain's internal consistency;
-what validates it is the value the operator brought through their own channel,
-which is why it is never prefilled from the pasted content.
-
-The route is `HandlerAuth` in the scope table, on purpose: a `profile:
-admin` **not yet anchored** does not pass `PrincipalOnly`, which is exactly the
-state in which it needs to see the fingerprint, and whoever receives the anchor
-is usually a `worker` or a `visitor`. It also does not require the
-`connection_key`: the boundary is still `AdminAuth` (loopback in local mode,
-human password in network mode), and adding that credential does not protect
-against the threat the loopback lock contains - whoever reaches the browser
-reaches the same origin's `localStorage` - while it would leave the screen dead
-in a browser that has not received it yet.
 
 ### Exposure boundary
 
@@ -1726,54 +1697,13 @@ every node reads it again within 5 s (`backend/metering.rs`,
 
 `GET /admin/nodes` (includes blocked but disconnected nodes, so the panel is
 not empty), `POST /admin/nodes/:id/block`, `POST /admin/nodes/:id/unblock`,
-`POST /admin/nodes/:id/promote-admin`, `POST /admin/authority/resign`,
+`POST /admin/nodes/:id/promote-admin`,
 `POST /admin/authority/secondaries/:id/demote`, `DELETE /admin/nodes/:id`,
 `POST /admin/regenerate-key`, `GET+POST /admin/api-keys`,
 `DELETE /admin/api-keys/{key}`, `GET /admin/transfer-offers` (the same
 offers as `GET /api/transfer/offers`). `list_nodes` adds entries for blocked nodes outside the network.
 
-`POST /admin/nodes/:id/promote-admin` is only accepted by the node whose
-effective authority in the separate file is `Primary`. The principal signs a
-`secondary` grant with its Ed25519 identity; the target only accepts the change
-after validating the manual anchor and the full chain, while it is still a
-`worker`. An inference node is refused before anything is signed (409, reason
-`visitor_target`): its role is set at admission. If the target answers and does
-not become an admin, the principal takes the grant back with a signed
-demotion; if the target does not answer, the answer is 202 with
-`pending: true` and the grant stands until the target fetches the chain.
-
-**Every member holds the current chain**, not only the promoted or demoted
-node: a member that does not know a secondary admin refuses its commands.
-After a promotion or a demotion the principal posts the chain to each member
-(`POST /api/internal/admin-trust/reconcile`, signed by an admin of the
-receiver's current chain). The receiver sets its profile from the chain it
-adopts: `admin` while the chain grants it authority, `worker` when it no longer
-does, and an inference node stays one.
-
-**The chain has a version**, `AdminTrust::chain_version`:
-`<transfers>.<grants>.<demotions>.<open transfer>-<hash>`,
-the hash being the first 16 hex digits of the SHA-256 of the document. The
-three counters order two copies; the hash tells apart two copies the counters call equal. A node
-adopts a copy with higher counters **from any member**, because every
-signature in it is checked from the anchor (`admin_trust::reconcile_from`) -
-which is what lets a node that was away catch up while the principal is
-offline. A copy with lower counters is refused. Two different copies with
-equal counters cannot be ordered, and only the principal's replaces the local
-one.
-
-Each node announces its version (`trust_version` in the Announce; a hint,
-never proof). Every 30 s a node compares its own with what its peers announce
-(`admin.rs::spawn_trust_chain_keeper`) and, only when one is ahead, asks up
-to three of them with `POST /api/internal/admin-trust/chain` and body
-`{have: <version>}`; the answer is `{current: true}` or
-`{current: false, document}`. `GET /api/ui/node` reports
-`cluster_version: {version, outdated, newer_on}`, `GET /admin/nodes` carries
-each node's `trust_version`, and `POST /api/ui/network/trust-sync` (every
-profile, on its own node) runs one round at once and answers the same status
-plus `updated`. `GET /api/ui/network/admin-authority` is the view of the chain and the
-members. Resigning is a signed offer to the last active secondary and only the
-acceptance signed by that successor's key changes the principal. A secondary
-can neither promote nor demote another.
+Promotion, demotion and how the roster reaches every member are in 2.1.
 
 `DELETE /admin/api-keys/:key` deactivates the key in `pom.db` without deleting
 the row and appends a revocation with the authenticated operator's `node_id`

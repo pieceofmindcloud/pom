@@ -397,6 +397,37 @@ mod tests {
             .status()
     }
 
+    /// A ban a demoted admin wrote still holds on an admin that learns it
+    /// after the demotion: the principal signs that admin's rows as its own
+    /// before it signs the roster without it (plan 3.4).
+    #[tokio::test]
+    async fn a_ban_a_demoted_admin_wrote_survives_the_demotion() {
+        let (principal, secondary) = principal_and_secondary().await;
+        let chat = &secondary.network_chat;
+        chat.request_admission("worker-1", Default::default(), crate::config::EnrollmentRole::Worker)
+            .unwrap();
+        assert!(chat.decide_admission("worker-1", Some(AdmissionStatus::Banned)));
+        assert_eq!(deliver(&secondary, &principal).await, StatusCode::OK);
+
+        let store = principal.network_chat.shared().unwrap();
+        let _ = store.take_outbox();
+        assert_eq!(store.adopt_rows_of(&secondary.authority_principal.pubkey).unwrap(), 1);
+        principal
+            .admin_trust
+            .remove_admin(&principal.authority_signing_key, &secondary.authority_principal)
+            .unwrap();
+        store.publish_principal_state().unwrap();
+
+        // A fresh admin of the network takes every row the principal holds.
+        let late = crate::network_db::NetworkDb::in_memory(principal.admin_trust.network_id().unwrap()).unwrap();
+        let taken = late.merge(store.db().rows().unwrap(), &principal.admin_trust.document()).unwrap();
+        assert!(taken.iter().any(|row| row.table == crate::network_db::ADMISSIONS && row.key == "worker-1"));
+        assert_eq!(
+            late.admissions().unwrap().iter().find(|r| r.node_id == "worker-1").map(|r| r.status),
+            Some(AdmissionStatus::Banned)
+        );
+    }
+
     #[tokio::test]
     async fn a_secondarys_decisions_reach_the_principal_and_a_ban_rotates_the_key() {
         let (principal, secondary) = principal_and_secondary().await;

@@ -4,6 +4,7 @@
  * `NetworkSettings.tsx`, which shows the overall picture of the network.
  */
 import { MembershipsPanel } from "../components/MembershipsPanel";
+import { MachineBackupPanel } from "../components/MachineBackup";
 import { Check, LogIn, LogOut, Radio, Save, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, PanelHeader } from "../components/ui";
@@ -266,6 +267,8 @@ export function MyMachine() {
         )}
 
         <MembershipsPanel />
+
+        {node.data?.own_network && <MachineBackupPanel status={node.data.backup} onMade={invalidate} />}
 
         <Panel>
           <PanelHeader

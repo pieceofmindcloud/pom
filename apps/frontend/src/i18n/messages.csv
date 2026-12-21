@@ -222,6 +222,39 @@ audioTable.undeployed,"{name} is off the air","{name} saiu do ar"
 "backgroundServices.subtitle","Every app installed on this machine. Click an icon to open it, close it or choose how it loads (on demand or always on). The open ones sit on the dock below.","Todos os aplicativos instalados nesta máquina. Clique num ícone para abri-lo, fechá-lo ou escolher como ele carrega (sob demanda ou sempre ligado). Os abertos ficam no dock embaixo."
 "backgroundServices.title","Services","Serviços"
 "backgroundServices.version","Version","Versão"
+backup.back,Back,Voltar
+backup.contents,Saved as a file on this computer.,Salvo como um arquivo neste computador.
+backup.detail,"The file restores this machine's key, its network (admins, card, admission list and bans), the connection key and its name. Models, API keys, provider keys, conversations and other networks are not in it.","O arquivo restaura a chave desta máquina, a sua rede (admins, cartão, lista de admissão e banimentos), a chave de conexão e o nome. Modelos, chaves de API, chaves de provedores, conversas e outras redes não vão nele."
+backup.failed,The backup could not be made.,Não foi possível fazer o backup.
+backup.file,Backup file,Arquivo de backup
+backup.last,Last backup: {date}.,Último backup: {date}.
+backup.lastStale,Last backup: {date}. The network changed since; make a new one.,Último backup: {date}. A rede mudou desde então; faça um novo.
+backup.make,Make backup,Fazer backup
+backup.mismatch,The two do not match.,As duas não são iguais.
+backup.never,No backup made yet.,Nenhum backup feito ainda.
+backup.passphrase,Passphrase,Frase secreta
+backup.passphraseHint,At least {count} characters. It is not saved anywhere.,Pelo menos {count} caracteres. Ela não é salva em lugar nenhum.
+backup.password,Panel password,Senha do painel
+backup.reason.backup_failed,The backup could not be made.,Não foi possível fazer o backup.
+backup.reason.backup_unreadable,The backup could not be opened: wrong passphrase or damaged file.,Não foi possível abrir o backup: frase secreta errada ou arquivo danificado.
+backup.reason.network_not_ready,This machine's network is still starting. Try again in a moment.,A rede desta máquina ainda está iniciando. Tente de novo em instantes.
+backup.reason.not_loopback,A backup is restored from this machine's own screen.,Um backup é restaurado pela tela da própria máquina.
+backup.reason.passphrase_too_short,The passphrase needs at least 12 characters.,A frase secreta precisa de pelo menos 12 caracteres.
+backup.reason.password_not_set,Set a panel password first.,Defina uma senha do painel primeiro.
+backup.reason.password_wrong,The panel password is wrong.,A senha do painel está errada.
+backup.reason.restore_closed,"A backup is restored only on a new machine, before it is named.","Um backup só é restaurado numa máquina nova, antes de ela receber um nome."
+backup.reason.restore_failed,The backup could not be written on this machine.,Não foi possível gravar o backup nesta máquina.
+backup.repeat,Repeat the passphrase,Repita a frase secreta
+backup.restore,Restore,Restaurar
+backup.restoreDetail,"This machine becomes the one in the backup: its key, its network and its name. Its members find it again by itself.","Esta máquina passa a ser a do backup: a chave, a rede e o nome. Os membros a encontram de novo sozinhos."
+backup.restoreOffer,Restore from a backup,Restaurar de um backup
+backup.restoreTitle,Restore from a backup,Restaurar de um backup
+backup.restoreWarning,Wipe or turn off the old machine first: two machines with the same key break the connections of both.,Apague ou desligue a máquina antiga antes: duas máquinas com a mesma chave quebram as conexões das duas.
+backup.restoredDetail,The machine is restarting as the one in the backup. This page reloads by itself.,A máquina está reiniciando como a do backup. Esta página recarrega sozinha.
+backup.restoredTitle,Restored,Restaurado
+backup.stale,"The admins, the card or the admission list changed since the last backup","Os admins, o cartão ou a lista de admissão mudaram desde o último backup"
+backup.title,Back up this machine,Backup desta máquina
+backup.warning,The file and its passphrase are your network: whoever holds both runs it. Never restore while this machine still runs.,O arquivo e a sua frase secreta são a sua rede: quem tiver os dois a comanda. Nunca restaure enquanto esta máquina ainda estiver ligada.
 "budget.blocked","Blocked","Bloqueado"
 "budget.credits","{count, plural, =0 {No reset credits} one {# reset credit} other {# reset credits}} · {used} used","{count, plural, =0 {Nenhum crédito de reset} one {# crédito de reset} other {# créditos de reset}} · {used} usados"
 "budget.grantUntil","for {time} more","por mais {time}"

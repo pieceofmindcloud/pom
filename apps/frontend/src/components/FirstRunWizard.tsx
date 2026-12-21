@@ -7,6 +7,7 @@ import { randomSlug } from "../lib/randomName";
 import type { NetworkInfoView } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 import { BrandLanguageSwitch } from "./BrandLanguageSwitch";
+import { RestoreBackup } from "./MachineBackup";
 import pomMark from "../assets/pom-mark-dark.png";
 
 /** The longest name the node takes for a machine, and what a network gets at creation. */
@@ -45,6 +46,7 @@ export function FirstRunWizard({ step, welcomeMs = WELCOME_MS }: { step: WizardS
   const [network, setNetwork] = useState<NetworkInfoView["network"] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
 
   // Filled once: the machine goes by its hostname until it is given a name.
   useEffect(() => {
@@ -142,6 +144,9 @@ export function FirstRunWizard({ step, welcomeMs = WELCOME_MS }: { step: WizardS
           <img className="pom-login-mark pom-setup-mark" src={pomMark} alt="POM" width={815} height={320} />
           <p className="pom-login-sub pom-setup-sub">PIECE OF MIND</p>
         </header>
+        {restoring ? (
+          <RestoreBackup onCancel={() => setRestoring(false)} />
+        ) : (
         <form onSubmit={onSubmit}>
           <div className="min-h-[200px]">
             <h1 className="font-display text-xl font-semibold text-fg">{t("firstWizard.namesTitle")}</h1>
@@ -154,13 +159,16 @@ export function FirstRunWizard({ step, welcomeMs = WELCOME_MS }: { step: WizardS
             {error && <p className="pom-login-error mt-3" role="alert">{error}</p>}
           </div>
           <footer className="pom-setup-footer">
-            <span />
+            <button type="button" className="pom-setup-ghost" data-testid="wizard-restore" onClick={() => setRestoring(true)}>
+              {t("backup.restoreOffer")}
+            </button>
             <button type="submit" className="pom-login-button" disabled={busy || !ready}>
               {busy && <span className="pom-login-spinner" aria-hidden="true" />}
               {t("firstWizard.continue")}
             </button>
           </footer>
         </form>
+        )}
       </section>
     </main>
   );

@@ -136,6 +136,26 @@ and an IP address is never an identity.
   connection key and signed with its node key. The key never travels and an
   answer cannot be faked.
 
+### Machine backup
+
+The network is its principal's node key, so the key is what a backup keeps
+(`crates/node/src/machine_backup.rs`, routes in `backend/webui/backup.rs`).
+The file holds the node key, the own network's authority and shared
+database, the connection key, the machine's name and the network settings;
+never models, API keys (they never leave their node), provider secrets,
+conversations or remote memberships. It is sealed with XChaCha20-Poly1305
+under a key Argon2id derives from a passphrase of at least 12 characters,
+which is never stored or logged; the header (version, KDF costs and salt) is
+the associated data, and a file naming costs above the caps is refused
+before deriving. Both routes are `LocalOnly`. Making one asks the panel
+password again, since a session cookie alone must not take the machine's
+identity away. A restore is taken only from loopback (the socket's address,
+never a header) and only on the first run wizard's first screen; a wrong
+passphrase and a damaged file answer the same `backup_unreadable`. The
+restored card is signed one `seq` newer, so members prefer it. Two machines
+holding one key break each other's dialing; the screen says to retire the old
+one first, and nothing detects it.
+
 ## Membership: the admission list
 
 Every admin holds the network's admission list in the admins' shared

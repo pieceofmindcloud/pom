@@ -468,6 +468,16 @@ Per-file list:
   (`lib/randomName.ts`). The name screen saves it through the routes the two
   settings screens use, then reports the one `names` step. It reuses the
   `.pom-login*` / `.pom-setup*` shell. Tests in `FirstRunWizard.test.tsx`.
+- `MachineBackup.tsx` - the machine backup: `MachineBackupPanel` (My
+  Machine, own network only) asks a passphrase twice (at least
+  `MIN_PASSPHRASE`) and the panel password, posts
+  `/api/ui/machine/backup` and saves the answer as
+  `<slug>-machine-backup.json`; it shows `NodeInfo.backup` (`last_at`, an
+  amber dot when `stale`). `RestoreBackup` is the first run wizard's
+  "Restore from a backup" (`wizard-restore`): a file and its passphrase to
+  `/api/ui/machine/restore`, then a restarting notice and a reload. Refusals
+  are named by `backupReason` (`backup.reason.*`). Tests in
+  `MachineBackup.test.tsx`.
 - `ChangePassword.tsx` - The panel password screen (`/config/password`),
   drawn like the wizard in place of the shell, on every profile: the new
   password twice, plus the current one once the default is gone; live checks

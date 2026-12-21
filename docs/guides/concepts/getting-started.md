@@ -20,7 +20,7 @@ Run the pom executable with no arguments. Without a configuration file, the node
 ### Open the interface
 Go to http://<machine>:8080/. The interface and the API always live on the gateway port, which is 8080 by default.
 ### Name the machine
-The first run asks one name, given to the machine and to its network. This machine is that network's principal administrator: the network is its key.
+The first run asks one name, given to the machine and to its network. This machine is that network's principal administrator: the network is its key, the file `.pom-node.key`. Losing that machine loses the network, so make a backup on My Machine. To bring a network back on a new machine, choose **Restore from a backup** on this first screen instead of naming it, with the file and its passphrase: the machine restarts as the one in the backup and its members find it again. Wipe or turn off the old machine first.
 ### Let others find the network
 In Networks, the quick setup says who sees the network (private, listed on this LAN, or public) and who may join. A private network is found by its card: **Share** on your own row downloads it.
 ### Bring in the second machine

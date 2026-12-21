@@ -20,7 +20,7 @@ Rode o executável pom sem argumentos. Sem arquivo de configuração, o nó cria
 ### Abra a interface
 Acesse http://<máquina>:8080/. A interface e a API sempre ficam na porta do gateway, que é 8080 por padrão.
 ### Dê um nome à máquina
-A primeira execução pede um nome, dado à máquina e à rede dela. Esta máquina é a administradora principal dessa rede: a rede é a chave dela.
+A primeira execução pede um nome, dado à máquina e à rede dela. Esta máquina é a administradora principal dessa rede: a rede é a chave dela, o arquivo `.pom-node.key`. Perder essa máquina é perder a rede, então faça um backup em Minha máquina. Para trazer a rede de volta numa máquina nova, escolha **Restaurar de um backup** nesta primeira tela em vez de dar um nome, com o arquivo e a frase secreta: a máquina reinicia como a do backup e os membros a encontram de novo. Apague ou desligue a máquina antiga antes.
 ### Deixe a rede ser encontrada
 Em Redes, a configuração rápida diz quem vê a rede (privada, listada nesta rede local, ou pública) e quem pode entrar. Uma rede privada é encontrada pelo cartão dela: **Compartilhar** na sua própria linha baixa o cartão.
 ### Junte a segunda máquina

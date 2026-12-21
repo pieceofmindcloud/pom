@@ -1933,6 +1933,8 @@ each other fail at one of a few steps, and before it finding out which one
 required `RUST_LOG=debug` on the right machine. An old binary's node does not
 send `traversal` and the panel simply does not show up.
 
+My Machine's "Back up this machine" card and the first run wizard's "Restore from a backup" are `components/MachineBackup.tsx` (routes in `http-api.md`, content and guards in `security-model.md`).
+
 The network's card is exported from the Networks screen (Share on the own
 row) and the connection key is on `/config/keys/connection`, an admin's.
 `SetupWizard.tsx` is still only the visual prototype and takes no part in

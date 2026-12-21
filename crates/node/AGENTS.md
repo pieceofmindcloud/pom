@@ -149,11 +149,10 @@ The native windows load the port the gateway reports through
 1. `respawn::remember_argv` + tracing.
 2. Without `pom.json`, or with `Config.setup_pending` (the preference shell
    left by leaving a network), `webui::bootstrap_local_network` creates a
-   local network and the node goes on as a configured one. Its cluster id is
-   the machine's name plus a random suffix (`unique_cluster_id`): the name
-   alone collided between machines sharing a hostname, and a membership's
-   announces then read as the own network's. A failure there is
-   a startup error. When there was no config at all, `first_run_guide` is set
+   local network and the node goes on as a configured one. The network is
+   the node key (`network_authority::ensure_own_network`, called for any
+   configured node at startup), so two machines that share a hostname never
+   share a network id. A failure there is a startup error. When there was no config at all, `first_run_guide` is set
    so the interface shows its first run hints. Without a config the ports come
    from `--port` and `--gateway-port`, which lets a second local node be
    isolated. **The setup wizard is deprecated and unreachable.**
@@ -175,8 +174,8 @@ The native windows load the port the gateway reports through
      admission ratchet before `start` (receive, gossip 5 s, route measurement
      30 s) and `bootstrap_discovery`. A private network proves the
      `connection_key` through `/handshake`; a public network requires a
-     `cluster_id` and a principal/concession of the chain in
-     `.pom-admin-trust.json`. This guarantees that the first probe uses the same
+     `net_id` and a member of the network authority in
+     `.<slug>-authority.json`. This guarantees that the first probe uses the same
      scheme the UI announced and that no unauthenticated Announce enters
      `peers`; the public network still keeps a local `connection_key` for the
      administrator's UI, but it is not shared nor used in admission;

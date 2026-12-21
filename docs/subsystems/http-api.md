@@ -209,6 +209,9 @@ last):
   decision is a signed row, pushed within a second to the admins in sight
   (`POST /api/internal/network/rows`, admins only) and caught up by a digest
   exchange with one admin every 30 s (`POST /api/internal/network/digest`).
+  The principal also writes its roster, card and settings (the
+  `NetworkSettingsEnvelope`, connection key included) there, which is how a
+  secondary admin, which holds no membership feed, follows them.
   `forget` on an approved machine is a ban: the row stays with the status
   `banned`, so the lobby refuses the machine until an admin approves it
   again (Members and bans, below). When the principal takes in a row that

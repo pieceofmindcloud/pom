@@ -468,7 +468,10 @@ boundary.
   no longer approved (`NetworkChat::take_unapproved`): their connections
   close, the machines that asked about them get `member_dropped` on their
   feeds, a ban or expiry goes into the timeline and the principal rotates
-  the key. `ensure_shared` also installs the member oracles. Both routes
+  the key. `share_settings` writes the principal's settings envelope (with
+  the connection key) as the `settings` row on every save and tick, and a
+  secondary admin applies a newer one as the feed's `settings` frame would
+  (`take_settings`). `ensure_shared` also installs the member oracles. Both routes
   refuse a caller that is not an admin.
 - `deploy/sidecars.rs` - `attach_sidecars` fills `Plan.sidecars`: the
   compatible files of the network with every holder, the projector of the step
@@ -1375,11 +1378,11 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   provider model there is `model_not_found`. Serving it needs the Anthropic
   request turned into a chat completion and the answer back (spec
   `2026-12-03-model-providers-design.md`).
-- A remote membership's `NetworkSettings` are re-synced only through the
-  membership feed from that network's principal
-  (`webui::network::apply_remote_settings`); with an admin on an earlier
-  build, or the principal out of sight (a secondary's feed carries no
-  settings), they stay at the last copy.
+- A remote membership's `NetworkSettings` reach a worker or visitor only
+  through the membership feed from that network's principal
+  (`webui::network::apply_remote_settings`), and a secondary admin through
+  the shared database's `settings` row; with the principal out of sight they
+  stay at the last copy.
 
 ## Defects noted
 

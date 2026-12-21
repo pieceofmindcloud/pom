@@ -78,6 +78,49 @@ fn hold_shared(state: &GatewayState) {
     }
 }
 
+/// The node's own state, for what a membership's state cannot do alone
+/// (`apply_remote_settings` writes the membership into `pom.json`).
+static MAIN: std::sync::OnceLock<GatewayState> = std::sync::OnceLock::new();
+
+/// On the principal: writes the network settings, with the connection key
+/// and a pending rotation, as the shared database's `settings` row, so a
+/// secondary admin - which holds no membership feed - follows them.
+pub(crate) async fn share_settings(state: &GatewayState) {
+    if !super::is_principal(state) {
+        return;
+    }
+    let Some(store) = state.network_chat.shared() else { return };
+    let envelope = super::membership_feed::settings_envelope(state).await;
+    let Ok(value) = serde_json::to_value(&envelope) else { return };
+    let held = store
+        .db()
+        .get(crate::network_db::SETTINGS, "")
+        .ok()
+        .flatten()
+        .and_then(|row| row.parse::<Value>().ok());
+    if held.as_ref() != Some(&value) {
+        if let Err(error) = store.write(crate::network_db::SETTINGS, "", &value) {
+            warn!("could not share the network settings: {error:#}");
+        }
+    }
+}
+
+/// On a secondary admin of a remote network: applies the principal's
+/// settings row as the feed's `settings` frame would.
+async fn take_settings(state: &GatewayState, row: &SharedRow) {
+    if super::is_principal(state) {
+        return;
+    }
+    let Ok(envelope) = row.parse::<super::network::NetworkSettingsEnvelope>() else { return };
+    let Some(net) = state.admin_trust.network_id() else { return };
+    let remote = crate::registry::get().is_some_and(|registry| registry.remote_ids().contains(&net));
+    match (remote, MAIN.get()) {
+        (true, Some(main)) => super::network::apply_remote_settings(main, &net, &state.network, envelope).await,
+        (true, None) => {}
+        (false, _) => super::network::apply_settings_from_feed(state, envelope).await,
+    }
+}
+
 /// Acts on the members no longer approved on the admission list (a
 /// decision here or rows from another admin): their connections close, the
 /// machines that asked about them are told on their feeds
@@ -129,6 +172,9 @@ pub(crate) async fn merge_rows(state: &GatewayState, rows: Vec<SharedRow>) -> us
     if taken.iter().any(|row| row.table == crate::network_db::ADMISSIONS) {
         state.network_chat.reload_admissions();
         settle_changes(state).await;
+    }
+    if let Some(row) = taken.iter().find(|row| row.table == crate::network_db::SETTINGS) {
+        take_settings(state, row).await;
     }
     if state.admin_trust.version() != roster_before {
         crate::admin::publish_chain_version(state);
@@ -274,6 +320,7 @@ fn network_states(state: &GatewayState) -> Vec<GatewayState> {
 /// The sync task: pushes what was written every second and trades digests
 /// with one admin of each network every 30 s.
 pub(crate) fn spawn_network_sync(state: GatewayState) {
+    let _ = MAIN.set(state.clone());
     tokio::spawn(async move {
         let mut push = tokio::time::interval(PUSH_TICK);
         let mut digest = tokio::time::interval(DIGEST_TICK);
@@ -295,6 +342,7 @@ pub(crate) fn spawn_network_sync(state: GatewayState) {
                         if let Err(error) = store.publish_principal_state() {
                             warn!("could not write the roster and card into the shared database: {error:#}");
                         }
+                        share_settings(&state).await;
                         let admins = admins_in_sight(&state).await;
                         if admins.is_empty() {
                             continue;
@@ -395,6 +443,32 @@ mod tests {
         internal_rows(signed_by(from), State(to.clone()), Json(RowsExchange { rows, want: vec![] }))
             .await
             .status()
+    }
+
+    /// The principal's settings reach a secondary admin as the shared
+    /// database's `settings` row, with no membership feed.
+    #[tokio::test]
+    async fn the_principals_settings_reach_a_secondary() {
+        let (principal, secondary) = principal_and_secondary().await;
+        let settings = crate::config::NetworkSettings { workers_consume: true, ..Default::default() };
+        principal.database.save_network_settings(&settings).unwrap();
+        principal.auth.write().await.network = settings;
+        share_settings(&principal).await;
+        let rows = principal.network_chat.shared().unwrap().take_outbox();
+        assert!(rows.iter().any(|row| row.table == crate::network_db::SETTINGS));
+        assert!(!secondary.auth.read().await.network.workers_consume);
+        let status = internal_rows(
+            signed_by(&principal),
+            State(secondary.clone()),
+            Json(RowsExchange { rows, want: vec![] }),
+        )
+        .await
+        .status();
+        assert_eq!(status, StatusCode::OK);
+        assert!(secondary.auth.read().await.network.workers_consume);
+        // Unchanged, nothing is written again.
+        share_settings(&principal).await;
+        assert!(principal.network_chat.shared().unwrap().take_outbox().is_empty());
     }
 
     /// A ban a demoted admin wrote still holds on an admin that learns it

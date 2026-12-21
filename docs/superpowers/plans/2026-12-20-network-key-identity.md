@@ -219,8 +219,9 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   sidecar links moved into the shared database (3.1's remaining part): the
   roster mirror, `/api/internal/membership/{roster,decide}` and the pom.db
   copies are gone, and any admin decides. The principal also writes its
-  roster and card rows, which an admin adopts on merge. The settings row is
-  not written yet: a secondary still takes the settings from the feed. A
+  roster and card rows, which an admin adopts on merge. The settings row
+  came later (`network_sync::share_settings` / `take_settings`, with the
+  connection key in the envelope, as the feed's `settings` frame). A
   merged row that ends a membership drops the member's connections and, on
   the principal, rotates the key; the ban's revocation stays until 3.8.
   - Every write to the shared database is pushed at once to every admin in

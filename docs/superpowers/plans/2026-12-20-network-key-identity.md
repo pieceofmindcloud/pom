@@ -163,7 +163,10 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   The full node suite stays green, with test fixtures rewritten to
   `NetworkAuthority` (`gateway::testkit::state_with_secondary_admin` builds a
   roster).
-- [ ] **3.2 Announces carry the network id.** `P2PMessage::Announce.cluster_id`
+- [x] **3.2 Announces carry the network id.** Named `net_id`
+  (`Option<String>`, the `NetworkId`'s value): `network` is the name of the
+  `Network` handle everywhere in those files. The directory views keep their
+  `cluster_id` field, now holding the same id, until the frontend moves (5.x). `P2PMessage::Announce.cluster_id`
   and `PeerInfo.cluster_id` become `network: Option<NetworkId>`:
   - `network.rs:954,1034,2942,3756,4405,4433,5115`;
   - `discovery.rs:826,1270-1460,2522`;

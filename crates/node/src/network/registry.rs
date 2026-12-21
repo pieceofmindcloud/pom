@@ -162,7 +162,7 @@ impl NetworkRegistry {
     /// network would let a membership answer with the own network's assignment.
     ///
     /// - an announce goes to the remote membership whose trust anchors the
-    ///   `cluster_id` it claims; admission then checks it as always;
+    ///   network (`net_id`) it claims; admission then checks it as always;
     /// - a peer request or a heartbeat goes to the context that knows the
     ///   sender, so no remote network answers a stranger with its peers;
     /// - a peer list goes to the context that knows the address it came from;
@@ -195,17 +195,17 @@ impl NetworkRegistry {
         }
         match message {
             P2PMessage::Announce {
-                cluster_id: Some(cluster),
+                net_id: Some(cluster),
                 ..
             } => {
-                if self.own.cluster_id().as_deref() == Some(cluster.as_str()) {
+                if self.own.net_id().as_deref() == Some(cluster.as_str()) {
                     return UdpMessageContext {
                         network: self.own.clone(),
                         assignment: own_assignment.cloned(),
                     };
                 }
                 for context in &remote {
-                    if context.network.cluster_id().as_deref() == Some(cluster.as_str()) {
+                    if context.network.net_id().as_deref() == Some(cluster.as_str()) {
                         return UdpMessageContext {
                             network: context.network.clone(),
                             assignment: Some(context.assignment.clone()),
@@ -666,8 +666,8 @@ mod tests {
             .await
             .unwrap();
         let mut message = sender.self_announce(None);
-        if let crate::network::P2PMessage::Announce { cluster_id, .. } = &mut message {
-            *cluster_id = cluster.map(str::to_string);
+        if let crate::network::P2PMessage::Announce { net_id, .. } = &mut message {
+            *net_id = cluster.map(str::to_string);
         }
         message
     }
@@ -803,13 +803,13 @@ mod tests {
         let assignment = context.assignment.as_ref().unwrap().read().await;
         match context.network.self_announce(assignment.as_ref()) {
             crate::network::P2PMessage::Announce {
-                cluster_id,
+                net_id,
                 model,
                 start_layer,
                 end_layer,
                 ..
             } => {
-                assert_eq!(cluster_id.as_deref(), Some(net_of(2).as_str()));
+                assert_eq!(net_id.as_deref(), Some(net_of(2).as_str()));
                 assert_eq!(model, "b-model");
                 assert_eq!((start_layer, end_layer), (0, 47));
             }
@@ -1003,7 +1003,7 @@ mod tests {
         let b = attach_with_trust(&own, &own_config, &membership, b_trust).unwrap();
         assert_eq!(b.profile(), crate::profile::NodeProfile::Worker);
         assert_eq!(b.node_id, own.node_id);
-        assert_eq!(b.cluster_id(), Some(net_of(2)));
+        assert_eq!(b.net_id(), Some(net_of(2)));
         // A chain kept for another network is refused.
         let wrong = attach_with_trust(&own, &own_config, &membership, trust("c-net", 3));
         assert!(wrong.is_err());

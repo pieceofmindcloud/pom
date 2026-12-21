@@ -821,7 +821,7 @@ impl Discovery {
                     let targets = announce_targets(&context, endpoint.id(), &policy.hints).await;
                     debug!(
                         "announce for {}: {} target(s)",
-                        context.cluster_id().unwrap_or_default(),
+                        context.net_id().unwrap_or_default(),
                         targets.len()
                     );
                     for (peer_id, addrs) in targets {
@@ -1265,14 +1265,14 @@ async fn handle_announce(ctx: &Ctx, caller: EndpointId, sealed: &[u8]) {
                 quic,
                 network_chat_enabled,
                 timestamp,
-                cluster_id,
+                net_id,
                 ..
             } => (
                 *cluster_logs_enabled,
                 *quic,
                 *network_chat_enabled,
                 *timestamp,
-                cluster_id.clone(),
+                net_id.clone(),
             ),
             _ => return,
         };
@@ -1386,7 +1386,7 @@ pub(crate) fn refuse_announce(
     peer: &PeerInfo,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<&'static str> {
-    if let (Some(claimed), Some(ours)) = (claimed_cluster, network.cluster_id()) {
+    if let (Some(claimed), Some(ours)) = (claimed_cluster, network.net_id()) {
         if claimed != ours {
             return Some("a network this node is not in");
         }
@@ -1438,7 +1438,7 @@ fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
         lent,
         direct_only,
         instance,
-        cluster_id,
+        net_id,
         trust_version,
         pom_version,
         pom_build,
@@ -1455,7 +1455,7 @@ fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
         deployment_name,
         node_id: node_id.clone(),
         pubkey: pubkey.clone(),
-        cluster_id,
+        net_id,
         trust_version,
         pom_version,
         pom_build,
@@ -2518,7 +2518,7 @@ mod tests {
             .await
             .unwrap()
             .with_admission(privacy_auth(), trust.clone());
-        let cluster = worker.cluster_id();
+        let cluster = worker.net_id();
         let admin_peer =
             privacy_peer(&principal.node_id, &principal.pubkey, privacy_endpoint(3)).await;
         let fellow = privacy_peer("w2", "w2-pk", privacy_endpoint(7)).await;

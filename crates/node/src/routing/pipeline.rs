@@ -790,7 +790,7 @@ mod ipv6_tests {
             tls: false,
             node_id: "n".repeat(64),
             pubkey: "p".into(),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),

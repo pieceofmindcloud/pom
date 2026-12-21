@@ -2173,7 +2173,7 @@ impl GatewayState {
                 node_id: self.network.node_id.clone(),
                 tls: self.network.tls_enabled(),
                 pubkey: self.network.pubkey.clone(),
-                cluster_id: self.network.cluster_id(),
+                net_id: self.network.net_id(),
                 trust_version: self.network.trust_version(),
                 pom_version: crate::pom_core_update::release_version().to_string(),
                 pom_build: crate::build_commit(),

@@ -778,7 +778,7 @@ mod tests {
             tls: false,
             node_id: node_id.to_string(),
             pubkey: "p".into(),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),

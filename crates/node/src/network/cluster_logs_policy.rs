@@ -274,7 +274,7 @@ mod tests {
             crate::network::PeerInfo {
                 node_id: PRINCIPAL.into(),
                 pubkey: "principal-authority".into(),
-                cluster_id: None,
+                net_id: None,
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),

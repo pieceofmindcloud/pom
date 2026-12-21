@@ -948,13 +948,14 @@ pub enum P2PMessage {
         /// Trigger for the network Chat's authenticated gate.
         #[serde(default)]
         network_chat_enabled: bool,
-        /// Identifier of the public endpoint's trust chain.
+        /// The network the announce is for: its key's id (`NetworkId`).
         /// The value alone does not authenticate the peer.
         #[serde(default)]
-        cluster_id: Option<String>,
-        /// The version of the trust chain this node holds
-        /// (`NetworkAuthority::chain_version`). Only a hint of who may have a
-        /// newer chain: the chain itself is fetched and verified.
+        net_id: Option<String>,
+        /// The version of the network authority this node holds
+        /// (`NetworkAuthority::version`, `<roster seq>.<card seq>`). Only a
+        /// hint of who may have a newer roster or card: they are fetched and
+        /// verified.
         #[serde(default)]
         trust_version: Option<String>,
         /// The POM release this node runs (`v0.5.6`) and its build commit, for
@@ -1028,11 +1029,11 @@ pub struct PeerInfo {
     /// The node's single public key (see `identity.rs`): `node_id`, endpoint id,
     /// pkarr key and authority key.
     pub pubkey: String,
-    /// Trust chain claimed by the peer. It is only accepted together with the
-    /// locally validated authority tuple.
+    /// The network the peer claims (its key's id). Only accepted together
+    /// with the peer's membership, checked locally.
     #[serde(default)]
-    pub cluster_id: Option<String>,
-    /// The trust chain version the peer announces; a hint, never proof.
+    pub net_id: Option<String>,
+    /// The authority version the peer announces; a hint, never proof.
     #[serde(default)]
     pub trust_version: Option<String>,
     /// The POM release (`v0.5.6`) and build commit the peer announces.
@@ -2939,7 +2940,7 @@ impl Network {
         P2PMessage::Announce {
             node_id: self.node_id.clone(),
             pubkey: self.pubkey.clone(),
-            cluster_id: self.cluster_id(),
+            net_id: self.net_id(),
             trust_version: self.trust_version(),
             pom_version: crate::pom_core_update::release_version().to_string(),
             pom_build: crate::build_commit(),
@@ -3111,7 +3112,8 @@ impl Network {
         self.p2p_tunnel_ready.load(Ordering::Relaxed)
     }
 
-    pub(crate) fn cluster_id(&self) -> Option<String> {
+    /// The id of the network this context belongs to, as announces carry it.
+    pub(crate) fn net_id(&self) -> Option<String> {
         self.admission
             .as_ref()
             .and_then(|admission| admission.trust.network_id())
@@ -3754,7 +3756,7 @@ impl Network {
                 peer.lent = previous.lent;
                 peer.runtime_capacity = previous.runtime_capacity.clone();
                 peer.tp = previous.tp.clone();
-                peer.cluster_id = previous.cluster_id.clone();
+                peer.net_id = previous.net_id.clone();
                 peer.addr = previous.addr.clone();
                 peer.addr_candidates = previous.addr_candidates.clone();
                 peer.pubkey = previous.pubkey.clone();
@@ -4403,7 +4405,7 @@ impl Network {
                 direct_only,
                 instance,
                 network_chat_enabled,
-                cluster_id,
+                net_id,
                 trust_version,
                 pom_version,
                 pom_build,
@@ -4431,7 +4433,7 @@ impl Network {
                     deployment_name,
                     node_id: node_id.clone(),
                     pubkey,
-                    cluster_id,
+                    net_id,
                     trust_version,
                     pom_version,
                     pom_build,
@@ -5117,7 +5119,7 @@ impl Network {
         // and it was those circuits, never going to be useful, that used up
         // the relay. A peer that announces no network is still probed.
         if let Some(theirs) = peer
-            .cluster_id
+            .net_id
             .as_deref()
             .filter(|id| !id.trim().is_empty())
         {
@@ -6128,7 +6130,7 @@ mod tests {
             tls: false,
             node_id: "n".into(),
             pubkey: "p".into(),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
@@ -6188,7 +6190,7 @@ mod tests {
             tls: false,
             node_id: "7b09e99c538b0f79daf0cf9111d9e5e912094c7c999273b8d2df3a446f6630ec".into(),
             pubkey: "a".repeat(64),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
@@ -6335,7 +6337,7 @@ mod tests {
             tls: false,
             node_id: "n1".into(),
             pubkey: "p".into(),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
@@ -6476,7 +6478,7 @@ mod tests {
             P2PMessage::Announce {
                 node_id: "peer".into(),
                 pubkey: "peer-key".into(),
-                cluster_id: None,
+                net_id: None,
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),
@@ -6805,7 +6807,7 @@ mod tests {
             tls: false,
             node_id: node_id.into(),
             pubkey: "p".into(),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
@@ -6924,7 +6926,7 @@ mod tests {
         PeerInfo {
             node_id,
             pubkey,
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),
@@ -7302,7 +7304,7 @@ mod tests {
             P2PMessage::Announce {
                 node_id: "worker".into(),
                 pubkey: "worker-key".into(),
-                cluster_id: None,
+                net_id: None,
                 trust_version: None,
                 pom_version: String::new(),
                 pom_build: String::new(),
@@ -8285,7 +8287,7 @@ mod tests {
         let mut announce = P2PMessage::Announce {
             node_id: crate::identity::NodeId::from_pubkey(&pubkey).0,
             pubkey: hex::encode(pubkey.as_bytes()),
-            cluster_id: None,
+            net_id: None,
             trust_version: None,
             pom_version: String::new(),
             pom_build: String::new(),

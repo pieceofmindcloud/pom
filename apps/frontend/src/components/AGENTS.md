@@ -198,7 +198,8 @@ Per-file list:
   the mention stays in the message, and `MentionText` draws each `@code` of a
   user message in the history as a chip.
 
-- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`.
+- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`; a long body scrolls in a capped box, and a notice the Chat's Auto-approve answered (`lib/autoApprove.ts`) starts as "Approved automatically".
+- `ChatToolConfirm.tsx` - the Chat's question before a tool that asks first (`lib/toolTrust.ts`), a card above the composer in place of a dialog: the arguments (`readableArgs`, pretty JSON) folded to one line and opened in a `max-h-48` box that scrolls, so the buttons stay on screen; Deny, Run and Always allow (turns Auto-approve on). Tests in `routes/Chat.mcp.test.tsx`.
 - `NoticeAnswer.tsx` - the answer controls shared by the bell and the Chat: one button per option (the `recommended` one marked), toggles plus Send with `multiple`, a text field with `allowText` (the node's `pom.ask_user`); posts `{action}` or `{actions, text}`. Tests in `NoticeAnswer.test.tsx`.
 - `FileViewer.tsx` - the Chat's file viewer: a workspace file in a frame beside
   the conversation (`fixed` full screen on a phone, 45% or 65% wide from `md`),

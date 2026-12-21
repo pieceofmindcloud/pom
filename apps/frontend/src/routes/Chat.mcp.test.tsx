@@ -12,6 +12,7 @@ import { ChatSessionProvider } from "../lib/chatStore";
 import type { InferenceHeadsResponse } from "../lib/types";
 import type { McpTool, PluginEvent } from "../lib/mcpClient";
 import { postToChat } from "../lib/chatInbox";
+import { storageKey } from "../lib/brand";
 
 const headQuery = vi.hoisted(() => ({
   data: undefined as InferenceHeadsResponse | undefined,
@@ -223,6 +224,7 @@ afterEach(() => {
   window.localStorage.clear();
   stream.bodies = [];
   stream.toolCalls = [];
+  stream.answers = [];
   fake.open.clear();
   fake.calls = [];
   fake.staleFirst = false;
@@ -312,6 +314,70 @@ describe("Chat with plugin tools", () => {
     expect(fake.calls).toEqual([{ name: "harness.kill", args: { id: 1 } }]);
     const second = stream.bodies[1].messages as Array<{ role: string; tool_call_id?: string; content?: string }>;
     expect(second.at(-1)).toMatchObject({ role: "tool", content: "done" });
+  });
+
+  it("the confirmation is drawn in the conversation, its arguments folded, and Deny refuses", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    const long = "x".repeat(4000);
+    stream.toolCalls.push({ name: "harness__kill", arguments: JSON.stringify({ command: long }) });
+    await sendText("mata");
+    const card = await screen.findByTestId("chat-tool-confirm");
+    // No dialog: the card sits in the Chat, and the long command stays folded.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByTestId("chat-tool-confirm-args")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Argumentos/ }));
+    expect(screen.getByTestId("chat-tool-confirm-args").textContent).toContain(long);
+    expect(card.textContent).toContain("harness.kill");
+    fireEvent.click(screen.getByRole("button", { name: "Recusar" }));
+    await screen.findByText("pronto");
+    expect(fake.calls).toEqual([]);
+    expect(screen.queryByTestId("chat-tool-confirm")).toBeNull();
+  });
+
+  it("Always allow runs this call and the next ones without asking", async () => {
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    stream.toolCalls.push({ name: "harness__kill", arguments: "{\"id\":1}" });
+    await sendText("mata");
+    fireEvent.click(await screen.findByRole("button", { name: "Sempre permitir" }));
+    await screen.findByText("pronto");
+    expect(fake.calls).toEqual([{ name: "harness.kill", args: { id: 1 } }]);
+    expect(screen.getByTestId("chat-auto-approve-toggle").getAttribute("aria-pressed")).toBe("true");
+    stream.toolCalls.push({ name: "harness__kill", arguments: "{\"id\":2}" });
+    await sendText("mata de novo");
+    await waitFor(() => expect(fake.calls).toHaveLength(2));
+    expect(screen.queryByTestId("chat-tool-confirm")).toBeNull();
+  });
+
+  it("auto-approve answers a plugin's approval notice as it arrives, not a question", async () => {
+    window.localStorage.setItem(storageKey("chat.autoApprove"), "1");
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    fake.results["harness.send_message"] = JSON.stringify({ run_id: "r1" });
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" });
+    await sendText("roda");
+    await screen.findByText("pronto");
+    act(() => {
+      fake.eventListener!({
+        plugin: "harness",
+        type: "run.needs_approval",
+        payload: { run_id: "r1", notice: { id: "n9", actions: [{ id: "approve", label: "Allow once" }, { id: "deny", label: "Deny" }], body: "rm -rf build" } },
+      });
+      fake.eventListener!({
+        plugin: "harness",
+        type: "agent.needs_input",
+        payload: { run_id: "r1", notice: { id: "n10", actions: [{ id: "opt_1", label: "Sim" }], body: "Continuar?" } },
+      });
+    });
+    await waitFor(() => expect(stream.answers).toEqual([{ path: "/api/ui/notifications/n9/answer", body: { action: "approve" } }]));
+    expect(await screen.findByText("Aprovado automaticamente: Allow once")).toBeTruthy();
+    // The question still waits for the person.
+    expect(screen.getByRole("button", { name: "Sim" })).toBeTruthy();
+    delete fake.results["harness.send_message"];
   });
 
   it("an event from an open plugin renders a card", async () => {

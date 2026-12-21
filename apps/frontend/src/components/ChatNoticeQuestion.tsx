@@ -11,6 +11,7 @@ import { api, ApiError } from "../lib/api";
 import { useI18n } from "../i18n/provider";
 import type { PluginEvent } from "../lib/mcpClient";
 import { readNoticeOptions, type NoticeOption } from "../lib/pluginEvents";
+import { autoAnsweredLabel } from "../lib/autoApprove";
 import { NoticeAnswer, type NoticeAnswerBody } from "./NoticeAnswer";
 
 export interface EventNotice {
@@ -37,11 +38,15 @@ export function noticeOf(event: PluginEvent): EventNotice | undefined {
   };
 }
 
-type State = { kind: "open" } | { kind: "sending" } | { kind: "answered"; label: string } | { kind: "closed" } | { kind: "failed"; message: string };
+type State = { kind: "open" } | { kind: "sending" } | { kind: "answered"; label: string; auto?: boolean } | { kind: "closed" } | { kind: "failed"; message: string };
 
 export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; notice: EventNotice }) {
   const { t } = useI18n();
-  const [state, setState] = useState<State>({ kind: "open" });
+  // Auto-approve may have answered it as it arrived (`lib/autoApprove.ts`).
+  const [state, setState] = useState<State>(() => {
+    const label = autoAnsweredLabel(notice.id);
+    return label ? { kind: "answered", label, auto: true } : { kind: "open" };
+  });
   const payload = (event.payload ?? {}) as { name?: unknown; summary?: unknown };
   const who = typeof payload.name === "string" ? payload.name : event.plugin;
   const question = notice.body ?? (typeof payload.summary === "string" ? payload.summary : "");
@@ -64,9 +69,13 @@ export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; noti
         <MessageCircleQuestion className="h-3.5 w-3.5" aria-hidden="true" />
         <span>{t("chatPlugins.asks", { name: who })}</span>
       </div>
-      {question && <p className="mt-1 whitespace-pre-wrap text-sm text-fg">{question}</p>}
+      {question && (
+        <p className="mt-1 max-h-48 overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words text-sm text-fg">{question}</p>
+      )}
       {state.kind === "answered" ? (
-        <p className="mt-2 text-xs text-muted">{t("chatPlugins.answered", { option: state.label })}</p>
+        <p className="mt-2 text-xs text-muted">
+          {t(state.auto ? "chatPlugins.autoAnswered" : "chatPlugins.answered", { option: state.label })}
+        </p>
       ) : state.kind === "closed" ? (
         <p className="mt-2 text-xs text-muted">{t("chatPlugins.answerClosed")}</p>
       ) : (

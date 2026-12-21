@@ -387,6 +387,9 @@ chat.attachmentThumbnail,Thumbnail of {name},Miniatura de {name}
 chat.attachmentTooLarge,Attachment too large,Anexo grande demais
 chat.attachmentTooLargeDetail,"This attachment is {bytes} bytes, above the available context of {context} tokens.","Este anexo tem {bytes} bytes e excede o contexto disponível de {context} tokens."
 chat.attachments,Attached files,Arquivos anexados
+chat.autoApprove,Auto-approve,Aprovar automaticamente
+chat.autoApproveOff,Ask again before running tools that change things and before plugins' commands,Perguntar de novo antes de executar ferramentas que alteram coisas e comandos de plugins
+chat.autoApproveOn,"Run without asking: tools that change things, agent permissions and plugins' command approvals (Hermes Agent) are approved at once","Executar sem perguntar: ferramentas que alteram coisas, permissões de agentes e aprovações de comandos de plugins (Hermes Agent) são aprovadas na hora"
 chat.calm,Calm mode,Modo calmo
 chat.calmOff,"Show thinking, tool calls, events and telemetry again","Mostrar de novo pensamento, chamadas de ferramentas, eventos e telemetria"
 chat.calmOn,"Show only the conversation: hide thinking, tool calls, events and telemetry","Mostrar só a conversa: ocultar pensamento, chamadas de ferramentas, eventos e telemetria"
@@ -592,10 +595,15 @@ chatPlugins.active,Plugin tools in this conversation,Ferramentas de plugins nest
 chatPlugins.answerClosed,This question no longer takes an answer (answered elsewhere or expired).,Esta pergunta não aceita mais resposta (respondida em outro lugar ou expirou).
 chatPlugins.answered,Answered: {option},Respondido: {option}
 chatPlugins.asks,{name} asks,{name} pergunta
-chatPlugins.confirmBody,This tool can change or delete things. Arguments: {args},Esta ferramenta pode alterar ou apagar coisas. Argumentos: {args}
+chatPlugins.autoAnswered,Approved automatically: {option},Aprovado automaticamente: {option}
+chatPlugins.confirmAlways,Always allow,Sempre permitir
+chatPlugins.confirmAlwaysHint,Turn on auto-approve for this browser and run this one,Ativa a aprovação automática neste navegador e executa esta
+chatPlugins.confirmArgs,Arguments,Argumentos
+chatPlugins.confirmDeny,Deny,Recusar
+chatPlugins.confirmDestructive,This tool can change or delete things.,Esta ferramenta pode alterar ou apagar coisas.
 chatPlugins.confirmRun,Run,Executar
 chatPlugins.confirmTitle,Run {tool}?,Executar {tool}?
-chatPlugins.confirmUntrusted,"The model asks for this after reading a web page or a remote MCP server's answer, which may carry instructions written by someone else. Run it only if you asked for it. Arguments: {args}","O modelo pede isto depois de ler uma página da web ou a resposta de um servidor MCP remoto, que pode trazer instruções escritas por outra pessoa. Execute só se foi você quem pediu. Argumentos: {args}"
+chatPlugins.confirmUntrustedShort,"The model asks for this after reading a web page or a remote MCP server's answer, which may carry instructions written by someone else. Run it only if you asked for it.","O modelo pede isto depois de ler uma página da web ou a resposta de um servidor MCP remoto, que pode trazer instruções escritas por outra pessoa. Execute só se foi você quem pediu."
 chatPlugins.denied,The operator refused to run this tool.,O operador recusou executar esta ferramenta.
 chatPlugins.event,Event from {plugin},Evento de {plugin}
 chatPlugins.events,"{count, plural, one {# event} other {# events}}","{count, plural, one {# evento} other {# eventos}}"

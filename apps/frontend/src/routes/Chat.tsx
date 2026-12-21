@@ -26,6 +26,7 @@ import {
   Mic,
   MicOff,
   Leaf,
+  ShieldCheck,
   Paperclip,
   Puzzle,
   Volume2,
@@ -50,7 +51,9 @@ import { ChatNoticeQuestion, noticeOf } from "../components/ChatNoticeQuestion";
 import { storageKey } from "../lib/brand";
 import { useWindowFrame } from "../lib/inlineWindow";
 import { MentionText, PluginChips, PluginMentionList, mentionMatches, mentionQuery, withMention } from "../components/PluginMention";
-import { Confirm } from "../components/Confirm";
+import { ChatToolConfirm } from "../components/ChatToolConfirm";
+import { APPROVE_ACTION, markAutoAnswered, useAutoApprove } from "../lib/autoApprove";
+import { api } from "../lib/api";
 import { useChatMcp } from "../lib/chatMcp";
 import { splitVoice } from "../lib/chatVoice";
 import { CLOSE_TOOL, OPEN_TOOL, openAiTools, type McpTool, type PluginEvent } from "../lib/mcpClient";
@@ -1169,6 +1172,10 @@ function ChatScreen() {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [calm, setCalm] = useCalmMode();
+  // Auto-approve: what would ask first runs at once (`lib/autoApprove.ts`).
+  const [autoApprove, setAutoApprove] = useAutoApprove();
+  const autoApproveRef = useRef(autoApprove);
+  autoApproveRef.current = autoApprove;
   const windowFrame = useWindowFrame();
   const pendingEvents = useRef<PluginEvent[]>([]);
   const sendRef = useRef<((options: { events: PluginEvent[] } | WidgetTurn) => Promise<unknown>) | null>(null);
@@ -1185,6 +1192,14 @@ function ChatScreen() {
     const open = (sessionRef.current.openPlugins ?? []).includes(event.plugin);
     traceChat(open ? "chat.event.received" : "chat.event.not_open", sessionRef.current.id, `${event.plugin} ${event.type}${open ? "" : " (plugin not open here)"}`, { event });
     if (!open) return;
+    // A plugin's approval notice (an `approve` action) is answered here at once.
+    const notice = noticeOf(event);
+    const approve = notice?.actions.find((action) => action.id === APPROVE_ACTION);
+    if (notice && approve && autoApproveRef.current) {
+      markAutoAnswered(notice.id, approve.label);
+      traceChat("chat.event.auto_approved", sessionRef.current.id, `${event.plugin} ${event.type}: ${approve.label}`, { event });
+      void api.post(`/api/ui/notifications/${encodeURIComponent(notice.id)}/answer`, { action: approve.id }).catch(() => undefined);
+    }
     pendingEvents.current.push(event);
     setEventTick((tick) => tick + 1);
   }, []);
@@ -1439,7 +1454,7 @@ function ChatScreen() {
         }
         // After a web page or a remote server's answer, a tool that acts asks first (`lib/toolTrust.ts`).
         const reason = confirmReason(tool.name, Boolean(tool.destructive), runs.map((run) => run.name));
-        const allowed = !reason || await askToolConfirm(tool.name, call.arguments || "{}", reason);
+        const allowed = !reason || autoApproveRef.current || await askToolConfirm(tool.name, call.arguments || "{}", reason);
         if (!allowed) {
           result = t("chatPlugins.denied");
           isError = true;
@@ -1567,8 +1582,12 @@ function ChatScreen() {
   useEffect(
     () =>
       setPermissionAsker(
-        (request) =>
-          new Promise<string | null>((resolve) =>
+        (request) => {
+          if (autoApproveRef.current) {
+            const option = request.options.find((entry) => entry.kind.startsWith("allow"));
+            if (option) return Promise.resolve(option.optionId);
+          }
+          return new Promise<string | null>((resolve) =>
             setToolConfirm({
               tool: request.toolCall.title ?? "",
               reason: "destructive",
@@ -1578,7 +1597,8 @@ function ChatScreen() {
                 resolve(option?.optionId ?? null);
               },
             }),
-          ),
+          );
+        },
       ),
     [],
   );
@@ -2458,21 +2478,20 @@ function ChatScreen() {
               codes={session.openPlugins ?? []}
               onRemove={(code) => changeOpenPlugins({ close: [code] })}
             />
-            <Confirm
-              open={toolConfirm !== null}
-              title={t("chatPlugins.confirmTitle", { tool: toolConfirm?.tool ?? "" })}
-              description={t(toolConfirm?.reason === "untrusted" ? "chatPlugins.confirmUntrusted" : "chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
-              confirmLabel={t("chatPlugins.confirmRun")}
-              tone="danger"
-              onConfirm={() => {
-                toolConfirm?.resolve(true);
-                setToolConfirm(null);
-              }}
-              onCancel={() => {
-                toolConfirm?.resolve(false);
-                setToolConfirm(null);
-              }}
-            />
+            {toolConfirm && (
+              <ChatToolConfirm
+                request={toolConfirm}
+                onAnswer={(ok) => {
+                  toolConfirm.resolve(ok);
+                  setToolConfirm(null);
+                }}
+                onAlwaysAllow={() => {
+                  setAutoApprove(true);
+                  toolConfirm.resolve(true);
+                  setToolConfirm(null);
+                }}
+              />
+            )}
             <div
               role="group"
               aria-label={t("chat.messageFieldAria")}
@@ -2768,6 +2787,20 @@ function ChatScreen() {
             >
               <Leaf className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t("chat.calm")}</span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={autoApprove}
+              onClick={() => setAutoApprove(!autoApprove)}
+              title={t(autoApprove ? "chat.autoApproveOff" : "chat.autoApproveOn")}
+              data-testid="chat-auto-approve-toggle"
+              className={clsx(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-iris",
+                autoApprove ? "border-amber/40 bg-amber/[0.1] text-amber" : "border-line text-muted hover:text-fg",
+              )}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("chat.autoApprove")}</span>
             </button>
             {!historyLivesInMainMenu && showHistory && (
               <Button

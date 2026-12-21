@@ -100,12 +100,13 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
+- `autoApprove.ts` - the Chat's Auto-approve, kept per browser like Calm mode (`useAutoApprove`, `readAutoApprove`): with it on, a tool that would ask runs at once, an ACP permission request is allowed and a plugin notice with an `approve` action is answered as it arrives; `markAutoAnswered`/`autoAnsweredLabel` let `ChatNoticeQuestion` draw that notice as already answered.
 - `toolTrust.ts` - the prompt injection guard of the Chat's tool rounds:
   `readsOutside` (`pom.fetch`, `pom.web_search`, `mcp-*`) and
   `confirmReason(name, destructive, earlier)`: `destructive`, or `untrusted`
   for a tool that acts after the reply read outside text (read-only `pom.*`
-  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person with
-  `chatPlugins.confirmUntrusted`. Test: `toolTrust.test.ts`.
+  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person in
+  `components/ChatToolConfirm.tsx` (`chatPlugins.confirmUntrustedShort`). Test: `toolTrust.test.ts`.
 - `fileViewer.ts` - the Chat's file viewer: `FileOpenContext` (provided by
   `routes/Chat.tsx`, read by `components/Markdown.tsx`), `looksLikeFile` (a
   path or name with a known extension, never a web address),

@@ -1364,7 +1364,7 @@ offers it (`configOptions`, category `model`), and Think maps to a
 What comes back is folded by the pure reducer (`lib/acp/session.ts`) and
 written into the reply (`replyOf`): the agent's text as the answer, thoughts
 and plans as reasoning, tool calls as tool runs. A permission request uses the
-Chat's tool confirmation dialog (allow picks the first `allow*` option, refuse
+Chat's tool confirmation card (allowed at once with Auto-approve on; allow picks the first `allow*` option, refuse
 the first `reject*`). The agent's earlier sessions (`session/list`) that this
 browser does not hold appear in the conversation list as "<agent> session";
 opening one loads its replayed history into a local conversation

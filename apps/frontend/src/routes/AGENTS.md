@@ -91,11 +91,9 @@ Per-file list:
   secure context (HTTPS or localhost), since POM serves plain HTTP by default.
   The list and the open lobbies use the shared `Tabs` (as Network Chat), with
   a close button per lobby tab (`TabItem.onClose`). The join action reads
-  "Talk". "Share" (own network) and "Add network" both open
-  `TrustTransferGuide` (`../components/`), one animated diagram of the trust
-  file going from a machine of the network to the other machine, with "You
-  are here" on the operator's side; the download or the file picker is its
-  primary button. The country, city, distance radius and order go
+  "Talk". "Share" (own network) downloads the network's signed card
+  (`GET /api/ui/network/card`, re-signed first when a setting it carries
+  changed) and "Add network" opens the file picker. The country, city, distance radius and order go
   to the node as query parameters, and any change returns to page 1; the
   country and city options come from the answer. **No IP is shown**:
   reachability comes from `usePublicLocator` (`lib/publicLocator.ts`), which
@@ -117,13 +115,13 @@ Per-file list:
   nothing the row already shows. Its footer (`network-panel-actions`) holds
   the actions: "Quick setup" (see below), "Ask to join" and "Lobby" for
   another network (closed ones only get the lobby), "Leave network" for a
-  member, "More details", the trust document export (own network only) and,
+  member, "More details", the card export (own network only) and,
   for an imported network, remove, and "Timeline" (`network-panel-timeline`,
   any row but a demonstration visitor's) opening
   `../components/NetworkJournal.tsx` for the row's fingerprint, which is the
   network id. "More details" opens
   `PublicNetworkDetails`, a `Modal size="full"` with every field, technical
-  ones (fingerprint, publisher key, relays, trust document) included.
+  ones (fingerprint, publisher key, relays, the network card) included.
   A lobby opens in place of the list and the page header (`LobbyChat
   layout="page"`, no back button). A network whose Chat is off
   (`lobby_chat` false) has nothing to talk in: "Ask to join" opens the
@@ -154,9 +152,9 @@ Per-file list:
   page, outside the order but filtered here by the same search (accents
   folded), country, city and radius: this machine's network
   ("own") and the networks imported here ("custom", amber band). The node
-  leaves both out of the known list. "Add network" reads a JSON file and posts
-  its text to `/api/ui/networks/custom`; only the own network's row exports
-  `trust_document` as `<name>-trust.json`. A network with an empty `accepted_enrollments` is
+  leaves both out of the known list. "Add network" reads a card file and posts
+  it as `{card}` to `/api/ui/networks/custom`; only the own network's row
+  exports its card. A network with an empty `accepted_enrollments` is
   marked closed and can still be talked to. A network with `public_stats`
   that this node is not in gets its nodes, VRAM and models from
   `usePublicStats` (`../lib/publicStats`).
@@ -958,20 +956,8 @@ other Chat test files mock `McpClient.connect` to fail at once.
   `POST /admin/nodes/:id/promote-admin`.
 - `AdminAuthority.tsx` - Admin authority screen backed by
   `GET /api/ui/network/admin-authority`. It shows the principal, secondary
-  administrators, promotion chain and resignation eligibility. Its mutations
-  are isolated in `lib/adminAuthority.ts`; pending principal-transfer offers
-  are answered by `Notifications`.
-- `TrustAnchor.tsx` - the machine's trust root and the two sides of anchoring
-  the authority, behind `GET/POST /api/ui/network/trust-anchor`. It shows the
-  anchor's fingerprint in groups of eight with a copy button, and the state
-  **anchored** or **to anchor** at a glance. On a node still without a root, it shows the
-  form that pastes the signed chain, computes the fingerprint and keeps the
-  explicit confirmation of the check through the trusted channel. Outside loopback the form gives way to the
-  explanation; the decision stays with the server, which returns a stable `reason`
-  (`not_loopback`, `already_anchored`, `invalid_document`,
-  `fingerprint_mismatch`, `install_failed`) so the screen translates the refusal
-  instead of repeating the server's text. It lives outside the profile gate - see
-  the file's header and `lib/access.ts`. Test: `TrustAnchor.test.tsx`.
+  administrators and promotion chain; there is no principal transfer or
+  resignation. Its mutations are isolated in `lib/adminAuthority.ts`.
 - `Providers.tsx` - Settings -> Providers (`/config/providers`): one card per
   commercial model provider (key input, Save, "Get a key" link to its
   `keys_url`; once saved only `•••• last4`, Change, Remove; `needs_reentry`

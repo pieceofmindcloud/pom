@@ -109,7 +109,7 @@ const networks = [
     fingerprint: "fingerprint-curitiba",
     lobby_chat: true,
     publisher_key: "pk:curitiba",
-    trust_document: "{}",
+    card: {},
     organization: "Equipe Sul",
     description: "# Rede para colaborar\n\n**Bem-vindos**",
     rules: "- Respeite os peers",
@@ -128,7 +128,7 @@ const networks = [
     fingerprint: "fingerprint-sao-paulo",
     lobby_chat: true,
     publisher_key: "pk:sao-paulo",
-    trust_document: "{}",
+    card: {},
     organization: "Equipe Sudeste",
     description: "",
     rules: "",
@@ -147,7 +147,7 @@ const networks = [
     fingerprint: "fingerprint-lisboa",
     lobby_chat: true,
     publisher_key: "pk:lisboa",
-    trust_document: "{}",
+    card: {},
     organization: "Equipe Europa",
     description: "",
     rules: "",
@@ -434,8 +434,8 @@ describe("PublicNetworks", () => {
     const actions = within(panel).getByTestId("network-panel-actions");
     expect(within(actions).getByRole("button", { name: "Pedir para entrar" })).toBeTruthy();
     expect(within(actions).getByRole("button", { name: "Lobby" })).toBeTruthy();
-    // Another network's trust document is not offered for download.
-    expect(within(actions).queryByRole("button", { name: "Documento de confiança" })).toBeNull();
+    // Another network's card is not offered for download.
+    expect(within(actions).queryByRole("button", { name: "Cartão da rede" })).toBeNull();
     expect(screen.getByTestId("network-row-fingerprint-curitiba").getAttribute("aria-selected")).toBe("true");
     // Keys and fingerprints are for the full view, not for reading at a glance.
     expect(within(panel).queryByText("fingerprint-curitiba")).toBeNull();
@@ -467,7 +467,7 @@ describe("PublicNetworks", () => {
   });
 
   it("offers the principal a quick setup of its network while discovery is off, and publishes it", async () => {
-    const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own", trust_document: "{}" };
+    const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own", card: {} };
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
@@ -702,16 +702,12 @@ describe("PublicNetworks", () => {
     await waitFor(() => expect(mocks.knownRequests.some((path) => path.includes("q=lisboa"))).toBe(true));
   });
 
-  it("explains how to add a network before choosing the file", async () => {
+  it("opens the file picker from Add network", async () => {
     render(<LocaleProvider initialLocale="en"><PublicNetworks /></LocaleProvider>);
     await screen.findByText("Rede Curitiba");
     const input = screen.getByTestId("network-import-file") as HTMLInputElement;
     const pick = vi.spyOn(input, "click").mockImplementation(() => {});
     fireEvent.click(screen.getByRole("button", { name: "Add network" }));
-    const dialog = await screen.findByRole("dialog", { name: "Add a network" });
-    expect(within(dialog).getByText(/click Share on that network/)).toBeTruthy();
-    expect(pick).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Choose file" }));
     expect(pick).toHaveBeenCalledTimes(1);
     pick.mockRestore();
   });
@@ -967,13 +963,14 @@ describe("PublicNetworks", () => {
   });
 
   it("keeps this machine's network and the imported ones on top, apart from the public ones", async () => {
-    const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own", trust_document: "{\"own\":true}" };
-    const custom = { ...networks[1], fingerprint: "fingerprint-custom", name: "Rede privada", publisher_key: "pk:custom", discovered_via: "custom", trust_document: "{\"custom\":true}" };
+    const own = { ...networks[2], fingerprint: "fingerprint-own", name: "Minha rede", publisher_key: "pk:own", card: { own: true } };
+    const custom = { ...networks[1], fingerprint: "fingerprint-custom", name: "Rede privada", publisher_key: "pk:custom", discovered_via: "custom", card: { custom: true } };
     let pinned = { own: { network: own, listing: "private" }, custom: [{ network: custom, listing: "private" }] };
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve(networks);
       if (path === "/api/ui/networks/pinned") return Promise.resolve(pinned);
       if (path.startsWith("/api/public/networks/locate?")) return Promise.resolve({ reachability: "direct", relays: 0 });
+      if (path === "/api/ui/network/card") return Promise.resolve({ filename: "minha-rede-card.json", card: { own: true } });
       return Promise.reject(new Error("no local network"));
     });
     mocks.del.mockImplementation(() => {
@@ -1006,24 +1003,20 @@ describe("PublicNetworks", () => {
     fireEvent.change(screen.getByLabelText("Country"), { target: { value: "" } });
     await screen.findByText("Rede privada");
 
-    // Only this machine's own network exports its trust document: that is
-    // the one worth handing to another machine.
-    expect(within(screen.getByTestId("network-row-fingerprint-custom")).queryByRole("button", { name: "Export the trust document of Rede privada" })).toBeNull();
+    // Only this machine's own network exports its card: that is the one
+    // worth handing to another machine.
+    expect(within(screen.getByTestId("network-row-fingerprint-custom")).queryByRole("button", { name: "Export the card of Rede privada" })).toBeNull();
     const blobs: Blob[] = [];
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => { blobs.push(blob); return "blob:x"; }, revokeObjectURL: () => {} }));
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     // The share action says what it does, not only an icon.
-    expect(within(screen.getByTestId("network-row-fingerprint-own")).getByRole("button", { name: "Export the trust document of Minha rede" }).textContent).toContain("Share");
-    fireEvent.click(within(screen.getByTestId("network-row-fingerprint-own")).getByRole("button", { name: "Export the trust document of Minha rede" }));
-    // Share explains the trip first; the file is downloaded from the dialog.
-    const shareDialog = await screen.findByRole("dialog", { name: "Share this network" });
-    expect(within(shareDialog).getByTestId("trust-transfer-diagram")).toBeTruthy();
-    expect(within(shareDialog).getByText(/Add network and choose the file/)).toBeTruthy();
-    expect(click).not.toHaveBeenCalled();
-    fireEvent.click(within(shareDialog).getByRole("button", { name: "Download file" }));
-    expect(click).toHaveBeenCalledTimes(1);
-    // jsdom's Blob cannot be read back; its size is the document's.
-    expect(blobs[0].size).toBe("{\"own\":true}".length);
+    expect(within(screen.getByTestId("network-row-fingerprint-own")).getByRole("button", { name: "Export the card of Minha rede" }).textContent).toContain("Share");
+    fireEvent.click(within(screen.getByTestId("network-row-fingerprint-own")).getByRole("button", { name: "Export the card of Minha rede" }));
+    // The node's own card, signed again when a setting it carries changed.
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    expect(mocks.get.mock.calls.some(([path]) => path === "/api/ui/network/card")).toBe(true);
+    // jsdom's Blob cannot be read back; its size is the card's.
+    expect(blobs[0].size).toBe(JSON.stringify({ own: true }, null, 2).length);
     click.mockRestore();
 
     // The filter remounted the row.
@@ -1033,7 +1026,7 @@ describe("PublicNetworks", () => {
     expect(mocks.del).toHaveBeenCalledWith("/api/ui/networks/custom/fingerprint-custom");
   });
 
-  it("adds a private network from a trust document file", async () => {
+  it("adds a network from its card file", async () => {
     const custom = { ...networks[1], fingerprint: "fingerprint-custom", name: "Rede privada", publisher_key: "pk:custom", discovered_via: "custom" };
     let pinned: { own: null; custom: { network: typeof custom; listing: string }[] } = { own: null, custom: [] };
     mocks.get.mockImplementation((path: string) => {
@@ -1050,11 +1043,11 @@ describe("PublicNetworks", () => {
     await screen.findByText("No networks found");
     expect(screen.getByRole("button", { name: "Add network" })).toBeTruthy();
 
-    const file = new File(["{\"anchor\":{}}"], "rede-trust.json", { type: "application/json" });
-    Object.defineProperty(file, "text", { value: () => Promise.resolve("{\"anchor\":{}}") });
+    const file = new File(["{\"key\":\"pk\"}"], "rede-card.json", { type: "application/json" });
+    Object.defineProperty(file, "text", { value: () => Promise.resolve("{\"key\":\"pk\"}") });
     fireEvent.change(screen.getByTestId("network-import-file"), { target: { files: [file] } });
     await screen.findByText("Rede privada");
-    expect(mocks.post).toHaveBeenCalledWith("/api/ui/networks/custom", { trust_document: "{\"anchor\":{}}" });
+    expect(mocks.post).toHaveBeenCalledWith("/api/ui/networks/custom", { card: { key: "pk" } });
   });
 
   it("lists the networks on this LAN apart and opens a lobby with the one picked", async () => {

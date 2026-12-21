@@ -133,7 +133,6 @@ describe("navForProfile", () => {
       "/config/network/participants",
       "/config/my-machine",
       "/config/administration",
-      "/config/sharing",
       "/config/keys/api",
     ]);
     expect(network?.children?.map((child) => child.labelKey)).toEqual([
@@ -141,7 +140,6 @@ describe("navForProfile", () => {
       "nav.networkParticipants",
       "nav.myMachine",
       "nav.administrators",
-      "nav.sharing",
       "nav.apiKeys",
     ]);
     expect(settings?.children?.map((child) => child.to)).toEqual([
@@ -174,15 +172,6 @@ describe("navForProfile", () => {
     ]);
   });
 
-  it("offers sharing to the three profiles", () => {
-    for (const profile of ["admin", "worker", "visitor"] as const) {
-      const destinations = navForProfile(profile).flatMap((section) => [
-        section.to,
-        ...(section.children ?? []).map((child) => child.to),
-      ]);
-      expect(destinations).toContain("/config/sharing");
-    }
-  });
 
   /** Filtering must not rewrite `NAV`: the other profile's menu would come out pruned. */
   it("does not modify the source table", () => {

@@ -54,7 +54,6 @@ import { isFinishedTransfer, isWorthNotifying } from "../lib/transferStatus";
 import { dismissJob, markJobsSeen, readDismissedJobs, readSeenJobs, recentlyFinishedJobs } from "../lib/finishedJobs";
 import { transferHash, transferTitle } from "../lib/transferLabel";
 import type {
-  AdminTransferOffer,
   NetworkOffer,
   TransferJob,
   TransferOffer,
@@ -184,12 +183,6 @@ function Row({
   );
 }
 
-type AuthorityOffer = AdminTransferOffer;
-
-function isAuthorityOffer(offer: NetworkOffer): offer is AuthorityOffer {
-  return offer.kind === "principal_transfer";
-}
-
 function isSliceOffer(offer: NetworkOffer): offer is TransferOffer {
   return !offer.kind || offer.kind === "slice";
 }
@@ -308,7 +301,6 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   const moving = (transfers.data?.jobs ?? []).filter((transfer) => isWorthNotifying(transfer));
   const waiting = offers.data?.offers ?? [];
   const sliceOffers = waiting.filter(isSliceOffer);
-  const authorityOffers = waiting.filter(isAuthorityOffer);
   // Plugin questions (`notification.confirm`): wait here like an
   // offer, and the answer goes back to the window of the plugin that asked.
   const pluginConfirms = usePendingPluginConfirms();
@@ -386,15 +378,8 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
   async function answerOffer(offer: NetworkOffer, accept: boolean) {
     try {
       await api.post(`/api/transfer/offers/${offer.id}/${accept ? "accept" : "reject"}`);
-      const kind = offer.kind ?? "slice";
       toast.success(
-        accept
-          ? kind === "principal_transfer"
-            ? t("notifications.principalTransferAccepted")
-            : t("notifications.transferStarted")
-          : kind === "principal_transfer"
-            ? t("notifications.principalTransferRejected")
-            : t("notifications.offerRejected"),
+        accept ? t("notifications.transferStarted") : t("notifications.offerRejected"),
       );
       void offers.refetch();
       void transfers.refetch();
@@ -791,60 +776,9 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
                 />
               ))}
 
-              {authorityOffers.map((offer) => {
-                const pending = isPendingOffer(offer);
-                return (
-                  <Row
-                    key={offer.id}
-                    icon={<Inbox className="h-3.5 w-3.5" />}
-                    title={
-                      pending
-                        ? t("notifications.principalTransferTitle")
-                        : offer.status === "accepted"
-                          ? t("notifications.principalTransferAccepted")
-                          : t("notifications.principalTransferRejected")
-                    }
-                    detail={
-                      pending
-                        ? t("notifications.principalTransferDetail", { host: offer.from_host })
-                        : offer.status === "accepted"
-                          ? t("notifications.principalTransferAcceptedDetail", { host: offer.from_host })
-                          : t("notifications.principalTransferRejectedDetail", { host: offer.from_host })
-                    }
-                    tone="iris"
-                    footer={
-                      pending ? (
-                        <>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            icon={<Check className="h-3.5 w-3.5" />}
-                            onClick={() => void answerOffer(offer, true)}
-                          >
-                            {t("notifications.accept")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            icon={<X className="h-3.5 w-3.5" />}
-                            onClick={() => void answerOffer(offer, false)}
-                          >
-                            {t("notifications.reject")}
-                          </Button>
-                        </>
-                      ) : undefined
-                    }
-                  />
-                );
-              })}
             </div>
 
             <div className="flex items-center gap-1 border-t border-line px-2 py-1.5">
-              {authorityOffers.length > 0 && (
-                <button onClick={() => go("/config/administration")} className="rounded-md px-2 py-1 text-[0.8rem] text-muted transition-colors hover:bg-line/40 hover:text-fg">
-                  {t("notifications.viewAdministration")}
-                </button>
-              )}
               <button type="button" className={footerIcon} onClick={() => go("/transfers")} aria-label={t("notifications.allTransfers")} title={t("notifications.allTransfers")}>
                 <ArrowLeftRight className="h-4 w-4" />
               </button>

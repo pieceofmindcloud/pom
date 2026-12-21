@@ -15,7 +15,6 @@ import { Markdown } from "../components/Markdown";
 import { MissingPiece } from "../components/MissingPiece";
 import { ADMISSION_LABELS, ENROLLMENT_ICONS, LISTING_ICONS, LISTING_LABELS, NetworkQuickSetup } from "../components/NetworkQuickSetup";
 import { Badge, Button, ErrorState, IconTip, Input, Select, Skeleton, Tabs } from "../components/ui";
-import { TrustTransferGuide, type TrustTransferDirection } from "../components/TrustTransferGuide";
 import { api } from "../lib/api";
 import { storageKey } from "../lib/brand";
 import { since } from "../lib/format";
@@ -46,7 +45,8 @@ interface PublicNetwork {
   /** `pk:` key of the principal that publishes the network. Found by that key, never by IP. */
   publisher_key: string;
   relay_hints?: string[];
-  trust_document: string;
+  /** The network's signed card: its key, name and public settings. */
+  card: unknown;
   organization: string;
   description: string;
   rules: string;
@@ -183,7 +183,6 @@ export function PublicNetworks() {
   // "Do not show again" on the discovery-off card; the quick setup stays in the tab row.
   const [offCardDismissed, setOffCardDismissed] = useState(readOffCardDismissed);
   // "Share" and "Add network" explain the trust file's trip before acting.
-  const [guide, setGuide] = useState<{ direction: TrustTransferDirection; network?: PublicNetwork } | null>(null);
   // The browser hands out its location only on HTTPS or localhost; POM runs on plain HTTP by default.
   const canLocate = typeof window !== "undefined" && window.isSecureContext === true && typeof navigator !== "undefined" && Boolean(navigator.geolocation);
   const narrow = useNarrowScreen();
@@ -243,7 +242,7 @@ export function PublicNetworks() {
     if (!file) return;
     setImporting(true);
     try {
-      const imported = await api.post<PinnedNetwork>("/api/ui/networks/custom", { trust_document: await file.text() });
+      const imported = await api.post<PinnedNetwork>("/api/ui/networks/custom", { card: JSON.parse(await file.text()) });
       await loadPinned();
       setKnownVersion((value) => value + 1);
       toast.success(t("publicNetworks.importDone"), imported.network.name || imported.network.cluster_id);
@@ -253,6 +252,11 @@ export function PublicNetworks() {
       setImporting(false);
       if (importInput.current) importInput.current.value = "";
     }
+  }
+
+  /** Only this machine's own network offers Share: its card is the one to hand over. */
+  function shareCard() {
+    void exportCard().catch((reason) => toast.fromError(t("publicNetworks.exportFailed"), reason));
   }
 
   async function removeCustom() {
@@ -541,7 +545,7 @@ export function PublicNetworks() {
   function openLanLobby(network: LanNetwork) {
     openLobby({
       cluster_id: network.key, name: network.name, fingerprint: network.key, publisher_key: network.key,
-      trust_document: "", organization: "", description: "", rules: "", channels: "",
+      card: null, organization: "", description: "", rules: "", channels: "",
       country_code: "", country_name: "", city: "", geo_label: "", admission: "ask",
       lobby_chat: true, location: null, discovered_via: "lan",
     }, true);
@@ -616,8 +620,8 @@ export function PublicNetworks() {
       : rows.length === 0
         ? <div className="px-5 py-12 text-center"><Globe2 className="mx-auto h-7 w-7 text-faint" /><p className="mt-3 text-sm font-medium text-fg">{t(filtering ? "publicNetworks.noMatches" : "publicNetworks.emptyTitle")}</p><p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-muted">{t(filtering ? "publicNetworks.noMatchesDetail" : "publicNetworks.emptyDetail")}</p></div>
         : narrow
-          ? <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"><ul className="divide-y divide-line">{rows.map((row) => { const { network, kind } = row; const isLocal = kind === "own"; return <NetworkRow layout="card" key={`${network.cluster_id}:${network.fingerprint}`} network={network} kind={kind} visibility={row.visibility} selected={selectedRow?.network.fingerprint === network.fingerprint} cachedSince={kind === "public" && liveFingerprints && !liveFingerprints.has(network.fingerprint) ? row.lastSeenAt : undefined} onExport={() => setGuide({ direction: "share", network })} onRemove={() => setRemoveTarget(network)} distance={distanceKm(network.location, viewerLocation)} latency={isLocal ? undefined : latencies[network.publisher_key]} stats={isLocal ? metrics : null} membership={membershipOf(kind)} leaving={leaving} onLeave={() => setLeaveConfirm(true)} onChat={() => openLobby(network, network.accepted_enrollments?.length !== 0)} onQuickSetup={isLocal && canQuickSetup ? () => setQuickSetupOpen(true) : undefined} onSelect={() => setSelected(row)} t={t} refreshKey={reachabilityRefreshKey} />; })}</ul>{discoveryOffCard}</div>
-          : <div className="min-h-0 flex-1 overflow-auto"><table className="min-w-[960px] w-full border-collapse text-left text-xs"><thead className="sticky top-0 z-10 bg-raised text-[0.66rem] uppercase tracking-[0.12em] text-faint"><tr>{[t("publicNetworks.name"), t("publicNetworks.location"), `${t("publicNetworks.reach")} · ${t("publicNetworks.latency")}`, `${t("publicNetworks.nodes")} · ${t("publicNetworks.vram")}`, t("publicNetworks.models"), "", t("publicNetworks.action")].map((column, index, all) => <th key={column || "accepting"} className={`border-b border-line px-4 py-3 font-medium ${index === all.length - 1 ? "text-right" : ""}`}>{column || <span className="sr-only">{t("publicNetworks.accepting")}</span>}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map((row) => { const { network, kind } = row; const isLocal = kind === "own"; return <NetworkRow key={`${network.cluster_id}:${network.fingerprint}`} network={network} kind={kind} visibility={row.visibility} selected={selectedRow?.network.fingerprint === network.fingerprint} cachedSince={kind === "public" && liveFingerprints && !liveFingerprints.has(network.fingerprint) ? row.lastSeenAt : undefined} onExport={() => setGuide({ direction: "share", network })} onRemove={() => setRemoveTarget(network)} distance={distanceKm(network.location, viewerLocation)} latency={isLocal ? undefined : latencies[network.publisher_key]} stats={isLocal ? metrics : null} membership={membershipOf(kind)} leaving={leaving} onLeave={() => setLeaveConfirm(true)} onChat={() => openLobby(network, network.accepted_enrollments?.length !== 0)} onQuickSetup={isLocal && canQuickSetup ? () => setQuickSetupOpen(true) : undefined} onSelect={() => setSelected(row)} t={t} refreshKey={reachabilityRefreshKey} />; })}</tbody></table>{discoveryOffCard}</div>;
+          ? <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"><ul className="divide-y divide-line">{rows.map((row) => { const { network, kind } = row; const isLocal = kind === "own"; return <NetworkRow layout="card" key={`${network.cluster_id}:${network.fingerprint}`} network={network} kind={kind} visibility={row.visibility} selected={selectedRow?.network.fingerprint === network.fingerprint} cachedSince={kind === "public" && liveFingerprints && !liveFingerprints.has(network.fingerprint) ? row.lastSeenAt : undefined} onExport={shareCard} onRemove={() => setRemoveTarget(network)} distance={distanceKm(network.location, viewerLocation)} latency={isLocal ? undefined : latencies[network.publisher_key]} stats={isLocal ? metrics : null} membership={membershipOf(kind)} leaving={leaving} onLeave={() => setLeaveConfirm(true)} onChat={() => openLobby(network, network.accepted_enrollments?.length !== 0)} onQuickSetup={isLocal && canQuickSetup ? () => setQuickSetupOpen(true) : undefined} onSelect={() => setSelected(row)} t={t} refreshKey={reachabilityRefreshKey} />; })}</ul>{discoveryOffCard}</div>
+          : <div className="min-h-0 flex-1 overflow-auto"><table className="min-w-[960px] w-full border-collapse text-left text-xs"><thead className="sticky top-0 z-10 bg-raised text-[0.66rem] uppercase tracking-[0.12em] text-faint"><tr>{[t("publicNetworks.name"), t("publicNetworks.location"), `${t("publicNetworks.reach")} · ${t("publicNetworks.latency")}`, `${t("publicNetworks.nodes")} · ${t("publicNetworks.vram")}`, t("publicNetworks.models"), "", t("publicNetworks.action")].map((column, index, all) => <th key={column || "accepting"} className={`border-b border-line px-4 py-3 font-medium ${index === all.length - 1 ? "text-right" : ""}`}>{column || <span className="sr-only">{t("publicNetworks.accepting")}</span>}</th>)}</tr></thead><tbody className="divide-y divide-line">{rows.map((row) => { const { network, kind } = row; const isLocal = kind === "own"; return <NetworkRow key={`${network.cluster_id}:${network.fingerprint}`} network={network} kind={kind} visibility={row.visibility} selected={selectedRow?.network.fingerprint === network.fingerprint} cachedSince={kind === "public" && liveFingerprints && !liveFingerprints.has(network.fingerprint) ? row.lastSeenAt : undefined} onExport={shareCard} onRemove={() => setRemoveTarget(network)} distance={distanceKm(network.location, viewerLocation)} latency={isLocal ? undefined : latencies[network.publisher_key]} stats={isLocal ? metrics : null} membership={membershipOf(kind)} leaving={leaving} onLeave={() => setLeaveConfirm(true)} onChat={() => openLobby(network, network.accepted_enrollments?.length !== 0)} onQuickSetup={isLocal && canQuickSetup ? () => setQuickSetupOpen(true) : undefined} onSelect={() => setSelected(row)} t={t} refreshKey={reachabilityRefreshKey} />; })}</tbody></table>{discoveryOffCard}</div>;
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
@@ -631,7 +635,7 @@ export function PublicNetworks() {
           label={t("publicNetworks.openLobbies")}
           className="shrink-0"
           actions={!activeLobby && <>
-            {!demo && <Button size="sm" variant="primary" loading={importing} aria-label={t("publicNetworks.add")} title={t("publicNetworks.addDetail")} onClick={() => setGuide({ direction: "add" })} icon={<Plus className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("publicNetworks.add")}</span></Button>}
+            {!demo && <Button size="sm" variant="primary" loading={importing} aria-label={t("publicNetworks.add")} title={t("publicNetworks.addDetail")} onClick={() => importInput.current?.click()} icon={<Plus className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("publicNetworks.add")}</span></Button>}
             {canQuickSetup && <Button size="sm" variant="primary" aria-label={t("quickSetup.action")} title={t("quickSetup.action")} onClick={() => setQuickSetupOpen(true)} icon={<WandSparkles className="h-3.5 w-3.5" />}><span className="hidden sm:inline">{t("quickSetup.action")}</span></Button>}
             {/* The map's switch, in the top bar where it is seen, highlighted while the map is on. */}
             <Button
@@ -830,7 +834,7 @@ export function PublicNetworks() {
             onExpand={() => setDetailsOpen(true)}
             onLobby={(focusAdmission) => openLobby(selectedRow.network, focusAdmission)}
             onLeave={() => setLeaveConfirm(true)}
-            onExport={() => setGuide({ direction: "share", network: selectedRow.network })}
+            onExport={shareCard}
             onRemove={() => setRemoveTarget(selectedRow.network)}
             onQuickSetup={selectedRow.kind === "own" && canQuickSetup ? () => setQuickSetupOpen(true) : undefined}
             localStats={metrics}
@@ -856,17 +860,6 @@ export function PublicNetworks() {
           void refreshLive();
         }}
         t={t}
-      />
-      <TrustTransferGuide
-        direction={guide?.direction ?? null}
-        open={guide !== null}
-        busy={importing}
-        onClose={() => setGuide(null)}
-        onAction={() => {
-          if (guide?.direction === "share" && guide.network) exportTrustDocument(guide.network);
-          if (guide?.direction === "add") importInput.current?.click();
-          setGuide(null);
-        }}
       />
       <PublicNetworkDetails network={detailsOpen ? selectedRow?.network ?? null : null} visibility={selectedRow?.visibility ?? "public"} onClose={() => setDetailsOpen(false)} t={t} />
     </div>
@@ -910,13 +903,17 @@ function UnreadCount({ count }: { count: number }) {
   );
 }
 
-/** Saves a network's trust document as the file another node imports. */
-function exportTrustDocument(network: PublicNetwork) {
-  const name = (network.name || network.cluster_id).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "network";
-  const url = URL.createObjectURL(new Blob([network.trust_document], { type: "application/json;charset=utf-8" }));
+/**
+ * Saves this machine's own network card (`GET /api/ui/network/card`, signed
+ * again first when a setting it carries changed) as the file another
+ * machine imports to find the network and ask to join it.
+ */
+async function exportCard() {
+  const view = await api.get<{ filename: string; card: unknown }>("/api/ui/network/card");
+  const url = URL.createObjectURL(new Blob([JSON.stringify(view.card, null, 2)], { type: "application/json;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${name}-trust.json`;
+  link.download = view.filename;
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -964,7 +961,7 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
   const distanceText = distance !== null
     ? <p className="mt-1 whitespace-nowrap text-[0.65rem] text-lime">{t((network.location?.accuracy_m ?? 0) >= 1000 ? "publicNetworks.distanceApproximate" : "publicNetworks.distance", { value: distance.toFixed(0) })}</p>
     : null;
-  const actions = <div className="flex flex-wrap items-center justify-end gap-2">{onQuickSetup && <Button size="sm" variant="primary" data-testid="network-quick-setup-row" onClick={(event) => { event.stopPropagation(); onQuickSetup(); }} icon={<WandSparkles className="h-3.5 w-3.5" />}>{t("quickSetup.action")}</Button>}{!isDemoUser() && <>{!gap && <MembershipAction network={network} membership={membership} leaving={leaving} onChat={onChat} onLeave={onLeave} t={t} />}{kind === "own" && <Button size="sm" variant="outline" aria-label={t("publicNetworks.exportTrust", { name: network.name || network.cluster_id })} title={t("publicNetworks.exportTrustDetail")} disabled={!network.trust_document} onClick={(event) => { event.stopPropagation(); onExport(); }} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}{kind === "custom" && <Button size="sm" variant="ghost" aria-label={t("publicNetworks.removeNamed", { name: network.name || network.cluster_id })} title={t("publicNetworks.remove")} onClick={(event) => { event.stopPropagation(); onRemove(); }} icon={<Trash2 className="h-3.5 w-3.5" />} />}</>}</div>;
+  const actions = <div className="flex flex-wrap items-center justify-end gap-2">{onQuickSetup && <Button size="sm" variant="primary" data-testid="network-quick-setup-row" onClick={(event) => { event.stopPropagation(); onQuickSetup(); }} icon={<WandSparkles className="h-3.5 w-3.5" />}>{t("quickSetup.action")}</Button>}{!isDemoUser() && <>{!gap && <MembershipAction network={network} membership={membership} leaving={leaving} onChat={onChat} onLeave={onLeave} t={t} />}{kind === "own" && <Button size="sm" variant="outline" aria-label={t("publicNetworks.exportTrust", { name: network.name || network.cluster_id })} title={t("publicNetworks.exportTrustDetail")} disabled={!network.card} onClick={(event) => { event.stopPropagation(); onExport(); }} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}{kind === "custom" && <Button size="sm" variant="ghost" aria-label={t("publicNetworks.removeNamed", { name: network.name || network.cluster_id })} title={t("publicNetworks.remove")} onClick={(event) => { event.stopPropagation(); onRemove(); }} icon={<Trash2 className="h-3.5 w-3.5" />} />}</>}</div>;
   // A count the network does not publish is a dash, not a sentence.
   const vram = stats?.vramTotalMb != null ? `${(stats.vramTotalMb / 1024).toFixed(1)} GB` : "-";
   const nodes = stats ? t("publicNetworks.nodeCount", { count: stats.nodeCount }) : "-";
@@ -1096,7 +1093,7 @@ function NetworkSidePanel({ row, membership, leaving, onClose, onExpand, onLobby
         <div className="flex flex-wrap gap-1">
           <Button size="sm" variant="ghost" onClick={onExpand} icon={<Maximize2 className="h-3.5 w-3.5" />}>{t("publicNetworks.moreDetails")}</Button>
           {!isDemoUser() && network.fingerprint && <Button size="sm" variant="ghost" data-testid="network-panel-timeline" onClick={() => setTimeline(true)} icon={<History className="h-3.5 w-3.5" />}>{t("networkJournal.open")}</Button>}
-          {kind === "own" && !isDemoUser() && <Button size="sm" variant="ghost" disabled={!network.trust_document} title={t("publicNetworks.exportTrustDetail")} onClick={onExport} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}
+          {kind === "own" && !isDemoUser() && <Button size="sm" variant="ghost" disabled={!network.card} title={t("publicNetworks.exportTrustDetail")} onClick={onExport} icon={<Share2 className="h-3.5 w-3.5" />}>{t("publicNetworks.share")}</Button>}
           {kind === "custom" && !isDemoUser() && <Button size="sm" variant="ghost" onClick={onRemove} icon={<Trash2 className="h-3.5 w-3.5" />}>{t("publicNetworks.remove")}</Button>}
         </div>
       </div>
@@ -1142,7 +1139,7 @@ function PublicNetworkDetails({ network, visibility, onClose, t }: { network: Pu
           </div>
           <details className="border-t border-line pt-4">
             <summary className="cursor-pointer text-sm font-medium text-fg">{t("network.trustDocument")}</summary>
-            <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-line bg-ink p-3 text-[0.68rem] leading-relaxed text-muted">{network.trust_document || unavailable}</pre>
+            <pre className="mt-3 max-h-72 overflow-auto rounded-lg border border-line bg-ink p-3 text-[0.68rem] leading-relaxed text-muted">{network.card ? JSON.stringify(network.card, null, 2) : unavailable}</pre>
           </details>
         </div>
       </div>

@@ -462,7 +462,7 @@ export interface NodeInfo {
   own_network?: boolean;
   /** This node's own network, kept aside while it is a member elsewhere. */
   standby_network?: string | null;
-  /** This node's copy of the trust chain and whether a peer has a newer one. */
+  /** The roster and card sequences this node holds. */
   cluster_version?: import("./clusterVersion").ClusterVersionStatus;
   /**
    * The cluster's connection key, which this interface shows under "Connection
@@ -633,13 +633,6 @@ export interface WindowsFirewallStatus {
   can_retry: boolean;
   last_error: string | null;
   in_progress: boolean;
-}
-
-export interface TrustShareView {
-  filename: string;
-  document: string;
-  connection_key: string | null;
-  listing: NetworkListing;
 }
 
 export type NetworkChatKind = "text" | "file" | "typing" | "typing_stopped" | "plugin_notice";
@@ -1989,22 +1982,8 @@ export interface TransferOffer {
   pom?: OfferManifest | null;
 }
 
-/** Offer on the same bell that transfers the principal role. */
-export interface AdminTransferOffer {
-  kind: "principal_transfer";
-  id: string;
-  from_node_id: string;
-  from_host: string;
-  target_node_id: string;
-  target_host: string;
-  status: "pending" | "accepted" | "rejected" | "expired";
-  issued_at: string;
-}
-
 /** Every request that can show up in the activity bell. */
-export type NetworkOffer =
-  | TransferOffer
-  | AdminTransferOffer;
+export type NetworkOffer = TransferOffer;
 
 /** `crate::pom::PomManifest`, in the part the screen uses. */
 export interface OfferManifest {
@@ -2051,7 +2030,7 @@ export interface AdminNode {
   role?: string;
   /** The node's role in the network: `admin`, `worker` or `visitor`. */
   profile?: string;
-  /** The trust chain version the node announces. */
+  /** The `<roster seq>.<card seq>` the node announces. */
   trust_version?: string | null;
   /** The POM release (`v0.5.6`) and build commit the node announces. */
   pom_version?: string;
@@ -2083,53 +2062,17 @@ export interface AdminGrant {
   promoted_by_hostname: string;
 }
 
-export type AdminResignationState =
-  | { kind: "eligible"; successor: AdminAuthorityMember }
-  | { kind: "no_secondary" }
-  | { kind: "no_active_secondary" };
-
 /** Presentation contract. It does not carry the choice of key, signature or storage. */
 export interface AdminAuthorityView {
   viewer: AdminAuthorityViewer;
   principal: AdminAuthorityMember;
   secondary: AdminAuthorityMember[];
   grants: AdminGrant[];
-  resignation: AdminResignationState;
-  pending_transfer: AdminTransferOffer | null;
   permissions: {
     promote: boolean;
-    resign: boolean;
     demote: boolean;
   };
 }
-
-/**
- * This machine's root of trust.
- *
- * Presentation contract, like the authority one: the fingerprint is public
- * and exists for the operator to check it by eye; the decision to install is
- * the server's, and `can_install` only says whether the form is worth drawing.
- */
-export interface TrustAnchorView {
-  anchored: boolean;
-  fingerprint: string | null;
-  cluster_id: string | null;
-  anchor_node_id: string | null;
-  /** The root is this node's key, and not one it received. */
-  is_anchor: boolean;
-  /** This connection arrived over loopback, measured on the real socket. */
-  loopback: boolean;
-  can_install: boolean;
-  trust_filename: string;
-}
-
-/** Refusal codes of the server when installing the anchor, translated on the screen. */
-export type TrustAnchorRefusal =
-  | "not_loopback"
-  | "already_anchored"
-  | "invalid_document"
-  | "fingerprint_mismatch"
-  | "install_failed";
 
 export interface ApiKey {
   /** Tracking id: identifies the key in every node's logs. Never a secret. */

@@ -5,7 +5,6 @@
  * signatures and the initial trust root belong to the node, not to the
  * browser.
  */
-import { ClusterVersion } from "../components/ClusterVersion";
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { AdminAuthorityPanel, type AdminAuthorityAction } from "../components/AdminAuthorityPanel";
@@ -88,7 +87,6 @@ export function AdminAuthority() {
         }
       />
       <div className="mb-5">
-        <ClusterVersion />
       </div>
       {nodes.isError && isPrincipal && (
         <div className="mb-5">
@@ -105,13 +103,6 @@ export function AdminAuthority() {
             "promote",
             () => adminAuthorityApi.promoteNode(nodeId),
             () => toast.success(t("network.nodePromoted"), t("network.nodePromotedDetail")),
-          )
-        }
-        onResign={() =>
-          void runAction(
-            "resign",
-            () => adminAuthorityApi.resign(),
-            () => toast.success(t("adminAuthority.resignationSent"), t("adminAuthority.resignationSentDetail")),
           )
         }
         onDemote={(nodeId) =>

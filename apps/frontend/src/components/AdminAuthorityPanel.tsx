@@ -1,6 +1,5 @@
 import {
   ArrowRight,
-  ArrowRightLeft,
   Crown,
   History,
   ShieldCheck,
@@ -16,14 +15,13 @@ import {
   Button,
   Empty,
   Footnote,
-  KeyValue,
   Mono,
   Panel,
   PanelHeader,
   Select,
 } from "./ui";
 
-export type AdminAuthorityAction = "promote" | "resign" | `demote:${string}` | null;
+export type AdminAuthorityAction = "promote" | `demote:${string}` | null;
 
 export interface AdminAuthorityPanelProps {
   authority: AdminAuthorityView;
@@ -31,7 +29,6 @@ export interface AdminAuthorityPanelProps {
   busyAction: AdminAuthorityAction;
   actionError?: string | null;
   onPromote: (nodeId: string) => void;
-  onResign: () => void;
   onDemote: (nodeId: string) => void;
 }
 
@@ -81,18 +78,15 @@ export function AdminAuthorityPanel({
   busyAction,
   actionError,
   onPromote,
-  onResign,
   onDemote,
 }: AdminAuthorityPanelProps) {
   const { t } = useI18n();
   const [promotionTarget, setPromotionTarget] = useState("");
   const [promotionConfirm, setPromotionConfirm] = useState<AdminNode | null>(null);
   const [demotionConfirm, setDemotionConfirm] = useState<AdminAuthorityMember | null>(null);
-  const [resignationConfirm, setResignationConfirm] = useState(false);
 
   const isPrincipal = authority.viewer === "principal";
   const canChangeAdmins = isPrincipal && authority.permissions.promote;
-  const canResign = isPrincipal && authority.permissions.resign && !authority.pending_transfer;
   const visibleCandidates = candidates.filter(
     (candidate) =>
       candidate.connected &&
@@ -204,25 +198,6 @@ export function AdminAuthorityPanel({
         </Footnote>
       </Panel>
 
-      {authority.pending_transfer && (
-        <Panel>
-          <PanelHeader
-            title={t("adminAuthority.pendingTitle")}
-            subtitle={t("adminAuthority.pendingSubtitle")}
-          />
-          <div className="flex items-start gap-3 px-5 py-4">
-            <ArrowRightLeft className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="font-medium text-fg">
-                {t("adminAuthority.pendingTo", { hostname: authority.pending_transfer.target_host })}
-              </p>
-              <p className="mt-1 text-sm leading-relaxed text-muted">
-                {t("adminAuthority.pendingNoChange", { hostname: memberLabel(authority.principal) })}
-              </p>
-            </div>
-          </div>
-        </Panel>
-      )}
 
       {isPrincipal && (
         <Panel>
@@ -274,46 +249,6 @@ export function AdminAuthorityPanel({
               </div>
             )}
 
-            {canResign && (
-              <div className="border-t border-line pt-5">
-                <div>
-                  <h3 className="text-sm font-semibold text-fg">{t("adminAuthority.resignTitle")}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-muted">
-                    {t("adminAuthority.resignSubtitle")}
-                  </p>
-                </div>
-                {authority.resignation.kind === "eligible" ? (
-                  <div className="mt-3 rounded-lg border border-amber/30 bg-amber/10 px-3.5 py-3">
-                    <KeyValue label={t("adminAuthority.successorLabel")}>
-                      <span className="font-medium text-fg">
-                        {memberLabel(authority.resignation.successor)}
-                      </span>
-                    </KeyValue>
-                    <p className="mt-2 text-sm leading-relaxed text-muted">
-                      {t("adminAuthority.successorRule")}
-                    </p>
-                    <Button
-                      className="mt-3"
-                      variant="danger"
-                      icon={<ArrowRightLeft className="h-3.5 w-3.5" aria-hidden="true" />}
-                      loading={busyAction === "resign"}
-                      onClick={() => setResignationConfirm(true)}
-                    >
-                      {t("adminAuthority.resign")}
-                    </Button>
-                  </div>
-                ) : (
-                  <div role="alert" className="mt-3 rounded-lg border border-rose/30 bg-rose/10 px-3.5 py-3">
-                    <p className="text-sm font-medium text-fg">{t("adminAuthority.resignRefused")}</p>
-                    <p className="mt-1 text-sm leading-relaxed text-muted">
-                      {authority.resignation.kind === "no_secondary"
-                        ? t("adminAuthority.noSecondarySuccessor")
-                        : t("adminAuthority.noActiveSuccessor")}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
           </div>
         </Panel>
       )}
@@ -352,29 +287,6 @@ export function AdminAuthorityPanel({
           setDemotionConfirm(null);
         }}
         onCancel={() => setDemotionConfirm(null)}
-      />
-      <Confirm
-        open={resignationConfirm}
-        title={t("adminAuthority.resignConfirmTitle", {
-          hostname:
-            authority.resignation.kind === "eligible"
-              ? memberLabel(authority.resignation.successor)
-              : "",
-        })}
-        description={t("adminAuthority.resignConfirmDescription", {
-          hostname:
-            authority.resignation.kind === "eligible"
-              ? memberLabel(authority.resignation.successor)
-              : "",
-        })}
-        confirmLabel={t("adminAuthority.resign")}
-        tone="danger"
-        busy={busyAction === "resign"}
-        onConfirm={() => {
-          onResign();
-          setResignationConfirm(false);
-        }}
-        onCancel={() => setResignationConfirm(false)}
       />
     </div>
   );

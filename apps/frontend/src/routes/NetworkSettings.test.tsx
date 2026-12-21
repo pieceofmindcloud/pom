@@ -56,12 +56,6 @@ const queryMocks = vi.hoisted(() => ({
   },
   /** Whether the internet reaches this machine, as the relay report says. */
   relayReachable: true,
-  trustShare: {
-    filename: ".pom-admin-trust.json",
-    document: '{"anchor":{}}',
-    connection_key: "secret",
-    listing: "private",
-  },
   firewall: {
     data: null as any,
     refetch: vi.fn(async () => undefined),
@@ -75,8 +69,6 @@ vi.mock("../lib/api", () => ({
   api: {
     get: vi.fn(async (path: string) => path.includes("directory-host")
       ? Promise.reject(new Error("no route"))
-      : path.includes("trust-share")
-      ? queryMocks.trustShare
       : path.endsWith("/network/relay")
         ? { everyone: false, cluster: true, transfers: true, fixed: { everyone: false, no_cluster: false, no_transfers: false }, reachable: queryMocks.relayReachable, serving: queryMocks.relayReachable }
         : queryMocks.networkInfo.data),
@@ -190,7 +182,7 @@ describe("NetworkSettings", () => {
     expect(screen.queryByTestId("markdown-preview-rules")).toBeNull();
   });
 
-  it("offers editing to the administrator and keeps sharing in the trust root", async () => {
+  it("offers editing to the administrator and no card on this screen", async () => {
     queryMocks.node.data.profile = "admin";
     queryMocks.node.data.authority_level = "primary";
     queryMocks.networkInfo.data.can_edit = true;
@@ -201,7 +193,7 @@ describe("NetworkSettings", () => {
     );
 
     expect(screen.getByRole("button", { name: "Salvar detalhes da rede" })).toBeTruthy();
-    expect(screen.queryByText("Documento de confiança")).toBeNull();
+    expect(screen.queryByText("Cartão da rede")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Salvar detalhes da rede" }));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/settings", expect.anything()));
   });

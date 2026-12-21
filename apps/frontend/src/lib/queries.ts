@@ -59,7 +59,6 @@ import type {
   PeerCatalog,
   PeerRuntime,
   TransferJob,
-  TrustAnchorView,
   WindowsFirewallStatus,
   PluginStatus,
   GithubRepository,
@@ -104,7 +103,6 @@ export const keys = {
   transfers: ["transfers"] as const,
   offers: ["offers"] as const,
   adminAuthority: ["admin-authority"] as const,
-  trustAnchor: ["trust-anchor"] as const,
   networkInfo: ["network-info"] as const,
   windowsFirewall: ["windows-firewall"] as const,
   networkChat: ["network-chat"] as const,
@@ -792,19 +790,6 @@ export function useAdminAuthority(enabled = true) {
 }
 
 /**
- * The anchoring state of this machine.
- *
- * No short polling: a trust root changes by an operator's gesture, not on its
- * own, and the screen rereads after installing.
- */
-export function useTrustAnchor() {
-  return useQuery({
-    queryKey: keys.trustAnchor,
-    queryFn: () => api.get<TrustAnchorView>("/api/ui/network/trust-anchor"),
-  });
-}
-
-/**
  * The networks listed on this LAN (`GET /api/ui/lan-networks`). Each read
  * keeps the node browsing the LAN listing for a minute, so the Networks
  * screen polls it only while it is open and the browse stops after it closes.
@@ -1020,7 +1005,7 @@ export interface NetworkJournalEntry {
   /** How many more times the same entry happened, folded into this one. */
   repeats: number;
   level: "info" | "warn" | "error";
-  /** A stable label: `join.admitted`, `vouch.renewed`, `revocation.self`... */
+  /** A stable label: `join.admitted`, `standing.granted`, `membership.banned`... */
   kind: string;
   /** Written by the node, in English. */
   summary: string;

@@ -371,8 +371,9 @@ last):
   **The directory** (spec `2026-12-13-directory-without-gossip-design.md`,
   phase 2): the feed also carries `directory {entries, gone}`, the members
   this member may know of as `Network::peer_list_for` decides on the admin
-  (need to know: a worker gets the admins and its successor, a visitor the
-  admins) - the whole list in the first frame, then, checked every 5 s
+  (need to know: a worker gets the admins and its successor, and with
+  `workers_consume` also the peers serving a model, which is where its model
+  list comes from; a visitor the admins) - the whole list in the first frame, then, checked every 5 s
   against a per-subscriber digest that leaves out `last_seen` and
   `memory_mb`, only the entries that changed and the ids that left. The
   member applies it as a `PeerList` (`Network::apply_peer_list`: admitted

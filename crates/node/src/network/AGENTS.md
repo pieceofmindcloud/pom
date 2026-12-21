@@ -860,7 +860,9 @@ visitor's table holds only admins; and a node kept from visitors
 `PeerRequest`. See `docs/subsystems/payments.md`. Need to know for workers
 (`docs/superpowers/specs/2026-12-01-need-to-know-workers-design.md`, 12.1):
 `peer_list_for` a worker lists only the admins, its successors in its
-deployment and its own machine's nodes (`needs_to_know`); a node that is not
+deployment and its own machine's nodes (`needs_to_know`), and a worker that
+may consume (`ListEntry.consume`, `workers_consume`) also every peer serving a
+model a visitor would be told of, or its `/v1/models` stays empty; a node that is not
 an admin (`self_is_admin`) lists nobody, answers only its admins'
 `PeerRequest`, announces only to admins (`discovery::announce_targets`);
 no node broadcasts on the LAN.

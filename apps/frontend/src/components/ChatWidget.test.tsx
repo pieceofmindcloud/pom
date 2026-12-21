@@ -69,6 +69,24 @@ describe("a widget in a Chat answer", () => {
     expect(sendTurn).not.toHaveBeenCalled();
   });
 
+  it("draws a widget the model wrote without its fence", { timeout: SLOW }, async () => {
+    const bare = [
+      "root = Card([greeting, followUps])",
+      'greeting = TextCallout("neutral", "Tudo ótimo por aqui", "Em que posso ajudar hoje?")',
+      'fu1 = FollowUpItem("Me mostre os modelos disponíveis")',
+      "followUps = FollowUpBlock([fu1])",
+    ].join("\n");
+    render(
+      <ChatWidgetContext.Provider value={{ streaming: false, sendTurn: () => {} }}>
+        <Markdown>{bare}</Markdown>
+      </ChatWidgetContext.Provider>,
+    );
+    const widget = await screen.findByTestId("chat-widget", {}, FIND);
+    await waitFor(() => expect(widget.textContent).toContain("Tudo ótimo por aqui"), FIND);
+    expect(widget.textContent).toContain("Me mostre os modelos disponíveis");
+    expect(widget.textContent).not.toContain("root = Card");
+  });
+
   it("stays a code block outside the Chat", () => {
     const { container } = renderIn(null);
     expect(screen.queryByTestId("chat-widget")).toBeNull();

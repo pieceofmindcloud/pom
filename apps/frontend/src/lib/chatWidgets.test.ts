@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isWidgetFence, plainFormValues, safeWidgetUrl, widgetTurn } from "./chatWidgets";
+import { fenceBareWidgets, isWidgetFence, plainFormValues, safeWidgetUrl, widgetTurn } from "./chatWidgets";
 
 describe("chat widgets", () => {
   it("knows a widget block by its fence language", () => {
@@ -39,5 +39,25 @@ describe("chat widgets", () => {
     expect(safeWidgetUrl("data:text/html,hi")).toBeNull();
     expect(safeWidgetUrl("/admin-ui/config")).toBeNull();
     expect(safeWidgetUrl(42)).toBeNull();
+  });
+
+  it("fences a program the model wrote without its fence", () => {
+    const bare = ['Oi!', '', 'root = Card([g])', '', 'g = TextCallout("neutral", "Tudo bem")', '', 'Até mais.'].join("\n");
+    expect(fenceBareWidgets(bare)).toBe(
+      ['Oi!', '', '```openui-lang', 'root = Card([g])', '', 'g = TextCallout("neutral", "Tudo bem")', '```', '', 'Até mais.'].join("\n"),
+    );
+  });
+
+  it("takes the statements written before root into the program", () => {
+    const bare = ['g = TextCallout("neutral", "Oi")', 'root = Card([g])'].join("\n");
+    expect(fenceBareWidgets(bare)).toBe(['```openui-lang', 'g = TextCallout("neutral", "Oi")', 'root = Card([g])', '```'].join("\n"));
+  });
+
+  it("leaves fenced programs and plain text alone", () => {
+    const fenced = ["```openui-lang", "root = Card([g])", "```"].join("\n");
+    expect(fenceBareWidgets(fenced)).toBe(fenced);
+    const code = ["```python", "root = Tk()", "```"].join("\n");
+    expect(fenceBareWidgets(code)).toBe(code);
+    expect(fenceBareWidgets("The root = the answer.")).toBe("The root = the answer.");
   });
 });

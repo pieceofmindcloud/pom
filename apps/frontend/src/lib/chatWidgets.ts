@@ -23,6 +23,45 @@ export function isWidgetFence(className: string | undefined): boolean {
   return WIDGET_FENCE_LANGUAGES.some((lang) => className.split(/\s+/).includes(`language-${lang}`));
 }
 
+const FENCE = /^\s{0,3}(```|~~~)/;
+const ROOT = /^\s*root\s*=\s*[A-Z]\w*\(/;
+const STATEMENT = /^\s*[A-Za-z_$][\w$]*\s*=\s*\S/;
+
+/**
+ * The answer with each openui-lang program the model wrote outside a fence
+ * put inside one. Smaller models often drop the fence the prompt asks for,
+ * and the widget then showed as raw `root = Card(...)` text. A program is a
+ * run of `name = ...` lines holding a `root = Component(` line; text inside
+ * a fence is never touched.
+ */
+export function fenceBareWidgets(text: string): string {
+  if (!/root\s*=/.test(text)) return text;
+  const lines = text.split("\n");
+  const out: string[] = [];
+  let inFence = false;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (FENCE.test(line)) inFence = !inFence;
+    if (inFence || !ROOT.test(line)) {
+      out.push(line);
+      i += 1;
+      continue;
+    }
+    // Statements just before root belong to the program too.
+    const before: string[] = [];
+    while (out.length > 0 && STATEMENT.test(out[out.length - 1]) && !FENCE.test(out[out.length - 1])) before.unshift(out.pop()!);
+    let end = i + 1;
+    for (let next = end; next < lines.length; next += 1) {
+      if (STATEMENT.test(lines[next])) end = next + 1;
+      else if (lines[next].trim() !== "") break;
+    }
+    out.push("```" + WIDGET_FENCE_LANGUAGES[0], ...before, ...lines.slice(i, end), "```");
+    i = end;
+  }
+  return out.join("\n");
+}
+
 /** A button of a widget asked to continue the conversation. */
 export interface WidgetTurn {
   /** What the conversation shows as the person's message. */

@@ -224,7 +224,8 @@ Per-file list:
   (`ChatWidgetContext`): OpenUI's `Renderer` with the Chat's library, its
   theme tokens mapped onto the panel's CSS variables and scoped to the
   `.pom-openui` wrapper, `@ToAssistant` sent as a turn, `@OpenUrl` http(s)
-  only, the source shown when it cannot be drawn. Tests in
+  only, the source shown when it cannot be drawn; a program the model wrote
+  without its fence is fenced first (`fenceBareWidgets`). Tests in
   `ChatWidget.test.tsx`; see `docs/subsystems/web-ui.md`, "Widgets in answers".
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced

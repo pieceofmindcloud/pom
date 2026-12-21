@@ -17,7 +17,7 @@ import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
 import { copyText } from "../lib/clipboard";
-import { isWidgetFence, useChatWidgetHost } from "../lib/chatWidgets";
+import { fenceBareWidgets, isWidgetFence, useChatWidgetHost } from "../lib/chatWidgets";
 import { htmlTitle, inlinePageFor, isHtmlCode, looksLikeFile, useFileOpener, type ViewerTarget } from "../lib/fileViewer";
 import { useI18n } from "../i18n/provider";
 
@@ -100,6 +100,8 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
   const widgetHost = useChatWidgetHost();
   // The answer's text, so a file link finds the page it wrote as code.
   const source = useMemo(() => (openFile ? children : ""), [openFile, children]);
+  // Inside the Chat, a widget the model wrote without its fence is still drawn.
+  const text = useMemo(() => (widgetHost ? fenceBareWidgets(children) : children), [widgetHost, children]);
   return (
     <div className={compact ? COMPACT : "min-w-0 text-[0.9rem] leading-[1.7] text-fg"}>
       <ReactMarkdown
@@ -213,7 +215,7 @@ export const Markdown = memo(function Markdown({ children, compact = false }: { 
           pre: ({ children }) => <>{children}</>,
         }}
       >
-        {children}
+        {text}
       </ReactMarkdown>
     </div>
   );

@@ -1621,7 +1621,11 @@ browser draws.
   growing block; forms wait for the end). OpenUI's tokens point at the panel's
   CSS variables, written to the widget's own wrapper (`.pom-openui`), so the
   theme follows the panel and nothing outside the widget changes. A widget
-  that cannot be drawn shows its source.
+  that cannot be drawn shows its source. Smaller models sometimes write the
+  program without its fence: inside the Chat, `chatWidgets.ts`
+  `fenceBareWidgets` puts a run of `name = ...` lines holding a
+  `root = Component(` line into a fence before rendering, and never touches
+  text already inside a fence.
 - **What a widget can do.** `@ToAssistant` becomes the Chat's next turn: the
   person sees the button's message, the model also gets the form's values
   (`lib/chatWidgets.ts` `widgetTurn`). `@OpenUrl` opens only an http(s)

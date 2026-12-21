@@ -114,6 +114,34 @@ a threshold and drops a transcript that repeats what was spoken in the last
 target's follow-up seconds and sends what it hears to the same target and
 conversation.
 
+### Live conversation (an open line between Whisper and one owner)
+
+Whisper is the microphone's only owner, so a conversation that keeps going
+(the Jarvis's micro-turn call, a back-and-forth with an agent) is a mode of
+Whisper, not a second microphone:
+
+- After a command, the owner may hold the line: `voice.hold {target,
+  conversation, live, seconds}` (`plugin.message` to `whisper`, or `hold` on
+  `pom-voice` from a screen in the same tab). Whisper keeps listening without
+  the wake word for that target until `voice.release`, the `seconds` without
+  speech run out, the person says a stop phrase, or says another target's
+  wake word (the line moves there).
+- While the line is open Whisper tells the owner everything that happens on
+  it: `line.open {target, conversation}`, then each `utterance {text}` (the
+  sentence after a pause), and `line.closed {reason: released | silence |
+  stop | other_target}`. These go as `plugin.message` (so a backend owner such
+  as Hermes hears them) and on `pom-voice`.
+- With `live: true` Whisper also streams, on `pom-voice` only (a screen of the
+  owner in the same tab), every tick: `partial {conversation, words, stable}`
+  (the words the rolling window agrees on, `StreamAgreement`), `level {rms}`
+  for an animation, and `speech {active}` when the person starts or stops
+  talking. That is what the Jarvis's micro-turn reads instead of microphone
+  frames: its turn model and `llm.turn` stay as they are, only the source of
+  the words changes.
+- The mouth's `speaking`/`spoken` keep the line's echo guard and barge-in: a
+  person talking over the reply stops it (`stop` to TTS) and the words go to
+  the owner.
+
 ## Owners
 
 ### Hermes Agent (`pom-plugin-hermes`)
@@ -136,9 +164,11 @@ When the Whisper plugin offers the registry (its `rpc.status` says
 target (`delivery: "message"`) with its wake words. Its screens receive
 `voice.command` and run `Assistant.handle` (routines, the Chat, the Harness)
 and it speaks through `tts.say` with its voice. Without the hub it keeps its
-own listener, as today. The full-duplex micro-turn call needs the raw
-microphone and stays Jarvis's: while a call is on, it asks Whisper to pause
-(`stop`) and resumes it after.
+own listener, as today. The micro-turn call stays the Jarvis's: it holds a
+live line (`voice.hold` with `live: true`) and reads Whisper's `partial`,
+`speech` and `utterance` instead of the microphone, then speaks through
+`tts.say` (or its own speech while the TTS slot is absent). The orb follows
+Whisper's `level`.
 
 ## The flow
 
@@ -152,8 +182,9 @@ microphone and stays Jarvis's: while a call is on, it asks Whisper to pause
 
 ## Phases
 
-1. Whisper ear: slot, registry, Voice screen, dispatch (porting the Jarvis
-   listener's echo and hallucination guards). TTS mouth: slot, queue,
+1. Whisper ear: slot, registry, Voice screen, dispatch and the open line,
+   live partials included (porting the Jarvis listener's echo and
+   hallucination guards and its `StreamAgreement`). TTS mouth: slot, queue,
    `tts.say` message and tool. Tests with a fake owner.
 2. Hermes as an owner, approvals by voice included.
 3. Jarvis on the hub when present, its own listener as the fallback.

@@ -769,6 +769,7 @@ async fn promote_node_to_admin(
         }
         Err(error) => {
             tracing::warn!(node = %node_id, "promotion recorded, not yet delivered to the node: {error:#}");
+            publish_chain_version(&state);
             spawn_trust_fanout(&state, Some(node_id.clone()));
             return (
                 StatusCode::ACCEPTED,
@@ -784,6 +785,7 @@ async fn promote_node_to_admin(
         {
             tracing::warn!(node = %node_id, "promotion refused and not undone: {error:#}");
         }
+        publish_chain_version(&state);
         return (status, body).into_response();
     }
     publish_chain_version(&state);
@@ -996,10 +998,18 @@ fn spawn_trust_fanout(state: &crate::gateway::GatewayState, skip: Option<String>
 
 /// Announces the version of the local roster and card, a hint for the
 /// interface. Called wherever either changes.
+/// Also writes the principal's roster and card into the admins' shared
+/// database, so the other admins take them within a second
+/// (`network_db::SharedStore::publish_principal_state`).
 pub(crate) fn publish_chain_version(state: &crate::gateway::GatewayState) {
     state
         .network
         .set_trust_version(state.admin_trust.version());
+    if let Some(store) = state.network_chat.shared() {
+        if let Err(error) = store.publish_principal_state() {
+            tracing::warn!("could not share the roster: {error:#}");
+        }
+    }
 }
 
 /// What the interface shows about this node's copy of the roster and card.
@@ -1037,6 +1047,14 @@ async fn demote_secondary(
         )
             .into_response();
     };
+    // The rows the admin wrote (its bans above all) stop verifying once the
+    // roster no longer names it: the principal signs them as its own first,
+    // so they hold on every admin, one that learns them later included.
+    if let Some(store) = state.network_chat.shared() {
+        if let Err(error) = store.adopt_rows_of(&subject.pubkey) {
+            tracing::warn!("could not take over the rows of {}: {error:#}", subject.node_id);
+        }
+    }
     if let Err(error) = state
         .admin_trust
         .remove_admin(&state.authority_signing_key, &subject)

@@ -191,7 +191,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     file;
   - saving a rename raises `card.seq`;
   - saving an unrelated field (description) leaves it.
-- [ ] **3.4 Promote and demote.**
+- [x] **3.4 Promote and demote.**
   - `admin.rs::promote_node_to_admin` signs roster `seq + 1` with the
     subject, delivers it to the target, and takes it back with a new roster
     when the target answers without becoming an admin.
@@ -208,6 +208,13 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - a secondary cannot sign a roster (403);
   - a ban a demoted admin wrote survives on a node that receives it after
     the demotion.
+
+  Done: promotion and demotion sign the roster (`add_admin`,
+  `remove_admin`), and `publish_chain_version` writes it into the shared
+  database at once. Before demoting, the principal signs every row the
+  admin wrote as its own (`SharedStore::adopt_rows_of`, all of its rows,
+  not only bans, since none would verify after the demotion); tested in
+  `network_sync::tests::a_ban_a_demoted_admin_wrote_survives_the_demotion`.
 - [x] **3.5 Syncing the admins.** Done with the admission list and the
   sidecar links moved into the shared database (3.1's remaining part): the
   roster mirror, `/api/internal/membership/{roster,decide}` and the pom.db

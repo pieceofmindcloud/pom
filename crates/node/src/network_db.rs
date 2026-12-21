@@ -585,6 +585,22 @@ impl SharedStore {
         Ok(row)
     }
 
+    /// Signs again as this admin every row `author_key` wrote (the roster and
+    /// card aside): what the principal does before demoting that admin, whose
+    /// rows would no longer verify.
+    pub(crate) fn adopt_rows_of(&self, author_key: &str) -> Result<usize> {
+        let mut adopted = 0;
+        for row in self.db.rows()? {
+            if row.author.pubkey != author_key || row.table == ROSTER || row.table == CARD {
+                continue;
+            }
+            let value: serde_json::Value = row.parse()?;
+            self.write(&row.table, &row.key, &value)?;
+            adopted += 1;
+        }
+        Ok(adopted)
+    }
+
     /// Makes the database hold `records` as the admission list: writes
     /// each record whose shared part changed, and removes (a `null` row)
     /// each one no longer listed. `last_seen_at` is noted locally.

@@ -757,7 +757,10 @@ boundary.
   signing, signs an admin roster with the target (`add_admin`), delivers the
   authority to the target and signs a roster without it when the target
   answers without becoming an admin; silence leaves the roster standing
-  (202, `pending`). `demote_secondary` signs a roster without the admin.
+  (202, `pending`). `demote_secondary` first signs every shared row the
+  admin wrote as the principal's own (`SharedStore::adopt_rows_of`: a
+  demoted admin's rows no longer verify, its bans included), then a roster
+  without the admin.
   There is no principal transfer and no resignation. `adopt_trust_chain` is
   how any member takes a newer roster or card (`NetworkAuthority::reconcile`)
   and sets its profile from it (an inference node never rises).
@@ -768,7 +771,8 @@ boundary.
   signed call names an admin this node does not know and its envelope
   carries a newer `roster_seq` (`auth.rs` checks the call again after);
   `post_in_network` is `post_internal_json` in the network a state serves.
-  `publish_chain_version` announces `<roster seq>.<card seq>` as a hint;
+  `publish_chain_version` announces `<roster seq>.<card seq>` as a hint and
+  writes the principal's roster and card rows into the shared database;
   there is no chain keeper: members keep in step through the membership
   feed, admins through the shared database. The roster names admins only: a
   worker's or visitor's role is decided by the admission list every admin

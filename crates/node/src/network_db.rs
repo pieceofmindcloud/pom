@@ -164,6 +164,19 @@ impl NetworkDb {
         Self::with(connection, net)
     }
 
+    /// Whether the shared database at `path` approves any member, without
+    /// keeping it open: what the startup reads before the network runs.
+    pub(crate) fn approves_members_at(path: &Path, net: NetworkId) -> bool {
+        path.exists()
+            && Self::open(path, net)
+                .and_then(|db| db.admissions())
+                .is_ok_and(|records| {
+                    records
+                        .iter()
+                        .any(|record| record.status == crate::network_lobby::AdmissionStatus::Approved)
+                })
+    }
+
     #[cfg(test)]
     pub(crate) fn in_memory(net: NetworkId) -> Result<Self> {
         Self::with(Connection::open_in_memory()?, net)

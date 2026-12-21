@@ -220,8 +220,7 @@ pub(crate) fn may_hold_statement(
     if crate::network_authority::is_admin_node(&trust.document(), node_id) {
         return true;
     }
-    chat.admitted_role(node_id, trust.revoked_node_at(node_id))
-        == Some(crate::config::EnrollmentRole::Worker)
+    chat.admitted_role(node_id) == Some(crate::config::EnrollmentRole::Worker)
 }
 
 /// The lobby's `HomeStatement` answer: a statement for `node_id` (key
@@ -274,10 +273,14 @@ pub(crate) async fn internal_issue(
         return refuse("signature_required");
     };
     let document = state.admin_trust.document();
-    // An admin, or a worker the roster vouches, never one banned.
+    // An admin, or a worker a member, never one banned.
     // A visitor's home is its own network, never this one.
-    let revoked = state.admin_trust.revoked_node_at(&caller.node_id).is_some()
-        && !may_hold_statement(&state.network_chat, &state.admin_trust, &caller.node_id);
+    let revoked = state.network_chat.admission_of(&caller.node_id).is_some_and(|record| {
+        matches!(
+            record.status,
+            crate::network_lobby::AdmissionStatus::Banned | crate::network_lobby::AdmissionStatus::Expired
+        )
+    });
     let worker = async {
         let peer = state
             .network

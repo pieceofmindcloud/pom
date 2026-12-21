@@ -1594,7 +1594,42 @@ impl PeerInfo {
 }
 
 /// Whether `node_id`, banned at the given time, was approved again after it.
-pub type Readmission = Arc<dyn Fn(&str, i64) -> bool + Send + Sync>;
+/// What an admin's admission list says of one machine (`MemberSource`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ListEntry {
+    pub(crate) status: crate::network_lobby::AdmissionStatus,
+    pub(crate) role: crate::config::EnrollmentRole,
+    /// Whether it may use the network's models: a visitor, or a worker while
+    /// the network lets workers consume.
+    pub(crate) consume: bool,
+}
+
+/// An admin's answer about one machine (network key identity spec, 4.5):
+/// `POST /api/internal/network/member-status`, the feed's `you` and
+/// `member_status` frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct MemberStatus {
+    pub(crate) member: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) role: Option<crate::config::EnrollmentRole>,
+    #[serde(default)]
+    pub(crate) consume: bool,
+}
+
+impl MemberStatus {
+    pub(crate) const NOT_A_MEMBER: Self = Self { member: false, role: None, consume: false };
+}
+
+/// On an admin: the admission list, read by node id.
+pub(crate) type MemberSource = Arc<dyn Fn(&str) -> Option<ListEntry> + Send + Sync>;
+/// On a member: asks an admin about `(node_id, pubkey)`; `None` when no
+/// admin answered.
+pub(crate) type MemberAsker = Arc<
+    dyn Fn(String, String) -> futures::future::BoxFuture<'static, Option<MemberStatus>> + Send + Sync,
+>;
+
+/// How long a member keeps an admin's answer before asking again.
+pub(crate) const MEMBER_STATUS_TTL: StdDuration = StdDuration::from_secs(5 * 60);
 
 pub struct Network {
     pub node_id: String,
@@ -1786,10 +1821,15 @@ pub struct Network {
     /// When a membership feed last delivered a frame for this context
     /// (`note_feed_frame`), which slows the announce (`announce_floor`).
     feed_frame_at: std::sync::Mutex<Option<std::time::Instant>>,
-    /// On an admin: whether a banned node was approved again after the ban
-    /// (`set_readmission`). Such a node holds no token yet, and it can only
-    /// fetch one from an admin that keeps it in the peers table.
-    readmission: std::sync::RwLock<Option<Readmission>>,
+    /// On an admin: its admission list (`set_member_source`).
+    member_source: std::sync::RwLock<Option<MemberSource>>,
+    /// On a member: how it asks an admin about a caller (`set_member_asker`).
+    member_asker: std::sync::RwLock<Option<MemberAsker>>,
+    /// The admins' answers this member holds, by node id: the key asked
+    /// about, the answer and when it came.
+    member_cache: std::sync::Mutex<HashMap<String, (String, MemberStatus, Instant)>>,
+    /// This machine's own standing in the network, from the feed's `you`.
+    own_status: std::sync::Mutex<Option<MemberStatus>>,
     /// When each peer's own signed announce last arrived (UDP or
     /// gossipsub). A `PeerList` is another node's unsigned snapshot, and it
     /// never moves the addresses of a peer heard first hand recently.
@@ -2286,7 +2326,10 @@ impl Network {
             anon_tunnel: std::sync::RwLock::new(None),
             announce_key: std::sync::RwLock::new(None),
             feed_frame_at: std::sync::Mutex::new(None),
-            readmission: std::sync::RwLock::new(None),
+            member_source: std::sync::RwLock::new(None),
+            member_asker: std::sync::RwLock::new(None),
+            member_cache: std::sync::Mutex::new(HashMap::new()),
+            own_status: std::sync::Mutex::new(None),
             firsthand: std::sync::Mutex::new(HashMap::new()),
             observed_addr: std::sync::RwLock::new(None),
             endpoint_addrs: std::sync::RwLock::new(Vec::new()),
@@ -2471,10 +2514,114 @@ impl Network {
     }
 
     /// The key that signs this node's announces: the node key.
-    pub fn set_readmission(&self, check: Readmission) {
-        if let Ok(mut current) = self.readmission.write() {
-            *current = Some(check);
+    /// On an admin: where the admission list is read.
+    pub(crate) fn set_member_source(&self, source: Option<MemberSource>) {
+        if let Ok(mut current) = self.member_source.write() {
+            *current = source;
         }
+    }
+
+    /// On a member: how an admin is asked about a caller.
+    pub(crate) fn set_member_asker(&self, asker: Option<MemberAsker>) {
+        if let Ok(mut current) = self.member_asker.write() {
+            *current = asker;
+        }
+    }
+
+    /// Keeps an admin's answer about `node_id` (asked, or handed over at a
+    /// launch, `member_status` frames).
+    pub(crate) fn note_member_status(&self, node_id: &str, pubkey: &str, status: MemberStatus) {
+        if let Ok(mut cache) = self.member_cache.lock() {
+            cache.insert(node_id.to_string(), (pubkey.to_string(), status, Instant::now()));
+        }
+    }
+
+    /// An admin said `node_id` is no longer a member (`member_dropped`):
+    /// forgets the answer and closes what this node holds of it.
+    pub(crate) async fn forget_member(&self, node_id: &str) {
+        if let Ok(mut cache) = self.member_cache.lock() {
+            cache.remove(node_id);
+        }
+        self.drop_revoked(node_id).await;
+    }
+
+    /// This machine's own standing, from the feed's `you` frame.
+    pub(crate) fn set_own_status(&self, status: Option<MemberStatus>) {
+        if let Ok(mut own) = self.own_status.lock() {
+            *own = status;
+        }
+    }
+
+    pub(crate) fn own_status(&self) -> Option<MemberStatus> {
+        self.own_status.lock().ok().and_then(|own| *own)
+    }
+
+    /// What the admission list says of `node_id`, on an admin: its own
+    /// entry, or for an instance of a member (`crate::instances`) its host's
+    /// - an admin host's instance serves as a worker and consumes as the
+    /// admin does. `None` off an admin or for a machine the list does not
+    /// name.
+    fn list_entry(&self, node_id: &str, peer: Option<&PeerInfo>) -> Option<ListEntry> {
+        let source = self.member_source.read().ok()?.clone()?;
+        if let Some(entry) = source(node_id) {
+            return Some(entry);
+        }
+        let cert = peer?.instance.as_ref()?;
+        if !cert.verifies_for(node_id) {
+            return None;
+        }
+        let document = self.admission.as_ref()?.trust.document();
+        if crate::network_authority::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
+            return Some(ListEntry {
+                status: crate::network_lobby::AdmissionStatus::Approved,
+                role: crate::config::EnrollmentRole::Worker,
+                consume: true,
+            });
+        }
+        source(&cert.host_node_id)
+    }
+
+    /// The role this node knows `node_id` holds: the admission list on an
+    /// admin, an admin's answer on a member.
+    pub(crate) fn known_role(&self, node_id: &str) -> Option<crate::config::EnrollmentRole> {
+        if self.member_source.read().ok().is_some_and(|source| source.is_some()) {
+            return self
+                .list_entry(node_id, None)
+                .filter(|entry| entry.status == crate::network_lobby::AdmissionStatus::Approved)
+                .map(|entry| entry.role);
+        }
+        let cache = self.member_cache.lock().ok()?;
+        let (_, status, _) = cache.get(node_id)?;
+        status.member.then_some(status.role).flatten()
+    }
+
+    /// The answer an admin gives about `(node_id, pubkey)` from its list:
+    /// approved, and the key the peers table holds for it. `None` off an
+    /// admin.
+    pub(crate) async fn member_status_here(&self, node_id: &str, pubkey: &str) -> Option<MemberStatus> {
+        self.member_source.read().ok()?.as_ref()?;
+        if self.admission.as_ref().is_some_and(|admission| {
+            crate::network_authority::is_admin_key(&admission.trust.document(), node_id, pubkey)
+        }) {
+            return Some(MemberStatus { member: true, role: None, consume: true });
+        }
+        let peer = self.peers.read().await.get(node_id).cloned();
+        let entry = self
+            .list_entry(node_id, peer.as_ref())
+            .filter(|entry| entry.status == crate::network_lobby::AdmissionStatus::Approved);
+        // The node id is the hash of the node key; a peer seeded by hand (a
+        // test bench) is held to the key its table holds.
+        let key_holds = hex::decode(pubkey)
+            .is_ok_and(|bytes| hex::encode(Sha256::digest(&bytes)) == node_id)
+            || peer.as_ref().is_some_and(|peer| peer.pubkey == pubkey);
+        Some(match entry {
+            Some(entry) if key_holds => MemberStatus {
+                member: true,
+                role: Some(entry.role),
+                consume: entry.consume,
+            },
+            _ => MemberStatus::NOT_A_MEMBER,
+        })
     }
 
     /// Notes that an admin's membership feed delivered a frame just now.
@@ -3439,44 +3586,25 @@ impl Network {
     /// trust chain wired in, a peer is an admin only when the chain proves it
     /// (principal or a secondary grant in force, never an inference node).
     /// Only the `testkit`'s open mode, which has no chain, takes the announce.
-    /// Whether `peer` was banned and no newer decision names it: the roster
-    /// readmission or a vouch admitted after the ban. A banned peer still
-    /// knows the connection key, so the admission probe alone would let it
-    /// back in.
+    /// On an admin: whether the admission list bans `peer` (banned, or an
+    /// expired visitor). A banned peer still knows the connection key, so
+    /// the admission probe alone would let it back in.
     fn is_revoked(&self, peer: &PeerInfo) -> bool {
-        let Some(admission) = self.admission.as_ref() else {
-            return false;
-        };
-        let Some(revoked_at) = admission.trust.revoked_node_at(&peer.node_id) else {
-            return false;
-        };
-        let readmitted = self
-            .readmission
-            .read()
-            .ok()
-            .and_then(|check| check.clone())
-            .is_some_and(|check| check(&peer.node_id, revoked_at));
-        !readmitted
-            && admission
-                .trust
-                .vouched_role(&peer.node_id, chrono::Utc::now().timestamp())
-                .is_none()
+        self.list_entry(&peer.node_id, None).is_some_and(|entry| {
+            matches!(
+                entry.status,
+                crate::network_lobby::AdmissionStatus::Banned | crate::network_lobby::AdmissionStatus::Expired
+            )
+        })
     }
 
-    /// Whether `peer` is a visitor: the roster vouch decides when this node
-    /// holds one for it (phase C of the admin-hub routing); with no vouch,
-    /// what it announces decides - a member admitted before the lists
-    /// existed, or one this node only knows by its announce. The role is
-    /// granted at admission, as everywhere.
+    /// Whether `peer` is a visitor: the role this node knows it holds (the
+    /// list on an admin, an admin's answer on a member); otherwise what it
+    /// announces. The role is granted at admission, as everywhere.
     pub(crate) fn peer_is_visitor(&self, peer: &PeerInfo) -> bool {
         use crate::config::EnrollmentRole;
-        if let Some(admission) = self.admission.as_ref() {
-            if let Some(role) = admission
-                .trust
-                .vouched_role(&peer.node_id, chrono::Utc::now().timestamp())
-            {
-                return role == EnrollmentRole::Visitor;
-            }
+        if let Some(role) = self.known_role(&peer.node_id) {
+            return role == EnrollmentRole::Visitor;
         }
         peer.profile == crate::profile::NodeProfile::Visitor
     }
@@ -3494,23 +3622,15 @@ impl Network {
         }
     }
 
-    /// Whether this node is a visitor: its profile, or the roster vouch that
-    /// names it one.
+    /// Whether this node is a visitor: its profile, or the standing an
+    /// admin gave it (`you`).
     pub(crate) fn is_visitor(&self) -> bool {
-        if self
-            .profile
+        self.profile
             .read()
             .is_ok_and(|profile| *profile == crate::profile::NodeProfile::Visitor)
-        {
-            return true;
-        }
-        let Some(admission) = self.admission.as_ref() else {
-            return false;
-        };
-        admission
-            .trust
-            .vouched_role(&self.node_id, chrono::Utc::now().timestamp())
-            == Some(crate::config::EnrollmentRole::Visitor)
+            || self
+                .own_status()
+                .is_some_and(|own| own.role == Some(crate::config::EnrollmentRole::Visitor))
     }
 
     /// The shape a visitor may learn of this network (`set_visitor_view`):
@@ -3845,12 +3965,13 @@ impl Network {
         }
     }
 
-    /// Whether the node with `node_id`/`pubkey` is a member of this network now:
-    /// an admin of the chain, or a peer the roster vouches - the approval an
-    /// admin signed (phase C of the admin-hub routing). The membership token
-    /// this used to also accept was retired 2026-11-15 with the old versions
-    /// it bridged. A node without admission (a test bench) does not judge,
-    /// and answers yes.
+    /// Whether the node with `node_id`/`pubkey` is a member of this network now
+    /// (network key identity spec, 4.5): an admin of the roster, this node,
+    /// or on an admin a machine its admission list approves. A member asks
+    /// an admin (`set_member_asker`) and keeps the answer for
+    /// `MEMBER_STATUS_TTL`; when no admin answers, an answer it already held
+    /// is kept and an unknown caller is refused. A node without admission (a
+    /// test bench) does not judge, and answers yes.
     pub(crate) async fn is_member_key(&self, node_id: &str, pubkey: &str) -> bool {
         let Some(admission) = self.admission.as_ref() else {
             return true;
@@ -3865,15 +3986,31 @@ impl Network {
         if crate::network_authority::is_admin_key(&admission.trust.document(), node_id, pubkey) {
             return true;
         }
-        let vouched = admission
-            .trust
-            .vouched_role(node_id, chrono::Utc::now().timestamp())
-            .is_some();
-        self.peers
-            .read()
-            .await
-            .get(node_id)
-            .is_some_and(|peer| peer.pubkey == pubkey && vouched)
+        if let Some(status) = self.member_status_here(node_id, pubkey).await {
+            return status.member;
+        }
+        let cached = self
+            .member_cache
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(node_id).cloned())
+            .filter(|(key, _, _)| key == pubkey);
+        if let Some((_, status, at)) = cached {
+            if at.elapsed() < MEMBER_STATUS_TTL {
+                return status.member;
+            }
+        }
+        let asker = self.member_asker.read().ok().and_then(|asker| asker.clone());
+        match asker {
+            Some(ask) => match ask(node_id.to_string(), pubkey.to_string()).await {
+                Some(status) => {
+                    self.note_member_status(node_id, pubkey, status);
+                    status.member
+                }
+                None => cached.is_some_and(|(_, status, _)| status.member),
+            },
+            None => cached.is_some_and(|(_, status, _)| status.member),
+        }
     }
 
     pub async fn admin_peers(&self) -> Vec<(crate::p2p::EndpointId, Vec<String>)> {
@@ -8478,12 +8615,23 @@ mod tests {
         );
     }
 
-    /// Phase C of the admin-hub routing: the roster vouch makes a member a
-    /// member with no token in its announce, binds to the announced key as
-    /// a token does, and a ban cuts it - a re-admission after the ban vouches
-    /// again and membership returns.
-    #[tokio::test]
-    async fn a_vouched_member_is_a_member_without_a_token() {
+    /// An admin's admission list, set by hand.
+    fn list_of(
+        net: &Network,
+    ) -> Arc<std::sync::Mutex<HashMap<String, ListEntry>>> {
+        let list: Arc<std::sync::Mutex<HashMap<String, ListEntry>>> = Default::default();
+        let read = list.clone();
+        net.set_member_source(Some(Arc::new(move |node_id: &str| {
+            read.lock().unwrap().get(node_id).copied()
+        })));
+        list
+    }
+
+    fn entry(status: crate::network_lobby::AdmissionStatus, role: crate::config::EnrollmentRole) -> ListEntry {
+        ListEntry { status, role, consume: role == crate::config::EnrollmentRole::Visitor }
+    }
+
+    async fn net_with_authority() -> Network {
         let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
         let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
             "primary",
@@ -8491,165 +8639,101 @@ mod tests {
             &primary_key,
         );
         let trust = Arc::new(
-            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
-                &primary_key,
-            )
-            .unwrap(),
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary, &primary_key).unwrap(),
         );
-        let net = Network::testkit("local".into(), "pk".into(), vec![], None, None)
+        Network::testkit("local".into(), "pk".into(), vec![], None, None)
             .await
             .unwrap()
-            .with_admission(
-                admission_config("key", crate::config::NetworkListing::Private),
-                trust.clone(),
-            );
+            .with_admission(admission_config("key", crate::config::NetworkListing::Private), trust)
+    }
 
-        let now = chrono::Utc::now().timestamp();
-        let vouch = crate::membership::sign_vouch(
-            &primary_key,
-            &primary,
-            &trust.document(),
-            "worker",
-            crate::config::EnrollmentRole::Worker,
-            now - 5,
-            now,
-        )
-        .unwrap();
-        trust.merge_vouches(vec![vouch]);
+    /// On an admin the admission list makes a member a member, bound to the
+    /// key the peers table holds for it, and a ban ends it; approved again,
+    /// it is a member again (network key identity spec, 4.5).
+    #[tokio::test]
+    async fn an_approved_member_is_a_member_on_an_admin() {
+        use crate::network_lobby::AdmissionStatus;
+        let net = net_with_authority().await;
+        let list = list_of(&net);
+        list.lock().unwrap().insert(
+            "worker".into(),
+            entry(AdmissionStatus::Approved, crate::config::EnrollmentRole::Worker),
+        );
         let mut worker = dummy_peer("worker", "127.0.0.1:9");
         worker.pubkey = "worker-key".into();
         let mut stranger = dummy_peer("stranger", "127.0.0.1:10");
         stranger.pubkey = "stranger-key".into();
         {
             let mut peers = net.peers.write().await;
-            peers.insert("worker".into(), worker);
+            peers.insert("worker".into(), worker.clone());
             peers.insert("stranger".into(), stranger);
         }
-        assert!(
-            net.is_member_key("worker", "worker-key").await,
-            "the vouch names it a member; it holds no token"
-        );
+        assert!(net.is_member_key("worker", "worker-key").await);
         assert!(!net.is_member_key("worker", "another-key").await);
         assert!(!net.is_member_key("stranger", "stranger-key").await);
 
-        let ban =
-            crate::membership::revoke(&primary_key, &primary, &trust.document(), "worker", now + 1)
-                .unwrap();
-        trust.merge_revocations(vec![ban]);
-        assert!(
-            !net.is_member_key("worker", "worker-key").await,
-            "the ban cuts the approval the vouch repeats"
+        list.lock().unwrap().insert(
+            "worker".into(),
+            entry(AdmissionStatus::Banned, crate::config::EnrollmentRole::Worker),
         );
-        let re_admitted = crate::membership::sign_vouch(
-            &primary_key,
-            &primary,
-            &trust.document(),
-            "worker",
-            crate::config::EnrollmentRole::Worker,
-            now + 2,
-            now + 2,
-        )
-        .unwrap();
-        trust.merge_vouches(vec![re_admitted]);
+        assert!(!net.is_member_key("worker", "worker-key").await, "the ban ends the approval");
+        assert!(net.is_revoked(&worker));
+        list.lock().unwrap().insert(
+            "worker".into(),
+            entry(AdmissionStatus::Approved, crate::config::EnrollmentRole::Worker),
+        );
         assert!(net.is_member_key("worker", "worker-key").await);
+        assert!(!net.is_revoked(&worker), "approved again, it is let back in");
     }
 
-    /// The vouch outranks the announce in the peers view: a visitor the roster
-    /// vouches stays one announcing a worker's profile, and a vouched worker
-    /// is not made a visitor by announcing one.
+    /// On a member an admin's answer decides, is kept for
+    /// `MEMBER_STATUS_TTL`, and a caller no admin answered about is refused.
     #[tokio::test]
-    async fn the_vouch_outranks_the_announce_in_the_peers_view() {
+    async fn a_member_asks_an_admin_and_keeps_the_answer() {
+        let net = net_with_authority().await;
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        net.set_member_asker(Some(Arc::new(move |node_id: String, _pubkey: String| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                (node_id != "silent").then_some(MemberStatus {
+                    member: node_id == "worker",
+                    role: (node_id == "worker").then_some(crate::config::EnrollmentRole::Worker),
+                    consume: false,
+                })
+            }) as futures::future::BoxFuture<'static, Option<MemberStatus>>
+        })));
+        assert!(net.is_member_key("worker", "worker-key").await);
+        assert!(net.is_member_key("worker", "worker-key").await);
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "the answer is kept");
+        assert!(!net.is_member_key("stranger", "stranger-key").await);
+        assert!(!net.is_member_key("silent", "silent-key").await, "no answer, no member");
+        assert_eq!(net.known_role("worker"), Some(crate::config::EnrollmentRole::Worker));
+        net.forget_member("worker").await;
+        assert_eq!(net.known_role("worker"), None);
+    }
+
+    /// The list outranks the announce in the peers view: an admitted visitor
+    /// stays one announcing a worker's profile, and an admitted worker is
+    /// not made a visitor by announcing one.
+    #[tokio::test]
+    async fn the_list_outranks_the_announce_in_the_peers_view() {
         use crate::config::EnrollmentRole;
-        let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
-            "primary",
-            crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
-            &primary_key,
-        );
-        let trust = Arc::new(
-            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
-                &primary_key,
-            )
-            .unwrap(),
-        );
-        let net = Network::testkit("local".into(), "pk".into(), vec![], None, None)
-            .await
-            .unwrap()
-            .with_admission(
-                admission_config("key", crate::config::NetworkListing::Private),
-                trust.clone(),
-            );
-        let now = chrono::Utc::now().timestamp();
-        for (role, announced, expected, admitted_at) in [
-            (
-                EnrollmentRole::Visitor,
-                crate::profile::NodeProfile::Worker,
-                true,
-                now - 5,
-            ),
-            (
-                EnrollmentRole::Worker,
-                crate::profile::NodeProfile::Visitor,
-                false,
-                now - 4,
-            ),
+        use crate::network_lobby::AdmissionStatus;
+        let net = net_with_authority().await;
+        let list = list_of(&net);
+        for (role, announced, expected) in [
+            (EnrollmentRole::Visitor, crate::profile::NodeProfile::Worker, true),
+            (EnrollmentRole::Worker, crate::profile::NodeProfile::Visitor, false),
         ] {
-            let vouch = crate::membership::sign_vouch(
-                &primary_key,
-                &primary,
-                &trust.document(),
-                "member",
-                role,
-                admitted_at,
-                now,
-            )
-            .unwrap();
-            trust.merge_vouches(vec![vouch]);
+            list.lock().unwrap().insert("member".into(), entry(AdmissionStatus::Approved, role));
             let mut member = dummy_peer("member", "127.0.0.1:9");
             member.profile = announced;
             assert_eq!(
                 net.peer_is_visitor(&member),
                 expected,
-                "the roster's word decides, {role:?} over the announce {announced:?}"
+                "the list decides, {role:?} over the announce {announced:?}"
             );
         }
-    }
-
-    /// A banned node approved again holds no token yet, and fetches its
-    /// first one from an admin: that admin must keep it in the peers table,
-    /// or the node is locked out for good.
-    #[tokio::test]
-    async fn a_banned_node_approved_again_is_admitted_to_fetch_its_token() {
-        let primary_key = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
-        let primary = crate::network_authority::AuthorityPrincipal::from_signing_key(
-            "primary",
-            crate::identity::trust_peer_id(primary_key.verifying_key().as_bytes()),
-            &primary_key,
-        );
-        let trust = Arc::new(
-            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(primary.clone(),
-                &primary_key,
-            )
-            .unwrap(),
-        );
-        let net = Network::testkit("local".into(), "pk".into(), vec![], None, None)
-            .await
-            .unwrap()
-            .with_admission(
-                admission_config("key", crate::config::NetworkListing::Private),
-                trust.clone(),
-            );
-        let now = chrono::Utc::now().timestamp();
-        let ban =
-            crate::membership::revoke(&primary_key, &primary, &trust.document(), "visitor", now)
-                .unwrap();
-        trust.merge_revocations(vec![ban]);
-        let visitor = dummy_peer("visitor", "127.0.0.1:9");
-        assert!(net.is_revoked(&visitor));
-
-        net.set_readmission(Arc::new(move |node_id, revoked_at| {
-            node_id == "visitor" && revoked_at == now
-        }));
-        assert!(!net.is_revoked(&visitor));
     }
 }

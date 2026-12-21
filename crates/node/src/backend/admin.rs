@@ -244,12 +244,8 @@ fn internal_routes() -> Router<crate::gateway::GatewayState> {
             post(crate::webui::network_sync::internal_digest),
         )
         .route(
-            crate::webui::REVOCATIONS_PATH,
-            post(crate::webui::internal_revocations),
-        )
-        .route(
-            crate::webui::VOUCHES_PATH,
-            post(crate::webui::internal_vouches),
+            crate::webui::MEMBER_STATUS_PATH,
+            post(crate::webui::internal_member_status),
         )
         .route(crate::webui::FEED_PATH, post(crate::webui::internal_feed))
         .route(crate::webui::ENTRY_PATH, post(crate::webui::internal_entry))

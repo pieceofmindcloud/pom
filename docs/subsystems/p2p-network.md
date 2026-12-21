@@ -246,14 +246,15 @@ container's interfaces and the other network could not reach its
   `Announce` comes signed by that key (`discovery::seal_announce`). Beyond that
   binding, a peer is admitted only as a member: an admin of the chain (the
   exact tuple `{node_id, peer_id, pubkey}` as the current principal or a
-  non-demoted secondary grant) or a node the roster vouches (section 2 of
+  non-demoted secondary grant) or a member by `Network::is_member_key` (the
+  admission list on an admin, an admin's answer on a member; section 2 of
   `security-model.md`). The `Announce`'s `cluster_id` is only a chain selector
   and can be forged; alone it does not pass the gate, and an `Announce` naming
   another `cluster_id` than the local anchor's is refused before any probe.
   There is no open mode where the anchor alone admits: the old
   `anyone_with_anchor` policy was deleted with protocol 4, and a network that
   admits anyone does it through its lobby (`Admission::Automatic`), which
-  approves on arrival and signs a vouch like any approval.
+  approves on arrival like any approval.
 - `connection_verified` is a mark produced by the local gate. The value coming
   from `PeerList` is never accepted as proof, and the transitive list is
   revalidated before inserting an unknown peer or updating an existing one.
@@ -267,9 +268,9 @@ caches the result per identity and address for 30 seconds; refusals are cached
 for 5 seconds so an announcement storm is not possible.
 
 The `cluster_id` alone does not protect against forgery: protection comes from
-comparing the tuple with the signed chain loaded by `AdminTrust` and the
-roster vouches; announcing the right id without the matching public key and
-grant or vouch does not pass the gate. The `admin-control-signature-scope`
+comparing the tuple with the signed roster and the admission list;
+announcing the right id without the matching public key and an admin entry
+or an approved row does not pass the gate. The `admin-control-signature-scope`
 decision applies: inference frames get no administrative signature, but
 admission control uses the chain of trust before any routing.
 
@@ -1483,8 +1484,8 @@ certificate as its client certificate (`tls::set_client_identity`,
 (`serve::TransportPeer`, from the certificate's key). A call authorized only
 by the connection key also needs that identity to be a member today
 (`auth::caller_is_member`, `Network::is_member_key`): an admin of the trust
-chain, a peer the roster vouches,
-or this node's own key: a worker that is the gateway of its own request dials
+roster, a member the admission list approves (asked of an admin by a
+member, `MEMBER_STATUS_TTL`), or this node's own key: a worker that is the gateway of its own request dials
 its own advertised address over TLS, and the peers table never holds this
 node. Every member holds the connection key and a banned one keeps it, so the key
 alone, from a network address, opens nothing. The libp2p tunnel carries the
@@ -1970,11 +1971,9 @@ opened with its context): an action queued there reaches the endpoint
 tagged with its network and goes to that network's principal; a relayed
 message whose sender no own-network peer names as principal goes to the
 membership whose principal sent it (`discovery::accept_membership_relay`),
-and is never relayed on. A ban signed by a membership's admin, learned by
-`spawn_remote_revocation_keeper`, ends that membership only, and only when
-it is newer than the membership (`joined_at`): a machine banned once and
-approved again joins with every revocation of that network arriving at once,
-the old ban among them, which that approval already lifted. Earlier releases
+and is never relayed on. A removal by a membership's admins (the feed's
+`removed`, or the principal's lobby answer) ends that membership only.
+Earlier releases
 put the own network in a standby file (`.<slug>-primary-network.json`) while
 the node was a member elsewhere; `standby::migrate_into_memberships` reads one
 at start, turns the network the node was in into a membership and restores
@@ -2038,15 +2037,14 @@ the lobby closed and on unlisted networks. A node that was removed is
 answered without a grant. Both the rotation and the claim need the principal
 online, and a claim is tried once a minute.
 
-The answer to a `ClaimKey` also carries the revocations of the network that
-name the caller (`LobbyResponse.revocations`, optional; older principals send
-none). It is how a member removed while it was away learns it - a visitor
-that expired offline, above all: once revoked, the admins stop counting it as
-a peer, so the revocation exchange between members never reaches it. The own
-network's reclaimer merges them (`webui::membership::take_revocations`), and a
-remote membership with no admin in sight asks its principal the same way
-(`spawn_remote_revocation_keeper`, once a minute), ending the membership with
-a notice when one bans it since it joined.
+The answer to a `ClaimKey` also says why the caller is no longer a member
+(`LobbyResponse.removed`: `banned` or `expired`, absent otherwise). It is
+how a member removed while it was away learns it - a visitor that expired
+offline, above all: once removed, the admins stop counting it as a peer, so
+no feed reaches it. The own network's reclaimer notes it, and a remote
+membership with no admin in sight asks its principal the same way
+(`spawn_removal_check`, once a minute), ending the membership with a
+notice.
 
 **What gates membership.** Every network, listed or not, is gated by the
 connection key (`admission_without_probe` falls through to the `/handshake`

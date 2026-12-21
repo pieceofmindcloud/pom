@@ -500,12 +500,12 @@ mod tests {
             Ok(())
         );
         // Its announce alone does not make it one: an admin has to have
-        // vouched it as a worker.
+        // admitted it as a worker.
         assert_eq!(
             caller_may_ask(&state, ServingMember, Some(&principal_of("worker"))).await,
             Err("role_unattested")
         );
-        vouch_role(&state, "worker", crate::config::EnrollmentRole::Worker).await;
+        testkit::admit(&state, "worker", crate::config::EnrollmentRole::Worker);
         assert_eq!(
             caller_may_ask(&state, ServingMember, Some(&principal_of("worker"))).await,
             Ok(())
@@ -521,6 +521,7 @@ mod tests {
 
         // A machine admitted as a visitor stays one for the admins whatever
         // it announces or carries: the role is granted at admission.
+        assert!(state.network_chat.decide_admission("worker", None));
         state
             .network_chat
             .request_admission(
@@ -552,50 +553,10 @@ mod tests {
         }
     }
 
-    /// Has this node's admin key vouch `node_id` with `role`, admitted now, in
-    /// this node's ledger.
-    async fn vouch_role(state: &GatewayState, node_id: &str, role: crate::config::EnrollmentRole) {
-        let now = chrono::Utc::now().timestamp();
-        let vouch = crate::membership::sign_vouch(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            node_id,
-            role,
-            now - 5,
-            now,
-        )
-        .unwrap();
-        state.admin_trust.merge_vouches(vec![vouch]);
-    }
-
-    /// Like `vouch_role`, but fixing the approval's date: the ban cut
-    /// (`admitted_at <= revoked_at`) is measured against it.
-    async fn vouch_at(
-        state: &GatewayState,
-        node_id: &str,
-        role: crate::config::EnrollmentRole,
-        admitted_at: i64,
-    ) {
-        let vouch = crate::membership::sign_vouch(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            node_id,
-            role,
-            admitted_at,
-            chrono::Utc::now().timestamp(),
-        )
-        .unwrap();
-        state.admin_trust.merge_vouches(vec![vouch]);
-    }
-
-    /// Phase B of the admin-hub routing: the roster decides the role at the
-    /// serving gate when it names the member. A machine approved as a worker
-    /// does not become a visitor by announcing itself one - the announce
-    /// claims a role it was not given - and a ban cuts both lists: an old
-    /// approval and a vouch repeating it attest nothing after it, the newer
-    /// decision decides.
+    /// The admission list decides the role at the serving gate when it names
+    /// the member. A machine approved as a worker does not become a visitor
+    /// by announcing itself one - the announce claims a role it was not given
+    /// - and a ban ends the approval; the newer decision decides.
     #[tokio::test]
     async fn the_roster_decides_the_role_at_the_serving_gate() {
         use crate::webui::RouteScope::ServingMember;
@@ -634,21 +595,11 @@ mod tests {
             "the roster names it a worker; the visitor announce is not its role"
         );
 
-        // The ban cuts the approval: the roster no longer names the worker,
-        // and a vouch repeating the approval at the ban's minute attests
-        // nothing.
-        let now = chrono::Utc::now().timestamp();
-        state
-            .admin_trust
-            .merge_revocations(vec![crate::membership::revoke(
-                &state.authority_signing_key,
-                &state.authority_principal,
-                &state.admin_trust.document(),
-                "worker",
-                now,
-            )
-            .unwrap()]);
-        vouch_at(&state, "worker", crate::config::EnrollmentRole::Worker, now).await;
+        // The ban ends the approval: the list no longer names a worker.
+        assert!(state.network_chat.decide_admission(
+            "worker",
+            Some(crate::network_lobby::AdmissionStatus::Banned)
+        ));
         assert_eq!(
             caller_may_ask(&state, ServingMember, Some(&principal_of("worker"))).await,
             Err("role_unattested")
@@ -677,46 +628,25 @@ mod tests {
         );
     }
 
-    /// Phase C of the admin-hub routing: on a node that holds no roster - a
-    /// plain worker judging its own callers - the vouches the keepers carried
-    /// decide. A vouched worker announcing a visitor's profile passes; a
-    /// vouched visitor announcing a worker's is refused; an announce with no
-    /// vouch behind it still decides a visitor, the legacy form kept for old
-    /// members.
+    /// On a node that holds no admission list - a plain worker judging its
+    /// own callers - what an admin answered decides (network key identity
+    /// spec, 4.5). A worker announcing a visitor's profile passes; a visitor
+    /// announcing a worker's is refused; an announce no admin answered about
+    /// still decides a visitor.
     #[tokio::test]
-    async fn the_vouch_decides_the_role_where_no_roster_lives() {
+    async fn an_admins_answer_decides_the_role_where_no_list_lives() {
         use crate::webui::RouteScope::ServingMember;
-        let principal = testkit::state_with("principal", vec![]).await;
-        let mut vouched_worker = testkit::peer("vworker", "vworker", 8092);
-        vouched_worker.profile = crate::profile::NodeProfile::Visitor;
-        let mut vouched_visitor = testkit::peer("vvisitor", "vvisitor", 8093);
-        vouched_visitor.profile = crate::profile::NodeProfile::Worker;
+        let mut worker = testkit::peer("vworker", "vworker", 8092);
+        worker.profile = crate::profile::NodeProfile::Visitor;
+        let mut visitor = testkit::peer("vvisitor", "vvisitor", 8093);
+        visitor.profile = crate::profile::NodeProfile::Worker;
         let mut legacy = testkit::peer("legacy", "legacy", 8094);
         legacy.profile = crate::profile::NodeProfile::Visitor;
-        let member =
-            testkit::state_with("member", vec![vouched_worker, vouched_visitor, legacy]).await;
-        let mut member = member;
-        member.admin_trust = Arc::new(
-            crate::network_authority::NetworkAuthority::in_memory(principal.admin_trust.document()).unwrap(),
-        );
-        let now = chrono::Utc::now().timestamp();
-        let document = principal.admin_trust.document();
-        for (node_id, role) in [
-            ("vworker", crate::config::EnrollmentRole::Worker),
-            ("vvisitor", crate::config::EnrollmentRole::Visitor),
-        ] {
-            let vouch = crate::membership::sign_vouch(
-                &principal.authority_signing_key,
-                &principal.authority_principal,
-                &document,
-                node_id,
-                role,
-                now - 5,
-                now,
-            )
-            .unwrap();
-            member.admin_trust.merge_vouches(vec![vouch]);
-        }
+        let member = testkit::state_with("member", vec![worker.clone(), visitor.clone(), legacy]).await;
+        member.network_chat.detach_shared();
+        crate::webui::install_member_oracles(&member);
+        testkit::answered(&member, &worker, crate::config::EnrollmentRole::Worker, false);
+        testkit::answered(&member, &visitor, crate::config::EnrollmentRole::Visitor, true);
         let principal_of = |node_id: &str| crate::network_authority::AuthorityPrincipal {
             node_id: node_id.into(),
             peer_id: String::new(),
@@ -725,17 +655,17 @@ mod tests {
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&principal_of("vworker"))).await,
             Ok(()),
-            "the roster's word vouches it a worker; the visitor announce is not its role"
+            "an admin answered it is a worker; the visitor announce is not its role"
         );
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&principal_of("vvisitor"))).await,
             Err("visitor_caller"),
-            "the roster's word is a visitor's; the worker announce does not lift it"
+            "an admin answered it is a visitor; the worker announce does not lift it"
         );
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&principal_of("legacy"))).await,
             Err("visitor_caller"),
-            "with no roster and no vouch the announce still decides, as before"
+            "with no list and no answer the announce still decides"
         );
     }
 
@@ -1390,15 +1320,13 @@ mod tests {
         assert_eq!(testkit::body_of(own_leave).await["reason"], "own_network");
     }
 
-    /// A visitor's role travels in the roster and in the **vouch** an admin
-    /// signs of that approval, so a member other than the admins treats it
-    /// as one even when it announces `worker`, and needs to know nothing
-    /// about it: the vouch is checked against the chain alone, which
-    /// admitting it did not change.
+    /// A visitor's role is on the admission list, and a member other than
+    /// the admins learns it by asking an admin (network key identity spec,
+    /// 4.5): it treats the machine as a visitor even when it announces
+    /// `worker`, and admitting it did not change the roster.
     #[tokio::test]
-    async fn a_vouched_visitor_is_a_visitor_on_every_member_without_touching_the_chain() {
+    async fn an_admitted_visitor_is_a_visitor_on_every_member_without_touching_the_roster() {
         use crate::webui::RouteScope::ServingMember;
-        let principal = testkit::state_with("principal", vec![]).await;
         let mut disguised = testkit::peer("visitor", "visitor", 8091);
         disguised.profile = crate::profile::NodeProfile::Worker;
         // Its own key: the testkit's default one is the network's.
@@ -1407,16 +1335,15 @@ mod tests {
                 .verifying_key()
                 .as_bytes(),
         );
+        let principal = testkit::state_with("principal", vec![disguised.clone()]).await;
         let visitor = crate::network_authority::AuthorityPrincipal {
             node_id: "visitor".into(),
             peer_id: String::new(),
             pubkey: disguised.pubkey.clone(),
         };
         let member = testkit::state_with("member", vec![disguised]).await;
-        let mut member = member;
-        member.admin_trust = Arc::new(
-            crate::network_authority::NetworkAuthority::in_memory(principal.admin_trust.document()).unwrap(),
-        );
+        member.network_chat.detach_shared();
+        crate::webui::install_member_oracles(&member);
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&visitor)).await,
             Err("role_unattested"),
@@ -1424,44 +1351,26 @@ mod tests {
         );
 
         let before = principal.admin_trust.version();
-        principal
-            .network_chat
-            .request_admission(
-                "visitor",
-                Default::default(),
-                crate::config::EnrollmentRole::Visitor,
-            )
-            .unwrap();
-        principal.network_chat.decide_admission(
-            "visitor",
-            Some(crate::network_lobby::AdmissionStatus::Approved),
-        );
+        testkit::admit(&principal, "visitor", crate::config::EnrollmentRole::Visitor);
         assert_eq!(principal.admin_trust.version(), before);
 
-        // The vouch keeper carries the principal's signature of that
-        // approval to the member node. The vouch decides there even though
-        // the machine announced itself a worker.
-        let now = chrono::Utc::now().timestamp();
-        let vouch = crate::membership::sign_vouch(
-            &principal.authority_signing_key,
-            &principal.authority_principal,
-            &member.admin_trust.document(),
-            "visitor",
-            crate::config::EnrollmentRole::Visitor,
-            now - 5,
-            now,
-        )
-        .unwrap();
-        member.admin_trust.merge_vouches(vec![vouch]);
+        // The member asks the principal, which answers from its list. The
+        // answer decides there even though the machine announced itself a
+        // worker.
+        let answer = principal
+            .network
+            .member_status_here("visitor", &visitor.pubkey)
+            .await
+            .expect("an admin answers");
+        assert!(answer.member);
+        assert_eq!(answer.role, Some(crate::config::EnrollmentRole::Visitor));
+        member.network.note_member_status("visitor", &visitor.pubkey, answer);
         assert_eq!(
             caller_may_ask(&member, ServingMember, Some(&visitor)).await,
             Err("visitor_caller")
         );
 
-        // The vouch names its member by `node_id`, and announce ingest
-        // enforces `node_id == hash(pubkey)` (`verify_udp_announce`): a
-        // different key is a different machine, unknown to this node and
-        // with no vouch of its own.
+        // Another key is another machine, unknown to this node.
         assert_eq!(
             caller_may_ask(
                 &member,
@@ -1475,6 +1384,8 @@ mod tests {
             .await,
             Err("unknown_caller")
         );
+        // The principal answers no for a key that is not the member's.
+        assert!(!principal.network.member_status_here("visitor", "another-key").await.unwrap().member);
     }
 
     /// `/api/transfer/*` serves model files. Every member holds the
@@ -4737,6 +4648,7 @@ pub(crate) mod testkit {
             &state.authority_signing_key,
             &state.authority_principal,
         );
+        crate::webui::install_member_oracles(state);
     }
 
     /// A secondary admin with a valid trust chain, used to
@@ -4857,7 +4769,7 @@ pub(crate) mod testkit {
         attach_shared_in_memory(&network_chat, &admin_trust, &authority_signing_key, &authority_principal);
         let plugins = crate::plugins::PluginManager::runtime(node_id);
         let pom_core_update = crate::pom_core_update::PomCoreUpdater::runtime(plugins.clone());
-        GatewayState {
+        let state = GatewayState {
             network: net.clone(),
             ollama: Arc::new(OllamaClient::new("http://127.0.0.1:1")),
             default_model: String::new(),
@@ -4909,7 +4821,33 @@ pub(crate) mod testkit {
             pkarr_publisher: None,
             restart_needed: false,
             session_pins: Default::default(),
-        }
+        };
+        crate::webui::install_member_oracles(&state);
+        state
+    }
+
+    /// Approves `node_id` with `role` on `state`'s admission list, as an
+    /// admin's decision does.
+    pub(crate) fn admit(state: &GatewayState, node_id: &str, role: crate::config::EnrollmentRole) {
+        state.network_chat.request_admission(node_id, Default::default(), role).expect("admission request");
+        assert!(state
+            .network_chat
+            .decide_admission(node_id, Some(crate::network_lobby::AdmissionStatus::Approved)));
+    }
+
+    /// What an admin answered `state`'s node about `peer`: a member with
+    /// `role`, consuming or not.
+    pub(crate) fn answered(
+        state: &GatewayState,
+        peer: &PeerInfo,
+        role: crate::config::EnrollmentRole,
+        consume: bool,
+    ) {
+        state.network.note_member_status(
+            &peer.node_id,
+            &peer.pubkey,
+            crate::network::MemberStatus { member: true, role: Some(role), consume },
+        );
     }
 
     /// A node configuration with speculative decoding turned on - the

@@ -124,8 +124,8 @@ dedicated or member, with iroh's hole punching), are in
   banned is refused, expired asks again) and `NetworkChat::{request_admission,
   admission_of, admissions, decide_admission}`. `LobbyRequest::ClaimKey` hands the current key to
   a node on the member list (`NetworkChat::{record_member, member_departed}` keep it), and
-  answers any caller with the revocations naming it (`discovery::revocations_naming`,
-  `LobbyResponse.revocations`) so a member revoked while away learns it. The lobby
+  answers any caller why it is no longer a member (`discovery::removal_of`,
+  `LobbyResponse.removed`: `banned` or `expired`) so a member removed while away learns it. The lobby
   has no switch: it answers whenever discovery is not off. The joining rules and the lobby
   protocol are `docs/subsystems/p2p-network.md`, 6.1.
 - `network_chat.rs` - a conversation channel over the p2p endpoint, with its own
@@ -200,19 +200,17 @@ dedicated or member, with iroh's hole punching), are in
   admin (`names_admin`): an older admin's `/handshake` probe comes before its
   announce is accepted. `for_call` maps a header naming this node's own
   network to the own context (`own_id`); it used to look only among the
-  memberships, so every call from a member that named its network (the
-  revocation exchange, delegation) was refused.
+  memberships, so every call from a member that named its network
+  (delegation, among others) was refused.
   `registry::start_membership` builds one from a saved membership
   (`membership_config`: the own config with that network's key, settings,
   relays and role; the chain from `networks/<id>/trust.json`, refused when it
   is another network's), starts and registers it: `main.rs` does it for each
   saved membership at boot, `webui/lobby.rs::join_network` on a join.
   `Network::admission_parts` hands out a context's config and chain:
-  `webui::spawn_remote_revocation_keeper` trades each membership's
-  revocations with that network's admins and ends the membership a ban names
-  (`lifecycle::end_membership`) - only a ban newer than the membership's
-  `joined_at`: an older one is what the approval that let it join again
-  already undid. Each membership also gets a Chat of its own
+  a membership the admins removed ends on the feed's `removed` frame, or,
+  with no admin in sight, on the principal's lobby answer
+  (`webui::spawn_removal_check`, `end_removed_membership`). Each membership also gets a Chat of its own
   (`network_chat.rs`, "Remote memberships": `start_membership_chat` /
   `stop_membership_chat`, store `networks/<id>/chat.db`); `discovery.rs`
   sends its actions to that network's principal and files that principal's
@@ -262,13 +260,19 @@ dedicated or member, with iroh's hole punching), are in
   through the same UDP checks; `refresh_seen` keeps the members a live feed
   lists seen; `note_feed_frame` / `announce_floor` slow the announce to 45 s
   while that feed is live.
-  `is_member_key` answers whether a node key is an admin of the chain, a peer the
-  roster vouches, or this node's own key (the peers table never
+  `is_member_key` answers whether a node key is an admin of the roster, this
+  node's own key, or (network key identity spec, 4.5) on an admin a machine
+  its admission list approves (`set_member_source`, `member_status_here`:
+  the key must hash to the node id), on a member what an admin answered
+  (`set_member_asker`, kept `MEMBER_STATUS_TTL` in `member_cache`, a stale
+  answer kept when no admin answers, `forget_member` on `member_dropped`);
+  `own_status` is this node's standing from the feed's `you`, and
+  `known_role` the role the list or an answer gives a peer (the peers table never
   holds this node, and a worker that is the gateway of its own request dials its
   own address over TLS): what every node-to-node call authorized by the
   connection key is checked against (`auth::caller_is_member`). On a visitor, `admit_peer`
   refuses another visitor and `alive_peers` leaves one out (`hides`, role from
-  the roster vouch, else the announced profile): visitors never know each
+  `known_role`, else the announced profile): visitors never know each
   other. `announce` sends over UDP to the operator's bootstrap nodes only,
   whatever the role (no peer, no LAN broadcast: network privacy spec, phase
   3), and `discovery.rs` sends the sealed announce over `AnnounceCodec`
@@ -278,7 +282,7 @@ dedicated or member, with iroh's hole punching), are in
   id (`NetworkId`, the network key's) and only selects the context (one
   naming another network is refused before any probe) and the peer must be a
   member: an admin of the network's authority (`network_authority.rs`: the
-  principal's key or a roster entry), or a node the roster vouches; the open mode where the anchor alone admitted
+  principal's key or a roster entry), or a member by `is_member_key`; the open mode where the anchor alone admitted
   was deleted with protocol 4. The `profile` field
   never grants access. The `PeerList` is revalidated, and `connection_verified` is
   only written by the local gate. The profile announced by `with_identity` can be
@@ -291,8 +295,9 @@ dedicated or member, with iroh's hole punching), are in
   copied into `PeerInfo` and `/admin/nodes` for the participants screen and
   never used for a decision; the `membership` announce field and this node's
   token store were retired 2026-11-15 (admin-hub routing C3): membership is
-  what the roster vouch ledger says (`NetworkAuthority::vouched_role`), never
-  something a node carries; `is_principal` / `peer_is_principal` tell the
+  what the admission list says (on an admin) or an admin answered (on a
+  member), never something a node carries; a ban or expiry is the list's
+  `banned`/`expired` status (`is_revoked`); `is_principal` / `peer_is_principal` tell the
   principal from any admin (a secondary has the profile, not the principal's
   duties: chat relay, lobby, member list), by the network key; the admin
   capability does not come from the announcement but from the network's

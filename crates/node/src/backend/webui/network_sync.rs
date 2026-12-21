@@ -12,7 +12,7 @@
 //! loses its connections, and on the principal the connection key rotates.
 use super::*;
 use crate::auth::InternalNodeAuth;
-use crate::network_lobby::{AdmissionRecord, AdmissionStatus};
+use crate::network_lobby::AdmissionStatus;
 use axum::extract::State;
 use serde_json::Value;
 use tracing::{debug, info, warn};
@@ -36,7 +36,14 @@ fn db_path(state: &GatewayState, net: &crate::memberships::NetworkId) -> std::pa
 
 /// Opens the shared database when this node is an admin of the network and
 /// has none yet; lets it go, and removes the file, when it no longer is.
+/// Then sets how the network context judges a caller: the list on an
+/// admin, an admin's answer elsewhere (`install_member_oracles`).
 pub(crate) fn ensure_shared(state: &GatewayState) {
+    hold_shared(state);
+    super::install_member_oracles(state);
+}
+
+fn hold_shared(state: &GatewayState) {
     let Some(net) = state.admin_trust.network_id() else { return };
     let admin = super::is_admin(state);
     let held = state.network_chat.shared();
@@ -71,19 +78,43 @@ pub(crate) fn ensure_shared(state: &GatewayState) {
     }
 }
 
-fn approved(records: &[AdmissionRecord]) -> std::collections::HashSet<String> {
-    records
-        .iter()
-        .filter(|record| record.status == AdmissionStatus::Approved)
-        .map(|record| record.node_id.clone())
-        .collect()
+/// Acts on the members no longer approved on the admission list (a
+/// decision here or rows from another admin): their connections close, the
+/// machines that asked about them are told on their feeds
+/// (`member_dropped`), a ban or an expiry goes into the network's timeline,
+/// and the principal rotates the connection key.
+pub(crate) async fn settle_changes(state: &GatewayState) {
+    let network_id = crate::network_journal::network_of(state);
+    for node_id in state.network_chat.take_unapproved() {
+        state.network.drop_revoked(&node_id).await;
+        super::membership_feed::note_dropped(&network_id, &node_id, super::take_askers(&network_id, &node_id));
+        let status = state.network_chat.admission_of(&node_id).map(|record| record.status);
+        let why = match status {
+            Some(AdmissionStatus::Banned) => Some("banned"),
+            Some(AdmissionStatus::Expired) => Some("its visitor approval expired"),
+            _ => None,
+        };
+        if let Some(why) = why {
+            warn!("member {} removed: {why}", crate::network::short(&node_id));
+            crate::network_journal::note(
+                state,
+                crate::network_journal::Level::Info,
+                "revocation",
+                &format!("{} removed ({why})", crate::network::short(&node_id)),
+                json!({ "node_id": node_id, "status": status }),
+            );
+        }
+        if super::is_principal(state) {
+            state.network_chat.request_rotation(&node_id);
+        }
+    }
+    super::feed_changed();
 }
 
 /// Merges rows another admin sent and acts on what they changed. Answers
 /// how many were taken.
 pub(crate) async fn merge_rows(state: &GatewayState, rows: Vec<SharedRow>) -> usize {
     let Some(store) = state.network_chat.shared() else { return 0 };
-    let before = state.network_chat.admissions();
     let roster_before = state.admin_trust.version();
     let taken = match store.merge(rows) {
         Ok(taken) => taken,
@@ -97,19 +128,7 @@ pub(crate) async fn merge_rows(state: &GatewayState, rows: Vec<SharedRow>) -> us
     }
     if taken.iter().any(|row| row.table == crate::network_db::ADMISSIONS) {
         state.network_chat.reload_admissions();
-        let after = state.network_chat.admissions();
-        let (was, is) = (approved(&before), approved(&after));
-        for node_id in was.difference(&is) {
-            state.network.drop_revoked(node_id).await;
-            if super::is_principal(state) {
-                state.network_chat.request_rotation(node_id);
-            }
-        }
-        if is.difference(&was).next().is_some() {
-            let publisher = state.clone();
-            tokio::spawn(async move { super::publish_vouches(&publisher).await });
-        }
-        super::feed_changed();
+        settle_changes(state).await;
     }
     if state.admin_trust.version() != roster_before {
         crate::admin::publish_chain_version(state);
@@ -304,6 +323,50 @@ mod tests {
         )
     }
 
+    /// A member asks an admin about another; when that one is banned, the
+    /// asker is told on its feed (`member_dropped`), and the admin answers
+    /// no from then on (network key identity spec, 4.5).
+    #[tokio::test]
+    async fn an_admin_answers_who_is_a_member_and_tells_the_askers_of_a_ban() {
+        let asker_key = ed25519_dalek::SigningKey::from_bytes(&[41; 32]);
+        let subject_key = ed25519_dalek::SigningKey::from_bytes(&[42; 32]);
+        let asker = principal_of(&asker_key, "asker");
+        let subject_pubkey = hex::encode(subject_key.verifying_key().as_bytes());
+        let subject = metering_core::node_id_of_pubkey_hex(&subject_pubkey).unwrap();
+        let asker = crate::network_authority::AuthorityPrincipal {
+            node_id: metering_core::node_id_of_pubkey_hex(&asker.pubkey).unwrap(),
+            ..asker
+        };
+        let admin = testkit::state_with("admin", vec![]).await;
+        testkit::admit(&admin, &asker.node_id, crate::config::EnrollmentRole::Worker);
+        testkit::admit(&admin, &subject, crate::config::EnrollmentRole::Worker);
+        let ask = |state: GatewayState| {
+            let query = super::super::MemberStatusQuery { node_id: subject.clone(), pubkey: subject_pubkey.clone() };
+            let auth = InternalNodeAuth { principal: Some(asker.clone()) };
+            async move { super::super::internal_member_status(auth, State(state), Json(query)).await }
+        };
+        let answer = testkit::body_of(ask(admin.clone()).await).await;
+        assert_eq!(answer["member"], true);
+        assert_eq!(answer["role"], "worker");
+
+        assert!(admin.network_chat.decide_admission(&subject, Some(AdmissionStatus::Banned)));
+        settle_changes(&admin).await;
+        let network_id = crate::network_journal::network_of(&admin);
+        assert_eq!(super::super::membership_feed::take_dropped(&network_id, &asker.node_id), vec![subject.clone()]);
+        let answer = testkit::body_of(ask(admin.clone()).await).await;
+        assert_eq!(answer["member"], false);
+
+        // A caller that is not a member gets no answer.
+        let stranger = principal_of(&ed25519_dalek::SigningKey::from_bytes(&[43; 32]), "stranger");
+        let refused = super::super::internal_member_status(
+            InternalNodeAuth { principal: Some(stranger) },
+            State(admin.clone()),
+            Json(super::super::MemberStatusQuery { node_id: subject.clone(), pubkey: subject_pubkey.clone() }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    }
+
     /// The bench's principal and a secondary admin of its network, each with
     /// its own key and its own shared database.
     async fn principal_and_secondary() -> (GatewayState, GatewayState) {
@@ -347,7 +410,7 @@ mod tests {
             Some(AdmissionStatus::Approved)
         );
 
-        // Removing the member on the secondary takes it off the principal's
+        // Removing the member on the secondary bans it on the principal's
         // list too, and the principal rotates the connection key.
         let _ = apply_decision(
             &secondary,
@@ -355,7 +418,10 @@ mod tests {
         )
         .await;
         assert_eq!(deliver(&secondary, &principal).await, StatusCode::OK);
-        assert!(principal.network_chat.admission_of("worker-1").is_none());
+        assert_eq!(
+            principal.network_chat.admission_of("worker-1").map(|record| record.status),
+            Some(AdmissionStatus::Banned)
+        );
         let rotated = tokio::time::timeout(
             Duration::from_secs(1),
             principal.network_chat.rotations_wanted(),

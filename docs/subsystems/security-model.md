@@ -1,13 +1,13 @@
 # Security model
 
 The nodes themselves enforce every role, between nodes as well as on the
-screen. The trust chain names the admins only. Every other machine proves its
-role through the roster: the admission list the admins hold, and the roster
-entries those admins sign as **vouches** - each one an admin's signature of a
-member's admitted role, carried to every node by the vouch keepers and kept
-fresh beside the chain (`AdminTrust::vouched_role`). The short-lived membership
-token that used to carry the role was retired 2026-11-15, phase C3 of the
-admin-hub routing, with no compatibility bridge. This guide is
+screen. The network is its principal's node key, and the admin roster that
+key signs (`network_authority::AdminRoster`) names the admins only. Every
+other machine holds its role on the admission list the admins share
+(`network_db.rs`, one SQLite file per network on each admin), and a member
+asks an admin about a caller it does not know (network key identity spec,
+4.5). The membership token, the trust document, the roster vouches and the
+signed revocations of earlier releases are gone. This guide is
 the overview; `http-api.md` has the full route reference and `p2p-network.md`
 the transport.
 
@@ -18,10 +18,10 @@ are either workers or visitors.
 
 | Role | Proven by | May do |
 | --- | --- | --- |
-| Principal | The trust chain (anchor and transfers) | Everything: settings, keys, grants and demotions, admissions, removals, deploys |
-| Secondary admin | A grant signed by the principal in the trust chain | Deploy and undeploy models, view logs and telemetry, approve and reject admissions, remove workers and visitors |
-| Worker | Roster approval signed as a vouch of role `worker` | Serve models; reach other nodes' serving routes (catalog, planning, transfers) |
-| Visitor | Roster approval signed as a vouch of role `visitor` | Run inference through its own node; never holds or serves a model; no administrative call to any node |
+| Principal | Holding the network key (the network is its node key) | Everything: settings, keys, grants and demotions, admissions, removals, deploys |
+| Secondary admin | An entry of the admin roster the principal signs | Deploy and undeploy models, view logs and telemetry, approve and reject admissions, remove workers and visitors |
+| Worker | An approved row of role `worker` on the admission list | Serve models; reach other nodes' serving routes (catalog, planning, transfers) |
+| Visitor | An approved row of role `visitor` on the admission list | Run inference through its own node; never holds or serves a model; no administrative call to any node |
 
 - Every profile installs plugins on its own machine.
 - A machine's own operator routes (API keys, plugins, its name, relay,
@@ -32,8 +32,8 @@ are either workers or visitors.
 - Visitors never know each other, and so have no network Chat by default: it
   names every member who talks. An admin opens it to them with
   `NetworkSettings::chat_visitors` (off by default; on, visitors see each
-  other there). It is a network setting, not part of the trust document: the
-  trust document names admins only, and this rule is enforced by the
+  other there). It is a network setting, not part of the admin roster: the
+  roster names admins only, and this rule is enforced by the
   principal, the hub every Chat message crosses, so a member's copy of the
   setting decides nothing for others. Off, the principal refuses a visitor's
   message and relays to no visitor (`relay_chat`), and a visitor node refuses
@@ -50,13 +50,13 @@ are either workers or visitors.
   default view the withheld ones are all members that are not admin entry nodes
   (`payments.md`, "The member gateway"). Every node answers a `PeerRequest`
   with visitors only to a requester it knows as an admin or a worker
-  (`Network::peer_list_for`). The role is the peer's roster vouch, else its
-  announced profile. A visitor's own announce goes straight to
+  (`Network::peer_list_for`). The role is the admission list's (on an admin)
+  or an admin's answer (on a member), else the announced profile. A visitor's own announce goes straight to
   its admins, and no announce goes on the LAN
   (`p2p-network.md`, "Admission before the `peers` table").
 - Since phase B of the admin-hub routing a **worker** delegates its generation
   requests to an admin entry node too, always (no escape hatch). The entry
-  node accepts the call only from a caller the roster or its vouches attest as
+  node accepts the call only from a caller its admission list attests as
   visitor or worker (`gateway::peer_role_is_attested`); an announced profile
   alone never opens it, and an admin caller is refused `409 plan_locally` - an
   admin is itself an entry node (`payments.md`, "The member gateway").
@@ -65,12 +65,10 @@ are either workers or visitors.
   worker membership grants serving only; the entry node refuses its requests
   with `403 inference_needs_visitor` unless the network lets workers use the
   models (`NetworkSettings.workers_consume`, an admin setting, off by
-  default). The admins sign that grant into every worker's roster vouch
-  (`Vouch.also_visitor`); changing the setting re-signs every worker at once
-  (`webui::network::apply_network_settings_with_key` calls
-  `membership::publish_vouches`) and the newer vouch supersedes the older one.
-  The setting is not in the trust document: a member learns only what the
-  admins send it, so claiming another value gains it nothing. Admins consume
+  default). The entry node reads the setting it holds; a worker learns its
+  own right on its feed (`you`), which is all it uses it for (listing the
+  network's models). A member learns only what the admins send it, so
+  claiming another value gains it nothing. Admins consume
   without limit.
 - **Routes split by role** (need-to-know workers spec, 12.4). Between nodes,
   the inference routes (`webui::is_inference_route`: `/v1/chat/completions`,
@@ -114,21 +112,19 @@ are either workers or visitors.
   (`visitor_profile`): `apply`, `launch`, `deploy`, `reconfigure`, `slice` and
   every `/api/transfer` route are refused before any other check.
 
-## Identity and trust chain
+## Identity and network authority
 
 Each node has a single Ed25519 key (`.pom-node.key`). Its node id, iroh
 endpoint id, pkarr key, TLS certificate and authority key all derive from it,
 and an IP address is never an identity.
 
-- **Trust chain (`AdminTrustDocument`, `admin_trust.rs`)**: an anchored
-  principal, secondary grants signed by the principal, signed demotions,
-  principal transfers (an offer plus the successor's acceptance) and signed
-  revocations. Every signature is checked back to the anchor.
-- **Admins only**: the chain carries no member roles. Admitting a worker or a
-  visitor changes no trust document.
-- **Version** `<transfers>.<grants>.<demotions>.<open transfer>-<hash>`: a node
-  adopts a copy with higher counters from any member, so a node that was away
-  catches up while the principal is offline.
+- **Network authority (`network_authority.rs`)**: the network key (the
+  principal's node key), the admin roster it signs and the public card it
+  signs. A node adopts a roster or card with a higher `seq` from any member,
+  so a node that was away catches up while the principal is offline; the
+  version is `<roster seq>.<card seq>`.
+- **Admins only**: the roster carries no member roles. Admitting a worker or a
+  visitor changes no signed document.
 - **Signed control envelope**: node-to-node control calls carry a signature over
   the method, path, a hash of the body, a nonce and the issue time, with a
   5 minute window and replay protection. The receiver authorizes on that
@@ -140,85 +136,53 @@ and an IP address is never an identity.
   connection key and signed with its node key. The key never travels and an
   answer cannot be faked.
 
-## Membership: the roster vouch
+## Membership: the admission list
 
-A worker or visitor proves its role through the roster and its **vouch**
-(`membership::Vouch`): the roster entry signed, carried by the vouch keepers
-and kept per member on every node (`AdminTrust::merge_vouches`). A member
-carries no credential of its own.
+Every admin holds the network's admission list in the admins' shared
+database: one signed row per machine (`AdmissionRecord`: role, status,
+decision time), synced between the admins in sight within a second and by a
+digest exchange every 30 s (`webui/network_sync.rs`). Any admin decides on
+it, the principal away or not. A member carries no credential of its own.
 
-| Field | Meaning |
-| --- | --- |
-| `net` | The chain's cluster id |
-| `sub` | The member's node id - the hash of its key, so it names the key too |
-| `role` | `worker` or `visitor` - the role it was admitted with |
-| `admitted_at` | The approval's decision time - cut by the member's last ban, exactly as the roster entry is |
-| `issued_at` | When this admin last signed it - renewed by the keepers |
-
-1. **Sign**: every admin signs a vouch for every approval on the admission
-   list, which every admin holds in the shared database, newer than the last
-   ban. On a network open to anyone with the anchor the admin signs what a
-   live peer announces instead, the way it used to issue those peers tokens,
-   and a peer carrying any revocation is never signed again - the ban is as
-   final there as the token answer was.
-   An approval is published at once (`apply_decision` -> `publish_vouches`),
-   and the keeper re-signs every 30 s; the renewal is what lets a dropped
-   member age out.
-2. **Carry**: `internal_vouches` merges a caller's vouches and answers with
-   the admin's own; every node keeps the newest per member, by
-   `(admitted_at, issued_at)`, in a ledger persisted beside the chain.
-3. **Check**: any node checks each entry against its own trust chain alone:
-   - the Ed25519 signature (domain label `pom-roster-vouch/v1`) must match
-     `iss_key`, and that key must be an admin in the current chain;
-   - `net` must match;
-   - `sub` may not be an admin of the chain: an admin's role is the chain's,
-     never a vouch;
-   - `issued_at` must be within the 4 h vouch window (`VOUCH_FRESH_SECS`) -
-     hours, where the retired token gave minutes, because the ban, not the
-     calendar, is what takes a role away.
-
-A demoted admin's vouches stop holding once the chain syncs. The membership
-token this replaced - a compact JWT the member carried and announced, with
-its own claims and a 10-minute expiry - was retired 2026-11-15 (phase C3,
-decision 5: no compatibility bridge), together with the request route
-`/api/internal/membership/token` and the `membership` field of the announce.
-`/api/internal/membership/relays` is its successor for what that answer also
-carried: the relay passes (`relay_pass.rs`) a member needs to dial the
-network's visitor relays.
+- **On an admin** the list decides (`Network::set_member_source`): an
+  approved row is a member, its key bound by `SHA256(pubkey) == node_id`.
+- **On a member** a caller it does not know is asked of an admin, the one
+  whose feed it holds first (`POST /api/internal/network/member-status`),
+  and the answer `{member, role, consume}` is kept 5 min
+  (`MEMBER_STATUS_TTL`). With no admin answering, an answer already held is
+  kept and an unknown caller is refused. The admin remembers who asked, and
+  tells each asker on its feed (`member_dropped`) when that machine stops
+  being a member, so a removal takes effect at once, not when the answer
+  ages out.
+- **A member's own standing** comes on its feed (`you`): its role and
+  whether it may consume.
 
 **Instances** (`crate::instances`): a node may run more nodes of its own
 machine, each with its own key. Its announce carries an
 `InstanceCertificate` the host signed with its node key (`pom-instance/v1`,
-host id and public key, instance id, time). `sign_vouches` signs such a peer a
-vouch when the certificate verifies (`SHA256(host_pubkey) == host_node_id`, the
-signature names this instance) and the host is a member: with the host's
-roster role, or `worker` when the host is an admin. No admission request is
-made; a revocation of the host or of the instance stops the vouch, which then
-ages out. An instance never runs instances of its own.
+host id and public key, instance id, time). An admin counts such a peer a
+member when the certificate verifies (`SHA256(host_pubkey) == host_node_id`,
+the signature names this instance) and the host is: with the host's row's
+role, or `worker` when the host is an admin (`Network::list_entry`). No
+admission request is made. An instance never runs instances of its own.
 
-## Revocation
+## Bans and expiry
 
-A ban is a revocation entry `{net, sub, sub_key, revoked_at, issuer,
-issuer_key, signature}` (`membership::Revocation`), so it holds while the
-principal is away.
+A ban is a status of the member's row (`banned`), written by any admin, so
+it holds while the principal is away; a visitor unseen for a day is marked
+`expired` by the principal the same way.
 
-- Any admin signs entries for workers and visitors. An admin cannot be revoked
-  this way; only the principal removes an admin, through the trust chain.
-- Each entry is signed on its own, so lists from different admins merge as a
-  plain union.
-- The banning admin pushes the entry to every live peer at once, and every node
-  trades its list with an admin each 30 s tick
-  (`/api/internal/membership/revocations`), so a missed push still arrives.
-  A member with a live membership feed (`http-api.md`, "Membership feed")
-  gets the list pushed the moment it changes and trades it only every
-  10 min; nothing on the feed is trusted for coming from it, each entry is
-  checked as when it arrives by the exchange.
-- A vouch for a revoked member is refused when its `admitted_at` is at or
-  before `revoked_at`, and admins stop signing one unless the member was
-  approved again after the ban. Live requests are checked against the list
-  too, so a ban takes effect on the next request, not when a vouch ages out.
-- The principal, on seeing a revocation of a member it approved, forgets the
-  admission and rotates the connection key, as with a departure.
+- Any admin bans workers and visitors. An admin cannot be banned this way;
+  only the principal removes an admin, through the roster.
+- The row stays: the lobby refuses a banned machine
+  (`admission_banned`; an expired visitor may ask again), admins leave it out
+  of their peers table (`Network::is_revoked`), and only a new approval lets
+  it back.
+- The member is told on its feed (`removed`, with the reason) before the
+  feed closes, or by the principal's lobby answer to a `ClaimKey`
+  (`removed`) when no admin is in sight.
+- The principal, on seeing a member it approved banned, rotates the
+  connection key, as with a departure.
 
 ## Transport
 
@@ -227,10 +191,8 @@ principal is away.
   server and as client. There is no switch to turn it off.
 - **The connection key alone opens nothing.** A call authenticated by the key is
   accepted only when the transport proves the caller is a current member: an
-  admin of the chain, or a member the roster vouches (`AdminTrust::vouched_role`,
-  phase C of the admin-hub routing). The membership token that used to stand
-  as a third form was retired 2026-11-15 with no compatibility bridge
-  (`docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md`, decision 5).
+  admin of the roster, or a member by `Network::is_member_key` (the admission
+  list on an admin, an admin's answer on a member).
 - **The iroh endpoint** authenticates the endpoint id, which is the node key,
   on every connection; the receiving side hands that identity to the request
   the same way. Announces over gossip are signed by the node key and dropped
@@ -252,7 +214,7 @@ session gate; another node goes through `caller_may_ask` (`gateway/state.rs`).
 | --- | --- | --- | --- |
 | PrincipalOnly | Principal | Signed by the principal | `signature_required`, `principal_required` |
 | AnyAdmin | Any admin | Signed by any admin in the chain | `admin_required` |
-| ServingMember | Admin or worker | Signed by an admin, or by a peer the roster names a worker or a vouch says one | `visitor_caller`, `role_unattested`, `unknown_caller` |
+| ServingMember | Admin or worker | Signed by an admin, or by a peer the admission list (or an admin's answer) names a worker | `visitor_caller`, `role_unattested`, `unknown_caller` |
 | AnyMember | Every profile | Every member (inference, leaving) | - |
 | LocalOnly | Every profile | Never | `local_operator_only` |
 | HandlerAuth | The handler checks | The handler checks (sync protocols) | - |

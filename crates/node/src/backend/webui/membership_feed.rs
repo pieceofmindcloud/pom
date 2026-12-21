@@ -1,9 +1,11 @@
 //! The membership feed: one long-lived stream from each member to an admin
 //! of its network, over which the admin pushes what the member needs to
-//! hold - the trust chain, the revocations, the member's own roster vouch,
-//! its relay passes, the network settings (from the principal only) and
-//! what the member may see of the deployments - the moment any of it
-//! changes.
+//! hold - the admin roster and card, the member's own standing (`you`), the
+//! members it asked about that were dropped (`member_dropped`), its relay
+//! passes, the network settings (from the principal only), what the member
+//! may see of the deployments and the member directory - the moment any of
+//! it changes. A removed member gets `removed` with the reason, and the
+//! stream ends.
 //!
 //! `POST /api/internal/membership/feed` is an ordinary signed internal call
 //! (`InternalNodeAuth`), so it reaches the admin the way every other one
@@ -14,12 +16,11 @@
 //! The admin closes it after `FEED_LIFETIME` and the member opens another,
 //! which re-signs the call.
 //!
-//! Nothing on the feed is trusted for coming from it: every revocation,
-//! vouch and chain is signed and checked on its own, as when it arrives by
-//! the exchanges. Those exchanges stay as the safety net: while a network's
-//! feed is live they run once every `SAFETY_NET` (`safety_net_due`), and at
-//! their old pace when it is not - an admin on an earlier build answers the
-//! feed with a refusal and the member keeps polling it.
+//! The roster and card are signed by the network key and checked on their
+//! own; the rest is trusted because the stream is mutual TLS to an admin
+//! the roster names. The relay pass exchange stays as the safety net: while
+//! a network's feed is live it runs once every `SAFETY_NET`
+//! (`safety_net_due`).
 
 use super::*;
 use crate::auth::InternalNodeAuth;
@@ -27,7 +28,8 @@ use axum::extract::State;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
-use tracing::debug;
+use crate::network_lobby::AdmissionStatus;
+use tracing::{debug, warn};
 
 pub(crate) const FEED_PATH: &str = "/api/internal/membership/feed";
 
@@ -44,7 +46,7 @@ const DIRECTORY_TICK: Duration = Duration::from_secs(5);
 /// How often a member re-sends an unchanged entry.
 const ENTRY_RESEND: Duration = Duration::from_secs(10 * 60);
 /// How often the admin looks at a subscriber's view with nothing changed:
-/// a vouch renewal, relay passes getting old, a peer that left. Local work;
+/// relay passes getting old, a peer that left. Local work;
 /// the line it writes when nothing changed is the `ping`.
 const FEED_TICK: Duration = Duration::from_secs(30);
 /// How long one stream lives before the admin ends it and the member opens
@@ -57,13 +59,42 @@ pub(crate) const SAFETY_NET: Duration = Duration::from_secs(10 * 60);
 /// How long an admin that refused the feed is left alone before the member
 /// asks it again (an older build, which may be updated meanwhile).
 const REFUSED_WAIT: Duration = Duration::from_secs(10 * 60);
-/// A vouch is sent again when the admin renewed it this much later than the
-/// copy the member holds: well inside `membership::VOUCH_FRESH_SECS`.
-const VOUCH_RESEND_SECS: i64 = 60 * 60;
 /// Relay passes are sent again at half their life.
 const PASSES_RESEND_SECS: i64 = crate::relay_pass::PASS_TTL_SECS / 2;
 
 // ── Change signal (admin side) ───────────────────────────────────────────────
+
+/// Per network and asker: the machines it asked about that stopped being
+/// members, waiting for its feed (`member_dropped`).
+fn dropped() -> &'static Mutex<HashMap<(String, String), Vec<String>>> {
+    static DROPPED: OnceLock<Mutex<HashMap<(String, String), Vec<String>>>> = OnceLock::new();
+    DROPPED.get_or_init(Default::default)
+}
+
+/// Tells `askers` of network `network_id`, on their feeds, that `subject` is
+/// no longer a member.
+pub(crate) fn note_dropped(network_id: &str, subject: &str, askers: Vec<String>) {
+    if askers.is_empty() {
+        return;
+    }
+    let mut dropped = dropped().lock().expect("dropped lock");
+    for asker in askers {
+        let entry = dropped.entry((network_id.to_string(), asker)).or_default();
+        if !entry.iter().any(|known| known == subject) {
+            entry.push(subject.to_string());
+        }
+    }
+    drop(dropped);
+    feed_changed();
+}
+
+pub(crate) fn take_dropped(network_id: &str, asker: &str) -> Vec<String> {
+    dropped()
+        .lock()
+        .expect("dropped lock")
+        .remove(&(network_id.to_string(), asker.to_string()))
+        .unwrap_or_default()
+}
 
 fn changes() -> &'static tokio::sync::watch::Sender<u64> {
     static CHANGES: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
@@ -172,9 +203,13 @@ pub(crate) enum FeedFrame {
     Admins { roster: crate::network_authority::AdminRoster },
     /// The network's public card, signed by the network key.
     Card { card: crate::network_authority::NetworkCard },
-    Revocations { entries: Vec<crate::membership::Revocation> },
-    /// This member's own vouch, never another's.
-    Vouches { entries: Vec<crate::membership::Vouch> },
+    /// This member's own standing: its role and whether it may consume.
+    You { status: crate::network::MemberStatus },
+    /// The last frame to a member the admins removed: `banned`, `expired` or
+    /// `removed`.
+    Removed { reason: String },
+    /// A machine this member asked about is no longer a member.
+    MemberDropped { node_id: String },
     Relays { relays: Vec<crate::network::AnonymousRelay> },
     /// From the principal only, as the settings push.
     Settings { envelope: super::network::NetworkSettingsEnvelope },
@@ -201,8 +236,7 @@ pub(crate) enum FeedFrame {
 struct Sent {
     roster: u64,
     card: u64,
-    revocations: String,
-    vouch: Option<(crate::config::EnrollmentRole, bool, i64, i64)>,
+    you: Option<crate::network::MemberStatus>,
     relays: Option<(Vec<String>, i64)>,
     settings: String,
     access: Option<bool>,
@@ -259,30 +293,28 @@ async fn frames_for(
         sent.card = card.seq;
         frames.push(FeedFrame::Card { card });
     }
-    let revocations = state.admin_trust.revocations();
-    let text = serde_json::to_string(&revocations).unwrap_or_default();
-    if text != sent.revocations {
-        sent.revocations = text;
-        frames.push(FeedFrame::Revocations { entries: revocations });
-    }
-    // Revoked, or dropped from the roster: the revocations above tell it,
-    // and nothing else is handed over.
-    let Some(role) = super::membership::member_role(state, member).await else {
+    // Banned, expired or forgotten: told why, and nothing else is handed
+    // over.
+    let status = state
+        .network
+        .member_status_here(&member.node_id, &member.pubkey)
+        .await
+        .unwrap_or(crate::network::MemberStatus::NOT_A_MEMBER);
+    let Some(role) = status.member.then_some(status.role).flatten() else {
+        let reason = match state.network_chat.admission_of(&member.node_id).map(|record| record.status) {
+            Some(AdmissionStatus::Banned) => crate::membership::REASON_BANNED,
+            Some(AdmissionStatus::Expired) => crate::membership::REASON_EXPIRED,
+            _ => "removed",
+        };
+        frames.push(FeedFrame::Removed { reason: reason.to_string() });
         return (frames, true);
     };
-    let own: Vec<_> = super::membership::own_vouches(state.admin_trust.vouches(), &member.node_id);
-    if let Some(vouch) = own.iter().max_by_key(|vouch| vouch.issued_at) {
-        let key = (vouch.role, vouch.also_visitor, vouch.admitted_at, vouch.issued_at);
-        let resend = match sent.vouch {
-            None => true,
-            Some((role, also, admitted, issued)) => {
-                (role, also, admitted) != (key.0, key.1, key.2) || key.3 - issued >= VOUCH_RESEND_SECS
-            }
-        };
-        if resend {
-            sent.vouch = Some(key);
-            frames.push(FeedFrame::Vouches { entries: own.clone() });
-        }
+    if sent.you != Some(status) {
+        sent.you = Some(status);
+        frames.push(FeedFrame::You { status });
+    }
+    for node_id in take_dropped(&crate::network_journal::network_of(state), &member.node_id) {
+        frames.push(FeedFrame::MemberDropped { node_id });
     }
     let relays = super::membership::relay_passes(state, &member.node_id).await;
     let mut urls: Vec<String> = relays.iter().map(|relay| relay.url.clone()).collect();
@@ -504,14 +536,14 @@ async fn serve_feed(
 // ── Member side ──────────────────────────────────────────────────────────────
 
 /// The members each network's live feed lists, and the admin that answers
-/// it: refreshed as seen on every frame, so a member the admin vouches for
+/// it: refreshed as seen on every frame, so a member the admin admitted
 /// does not time out between its own announces.
 fn held() -> &'static Mutex<HashMap<String, Vec<String>>> {
     static HELD: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
     HELD.get_or_init(Default::default)
 }
 
-fn held_of(network_id: &str) -> Vec<String> {
+pub(crate) fn held_of(network_id: &str) -> Vec<String> {
     held().lock().expect("held lock").get(network_id).cloned().unwrap_or_default()
 }
 
@@ -818,18 +850,23 @@ async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, fr
             document.card = Some(card);
             adopt_from_feed(state, target, document).await;
         }
-        FeedFrame::Revocations { entries } => match &target.remote {
-            None => super::membership::take_revocations(state, entries).await,
-            Some(id) => {
-                super::membership::settle_remote_revocations(state, id, &target.context, &target.trust, entries)
-                    .await
+        FeedFrame::You { status } => target.context.set_own_status(Some(status)),
+        FeedFrame::Removed { reason } => {
+            target.context.set_own_status(Some(crate::network::MemberStatus::NOT_A_MEMBER));
+            warn!("an admin of network {} removed this machine ({reason})", target.network_id);
+            crate::network_journal::note_in(
+                state,
+                &target.network_id,
+                crate::network_journal::Level::Error,
+                "revocation.self",
+                &format!("This machine was removed from the network ({reason})"),
+                json!({ "reason": reason }),
+            );
+            if let Some(id) = &target.remote {
+                super::membership::end_removed_membership(state, id, &reason).await;
             }
-        },
-        FeedFrame::Vouches { entries } => {
-            target
-                .trust
-                .merge_vouches(super::membership::own_vouches(entries, &target.context.node_id));
         }
+        FeedFrame::MemberDropped { node_id } => target.context.forget_member(&node_id).await,
         FeedFrame::Relays { relays } => target.context.set_anonymous_relays(relays),
         FeedFrame::Settings { envelope } => {
             // The settings come from the principal alone, as the push does.
@@ -980,7 +1017,7 @@ mod tests {
         }
 
         /// A member applies what the feed hands over: settings only from the
-        /// principal, the vouch naming it, and the deployment view.
+        /// principal, its standing, a dropped member, and the deployment view.
         #[tokio::test]
         async fn a_member_applies_the_frames_of_its_own_network() {
             let state = testkit::state_with("member", vec![]).await;
@@ -997,19 +1034,16 @@ mod tests {
             apply_frame(&state, &target, FeedFrame::Settings { envelope: envelope() }, true).await;
             assert!(!state.auth.read().await.network.privacy);
 
-            let other = crate::membership::sign_vouch_as(
-                &state.authority_signing_key,
-                &state.authority_principal,
-                &state.admin_trust.document(),
-                "someone-else",
-                crate::config::EnrollmentRole::Worker,
-                false,
-                1,
-                chrono::Utc::now().timestamp(),
-            )
-            .unwrap();
-            apply_frame(&state, &target, FeedFrame::Vouches { entries: vec![other] }, true).await;
-            assert!(state.admin_trust.vouches().is_empty(), "only this machine's vouch is kept");
+            let status = crate::network::MemberStatus {
+                member: true,
+                role: Some(crate::config::EnrollmentRole::Worker),
+                consume: false,
+            };
+            apply_frame(&state, &target, FeedFrame::You { status }, true).await;
+            assert_eq!(state.network.own_status(), Some(status));
+            state.network.note_member_status("gone", "gone-key", status);
+            apply_frame(&state, &target, FeedFrame::MemberDropped { node_id: "gone".into() }, true).await;
+            assert_eq!(state.network.known_role("gone"), None, "a dropped member is forgotten");
 
             apply_frame(&state, &target, FeedFrame::Access { full: false }, true).await;
             apply_frame(&state, &target, FeedFrame::Access { full: true }, true).await;
@@ -1037,19 +1071,6 @@ mod tests {
         async fn a_member_gets_the_snapshot_then_each_change_then_its_ban() {
             let worker = key(63);
             let state = admin_with_worker(&worker).await;
-            let now = chrono::Utc::now().timestamp();
-            let vouch = crate::membership::sign_vouch_as(
-                &state.authority_signing_key,
-                &state.authority_principal,
-                &state.admin_trust.document(),
-                &id_of(&worker),
-                crate::config::EnrollmentRole::Worker,
-                false,
-                now - 5,
-                now,
-            )
-            .unwrap();
-            state.admin_trust.merge_vouches(vec![vouch]);
             let response = internal_feed(signed(&worker), State(state.clone()), None).await;
             assert_eq!(response.status(), StatusCode::OK);
             let mut lines = Lines::of(response);
@@ -1057,11 +1078,12 @@ mod tests {
             let kinds: Vec<_> = snapshot.iter().map(|f| f["kind"].as_str().unwrap().to_string()).collect();
             assert_eq!(
                 kinds,
-                ["hello", "card", "revocations", "vouches", "relays", "settings", "access", "directory"]
+                ["hello", "card", "you", "relays", "settings", "access", "directory"]
             );
             assert_eq!(snapshot[0]["principal"], true);
-            assert_eq!(snapshot[3]["entries"][0]["sub"], id_of(&worker));
-            assert_eq!(snapshot[6]["full"], false);
+            assert_eq!(snapshot[2]["status"]["role"], "worker");
+            assert_eq!(snapshot[2]["status"]["consume"], false);
+            assert_eq!(snapshot[5]["full"], false);
 
             // The principal opens every deployment to workers.
             let settings = crate::config::NetworkSettings {
@@ -1092,20 +1114,13 @@ mod tests {
             assert_eq!(change.len(), 1, "only the roster changed: {change:?}");
             assert_eq!(change[0]["roster"]["seq"], 1);
 
-            // A ban: the revocation goes out and the stream ends.
-            let revocation = crate::membership::revoke_for(
-                &state.authority_signing_key,
-                &state.authority_principal,
-                &state.admin_trust.document(),
-                &id_of(&worker),
-                now + 1,
-                None,
-            )
-            .unwrap();
-            state.admin_trust.merge_revocations(vec![revocation]);
+            // A ban: the member is told why and the stream ends.
+            assert!(state
+                .network_chat
+                .decide_admission(&id_of(&worker), Some(crate::network_lobby::AdmissionStatus::Banned)));
             feed_changed();
-            let last = lines.until("revocations").await;
-            assert_eq!(last.last().unwrap()["entries"][0]["sub"], id_of(&worker));
+            let last = lines.until("removed").await;
+            assert_eq!(last.last().unwrap()["reason"], "banned");
             assert!(lines.next().await.is_none(), "the stream ends after the ban");
         }
     }

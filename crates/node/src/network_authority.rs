@@ -106,64 +106,6 @@ impl AuthorityPrincipal {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct RevocationLedger {
-    entries: Vec<crate::membership::Revocation>,
-}
-
-/// Where a chain's revocations live: next to it.
-pub(crate) fn revocations_path_for(trust_path: &Path) -> PathBuf {
-    trust_path.with_extension("revocations.json")
-}
-
-fn load_revocations(trust_path: Option<&Path>) -> Arc<Mutex<RevocationLedger>> {
-    let ledger = trust_path
-        .map(revocations_path_for)
-        .and_then(|path| {
-            std::fs::read_to_string(&path)
-                .ok()
-                .map(|content| (path, content))
-        })
-        .map(|(path, content)| {
-            serde_json::from_str(&content).unwrap_or_else(|error| {
-                tracing::warn!("unreadable revocation list at {}: {error}", path.display());
-                RevocationLedger::default()
-            })
-        })
-        .unwrap_or_default();
-    Arc::new(Mutex::new(ledger))
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct VouchLedger {
-    entries: Vec<crate::membership::Vouch>,
-}
-
-/// Where a chain's vouches live: beside it, like its revocations.
-pub(crate) fn vouches_path_for(trust_path: &Path) -> PathBuf {
-    trust_path.with_extension("vouches.json")
-}
-
-fn load_vouches(trust_path: Option<&Path>) -> Arc<Mutex<VouchLedger>> {
-    let ledger = trust_path
-        .map(vouches_path_for)
-        .and_then(|path| {
-            std::fs::read_to_string(&path)
-                .ok()
-                .map(|content| (path, content))
-        })
-        .map(|(path, content)| {
-            serde_json::from_str(&content).unwrap_or_else(|error| {
-                tracing::warn!("unreadable roster vouches at {}: {error}", path.display());
-                VouchLedger::default()
-            })
-        })
-        .unwrap_or_default();
-    Arc::new(Mutex::new(ledger))
-}
-
-
-
 fn unix_now() -> i64 {
     chrono::Utc::now().timestamp()
 }
@@ -804,12 +746,6 @@ pub(crate) struct NetworkAuthority {
     /// Local replay ledger; see `ReplayLedger`. Always locked after `state`
     /// when both are taken.
     replay: Arc<Mutex<ReplayLedger>>,
-    /// The revocations this node holds (`membership::Revocation`), one per
-    /// member, merged from what the admins sign.
-    revocations: Arc<Mutex<RevocationLedger>>,
-    /// The roster vouches this node has heard: one per member, the newest
-    /// each admin signed (see `crate::membership::Vouch`).
-    vouches: Arc<Mutex<VouchLedger>>,
 }
 
 impl NetworkAuthority {
@@ -823,8 +759,6 @@ impl NetworkAuthority {
         Self {
             state: Arc::new(Mutex::new(document)),
             replay: Arc::new(Mutex::new(load_replay_ledger(path.as_deref()))),
-            revocations: load_revocations(path.as_deref()),
-            vouches: load_vouches(path.as_deref()),
             path,
         }
     }
@@ -1168,170 +1102,6 @@ impl NetworkAuthority {
         persist_json(&*ledger, path.as_deref(), false)?;
         Ok(true)
     }
-
-    /// When the member `node_id` was last revoked, whatever its key.
-    pub(crate) fn revoked_node_at(&self, node_id: &str) -> Option<i64> {
-        self.revocations
-            .lock()
-            .expect("revocation lock poisoned")
-            .entries
-            .iter()
-            .filter(|entry| entry.sub == node_id)
-            .map(|entry| entry.revoked_at)
-            .max()
-    }
-
-    /// Every revocation this node holds.
-    pub(crate) fn revocations(&self) -> Vec<crate::membership::Revocation> {
-        self.revocations
-            .lock()
-            .expect("revocation lock poisoned")
-            .entries
-            .clone()
-    }
-
-    /// Adds the entries that hold against the chain and are new, keeping
-    /// the latest per member, and saves the list. Returns the ones
-    /// that were added.
-    pub(crate) fn merge_revocations(
-        &self,
-        incoming: Vec<crate::membership::Revocation>,
-    ) -> Vec<crate::membership::Revocation> {
-        let document = self.document();
-        let mut ledger = self.revocations.lock().expect("revocation lock poisoned");
-        let mut added = Vec::new();
-        for entry in incoming {
-            if crate::membership::verify_revocation(&entry, &document).is_err() {
-                continue;
-            }
-            let newest = ledger
-                .entries
-                .iter()
-                .filter(|known| known.sub == entry.sub)
-                .map(|known| known.revoked_at)
-                .max();
-            if newest.is_some_and(|newest| newest >= entry.revoked_at) {
-                continue;
-            }
-            ledger.entries.retain(|known| known.sub != entry.sub);
-            ledger.entries.push(entry.clone());
-            added.push(entry);
-        }
-        if !added.is_empty() {
-            let path = self.path.as_deref().map(revocations_path_for);
-            if let Err(error) = persist_json(&*ledger, path.as_deref(), false) {
-                tracing::warn!("could not save the revocation list: {error:#}");
-            }
-        }
-        added
-    }
-
-    /// Every roster vouch this node holds.
-    pub(crate) fn vouches(&self) -> Vec<crate::membership::Vouch> {
-        self.vouches
-            .lock()
-            .expect("vouch lock poisoned")
-            .entries
-            .clone()
-    }
-
-    /// Takes the vouches that hold against the chain and keeps the newest
-    /// per member - the newer approval wins, and an equal one the newer
-    /// signature. Each entry carries an admin's own signature and is
-    /// checked on its own, so whoever sent it does not matter, as with the
-    /// revocations. Entries an admin stopped renewing age out on their own
-    /// (verified on read); the list drops the ones older than a day past
-    /// their window when it is saved.
-    pub(crate) fn merge_vouches(
-        &self,
-        incoming: Vec<crate::membership::Vouch>,
-    ) -> Vec<crate::membership::Vouch> {
-        let document = self.document();
-        let now = chrono::Utc::now().timestamp();
-        let mut ledger = self.vouches.lock().expect("vouch lock poisoned");
-        let mut added = Vec::new();
-        for entry in incoming {
-            if crate::membership::verify_vouch(&entry, &document, now).is_err() {
-                continue;
-            }
-            let known_newer = ledger
-                .entries
-                .iter()
-                .filter(|known| known.sub == entry.sub)
-                .any(|known| {
-                    (known.admitted_at, known.issued_at) >= (entry.admitted_at, entry.issued_at)
-                });
-            if known_newer {
-                continue;
-            }
-            ledger.entries.retain(|known| known.sub != entry.sub);
-            ledger.entries.push(entry.clone());
-            added.push(entry);
-        }
-        let stale = now - crate::membership::VOUCH_FRESH_SECS - 24 * 60 * 60;
-        ledger.entries.retain(|entry| entry.issued_at > stale);
-        if !added.is_empty() {
-            let path = self.path.as_deref().map(vouches_path_for);
-            if let Err(error) = persist_json(&*ledger, path.as_deref(), false) {
-                tracing::warn!("could not save the roster vouches: {error:#}");
-            }
-        }
-        added
-    }
-
-    /// The role the roster vouches give `node_id` now: a vouch that holds
-    /// against the chain and is fresh, with the approval newer than the
-    /// node's last ban. `None` when this node holds no vouch for it.
-    pub(crate) fn vouched_role(
-        &self,
-        node_id: &str,
-        now: i64,
-    ) -> Option<crate::config::EnrollmentRole> {
-        self.vouched(node_id, now).map(|vouch| vouch.role)
-    }
-
-    /// Whether the roster vouches give `node_id` the right to consume: a
-    /// visitor, or a worker admitted with its visitor half (need-to-know
-    /// workers spec, 3.2). The same checks as [`Self::vouched_role`].
-    pub(crate) fn vouched_consumer(&self, node_id: &str, now: i64) -> bool {
-        self.vouched(node_id, now).is_some_and(|vouch| {
-            vouch.role == crate::config::EnrollmentRole::Visitor || vouch.also_visitor
-        })
-    }
-
-    fn vouched(&self, node_id: &str, now: i64) -> Option<crate::membership::Vouch> {
-        let document = self.document();
-        let ledger = self.vouches.lock().expect("vouch lock poisoned");
-        let vouch = ledger.entries.iter().find(|entry| entry.sub == node_id)?;
-        crate::membership::verify_vouch(vouch, &document, now).ok()?;
-        if self
-            .revocations
-            .lock()
-            .expect("revocation lock poisoned")
-            .entries
-            .iter()
-            .filter(|entry| entry.sub == node_id)
-            .map(|entry| entry.revoked_at)
-            .max()
-            .is_some_and(|revoked| vouch.admitted_at <= revoked)
-        {
-            return None;
-        }
-        Some(vouch.clone())
-    }
-
-    /// Whether any member still holds a vouch of this chain: signed by its
-    /// admins, for its network, fresh and not cut by a ban. The ledger file is
-    /// read as saved, so it can keep entries that hold no more - another
-    /// network's (a single-network member's ledger from before multi-network
-    /// membership) or ones nobody renews; those name no member.
-    pub(crate) fn has_vouched_members(&self, now: i64) -> bool {
-        self.vouches()
-            .iter()
-            .any(|vouch| self.vouched_role(&vouch.sub, now).is_some())
-    }
-
-
 
     fn persist(&self, document: &AuthorityDocument) -> Result<()> {
         let stored = StoredAuthority {

@@ -1886,17 +1886,15 @@ async fn accept_original_chat(
 
 /// A node's admission record as it is answered to that node, with the grant
 /// when it is approved.
-/// The revocations in `trust` that name `node_id`, for the answer to a
-/// `ClaimKey`: a member removed while it was away hears of it nowhere else.
-pub(crate) fn revocations_naming(
-    trust: &crate::network_authority::NetworkAuthority,
-    node_id: &str,
-) -> Vec<crate::membership::Revocation> {
-    trust
-        .revocations()
-        .into_iter()
-        .filter(|revocation| revocation.sub == node_id)
-        .collect()
+/// Why `node_id` is no longer a member of the principal's network, for
+/// the answer to a `ClaimKey`: a member removed while it was away hears of
+/// it nowhere else.
+pub(crate) fn removal_of(chat: &NetworkChat, node_id: &str) -> Option<String> {
+    match chat.admission_of(node_id)?.status {
+        crate::network_lobby::AdmissionStatus::Banned => Some(crate::membership::REASON_BANNED.to_string()),
+        crate::network_lobby::AdmissionStatus::Expired => Some(crate::membership::REASON_EXPIRED.to_string()),
+        _ => None,
+    }
 }
 
 async fn lobby_admission_view(
@@ -2056,15 +2054,12 @@ async fn answer_lobby_request(
             return LobbyResponse::rejected("node_blocked");
         }
         let admission = lobby_admission_view(network, chat, &node_id).await;
-        let revocations = network
-            .admission_parts()
-            .map(|(_, trust)| revocations_naming(&trust, &node_id))
-            .unwrap_or_default();
+        let removed = removal_of(chat, &node_id);
         return LobbyResponse {
             accepted: true,
             node_id,
             admission,
-            revocations,
+            removed,
             ..LobbyResponse::default()
         };
     }

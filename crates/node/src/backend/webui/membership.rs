@@ -1,20 +1,18 @@
-//! Membership at run time (`crate::membership`): every admin holds the
-//! network's admission list in the admins' shared database
-//! (`network_sync.rs`) so it can decide and vouch, every admin signs the admitted roles as **vouches** and the keepers
-//! carry them to every node, and the members keep their relay passes fresh
-//! by asking an admin. The membership token was retired 2026-11-15
-//! (phase C3 of the admin-hub routing, decision 5: no compatibility
-//! bridge): the roster and its vouches are what prove a member.
+//! Membership at run time (network key identity spec, 4.5): every admin
+//! holds the network's admission list in the admins' shared database
+//! (`network_sync.rs`) and decides on it; a member asks an admin whether a
+//! caller it does not know is a member (`POST
+//! /api/internal/network/member-status`, `install_member_oracles`) and is
+//! told on its feed when one it asked about stops being one
+//! (`member_dropped`). A ban or a visitor's expiry is a status of the
+//! admission row (`banned`, `expired`); the member it names learns it on its
+//! feed (`removed`) or, with no admin in sight, from the principal's lobby
+//! (`spawn_removal_check`). The members also keep their relay passes fresh by
+//! asking an admin.
 //!
 //! The lobby is the principal's, and so is rotating the connection key when
-//! a member leaves; a decision any admin takes reaches the principal as a
-//! row of the shared database.
-//!
-//! A ban does not wait for the principal: the admin who removes a member
-//! signs a revocation (`membership::Revocation`) and pushes it to every
-//! peer, and every node trades its list with an admin each tick
-//! (`/api/internal/membership/revocations`), so a node that missed the push
-//! catches up.
+//! a member leaves or is banned; a decision any admin takes reaches the
+//! principal as a row of the shared database.
 
 use super::*;
 use crate::auth::InternalNodeAuth;
@@ -24,8 +22,8 @@ use serde_json::Value;
 use tracing::{debug, warn};
 
 pub(crate) const RELAYS_PATH: &str = "/api/internal/membership/relays";
-pub(crate) const REVOCATIONS_PATH: &str = "/api/internal/membership/revocations";
-pub(crate) const VOUCHES_PATH: &str = "/api/internal/membership/vouches";
+/// Where a member asks an admin about another machine.
+pub(crate) const MEMBER_STATUS_PATH: &str = "/api/internal/network/member-status";
 /// How often a member renews its relay passes and a secondary rereads the
 /// list.
 const KEEPER_TICK: Duration = Duration::from_secs(30);
@@ -65,15 +63,13 @@ pub(crate) fn admin_caller(state: &GatewayState, auth: &InternalNodeAuth) -> boo
 }
 
 /// The role this admin can pass for `caller` with: the one its admission
-/// gave it.
+/// gave it (an instance of a member takes its host's).
 async fn role_to_admit(
     state: &GatewayState,
     caller: &crate::network_authority::AuthorityPrincipal,
 ) -> Option<crate::config::EnrollmentRole> {
-    state.network_chat.admitted_role(
-        &caller.node_id,
-        state.admin_trust.revoked_node_at(&caller.node_id),
-    )
+    let status = state.network.member_status_here(&caller.node_id, &caller.pubkey).await?;
+    status.member.then_some(status.role).flatten()
 }
 
 /// The role `member` holds in this admin's network, `None` when it is not
@@ -252,35 +248,25 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
         )
             .into_response();
     }
-    let revoked = status.is_none()
-        && state
+    // Forgetting an approved member is a ban: the row stays, so the lobby
+    // refuses it until an admin approves it again.
+    let status = match status {
+        None if state
             .network_chat
             .admission_of(node_id)
-            .is_some_and(|record| record.status == AdmissionStatus::Approved);
-    if revoked {
-        if let Err(error) = ban(state, node_id).await {
-            warn!("could not sign the revocation of {node_id}: {error:#}");
-            crate::network_journal::note(
-                state,
-                crate::network_journal::Level::Error,
-                "revocation.failed",
-                &format!(
-                    "Could not sign the revocation of {}: {error:#}",
-                    crate::network::short(node_id)
-                ),
-                json!({ "node_id": node_id }),
-            );
+            .is_some_and(|record| record.status == AdmissionStatus::Approved) =>
+        {
+            Some(AdmissionStatus::Banned)
         }
-        state.network_chat.member_departed(node_id);
-        if is_principal(state) {
-            state.network_chat.request_rotation(node_id);
-        }
-    } else if !state.network_chat.decide_admission(node_id, status) {
+        other => other,
+    };
+    if !state.network_chat.decide_admission(node_id, status) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let decided = match status {
         Some(AdmissionStatus::Approved) => "approved",
         Some(AdmissionStatus::Rejected) => "declined",
+        Some(AdmissionStatus::Banned) => "banned",
         _ => "removed",
     };
     let role = state
@@ -315,36 +301,9 @@ pub(crate) async fn apply_decision(state: &GatewayState, decision: AdmissionDeci
                 node_id,
             );
         }
-        // Phase C of the admin-hub routing: the approval is vouched to the
-        // network at once, beside the ban's push of the removal.
-        let publisher = state.clone();
-        tokio::spawn(async move {
-            publish_vouches(&publisher).await;
-        });
     }
+    super::network_sync::settle_changes(state).await;
     Json(state.network_chat.admissions()).into_response()
-}
-
-/// Bans `node_id`: signs its revocation with this admin's key, keeps it and
-/// pushes it to every peer. Needs no other node, the principal included.
-pub(crate) async fn ban(
-    state: &GatewayState,
-    node_id: &str,
-) -> anyhow::Result<crate::membership::Revocation> {
-    let revocation = crate::membership::revoke(
-        &state.authority_signing_key,
-        &state.authority_principal,
-        &state.admin_trust.document(),
-        node_id,
-        chrono::Utc::now().timestamp(),
-    )?;
-    let added = state
-        .admin_trust
-        .merge_revocations(vec![revocation.clone()]);
-    on_revoked(state, &added).await;
-    let state = state.clone();
-    tokio::spawn(async move { push_revocations(&state, added).await });
-    Ok(revocation)
 }
 
 /// Approved visitors unseen for `membership::VISITOR_EXPIRY_SECS`, by the last
@@ -381,9 +340,8 @@ pub(crate) fn expired_visitors(
 const EXPIRY_TICK: Duration = Duration::from_secs(5 * 60);
 
 /// The principal's visitor expiry: each tick it notes which approved
-/// visitors are live, and revokes, with the reason `expired`, every one
-/// unseen for a day. The revocation travels like a ban, so the visitor's
-/// node learns it and ends that membership; only a new approval by an
+/// visitors are live, and marks expired every one unseen for a day. The
+/// visitor learns it like a ban (`removed`), and only a new approval by an
 /// admin lets it back. Workers are exempt.
 pub(crate) fn spawn_visitor_expiry(state: GatewayState) {
     tokio::spawn(async move {
@@ -403,670 +361,165 @@ pub(crate) fn spawn_visitor_expiry(state: GatewayState) {
                 .collect();
             state.network_chat.note_visitors_seen(&alive, now);
             for node_id in expired_visitors(&state.network_chat.admissions(), &alive, now) {
-                match expire_visitor(&state, &node_id).await {
-                    Ok(_) => info!(
+                if expire_visitor(&state, &node_id).await {
+                    info!(
                         "visitor {} not seen for a day: its approval expired",
                         crate::network::short(&node_id)
-                    ),
-                    Err(error) => warn!("could not expire visitor {node_id}: {error:#}"),
+                    );
                 }
             }
         }
     });
 }
 
-/// Revokes a visitor for inactivity: a ban with the reason `expired`.
-pub(crate) async fn expire_visitor(
-    state: &GatewayState,
-    node_id: &str,
-) -> anyhow::Result<crate::membership::Revocation> {
-    let revocation = crate::membership::revoke_for(
-        &state.authority_signing_key,
-        &state.authority_principal,
-        &state.admin_trust.document(),
-        node_id,
-        chrono::Utc::now().timestamp(),
-        Some(crate::membership::REASON_EXPIRED),
-    )?;
-    let added = state
-        .admin_trust
-        .merge_revocations(vec![revocation.clone()]);
-    on_revoked(state, &added).await;
-    let state = state.clone();
-    tokio::spawn(async move { push_revocations(&state, added).await });
-    Ok(revocation)
+/// Marks a visitor expired for inactivity.
+pub(crate) async fn expire_visitor(state: &GatewayState, node_id: &str) -> bool {
+    let decided = state.network_chat.decide_admission(node_id, Some(AdmissionStatus::Expired));
+    super::network_sync::settle_changes(state).await;
+    decided
 }
 
-/// Merges revocations that reached this node outside the exchange between
-/// members (the principal's answer to a `ClaimKey`) and acts on the new ones,
-/// as the revocation keeper does.
-pub(crate) async fn take_revocations(
-    state: &GatewayState,
-    entries: Vec<crate::membership::Revocation>,
-) {
-    if entries.is_empty() {
-        return;
-    }
-    let added = state.admin_trust.merge_revocations(entries);
-    on_revoked(state, &added).await;
+// ── Members ask an admin ─────────────────────────────────────────────────────
+
+/// Who asked this admin about whom, per network, for `MEMBER_STATUS_TTL`: the
+/// machines told when that member stops being one (`member_dropped`).
+fn askers() -> &'static std::sync::Mutex<
+    std::collections::HashMap<(String, String), std::collections::HashMap<String, std::time::Instant>>,
+> {
+    static ASKERS: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<(String, String), std::collections::HashMap<String, std::time::Instant>>,
+        >,
+    > = std::sync::OnceLock::new();
+    ASKERS.get_or_init(Default::default)
 }
 
-/// What a node does with revocations it just learned. Every node stops
-/// counting the member at once, since roles are checked against the list.
-/// The principal also takes the member off its admission list and rotates
-/// the connection key, as when a member leaves.
-async fn on_revoked(state: &GatewayState, added: &[crate::membership::Revocation]) {
-    if !added.is_empty() {
-        super::feed_changed();
-    }
-    journal_revocations(state, &crate::network_journal::network_of(state), &state.network.node_id, added);
-    for revocation in added {
-        warn!(
-            "member {} revoked by admin {}",
-            revocation.sub, revocation.iss
-        );
-        state.network.drop_revoked(&revocation.sub).await;
-        if is_principal(state)
-            && state
-                .network_chat
-                .admission_of(&revocation.sub)
-                .is_some_and(|record| record.status == AdmissionStatus::Approved)
-        {
-            state.network_chat.member_departed(&revocation.sub);
-            state.network_chat.request_rotation(&revocation.sub);
-        }
-    }
+fn note_asker(network: &str, subject: &str, asker: &str) {
+    let mut askers = askers().lock().unwrap_or_else(|e| e.into_inner());
+    askers
+        .entry((network.to_string(), subject.to_string()))
+        .or_default()
+        .insert(asker.to_string(), std::time::Instant::now());
 }
 
-/// Writes each revocation this node just learned into that network's
-/// journal: one naming this machine as an error, any other as information.
-fn journal_revocations(
-    state: &GatewayState,
-    network_id: &str,
-    own_node_id: &str,
-    added: &[crate::membership::Revocation],
-) {
-    for revocation in added {
-        let why = match revocation.reason.as_deref() {
-            Some(crate::membership::REASON_EXPIRED) => "its visitor approval expired",
-            Some(other) => other,
-            None => "banned",
-        };
-        let detail = json!({
-            "node_id": revocation.sub,
-            "admin": revocation.iss,
-            "revoked_at": revocation.revoked_at,
-            "reason": revocation.reason,
-        });
-        if revocation.sub == own_node_id {
-            crate::network_journal::note_in(
-                state,
-                network_id,
-                crate::network_journal::Level::Error,
-                "revocation.self",
-                &format!(
-                    "This machine was revoked by admin {} ({why})",
-                    crate::network::short(&revocation.iss)
-                ),
-                detail,
-            );
-        } else {
-            crate::network_journal::note_in(
-                state,
-                network_id,
-                crate::network_journal::Level::Info,
-                "revocation",
-                &format!(
-                    "{} revoked by admin {} ({why})",
-                    crate::network::short(&revocation.sub),
-                    crate::network::short(&revocation.iss)
-                ),
-                detail,
-            );
-        }
-    }
+/// The machines that asked about `subject` in the last `MEMBER_STATUS_TTL`,
+/// forgotten once returned.
+pub(crate) fn take_askers(network: &str, subject: &str) -> Vec<String> {
+    let mut askers = askers().lock().unwrap_or_else(|e| e.into_inner());
+    askers
+        .remove(&(network.to_string(), subject.to_string()))
+        .map(|asked| {
+            asked
+                .into_iter()
+                .filter(|(_, at)| at.elapsed() < crate::network::MEMBER_STATUS_TTL)
+                .map(|(asker, _)| asker)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// Sends `entries` to every live peer that has a gateway.
-async fn push_revocations(state: &GatewayState, entries: Vec<crate::membership::Revocation>) {
-    if entries.is_empty() {
-        return;
-    }
-    for peer in state.network.alive_peers().await {
-        if peer.node_id == state.network.node_id || peer.gateway_port.is_none() {
-            continue;
-        }
-        let sent = crate::admin::post_internal_json(
-            state,
-            &peer,
-            REVOCATIONS_PATH,
-            &entries,
-            MEMBERSHIP_TIMEOUT,
-        )
-        .await;
-        if let Err(error) = sent {
-            debug!("could not push revocations to {}: {error:#}", peer.node_id);
-        }
-    }
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct MemberStatusQuery {
+    pub node_id: String,
+    pub pubkey: String,
 }
 
-/// `POST /api/internal/membership/revocations` - takes the caller's
-/// revocations and answers with this node's. Each entry carries an admin's
-/// signature and is checked on its own, so whoever sends them does not
-/// matter.
-pub(crate) async fn internal_revocations(
-    _auth: InternalNodeAuth,
+/// `POST /api/internal/network/member-status` - on an admin: whether
+/// `{node_id, pubkey}` is a member, its role and whether it may consume, for
+/// a caller that is itself a member. The call is mTLS between members, so
+/// the answer needs no signature. The asker is remembered, to be told when
+/// the answer stops holding.
+pub(crate) async fn internal_member_status(
+    auth: InternalNodeAuth,
     State(state): State<GatewayState>,
-    Json(entries): Json<Vec<crate::membership::Revocation>>,
+    Json(query): Json<MemberStatusQuery>,
 ) -> Response {
-    let added = state.admin_trust.merge_revocations(entries);
-    on_revoked(&state, &added).await;
-    Json(state.admin_trust.revocations()).into_response()
-}
-
-/// Signs this admin's vouches for every approved admission it sees - its
-/// own list and the mirror of the principal's (phase C of the admin-hub
-/// routing, spec 10.1). A vouch repeats the approval: same member, same
-/// role, same decision time, this admin's signature. Decisions older than
-/// the member's last ban are not vouched: the ban already undoes them.
-pub(crate) async fn sign_vouches(state: &GatewayState) -> Vec<crate::membership::Vouch> {
+    let Some(caller) = auth.principal().cloned() else {
+        return refused("signature_required");
+    };
     if !is_admin(&state) {
-        return Vec::new();
+        return refused("not_an_admin");
     }
+    let caller_is_member = admin_caller(&state, &auth)
+        || state
+            .network
+            .member_status_here(&caller.node_id, &caller.pubkey)
+            .await
+            .is_some_and(|status| status.member);
+    if !caller_is_member {
+        return refused("not_admitted");
+    }
+    let Some(status) = state.network.member_status_here(&query.node_id, &query.pubkey).await else {
+        return refused("not_an_admin");
+    };
+    note_asker(&crate::network_journal::network_of(&state), &query.node_id, &caller.node_id);
+    Json(status).into_response()
+}
+
+/// Asks the admins in sight about `(node_id, pubkey)`, the one this machine
+/// holds a feed with first. `None` when none answered.
+async fn ask_admins(state: &GatewayState, node_id: String, pubkey: String) -> Option<crate::network::MemberStatus> {
     let document = state.admin_trust.document();
-    let now = chrono::Utc::now().timestamp();
-    // The network's "workers may use the models" (`workers_consume`): signed
-    // into every worker's vouch, so turning it on or off re-signs them all and
-    // the newer vouch supersedes the older one wherever it lands.
-    let workers_consume = state.auth.read().await.network.workers_consume;
-    let mut newest: std::collections::HashMap<String, (i64, crate::config::EnrollmentRole, bool)> =
-        std::collections::HashMap::new();
-    for record in state
-        .network_chat
-        .admissions()
+    let held = super::membership_feed::held_of(&crate::network_journal::network_of(state));
+    let mut admins: Vec<_> = state
+        .network
+        .alive_peers()
+        .await
         .into_iter()
-    {
-        if record.status != AdmissionStatus::Approved {
-            continue;
-        }
-        let Some(admitted_at) = record
-            .decided_at
-            .as_deref()
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .map(|at| at.timestamp())
-        else {
-            continue;
-        };
-        if state
-            .admin_trust
-            .revoked_node_at(&record.node_id)
-            .is_some_and(|revoked| admitted_at <= revoked)
-        {
-            continue;
-        }
-        match newest.get(&record.node_id) {
-            Some((known_at, _, _)) if *known_at >= admitted_at => {}
-            _ => {
-                newest.insert(
-                    record.node_id.clone(),
-                    (
-                        admitted_at,
-                        record.role,
-                        workers_consume && record.role == crate::config::EnrollmentRole::Worker,
-                    ),
-                );
+        .filter(|peer| {
+            peer.node_id != state.network.node_id
+                && peer.gateway_port.is_some()
+                && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+        })
+        .collect();
+    admins.sort_by_key(|peer| !held.contains(&peer.node_id));
+    let query = MemberStatusQuery { node_id, pubkey };
+    for admin in admins {
+        let sent = crate::admin::post_in_network(state, &admin, MEMBER_STATUS_PATH, &query, MEMBERSHIP_TIMEOUT).await;
+        match sent {
+            Ok(response) if response.status().is_success() => {
+                if let Ok(status) = response.json::<crate::network::MemberStatus>().await {
+                    return Some(status);
+                }
             }
+            Ok(response) => debug!("{} answered {} to a member-status question", admin.node_id, response.status()),
+            Err(error) => debug!("member-status question to {} failed: {error:#}", admin.node_id),
         }
     }
-    // An instance of a member (`crate::instances`): the host signed that the
-    // node is its own, so it joins with the host's role - an admin host's
-    // instance as a worker - for as long as the host is a member. A host
-    // with a ban gets no vouch for its instances, which then age out.
-    for peer in state.network.alive_peers().await {
-        let Some(cert) = peer.instance.as_ref() else {
-            continue;
-        };
-        if newest.contains_key(&peer.node_id)
-            || !cert.verifies_for(&peer.node_id)
-            || state.admin_trust.revoked_node_at(&peer.node_id).is_some()
-            || state
-                .admin_trust
-                .revoked_node_at(&cert.host_node_id)
-                .is_some()
-        {
-            continue;
-        }
-        // An admin host's instance is the admin's own hardware: it serves as
-        // a worker and consumes as the admin does. A member's instance takes
-        // its host's grant whole.
-        let host_role = if crate::network_authority::is_admin_key(&document, &cert.host_node_id, &cert.host_pubkey) {
-            Some((crate::config::EnrollmentRole::Worker, true))
-        } else {
-            newest
-                .get(&cert.host_node_id)
-                .map(|(_, role, also_visitor)| (*role, *also_visitor))
-        };
-        if let Some((role, also_visitor)) = host_role {
-            newest.insert(peer.node_id.clone(), (now, role, also_visitor));
-        }
-    }
-    let mut out = Vec::new();
-    for (node_id, (admitted_at, role, also_visitor)) in newest {
-        match crate::membership::sign_vouch_as(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &document,
-            &node_id,
-            role,
-            also_visitor,
-            admitted_at,
-            now,
-        ) {
-            Ok(vouch) => out.push(vouch),
-            Err(error) => debug!("could not vouch {node_id}: {error:#}"),
-        }
-    }
-    out
+    None
 }
 
-/// Re-signs this admin's vouches into its ledger and carries them to every
-/// live peer with a gateway, so an approval reaches the whole network at
-/// once - the push beside `push_revocations`, same trust: every entry is
-/// checked on signature wherever it lands. Non-admins keep their copy fresh
-/// through the keeper exchange instead (`spawn_vouch_keeper`).
-pub(crate) async fn publish_vouches(state: &GatewayState) {
-    let signed = sign_vouches(state).await;
-    state.admin_trust.merge_vouches(signed);
-    super::feed_changed();
-    let entries = state.admin_trust.vouches();
-    if entries.is_empty() {
-        return;
-    }
-    for peer in state.network.alive_peers().await {
-        if peer.node_id == state.network.node_id || peer.gateway_port.is_none() {
-            continue;
-        }
-        if let Err(error) = crate::admin::post_internal_json(
-            state,
-            &peer,
-            VOUCHES_PATH,
-            &entries,
-            MEMBERSHIP_TIMEOUT,
-        )
-        .await
-        {
-            debug!("could not push vouches to {}: {error:#}", peer.node_id);
-        }
+/// Gives `state`'s network context what it needs to judge a caller: on an
+/// admin the admission list, elsewhere a way to ask an admin. Called at the
+/// start and on every sync tick, so a promotion or demotion switches it.
+pub(crate) fn install_member_oracles(state: &GatewayState) {
+    if state.network_chat.shared().is_some() {
+        let chat = state.network_chat.clone();
+        let auth = state.auth.clone();
+        state.network.set_member_source(Some(Arc::new(move |node_id: &str| {
+            let record = chat.admission_of(node_id)?;
+            let workers_consume = auth.try_read().map(|config| config.network.workers_consume).unwrap_or(false);
+            Some(crate::network::ListEntry {
+                status: record.status,
+                role: record.role,
+                consume: record.role == crate::config::EnrollmentRole::Visitor
+                    || (record.role == crate::config::EnrollmentRole::Worker && workers_consume),
+            })
+        })));
+        state.network.set_member_asker(None);
+    } else {
+        state.network.set_member_source(None);
+        let asking = state.clone();
+        state.network.set_member_asker(Some(Arc::new(move |node_id, pubkey| {
+            let state = asking.clone();
+            Box::pin(async move { ask_admins(&state, node_id, pubkey).await })
+        })));
     }
 }
 
-/// `POST /api/internal/membership/vouches` - takes the caller's vouches and
-/// answers with this node's. Each entry carries an admin's signature and is
-/// checked on its own, so whoever sends them does not matter; this is how a
-/// node that never met the principal still holds the roster's word for its
-/// own decisions (phase C).
-pub(crate) async fn internal_vouches(
-    _auth: InternalNodeAuth,
-    State(state): State<GatewayState>,
-    Json(entries): Json<Vec<crate::membership::Vouch>>,
-) -> Response {
-    state.admin_trust.merge_vouches(entries);
-    Json(state.admin_trust.vouches()).into_response()
-}
-
-/// Keeps the roster vouches fresh on every node (phase C). An admin
-/// re-signs the vouches of its admissions every tick - the renewal is what
-/// lets a member dropped from the roster age out when its ban never
-/// arrived. Every node then trades lists with one admin per tick, a
-/// different one each time, so a node that missed a push holds the
-/// roster's word within a tick or two.
-pub(crate) fn spawn_vouch_keeper(state: GatewayState) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(KEEPER_TICK);
-        let mut turn = 0usize;
-        loop {
-            ticker.tick().await;
-            if state.network.is_detached() {
-                continue;
-            }
-            if is_admin(&state) {
-                let signed = sign_vouches(&state).await;
-                if !signed.is_empty() {
-                    state.admin_trust.merge_vouches(signed);
-                }
-            }
-            let document = state.admin_trust.document();
-            let admins: Vec<_> = state
-                .network
-                .alive_peers()
-                .await
-                .into_iter()
-                .filter(|peer| {
-                    peer.node_id != state.network.node_id
-                        && peer.gateway_port.is_some()
-                        && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
-                })
-                .collect();
-            if admins.is_empty() {
-                continue;
-            }
-            // A member whose feed is live gets its vouch pushed: the
-            // exchange is only the safety net then. Admins keep trading.
-            if !is_admin(&state)
-                && !super::safety_net_due("vouches", &crate::network_journal::network_of(&state))
-            {
-                continue;
-            }
-            turn = turn.wrapping_add(1);
-            let peer = &admins[turn % admins.len()];
-            let sent = crate::admin::post_internal_json(
-                &state,
-                peer,
-                VOUCHES_PATH,
-                &state.admin_trust.vouches(),
-                MEMBERSHIP_TIMEOUT,
-            )
-            .await;
-            match sent {
-                Ok(response) if response.status().is_success() => {
-                    match response.json::<Vec<crate::membership::Vouch>>().await {
-                        Ok(entries) => {
-                            state.admin_trust.merge_vouches(entries);
-                        }
-                        Err(error) => debug!("unreadable roster vouches: {error:#}"),
-                    }
-                }
-                Ok(response) => debug!(
-                    "{} answered {} to the vouch exchange",
-                    peer.node_id,
-                    response.status()
-                ),
-                Err(error) => debug!("vouch exchange failed: {error:#}"),
-            }
-        }
-    });
-}
-
-/// Trades revocation lists with one admin per tick, a different one each
-/// time, so a node that missed a push learns the ban within a tick or two.
-pub(crate) fn spawn_revocation_keeper(state: GatewayState) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(KEEPER_TICK);
-        let mut turn = 0usize;
-        loop {
-            ticker.tick().await;
-            if state.network.is_detached() {
-                continue;
-            }
-            let document = state.admin_trust.document();
-            let admins: Vec<_> = state
-                .network
-                .alive_peers()
-                .await
-                .into_iter()
-                .filter(|peer| {
-                    peer.node_id != state.network.node_id
-                        && peer.gateway_port.is_some()
-                        && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
-                })
-                .collect();
-            if admins.is_empty() {
-                continue;
-            }
-            if !is_admin(&state)
-                && !super::safety_net_due("revocations", &crate::network_journal::network_of(&state))
-            {
-                continue;
-            }
-            turn = turn.wrapping_add(1);
-            let peer = &admins[turn % admins.len()];
-            let sent = crate::admin::post_internal_json(
-                &state,
-                peer,
-                REVOCATIONS_PATH,
-                &state.admin_trust.revocations(),
-                MEMBERSHIP_TIMEOUT,
-            )
-            .await;
-            match sent {
-                Ok(response) if response.status().is_success() => {
-                    match response.json::<Vec<crate::membership::Revocation>>().await {
-                        Ok(entries) => {
-                            let added = state.admin_trust.merge_revocations(entries);
-                            on_revoked(&state, &added).await;
-                        }
-                        Err(error) => debug!("unreadable revocation list: {error:#}"),
-                    }
-                }
-                Ok(response) => debug!(
-                    "{} answered {} to the revocation exchange",
-                    peer.node_id,
-                    response.status()
-                ),
-                Err(error) => debug!("revocation exchange failed: {error:#}"),
-            }
-        }
-    });
-}
-
-/// Whether any of `added` bans this machine since it joined. A revocation
-/// lifts only through a later approval, so one older than the membership
-/// (`joined_at`, Unix seconds) is the ban that approval already undid: on a
-/// fresh join every revocation of that network arrives as "added", and an
-/// old ban of this machine used to end the membership seconds after it began.
-pub(crate) fn bans_node(
-    added: &[crate::membership::Revocation],
-    node_id: &str,
-    joined_at: i64,
-) -> bool {
-    ban_of(added, node_id, joined_at).is_some()
-}
-
-/// The revocation among `added` that ends this machine's membership, if any.
-pub(crate) fn ban_of<'a>(
-    added: &'a [crate::membership::Revocation],
-    node_id: &str,
-    joined_at: i64,
-) -> Option<&'a crate::membership::Revocation> {
-    added.iter().find(|entry| entry.sub == node_id && entry.revoked_at > joined_at)
-}
-
-/// The revocation exchange of each remote membership (plan task 3.3): one
-/// admin of that network per tick, over its own key and network header,
-/// merged into that network's chain only. A ban naming this machine ends
-/// that membership alone, as a leave without the notice; the own network
-/// and the other memberships do not see it.
-pub(crate) fn spawn_remote_revocation_keeper(state: GatewayState) {
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(KEEPER_TICK);
-        let mut turn = 0usize;
-        // Per membership: when the principal was last asked over the lobby.
-        let mut asked: std::collections::HashMap<crate::memberships::NetworkId, std::time::Instant> =
-            std::collections::HashMap::new();
-        loop {
-            ticker.tick().await;
-            let Some(registry) = crate::registry::get() else {
-                continue;
-            };
-            turn = turn.wrapping_add(1);
-            for id in registry.remote_ids() {
-                let Some(context) = registry.get(&id) else { continue };
-                if context.is_detached() {
-                    continue;
-                }
-                let Some((_, trust)) = context.admission_parts() else { continue };
-                let document = trust.document();
-                let admins: Vec<_> = context
-                    .alive_peers()
-                    .await
-                    .into_iter()
-                    .filter(|peer| {
-                        peer.node_id != context.node_id
-                            && peer.gateway_port.is_some()
-                            && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
-                    })
-                    .collect();
-                if admins.is_empty() {
-                    // No admin in sight: maybe this machine was revoked while
-                    // it was away (a visitor that expired offline), and the
-                    // admins stopped counting it as a peer, so the exchange
-                    // below never runs. The principal still answers a
-                    // `ClaimKey` over the lobby, with the revocations that
-                    // name the caller.
-                    let now = std::time::Instant::now();
-                    if asked.get(&id).is_some_and(|at| now.duration_since(*at) < LOBBY_REVOCATION_CHECK) {
-                        continue;
-                    }
-                    asked.insert(id.clone(), now);
-                    let Some(entries) = revocations_from_principal(&trust).await else {
-                        continue;
-                    };
-                    settle_remote_revocations(&state, &id, &context, &trust, entries).await;
-                    continue;
-                }
-                asked.remove(&id);
-                if !super::safety_net_due("remote-exchange", id.as_str()) {
-                    continue;
-                }
-                let peer = &admins[turn % admins.len()];
-                refresh_own_vouch(&state, &context, &id, &trust, peer).await;
-                let sent = crate::admin::post_internal_json_in(
-                    &state,
-                    &context,
-                    &id,
-                    peer,
-                    REVOCATIONS_PATH,
-                    &trust.revocations(),
-                    MEMBERSHIP_TIMEOUT,
-                )
-                .await;
-                let entries = match sent {
-                    Ok(response) if response.status().is_success() => {
-                        match response.json::<Vec<crate::membership::Revocation>>().await {
-                            Ok(entries) => entries,
-                            Err(error) => {
-                                debug!("unreadable revocation list: {error:#}");
-                                continue;
-                            }
-                        }
-                    }
-                    Ok(response) => {
-                        debug!("{} answered {} to the revocation exchange", peer.node_id, response.status());
-                        continue;
-                    }
-                    Err(error) => {
-                        debug!("revocation exchange failed: {error:#}");
-                        continue;
-                    }
-                };
-                settle_remote_revocations(&state, &id, &context, &trust, entries).await;
-            }
-        }
-    });
-}
-
-/// Trades vouches with `peer`, an admin of a remote membership's network,
-/// and keeps the one naming this machine. The admins re-sign it every tick
-/// but push it only at approval, so without this a membership's own vouch
-/// aged out after `membership::VOUCH_FRESH_SECS` on this machine (its
-/// standing, as the network watch reads it), while the admins still held
-/// it. Only this machine's entry is sent and kept: a member has no use for
-/// the rest of that network's roster.
-async fn refresh_own_vouch(
-    state: &GatewayState,
-    context: &crate::network::Network,
-    id: &crate::memberships::NetworkId,
-    trust: &crate::network_authority::NetworkAuthority,
-    peer: &crate::network::PeerInfo,
-) {
-    let own: Vec<_> = own_vouches(trust.vouches(), &context.node_id);
-    let sent = crate::admin::post_internal_json_in(
-        state,
-        context,
-        id,
-        peer,
-        VOUCHES_PATH,
-        &own,
-        MEMBERSHIP_TIMEOUT,
-    )
-    .await;
-    match sent {
-        Ok(response) if response.status().is_success() => {
-            match response.json::<Vec<crate::membership::Vouch>>().await {
-                Ok(entries) => {
-                    trust.merge_vouches(own_vouches(entries, &context.node_id));
-                }
-                Err(error) => debug!("unreadable roster vouches: {error:#}"),
-            }
-        }
-        Ok(response) => debug!("{} answered {} to the vouch exchange", peer.node_id, response.status()),
-        Err(error) => debug!("vouch exchange failed: {error:#}"),
-    }
-}
-
-/// The vouches in `entries` that name `node_id`.
-pub(crate) fn own_vouches(
-    entries: Vec<crate::membership::Vouch>,
-    node_id: &str,
-) -> Vec<crate::membership::Vouch> {
-    entries.into_iter().filter(|vouch| vouch.sub == node_id).collect()
-}
-
-/// How often a remote membership with no admin in sight asks that network's
-/// principal, over the lobby, whether it was revoked.
-const LOBBY_REVOCATION_CHECK: Duration = Duration::from_secs(60);
-
-/// The revocations naming this machine that the principal of `trust`'s
-/// network answers to a `ClaimKey` over the lobby, or `None` when it could
-/// not be asked or did not answer. An older principal answers none.
-async fn revocations_from_principal(
-    trust: &crate::network_authority::NetworkAuthority,
-) -> Option<Vec<crate::membership::Revocation>> {
-    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&trust.principal().pubkey)?;
-    let client = crate::network_lobby::client().await.ok()?;
-    let request = crate::network_lobby::LobbyRequest::ClaimKey {
-        identity: client.proof(),
-    };
-    match client.request(&key, request).await {
-        Ok(response) => Some(response.revocations),
-        Err(error) => {
-            debug!("revocation check: the principal did not answer: {error:#}");
-            crate::network_journal::record(
-                crate::memberships::NetworkId::of_document(&trust.document()).as_str(),
-                crate::network_journal::Level::Warn,
-                "principal.unreachable",
-                "No admin in sight, and the principal did not answer over the lobby",
-                json!({ "error": format!("{error:#}") }),
-            );
-            None
-        }
-    }
-}
-
-/// Merges `entries` into the membership's chain (each is checked there
-/// against that network's admins) and, when one bans this machine since it
-/// joined, ends that membership and keeps the notice for the operator.
-pub(crate) async fn settle_remote_revocations(
-    state: &GatewayState,
-    id: &crate::memberships::NetworkId,
-    context: &crate::network::Network,
-    trust: &crate::network_authority::NetworkAuthority,
-    entries: Vec<crate::membership::Revocation>,
-) {
-    let added = trust.merge_revocations(entries);
-    journal_revocations(state, id.as_str(), &context.node_id, &added);
-    let joined_at = state
-        .auth
-        .read()
-        .await
-        .memberships
-        .get(id)
-        .map(|m| m.joined_at)
-        .unwrap_or(0);
-    let Some(revocation) = ban_of(&added, &context.node_id, joined_at) else {
-        return;
-    };
-    let reason = ended_reason(revocation);
+/// Ends a remote membership an admin removed (`removed` on the feed, or the
+/// principal's lobby answer) and keeps the notice for the operator.
+pub(crate) async fn end_removed_membership(state: &GatewayState, id: &crate::memberships::NetworkId, reason: &str) {
     warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), reason, "a remote network ended this membership");
     let name = state
         .auth
@@ -1084,12 +537,11 @@ pub(crate) async fn settle_remote_revocations(
         if reason == crate::membership::REASON_EXPIRED {
             "Membership ended: the visitor approval expired (unseen for a day); ask to join again"
         } else {
-            "Membership ended: an admin banned this machine"
+            "Membership ended: an admin removed this machine"
         },
-        json!({ "reason": reason, "admin": revocation.iss, "revoked_at": revocation.revoked_at }),
+        json!({ "reason": reason }),
     );
     let _ = super::lifecycle::end_membership(state, id, false).await;
-    // Kept for the operator's notice until dismissed.
     let mut config = state.auth.write().await;
     let mut updated = config.clone();
     updated.memberships.note_ended(crate::memberships::EndedMembership {
@@ -1103,17 +555,63 @@ pub(crate) async fn settle_remote_revocations(
     }
 }
 
-/// The reason an ended membership is noted with: `expired` for a visitor
-/// revoked for inactivity, `banned` for any other revocation.
-pub(crate) fn ended_reason(revocation: &crate::membership::Revocation) -> &'static str {
-    if revocation.reason.as_deref() == Some(crate::membership::REASON_EXPIRED) {
-        crate::membership::REASON_EXPIRED
-    } else {
-        "banned"
-    }
+/// How often a membership with no admin in sight asks its principal, over
+/// the lobby, whether it was removed.
+const LOBBY_REMOVAL_CHECK: Duration = Duration::from_secs(60);
+
+/// A membership whose admins are all out of sight may have been removed
+/// while it was away (a visitor that expired offline): the admins then stop
+/// counting it as a peer, and no feed reaches it. Once a minute it asks the
+/// principal over the lobby (`ClaimKey`), whose answer says whether it was
+/// removed.
+pub(crate) fn spawn_removal_check(state: GatewayState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(LOBBY_REMOVAL_CHECK);
+        loop {
+            ticker.tick().await;
+            let Some(registry) = crate::registry::get() else { continue };
+            for id in registry.remote_ids() {
+                let Some(context) = registry.get(&id) else { continue };
+                if context.is_detached() {
+                    continue;
+                }
+                let Some((_, trust)) = context.admission_parts() else { continue };
+                let document = trust.document();
+                let admin_in_sight = context.alive_peers().await.iter().any(|peer| {
+                    peer.node_id != context.node_id
+                        && crate::network_authority::is_admin_key(&document, &peer.node_id, &peer.pubkey)
+                });
+                if admin_in_sight {
+                    continue;
+                }
+                let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&document.key.0) else {
+                    continue;
+                };
+                let Ok(client) = crate::network_lobby::client().await else { continue };
+                let request = crate::network_lobby::LobbyRequest::ClaimKey { identity: client.proof() };
+                match client.request(&key, request).await {
+                    Ok(response) => {
+                        if let Some(reason) = response.removed {
+                            end_removed_membership(&state, &id, &reason).await;
+                        }
+                    }
+                    Err(error) => {
+                        debug!("removal check: the principal did not answer: {error:#}");
+                        crate::network_journal::record(
+                            id.as_str(),
+                            crate::network_journal::Level::Warn,
+                            "principal.unreachable",
+                            "No admin in sight, and the principal did not answer over the lobby",
+                            json!({ "error": format!("{error:#}") }),
+                        );
+                    }
+                }
+            }
+        }
+    });
 }
 
-/// Ask admins in order until one hands over the relay passes it signs
+/// Ask admins in order until one hands over/// Ask admins in order until one hands over the relay passes it signs
 /// for this node.
 async fn request_membership(
     state: &GatewayState,
@@ -1279,11 +777,7 @@ async fn admin_in_sight(state: &GatewayState) -> bool {
 async fn refresh_connection_phase(state: &GatewayState) -> (ConnectionPhase, i64, Option<String>) {
     let phase = if state.network.is_detached() || is_admin(state) {
         ConnectionPhase::Standalone
-    } else if state
-        .admin_trust
-        .vouched_role(&state.network.node_id, chrono::Utc::now().timestamp())
-        .is_some()
-    {
+    } else if state.network.own_status().is_some_and(|own| own.member) {
         ConnectionPhase::Connected
     } else if admin_in_sight(state).await {
         ConnectionPhase::Authenticating
@@ -1380,20 +874,12 @@ mod connection_tests {
             ConnectionPhase::Authenticating
         );
 
-        // The vouch keeper has carried the admin's signature of this node's
-        // approval: it is a member of the roster now.
-        let now = chrono::Utc::now().timestamp();
-        let vouch = crate::membership::sign_vouch(
-            &principal_key,
-            &principal,
-            &trust.document(),
-            &visitor.network.node_id,
-            crate::config::EnrollmentRole::Visitor,
-            now - 5,
-            now,
-        )
-        .unwrap();
-        visitor.admin_trust.merge_vouches(vec![vouch]);
+        // An admin's feed told this node its standing: a member now.
+        visitor.network.set_own_status(Some(crate::network::MemberStatus {
+            member: true,
+            role: Some(crate::config::EnrollmentRole::Visitor),
+            consume: true,
+        }));
         assert_eq!(
             refresh_connection_phase(&visitor).await.0,
             ConnectionPhase::Connected
@@ -1404,14 +890,14 @@ mod connection_tests {
         assert_eq!(status["visitors"], 0);
         assert_eq!(status["admin_in_sight"], true);
 
-        // Another visitor in sight is counted apart, never as a machine of
-        // the network.
+        // Another visitor is never shown to a visitor: it is not a machine
+        // of the network, and visitors do not see each other.
         let mut other = crate::gateway::testkit::peer("another-visitor", "phone", 8093);
         other.profile = crate::profile::NodeProfile::Visitor;
         visitor.network.peers.write().await.insert(other.node_id.clone(), other);
         let Json(status) = connection_status(State(visitor.clone())).await;
         assert_eq!(status["peers"], 1);
-        assert_eq!(status["visitors"], 1);
+        assert_eq!(status["visitors"], 0);
     }
 }
 
@@ -1552,262 +1038,5 @@ mod relay_pass_tests {
         self_direct.network.set_direct_only(true);
         let own = self_direct.network.node_id.clone();
         assert!(relay_passes(&self_direct, &own).await.is_empty());
-    }
-}
-
-#[cfg(test)]
-mod vouch_tests {
-    use super::*;
-    use crate::gateway::testkit;
-
-    /// Phase C of the admin-hub routing (spec 10.1): the approval on the
-    /// admin's list is signed as a vouch of the admitted role; a request
-    /// that was not decided and an approval a ban cut are not signed.
-    #[tokio::test]
-    async fn an_approval_is_signed_as_a_vouch_on_the_admin_that_holds_it() {
-        let state = testkit::state_with("principal", vec![]).await;
-        state
-            .network_chat
-            .request_admission(
-                "member",
-                Default::default(),
-                crate::config::EnrollmentRole::Worker,
-            )
-            .unwrap();
-        assert!(state
-            .network_chat
-            .decide_admission("member", Some(AdmissionStatus::Approved)));
-        let vouches = sign_vouches(&state).await;
-        assert_eq!(vouches.len(), 1);
-        assert_eq!(vouches[0].sub, "member");
-        assert_eq!(vouches[0].role, crate::config::EnrollmentRole::Worker);
-        crate::membership::verify_vouch(
-            &vouches[0],
-            &state.admin_trust.document(),
-            chrono::Utc::now().timestamp(),
-        )
-        .unwrap();
-
-        // A request no one decided is not an admission, and is not vouched.
-        state
-            .network_chat
-            .request_admission(
-                "candidate",
-                Default::default(),
-                crate::config::EnrollmentRole::Visitor,
-            )
-            .unwrap();
-        assert!(sign_vouches(&state)
-            .await
-            .iter()
-            .all(|v| v.sub != "candidate"));
-
-        // A ban cuts the approval: the admin stops vouching the member.
-        let revocation = crate::membership::revoke(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            "member",
-            chrono::Utc::now().timestamp(),
-        )
-        .unwrap();
-        state.admin_trust.merge_revocations(vec![revocation]);
-        assert!(sign_vouches(&state).await.iter().all(|v| v.sub != "member"));
-    }
-
-    /// "Workers may use the models" (`workers_consume`, need-to-know workers
-    /// spec 12.3) is signed into every worker's vouch and never a visitor's:
-    /// turning it on re-signs the existing worker with the visitor half, the
-    /// newer vouch supersedes the older one, and turning it off takes it away.
-    #[tokio::test]
-    async fn the_workers_consume_setting_re_signs_every_worker() {
-        let state = testkit::state_with("principal", vec![]).await;
-        for (node, role) in [
-            ("worker", crate::config::EnrollmentRole::Worker),
-            ("visitor", crate::config::EnrollmentRole::Visitor),
-        ] {
-            state
-                .network_chat
-                .request_admission(node, Default::default(), role)
-                .unwrap();
-            assert!(state
-                .network_chat
-                .decide_admission(node, Some(AdmissionStatus::Approved)));
-        }
-        let now = chrono::Utc::now().timestamp();
-        let consumes = |state: &GatewayState| state.admin_trust.vouched_consumer("worker", now);
-        publish_vouches(&state).await;
-        assert!(!consumes(&state));
-        assert!(state.admin_trust.vouched_consumer("visitor", now));
-
-        state.auth.write().await.network.workers_consume = true;
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        publish_vouches(&state).await;
-        assert!(consumes(&state));
-        assert!(sign_vouches(&state)
-            .await
-            .iter()
-            .all(|v| v.sub != "visitor" || !v.also_visitor));
-
-        state.auth.write().await.network.workers_consume = false;
-        tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
-        publish_vouches(&state).await;
-        assert!(!consumes(&state));
-    }
-
-    /// The exchange merges by signature, never by sender: what no admin
-    /// signed holds nothing, whoever carried it.
-    #[tokio::test]
-    async fn the_vouch_exchange_merges_by_signature_not_by_sender() {
-        let state = testkit::state_with("entry", vec![]).await;
-        let now = chrono::Utc::now().timestamp();
-        let real = crate::membership::sign_vouch(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            "member",
-            crate::config::EnrollmentRole::Worker,
-            now - 10,
-            now,
-        )
-        .unwrap();
-        let mut forged = real.clone();
-        forged.sub = "impostor".into();
-        forged.signature = "00".repeat(64);
-        let response = internal_vouches(
-            InternalNodeAuth { principal: None },
-            State(state.clone()),
-            Json(vec![forged, real]),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            state.admin_trust.vouched_role("member", now),
-            Some(crate::config::EnrollmentRole::Worker)
-        );
-        assert_eq!(state.admin_trust.vouched_role("impostor", now), None);
-    }
-
-    /// The approval route vouches the network at once, the way a ban pushes
-    /// its revocation: the principal's own ledger holds the new member.
-    #[tokio::test]
-    async fn deciding_an_approval_publishes_the_vouch_into_the_admin_ledger() {
-        let state = testkit::state_with("principal", vec![]).await;
-        state
-            .network_chat
-            .request_admission(
-                "member",
-                Default::default(),
-                crate::config::EnrollmentRole::Worker,
-            )
-            .unwrap();
-        let response = apply_decision(
-            &state,
-            AdmissionDecision {
-                node_id: "member".into(),
-                decision: "approve".into(),
-                grant_micro: None,
-            },
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        // The publish runs on its own task, as the ban's push does; wait for
-        // its effect on this node's ledger.
-        for _ in 0..50 {
-            if state
-                .admin_trust
-                .vouched_role("member", chrono::Utc::now().timestamp())
-                .is_some()
-            {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("the approval did not vouch the member");
-    }
-
-    /// `POST /api/internal/membership/relays` - the route that carries the
-    /// passes a member needs to dial the network's visitor relays. It
-    /// answers only a member the admin's roster admits, an admin signs its
-    /// own passes, and a machine nobody admitted gets nothing.
-    #[tokio::test]
-    async fn the_relay_route_answers_only_members_the_roster_admits() {
-        let state = testkit::state_with("principal", vec![]).await;
-        let member = crate::network_authority::AuthorityPrincipal {
-            node_id: "member-1".into(),
-            peer_id: String::new(),
-            pubkey: "ab".repeat(32),
-        };
-
-        // Not admitted: nothing.
-        let response = internal_relays(
-            InternalNodeAuth {
-                principal: Some(member.clone()),
-            },
-            State(state.clone()),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(testkit::body_of(response).await["reason"], "not_admitted");
-
-        // Approved on the list: the passes it signs for it, with it. No
-        // visitor relays are in sight here, so the list is empty - what a
-        // member behind NAT reaches through the tunnel's allow list
-        // (`infer_tunnel`).
-        state
-            .network_chat
-            .request_admission(
-                "member-1",
-                Default::default(),
-                crate::config::EnrollmentRole::Worker,
-            )
-            .unwrap();
-        assert!(state
-            .network_chat
-            .decide_admission("member-1", Some(AdmissionStatus::Approved)));
-        let response = internal_relays(
-            InternalNodeAuth {
-                principal: Some(member.clone()),
-            },
-            State(state.clone()),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(testkit::body_of(response).await["relays"], json!([]));
-
-        // A ban is final for this answer, as it was in the token route it
-        // replaces: the admin asks for none and gets none.
-        let revocation = crate::membership::revoke(
-            &state.authority_signing_key,
-            &state.authority_principal,
-            &state.admin_trust.document(),
-            "member-1",
-            chrono::Utc::now().timestamp(),
-        )
-        .unwrap();
-        state.admin_trust.merge_revocations(vec![revocation]);
-        let response = internal_relays(
-            InternalNodeAuth {
-                principal: Some(member),
-            },
-            State(state.clone()),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(testkit::body_of(response).await["reason"], "not_admitted");
-
-        // An admin signs its own passes every keeper tick: it asks for none.
-        let response = internal_relays(
-            InternalNodeAuth {
-                principal: Some(state.authority_principal.clone()),
-            },
-            State(state.clone()),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-        assert_eq!(
-            testkit::body_of(response).await["reason"],
-            "admins_sign_their_own_passes"
-        );
     }
 }

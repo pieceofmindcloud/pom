@@ -386,11 +386,12 @@ its key alone, a roster admin by its whole entry), the v2 `ControlEnvelope`
 membership's is `networks/<id>/authority.json`. At startup
 `retire_old_trust_files` removes the old chain and its ledgers, and
 `ensure_own_network` founds the own network on the node key and signs its
-card from the saved settings. Until the admins' shared database takes them
-over (plan 3.5-3.8), it also keeps the local replay, revocation and vouch
-ledgers beside the file (`<file>.replay.json`, `.revocations.json`,
-`.vouches.json`) and writes through `persist_json` (temporary file and
-rename).
+card from the saved settings. It also keeps the local replay ledger
+beside the file (`<file>.replay.json`) and writes through `persist_json`
+(temporary file and rename). The revocation and vouch ledgers were deleted
+with the network key identity: a ban is a status of the admission row in
+the admins' shared database, and a member asks an admin about a caller
+(`Network::is_member_key`).
 
 `network_db.rs` is what the admins of one network share (same spec, 4.6;
 opened and synced by `backend/webui/network_sync.rs`): one SQLite file per network and per admin,

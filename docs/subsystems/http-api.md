@@ -209,9 +209,10 @@ last):
   decision is a signed row, pushed within a second to the admins in sight
   (`POST /api/internal/network/rows`, admins only) and caught up by a digest
   exchange with one admin every 30 s (`POST /api/internal/network/digest`).
-  `forget` on an approved machine is a ban: the admin who decides it also
-  signs a revocation (`webui::ban`, below). When the principal takes in a
-  row that ends a membership it rotates the key. An admin is not removed this way (`409 admin_target`). A browser's
+  `forget` on an approved machine is a ban: the row stays with the status
+  `banned`, so the lobby refuses the machine until an admin approves it
+  again (Members and bans, below). When the principal takes in a row that
+  ends a membership it rotates the key. An admin is not removed this way (`409 admin_target`). A browser's
   `Bearer` connection key (`ConnectionAuth`) is checked with
   `connection_key_accepted`, so the old key still opens the screens during a
   rotation's grace: the panel picks up the new key only on its next
@@ -235,13 +236,10 @@ last):
     trust chain, principal or secondary (`"admin_required"`). A
     `ServingMember` route needs it signed by an admin or by a live peer
     admitted as a worker (`"visitor_caller"`, `"unknown_caller"`,
-    `"role_unattested"`): the admission roster decides when it names the
-    member - an admin's own list, or its mirror on a secondary - and where
-    the local roster cannot name it, the roster **vouch** this node holds
-    decides (`AdminTrust::vouched_role`: an admin's signature of the roster
-    entry, kept fresh on every node by the vouch keepers); the announce's
-    profile never decides, whatever else
-    says (`peer_role_is_attested`, phases B and C of the admin-hub routing).
+    `"role_unattested"`): the admission list decides on an admin, and on a
+    member what an admin answered about the caller (`Network::known_role`,
+    asked once and kept); the announce's profile never decides
+    (`peer_role_is_attested`).
     These
     routes include `/api/transfer/*`, which is on the administrative surface:
     a peer reaches it signed, and the local screen with its session, never
@@ -265,8 +263,8 @@ last):
     has beyond a node's: `/api/ui/deploy/*`, `/api/ui/deployments` (writes),
     `/api/ui/apply`, `/api/ui/launch`, `/api/ui/undeploy`,
     `/api/ui/stop-inference`, `/api/ui/unload`, `/api/ui/reconfigure` and
-    the admissions; it also signs roster vouches and forwards the removal
-    of a worker or a visitor (`/api/ui/leave`).
+    the admissions, bans included, and it forwards the removal of a worker
+    or a visitor (`/api/ui/leave`).
     Everything else that was `PrincipalOnly` now needs the principal, in the
     browser (`require_admin_for_surface` asks for `EffectiveAuthority::Principal`)
     and between nodes: `/admin/*` (block, remove, promote, demote, resign,
@@ -278,33 +276,12 @@ last):
     the other scopes - `/v1`, `/api/generate`, the node's own description, the
     `/api/internal` and `/api/cluster` sync routes - are unchanged.
   `gateway::peer_is_visitor` is the one definition of "visitor": the
-  admission roster decides when it names the member - the principal's own
-  list carries every candidate by the role it carries, asked in with or
-  decided, the mirror of it counts approvals cut by the node's last ban -
-  and a roster-named member is whatever the roster says, whatever its
-  announce claims; where the local roster cannot name it, the roster
-  **vouch** this node holds decides - an admin's signature of the
-  roster entry, kept fresh for every member by `spawn_vouch_keeper` and
-  published at once when an approval happens (`apply_decision` ->
-  `publish_vouches`); with neither, one that
-  announces the profile. **The role travels in the roster - the approval
-  and its vouch - never in the chain** (`crate::membership`,
-  `webui/membership.rs`). The trust chain names the admins only, so admitting
-  a worker or a visitor changes no trust document. A vouch is
-  `{net, sub, role, admitted_at, issued_at, iss, iss_key, signature}`: a
-  detached Ed25519 signature (domain label `pom-roster-vouch/v1`),
-  checked against the chain alone - the signer must be an admin of the chain
-  today, `net` must be this cluster, `sub` - the member's node id, which is
-  the hash of its key, so the vouch names the key as well - may not be an
-  admin, and `issued_at` must be within the 4 h vouch window
-  (`VOUCH_FRESH_SECS`); the ban cut belongs to the ledger lookup, where a
-  `admitted_at` at or before the member's last revocation holds nothing
-  (`AdminTrust::vouched_role`, persisted as `<trust>.vouches.json`), and the
-  keepers exchange ledgers with an admin every 30 s
-  (`POST /api/internal/membership/vouches`). A network open to anyone with
-  the anchor is vouched from the live announce the way it used to be
-  tokened, and a peer the chain holds any revocation for is never vouched
-  again - the ban is as final there as the token answer was.
+  admission list decides when it names the machine (by the role its row
+  carries, asked in with or decided), then what an admin answered about it
+  (`Network::known_role`), and with neither, the profile it announces. **The
+  role lives on the admission list, never in the roster**: the roster names
+  the admins only, so admitting a worker or a visitor changes no signed
+  document.
   Every machine that is not an admin also asks an admin (the principal first,
   then the secondaries) for its relay passes over `POST
   /api/internal/membership/relays`, signed with its own key; the admin answers
@@ -317,24 +294,29 @@ last):
   field of the Announce and `PeerInfo`, `membership::verify`/`role_of`) -
   was retired 2026-11-15, phase C3 (spec decision 5: no compatibility
   bridge).
-- **Revocations** (`membership::Revocation`, `webui/membership.rs`). A ban is
-  an entry `{net, sub, revoked_at, iss, iss_key, signature}`, signed by any
-  admin of the chain (label `pom-revocation/v1`) and never aimed at an admin.
-  Each entry is checked on its own, so the lists of several admins merge as a
-  union, keeping the latest per member (`AdminTrust::merge_revocations`,
-  persisted next to the chain as `<chain>.revocations.json`). The banning
-  admin pushes the entry to every live peer; every node also trades its whole
-  list with one admin per 30 s tick (`webui::spawn_revocation_keeper`), so a
-  missed push arrives anyway. `POST /api/internal/membership/revocations`
-  takes the caller's list (`InternalNodeAuth`; the signatures are what
-  count) and answers with the receiver's. A revoked member loses its role on
-  the next request: its admission stops counting
-  (`NetworkChat::admitted_role` ignores an approval not newer than the ban),
-  the vouches repeating an approval from before the ban stop holding, and no
-  admin signs it one until it is approved again, after the ban.
-  A banned node stays out of an admin's peers table until then; once it is
-  approved again the admin admits it
-  (`Network::set_readmission`, checked by `Network::is_revoked`).
+- **Members and bans** (network key identity spec, 4.5;
+  `webui/membership.rs`, `Network::is_member_key`). Every admin holds the
+  admission list. A member that gets a call from a machine it does not know
+  asks an admin, the one whose feed it holds first:
+  `POST /api/internal/network/member-status` (`{node_id, pubkey}`, signed by
+  a caller the admin counts as a member; `403 not_an_admin` /
+  `not_admitted` otherwise) answers `{member, role?, consume}` - a member
+  when the row is approved and the key hashes to the node id. The member
+  keeps the answer for 5 min (`MEMBER_STATUS_TTL`) and keeps a stale one
+  when no admin answers; an unknown caller with no answer is refused. The
+  admin remembers who asked about whom, and when that machine stops being
+  an approved member (a ban, an expiry, a forget, by a decision on any
+  admin or a row from another) it tells each asker on its feed
+  (`member_dropped {node_id}`), and the asker forgets it and drops its
+  connections (`network_sync::settle_changes`). A ban or an expiry is a
+  status of the row (`banned`, `expired`), kept so the lobby refuses the
+  machine (`apply_admission_request`: `admission_banned`; an expired visitor
+  may ask again) and admins leave it out of their peers table
+  (`Network::is_revoked`); approving it again lets it back. The signed
+  revocations, their ledger and exchange
+  (`/api/internal/membership/revocations`) and the roster vouches
+  (`/api/internal/membership/vouches`) were deleted with this
+  (2026-12-20).
 - **Membership feed** (`webui/membership_feed.rs`). Every node that is a
   member of a network without being one of its admins (the own network
   while not an admin, and each remote membership) keeps one long-lived
@@ -348,8 +330,9 @@ last):
   `hello` (`admin`, `principal`), then only what the member lacks and later
   each change - `admins` (the signed roster) and `card` (the signed card),
   each when its `seq` differs,
-  `revocations` (the whole list), `vouches` (the member's own vouch only,
-  again when renewed an hour later), `relays` (its relay passes, again at
+  `you` (`status`: the member's own `{member, role, consume}`, again when
+  it changes), `member_dropped` (`node_id`, a machine it asked about that is
+  no longer a member), `relays` (its relay passes, again at
   half their 10 min life), `settings` (the `NetworkSettingsEnvelope` with
   the key and a pending rotation's `key_effective_at`, from the principal
   only), `access` (`full`, whether it sees every deployment) and
@@ -357,14 +340,15 @@ last):
   host, which the member pins to that admin and falls back on where the DHT
   does not answer it, `backend/pkarr_relays.rs`; empty while it serves none)
   - and a `ping` on a 30 s tick with nothing to send. The admin looks at once when
-  something changes (`feed_changed`: a revocation learned, vouches
-  published, the roster or card adopted or fanned out, settings saved, the key
-  rotated) and ends the stream after a ban, after which the member's
-  revocations frame has arrived, or after 20 min, when the member opens
-  another. The member applies each frame as the exchanges would: the chain
-  through `adopt_trust_chain` (a membership's through its own chain), the
-  revocations through `take_revocations` / `settle_remote_revocations`,
-  settings only from the principal (`apply_settings_from_feed`; a remote
+  something changes (`feed_changed`: a decision on the admission list, the
+  roster or card adopted or fanned out, settings saved, the key rotated) and
+  ends the stream when the member is no longer one, after a last
+  `removed` frame (`reason`: `banned`, `expired` or `removed`), or after
+  20 min, when the member opens another. The member applies each frame: the
+  roster and card through `adopt_trust_chain` (a membership's through its
+  own authority), `you` as its standing (`Network::set_own_status`),
+  `removed` by ending a remote membership with a notice
+  (`end_removed_membership`), settings only from the principal (`apply_settings_from_feed`; a remote
   membership's are kept in `memberships.remote[].network` and its context,
   `apply_remote_settings`, writing `settings.changed` in its timeline), and
   `access` through `network_view::note_access`. A stream silent for 90 s is
@@ -391,15 +375,14 @@ last):
   unchanged announce goes out every `FED_ANNOUNCE_FLOOR_SECS` (45 s) instead
   of 15 s (`Network::announce_floor`). Secondary admins do not subscribe to
   the principal yet: they still hear members by announce. The exchanges stay as the safety net: while a
-  network's feed is live a non-admin runs the vouch, revocation and relay
-  exchanges and the watch's deployment check once every 10 min
+  network's feed is live a non-admin runs the relay pass exchange and the
+  watch's deployment check once every 10 min
   (`safety_net_due`), and at their old pace while it is not - an admin on an
   earlier build answers the route with an error, is left alone for 10 min,
   and the member keeps polling it. Admins keep trading with each other as
   before.
   Since every node-to-node call proves the caller's key (`p2p-network.md`,
-  section 5), the connection key it still holds opens nothing. Demoting an admin voids every vouch it signed at the next chain
-  sync. A visitor is never made an admin: the principal's promotion refuses
+  section 5), the connection key it still holds opens nothing. A visitor is never made an admin: the principal's promotion refuses
   it (`visitor_target`). The deploy survey leaves such peers out, and `launch` and add-node
   refuse them as targets (`reason: "visitor_target"`).
 - **Leaving and the own network** (`p2p-network.md` 6.1). `POST
@@ -416,8 +399,8 @@ last):
   `{phase, since, last_error, peers, visitors, admin_in_sight}` (`peers` the
   live members seen, `visitors` the visitors seen, apart), with `phase` one of `standalone` (an admin, or off
   the network), `discovering` (no admin of the network heard yet),
-  `authenticating` (an admin in sight, no vouch naming this node yet) and
-  `connected`; `since` is when the phase started (unix seconds) and `last_error`
+  `authenticating` (an admin in sight, no standing from it yet) and
+  `connected` (an admin's feed told this node it is a member); `since` is when the phase started (unix seconds) and `last_error`
   the last refused membership request; `peers` counts the
   other live peers it sees now and `admin_in_sight` says whether an admin of
   the network is among them. `GET /api/ui/node`
@@ -983,8 +966,8 @@ but is still accepted, so a client pinned to it keeps working.
 **Other networks' models in `/v1/models`** (`openai::remote_model_objects`):
 each membership's models are listed as `<model>@<network>` with
 `x_pom.network`, only for a network this machine may use. A visitor always
-may; a worker only when its own roster vouch there carries the consume right
-(`AdminTrust::vouched_consumer`, set by the network's `workers_consume`), so a
+may; a worker only when an admin told it it may consume there (the feed's
+`you`, `Network::own_status`, set by the network's `workers_consume`), so a
 worker that only serves sees none of them, in the Chat model list included.
 
 **Which network serves a model** (spec 2026-11-28, `openai::pick_network`,
@@ -1033,9 +1016,8 @@ exists, `POST /api/ui/apply` on the own network is refused with
 `409 serving_elsewhere` (`network_id` of the worker membership) and the own
 slice journal is not restored at start. `POST /api/ui/network/join` takes
 `unload_own: bool`; a worker join is refused with `409 already_a_worker` (one
-exists), `own_network_has_members` (the own network has a live peer or a
-member whose vouch still holds on its chain - a ledger entry of another
-network, or one nobody renews, counts for nothing) or `own_network_serving` (the own runtime serves and
+exists), `own_network_has_members` (the own network has a live peer or its
+admission list approves a member) or `own_network_serving` (the own runtime serves and
 `unload_own` is not set); with it, the own runtime stops before the
 membership starts. Visitor and validator joins have no limit; only the
 worker membership gets a runtime and an inference port.
@@ -1044,25 +1026,22 @@ membership stays.
 
 **Visitor expiry.** An approved visitor unseen for a day
 (`membership::VISITOR_EXPIRY_SECS`, 24 h; workers and validators exempt)
-is revoked by the principal (`webui::membership::spawn_visitor_expiry`,
-every 5 min): a revocation like a ban, signed with `reason: "expired"`
-(a ban carries no `reason` and signs as before). The admission record keeps
-`last_seen_at`, refreshed while the visitor is live and reset by an
-approval; only a new approval by an admin lets it back. The visitor's node
-learns the revocation like a ban, ends that membership and keeps a notice
-in `pom.json` `memberships.ended` (`{network_id, name, reason, at}`),
-listed by `GET /api/ui/memberships` as `ended` and dismissed with
-`DELETE /api/ui/memberships/ended/{id}` (404 `no_notice`); joining that
-network again clears it. The bell shows it, with "Ask again" for an expiry.
-A visitor expires because the principal did not see it, so it usually hears
-of it later, when it comes back: by then the admins no longer count it as a
-peer and the revocation exchange never reaches it. The membership's keeper
-(`spawn_remote_revocation_keeper`), with no admin of that network in sight,
-asks the principal once a minute with a `ClaimKey` over the lobby, whose
-answer carries the revocations naming the caller (`LobbyResponse.revocations`,
-absent from older principals); a revocation newer than the membership ends it
-as above. Before that, such a visitor stayed listed as a member, was refused
-by the admins, and the join screen refused it as "already a member".
+is marked `expired` on the admission list by the principal
+(`webui::membership::spawn_visitor_expiry`, every 5 min), as a ban marks a
+row `banned`. The admission record keeps `last_seen_at`, refreshed while
+the visitor is live and reset by an approval; only a new approval by an
+admin lets it back. The visitor's node hears it on its feed (`removed`),
+ends that membership and keeps a notice in `pom.json` `memberships.ended`
+(`{network_id, name, reason, at}`), listed by `GET /api/ui/memberships` as
+`ended` and dismissed with `DELETE /api/ui/memberships/ended/{id}` (404
+`no_notice`); joining that network again clears it. The bell shows it,
+with "Ask again" for an expiry. A visitor expires because the principal
+did not see it, so it usually hears of it later, when it comes back: by
+then the admins no longer count it as a peer and no feed reaches it. With
+no admin of that network in sight, `spawn_removal_check` asks the
+principal once a minute with a `ClaimKey` over the lobby, whose answer
+carries `removed` (`banned` or `expired`) when the caller's row has that
+status, and the membership ends as above.
 
 **Network timeline.** `GET /api/ui/memberships/journal/{id}?before=&limit=`
 (LocalOnly, under the memberships prefix; `id` is the network id, the
@@ -1075,18 +1054,18 @@ most 2000 per network). An entry repeating the newest one of its network
 (same `kind` and `summary`) within 6 h is folded into it: `repeats` grows
 and `last_at_ms` moves. Written where they happen: `join.admitted`,
 `join.failed`, `join.not_started` (`webui::lobby::join_network`),
-`membership.left`, `membership.ended`, `revocation` / `revocation.self`
-(any revocation this node learns, by any path), `admission.decided` and
-`revocation.failed` (on an admin), `principal.unreachable`, `key.refused`,
-`key.renewed`, `key.not_saved` (the key reclaimer and the lobby revocation
-check) and `membership.request_failed` (relay passes refused). The network
+`membership.left`, `membership.ended`, `revocation` (on an admin, a
+member banned or expired), `revocation.self` (this machine removed, from
+its feed or the lobby), `admission.decided` (on an admin),
+`principal.unreachable`, `key.refused`, `key.renewed`, `key.not_saved` (the
+key reclaimer and the lobby removal check) and `membership.request_failed` (relay passes refused). The network
 watch (`webui::network_watch`, every 30 s, own network and memberships)
 writes what changed between looks: `watch.started`, `peers.seen` /
-`peers.lost`, `admin.seen` / `admin.lost`, `vouch.granted`,
-`vouch.renewed` (at most once in 10 min), `vouch.changed`, `vouch.lapsed`,
-`trust.updated`, `role.admin` and, for a worker, `vouch.consume` (its vouch
-gained or lost the right to use the models, the network's
-`workers_consume`). Saving or receiving the network settings writes what
+`peers.lost`, `admin.seen` / `admin.lost`, `standing.granted`,
+`standing.changed`, `standing.lost` (the role the feed's `you` gives this
+machine), `trust.updated` (the roster), `role.admin` and, for a worker,
+`standing.consume` (it gained or lost the right to use the models, the
+network's `workers_consume`). Saving or receiving the network settings writes what
 changed, in words (`webui::network::settings_changes`): `settings.saved` on
 the principal, `settings.changed` on any other node. A member's
 `access.deployments` is written when its admins' answer to
@@ -1102,7 +1081,7 @@ by the node; nothing in the journal leaves the machine.
 
 `GET /api/ui/memberships/notices` (LocalOnly) answers `{notices}`: the
 entries of the kinds in `network_journal::NOTICE_KINDS`
-(`settings.changed`, `access.deployments`, `vouch.consume`) of every
+(`settings.changed`, `access.deployments`, `standing.consume`) of every
 network in the last 7 days, newest first (at most 100), each with
 `network_id` and `network_name`. The bell lists them; which it showed and
 which the operator dismissed stay in the browser.
@@ -1110,7 +1089,7 @@ which the operator dismissed stay in the browser.
 **Visitors apart.** Visitors are not part of the cluster. `/api/ui/cluster`
 leaves them out of `peers` (and so out of the map, the coverage and the
 routes) and lists them in `visitors: [{node_id, short_id, hostname,
-pom_version, last_seen}]`; `/admin/nodes` reports each one's vouched role as
+pom_version, last_seen}]`; `/admin/nodes` reports each one's admitted role as
 `profile` (`Network::peer_is_visitor`, not what it announces); the network's
 published numbers (`webui::lobby::network_info_from_cluster`) leave them out.
 
@@ -2489,8 +2468,9 @@ extractor for synchronization between nodes:
   public control calls; on private networks it also accepts the shared key,
   and then the transport must prove the caller is a member today
   (`auth::caller_is_member`): the TLS or QUIC client certificate, or the
-  PeerId of the libp2p tunnel, names a key that is an admin of the chain or a
-  member the roster vouches. Plain
+  PeerId of the libp2p tunnel, names a key that is an admin of the roster or
+  a member (`Network::is_member_key`: the admission list on an admin, an
+  admin's answer on a member). Plain
   HTTP from loopback is the
   one exception. The signed sender must be known and control mutations must
   be covered by a current authority. It is never accepted on the client

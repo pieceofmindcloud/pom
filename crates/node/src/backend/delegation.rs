@@ -954,34 +954,20 @@ mod tests {
         }
     }
 
-    /// Phase C of the admin-hub routing with the consume right: the entry
-    /// node reads a caller its own list has never seen from the vouch the
-    /// keepers carried. A worker vouch alone is refused; one signed with its
-    /// visitor half passes (`not_ready` again).
+    /// The consume right of a worker: the entry node reads its list and the
+    /// network's `workers_consume`. A worker alone is refused; with the
+    /// setting on it passes (`not_ready` again).
     #[tokio::test]
-    async fn a_vouched_worker_consumes_only_with_its_visitor_half() {
+    async fn an_admitted_worker_consumes_only_while_workers_may() {
         for (seed, also_visitor) in [(47u8, false), (49u8, true)] {
             let worker = key(seed);
             let mut peer = testkit::peer(&id_of(&worker), "worker", 9);
             peer.profile = crate::profile::NodeProfile::Worker;
             let state = testkit::state_with("entry", vec![peer]).await;
-            let now = chrono::Utc::now().timestamp();
-            let vouch = crate::membership::sign_vouch_as(
-                &state.authority_signing_key,
-                &state.authority_principal,
-                &state.admin_trust.document(),
-                &id_of(&worker),
-                crate::config::EnrollmentRole::Worker,
-                also_visitor,
-                now - 5,
-                now,
-            )
-            .unwrap();
-            state.admin_trust.merge_vouches(vec![vouch]);
-            state
-                .database
-                .save_network_settings(&crate::config::NetworkSettings::default())
-                .unwrap();
+            testkit::admit(&state, &id_of(&worker), crate::config::EnrollmentRole::Worker);
+            let settings = crate::config::NetworkSettings { workers_consume: also_visitor, ..Default::default() };
+            state.auth.write().await.network = settings.clone();
+            state.database.save_network_settings(&settings).unwrap();
             let (status, body) =
                 code_of(delegate_route(signed(&worker), State(state), Json(ask("m", None))).await)
                     .await;
@@ -1575,7 +1561,7 @@ data: [DONE]"#;
             &state.admin_trust,
             &id
         ));
-        crate::webui::ban(&state, &id).await.unwrap();
+        assert!(chat.decide_admission(&id, Some(crate::network_lobby::AdmissionStatus::Banned)));
         assert!(!crate::home_statement::may_hold_statement(
             chat,
             &state.admin_trust,

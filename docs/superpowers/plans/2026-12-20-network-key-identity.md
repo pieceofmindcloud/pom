@@ -250,7 +250,7 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   Tests:
   - a member sees a promotion and a demotion through the feed;
   - a node behind accepts a new admin's envelope after the fetch.
-- [ ] **3.7 Members ask an admin (spec 4.5).**
+- [x] **3.7 Members ask an admin (spec 4.5).**
   - New internal route `POST /api/internal/network/member-status
     {node_id, pubkey}` returns `{member, role, consume}`. Any admin answers
     it from the shared database, for a caller that is a member, and
@@ -282,7 +282,21 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - with no admin answering, a cached member is kept and an unknown one is
     refused;
   - a worker's consume right follows the `you` frame.
-- [ ] **3.8 Deleting the chain, the vouches and the member revocations.**
+
+  Done with differences: the status cache lives on the `Network` context
+  (`member_cache`, keyed by node id with the key asked about), not on
+  `NetworkAuthority`; an admin answers from its list through the same
+  context (`set_member_source`), and a member's asker is
+  `set_member_asker` (`webui::install_member_oracles`, run by
+  `network_sync::ensure_shared`). A ban or an expiry became a status of the
+  admission row (`banned`, `expired`), kept so the lobby refuses the
+  machine; `removed` carries the reason and the lobby's `ClaimKey` answer
+  carries `removed` too (`spawn_removal_check` replaces the remote
+  revocation keeper). **Not done**: the launch preload of `member_status`
+  frames - a worker asks the admin on its first contact with a hop instead
+  (one round trip, then cached); noted under the backend's Open items. The
+  network watch's `vouch.*` timeline kinds became `standing.*`.
+- [x] **3.8 Deleting the chain, the vouches and the member revocations.**
   - In `admin_trust.rs`, everything the spec 4.3 lists, and then the file
     itself.
   - In `backend/admin.rs`: `resign_authority`, `publish_chain_version`,
@@ -312,6 +326,13 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
     1.4.
 
   The suite stays green with the chain tests deleted, not ported.
+
+  Done: the chain parts went with 3.1-3.6 (see their notes); this step
+  deleted `Vouch`/`Revocation`, the ledgers, the vouch and revocation
+  routes, keepers and feed frames, `Network::set_readmission` and the
+  `revoked_at` argument of `admitted_role`. The role tests that read
+  vouches were ported to the list and to an admin's answer rather than
+  deleted.
 - [x] **3.9 Old files at startup.** A membership without its authority file
   is taken out of `pom.json` rather than kept: kept, it would block joining
   the same network again (`already_member`). Its notice stays.

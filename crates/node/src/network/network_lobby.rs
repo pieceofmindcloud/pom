@@ -453,10 +453,11 @@ pub fn apply_admission_request(
         return Ok(record.status);
     }
     if records.len() >= ADMISSION_RECORDS {
-        // Make room by dropping the oldest request that was already decided.
+        // Make room by dropping the oldest request that was already decided;
+        // a ban is kept, since it is what keeps the machine out.
         let Some(oldest) = records
             .iter()
-            .position(|record| record.status != AdmissionStatus::Pending)
+            .position(|record| !matches!(record.status, AdmissionStatus::Pending | AdmissionStatus::Banned))
         else {
             return Err("admissions_full");
         };
@@ -536,14 +537,13 @@ pub struct LobbyResponse {
     /// The home statement a `HomeStatement` request asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement: Option<String>,
-    /// Only in the answer to `ClaimKey`: the revocations of the network that
-    /// name the caller. This is how a member removed while it was away (a
-    /// visitor that expired offline) learns it: once revoked, the admins no
-    /// longer count it as a peer, so the revocation exchange never reaches
-    /// it. Each entry is signed on its own and the member checks it against
-    /// the network's chain. Older principals send none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) revocations: Vec<crate::membership::Revocation>,
+    /// Only in the answer to `ClaimKey`: why the caller is no longer a
+    /// member (`banned`, `expired`), when it was removed. This is how a
+    /// member removed while it was away (a visitor that expired offline)
+    /// learns it: the admins no longer count it as a peer, so no feed reaches
+    /// it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) removed: Option<String>,
 }
 
 impl LobbyResponse {
@@ -1507,7 +1507,7 @@ mod tests {
                 admission: None,
                 messages_closed: false,
                 statement: None,
-                revocations: Vec::new(),
+                removed: None,
                 messages: vec![LobbyMessage {
                     message_id: "m1".into(),
                     sender_node_id: node_id,

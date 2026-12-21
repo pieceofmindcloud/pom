@@ -463,9 +463,13 @@ boundary.
   every 30 s writes the principal's roster and card rows and trades digests
   with one admin (`POST /api/internal/network/digest`, `sync_with`), rows
   only when they differ. `merge_rows` takes another admin's rows (adopting a
-  newer roster or card first), reloads the admission list and acts on it: a
-  member no longer approved loses its connections, and the principal
-  rotates the key. Both routes refuse a caller that is not an admin.
+  newer roster or card first) and reloads the admission list;
+  `settle_changes` (also called after a decision here) acts on the members
+  no longer approved (`NetworkChat::take_unapproved`): their connections
+  close, the machines that asked about them get `member_dropped` on their
+  feeds, a ban or expiry goes into the timeline and the principal rotates
+  the key. `ensure_shared` also installs the member oracles. Both routes
+  refuse a caller that is not an admin.
 - `deploy/sidecars.rs` - `attach_sidecars` fills `Plan.sidecars`: the
   compatible files of the network with every holder, the projector of the step
   that reads the prompt (`vision_reader`: the head under llama.cpp, the last stage
@@ -501,21 +505,20 @@ boundary.
   re-execution that would not fit beside the serving slice.
 - Visitor expiry: `webui/membership.rs::spawn_visitor_expiry` (principal,
   every 5 min) notes live visitors (`NetworkChat::note_visitors_seen`,
-  `AdmissionRecord.last_seen_at`) and revokes those unseen for
+  `AdmissionRecord.last_seen_at`) and marks expired those unseen for
   `membership::VISITOR_EXPIRY_SECS` (`expired_visitors`, `expire_visitor`:
-  `membership::revoke_for` with `REASON_EXPIRED`). The visitor's revocation
-  keeper records `Memberships::note_ended` (`settle_remote_revocations`);
-  with no admin of the network in sight it asks the principal over the lobby
-  (`revocations_from_principal`, a `ClaimKey` once a minute), the only path an
-  expiry reaches a visitor that was away. With an admin in sight the same
-  keeper also trades this machine's own vouch with it (`refresh_own_vouch`,
-  only the entry naming this machine is sent and kept): admins push vouches
-  only at approval, so a membership's own copy aged out after 4 h. `memberships_ui.rs::dismiss_ended`
+  the row's status becomes `expired`, as a ban's becomes `banned`). The
+  visitor hears it on its feed (`removed`) and records
+  `Memberships::note_ended` (`end_removed_membership`); with no admin of the
+  network in sight `spawn_removal_check` asks the principal over the lobby
+  once a minute (`ClaimKey`, whose answer carries `removed`), the only path
+  an expiry reaches a visitor that was away. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
 - Visitors apart: `webui/cluster.rs::cluster` partitions them out of `peers`
-  into `visitors` (by `Network::peer_is_visitor`, the vouched role);
+  into `visitors` (by `Network::peer_is_visitor`: the admission list on an
+  admin, an admin's answer on a member, else the announce);
   `webui/membership.rs::connection_status` counts them in `visitors`, not
-  `peers`; `admin.rs` `/admin/nodes` reports the vouched role as `profile`.
+  `peers`; `admin.rs` `/admin/nodes` reports that role as `profile`.
 - `webui/lobby.rs::network_info_from_cluster` (what a network publishes to
   the directory: models, machines, VRAM) leaves visitors out
   (`is_visitor_peer`): they are not part of the cluster.
@@ -548,7 +551,8 @@ boundary.
   (`NOTICE_KINDS`). Kinds and contract: `http-api.md`, "Network timeline".
 - `webui/membership_feed.rs` - the membership feed: a member's long-lived
   `POST /api/internal/membership/feed` to an admin, which pushes the roster
-  and card (`admins`, `card` frames), revocations, the member's own vouch, relay passes, the principal's
+  and card (`admins`, `card` frames), the member's own standing (`you`), the
+  members it asked about that were dropped (`member_dropped`), relay passes, the principal's
   settings, the deployment view, the member directory (`directory`
   frames, need to know, diffed per subscriber) and the admin's own pkarr
   relays (`pkarr_relays`, `backend/pkarr_relays.rs`) as NDJSON lines when they
@@ -557,17 +561,28 @@ boundary.
   (`internal_entry`, `send_entries`). The member
   side (`spawn_membership_feeds`, one per network) applies the frames, and
   `safety_net_due` holds the exchanges to one run per 10 min while the feed
-  is live. Contract: `http-api.md`, "Membership feed".
+  is live. A removed member gets `removed` with the reason and the stream
+  ends. Contract: `http-api.md`, "Membership feed".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
   delegation (applied to running contexts), `DELETE` to leave.
-- `webui/membership.rs` - membership at run time: the roster vouches
-  (`crate::membership`, `src/membership.rs`: an admin's signature of one
-  roster approval - the admitted role, `admitted_at` cut by the member's last
-  ban, renewed within the 4 h vouch window, checked against the chain alone)
-  and the relay passes a member keeps fresh from an admin.
-  `internal_relays` answers on any admin with the passes it signs for the
-  member that called (`relay_passes`: each visitor's anonymous relay the
+- `webui/membership.rs` - membership at run time (network key identity
+  spec, 4.5). Every admin holds the admission list in the shared database
+  (`webui/network_sync.rs`) and decides on it itself (`apply_decision`,
+  which refuses to remove an admin; forgetting an approved member bans it:
+  the row stays `banned`, so the lobby refuses it until an admin approves it
+  again). `install_member_oracles` (called by `network_sync::ensure_shared`)
+  gives the network context how it judges a caller: on an admin the list
+  (`Network::set_member_source`), elsewhere a question to an admin
+  (`Network::set_member_asker` -> `ask_admins`, the admin whose feed this
+  node holds first). `internal_member_status` (`POST
+  /api/internal/network/member-status`, `MEMBER_STATUS_PATH`) answers it for
+  a caller that is a member, from `Network::member_status_here`, and
+  remembers the asker (`take_askers`) so `network_sync::settle_changes` can
+  tell it on its feed when that member is dropped. `end_removed_membership`
+  ends a remote membership an admin removed and keeps the notice.
+  `internal_relays` answers on any admin with the relay passes it signs for
+  the member that called (`relay_passes`: each visitor's anonymous relay the
   admin sees, with a fresh relay pass, only for a URL on a public host among
   that visitor's own addresses, `relay_url_is_peers`; nothing for a peer whose
   announce said direct-only - it dials no relay, `peer_direct_only`); `spawn_membership_keeper`
@@ -575,40 +590,15 @@ boundary.
   every tick, a member asking `/api/internal/membership/relays` - it looks
   again every 2 s while no admin is in sight, and backs off from 2 s to the
   30 s tick after a refused request; it keeps the last refusal for the
-  interface. The membership token this used to carry was retired 2026-11-15
-  (spec 10.1, C3). `GET /api/ui/connection` (`connection_status`, `LocalOnly`)
-  reports this
-  node's `ConnectionPhase` - `standalone` (an admin, or off the network),
-  `discovering` (no admin heard yet), `authenticating` (an admin in sight, no
-  vouch naming this node yet), `connected` (the roster vouches this node) -
-  with `since` (unix seconds, when the phase
-  started), `last_error`, `peers` (other live peers in sight) and
-  `admin_in_sight`. Every admin holds the admission list in the shared
-  database (`webui/network_sync.rs`) and decides on it itself
-  (`apply_decision`, which refuses to remove an admin).
-  `NetworkChat::admitted_role` reads it, ignoring an approval not newer than
-  the member's last ban. `ban` signs a revocation on any admin and pushes it to every peer
-  (`push_revocations`); `internal_revocations` merges a caller's list and
-  answers with its own, and `spawn_revocation_keeper` trades lists with one
-  admin per tick. `on_revoked` makes the principal forget the member and
-  rotate the key. Phase C of the admin-hub routing
-  (`docs/superpowers/specs/2026-11-14-admin-hub-routing-design.md` 10.1)
-  adds the roster vouches beside this: `sign_vouches` signs every approval
-  the admin sees - own list and mirror, newer than the last ban - as a
-  `membership::Vouch` of that member's role; an approval publishes it at
-  once (`apply_decision` -> `publish_vouches`: merge locally and push to
-  every peer with a gateway, beside the ban's push), `internal_vouches`
-  merges a caller's vouches and answers with its own, and
-  `spawn_vouch_keeper` re-signs an admin's vouches every tick (the renewal
-  is what lets a dropped member age out) and trades lists with one admin
-  per tick. Since phase C the role gates read that ledger where the local
-  roster cannot name the member - `peer_role_is_attested`,
-  `gateway::peer_is_visitor`, `Network::is_member_key`, `roles_of`. The open
-  mode, where the anchor alone admitted and the admin signed the live
-  peers' announces as vouches, was deleted with protocol 4: a network that
-  admits anyone does it through `admission: automatic`. The membership
-  token was retired 2026-11-15 (spec 10.1, C3: no compatibility
-  bridge).
+  interface. `GET /api/ui/connection` (`connection_status`, `LocalOnly`)
+  reports this node's `ConnectionPhase` - `standalone` (an admin, or off the
+  network), `discovering` (no admin heard yet), `authenticating` (an admin in
+  sight, no standing from it yet), `connected` (an admin told this node it is
+  a member, `Network::own_status`) - with `since` (unix seconds, when the
+  phase started), `last_error`, `peers` (other live peers in sight) and
+  `admin_in_sight`. `NetworkChat::admitted_role` reads the list: an approved
+  row only. The roster vouches, the signed revocations and their keepers
+  were deleted with the network key identity (2026-12-20).
 - `webui/gpu_metrics.rs` - the GPU energy and temperature feed of the logs
   plugin's Metrics screen: `spawn_gpu_metrics_sampler` (started with the
   gateway companions) runs once a minute and, only on a node that may see the
@@ -782,10 +772,9 @@ boundary.
   there is no chain keeper: members keep in step through the membership
   feed, admins through the shared database. The roster names admins only: a
   worker's or visitor's role is decided by the admission list every admin
-  holds (`webui/network_sync.rs`) and otherwise by the roster vouch that
-  reached this node (`NetworkAuthority::vouched_role`,
-  `peer_role_is_attested`); a non-admin caller of a `ServingMember` route
-  needs the list or the vouch (`caller_may_ask`). `chain_status` feeds
+  holds (`webui/network_sync.rs`) and otherwise by an admin's answer
+  (`Network::known_role`, `peer_role_is_attested`); a non-admin caller of a
+  `ServingMember` route needs one of them (`caller_may_ask`). `chain_status` feeds
   `NodeInfo.cluster_version` (`{roster_seq, card_seq}`).
 - Image models live outside this folder, in `crates/node/src/`:
   `components.rs` (a node serves components, `POST /api/ui/components/apply|release`;
@@ -1102,7 +1091,7 @@ change lands in the right place.
   before generation starts; with remote memberships `pick_network` first decides which
   network serves the name (`model@network`, `x_pom.network`, a unique remote match;
   `remote_model_objects` lists a membership's models only where this node may consume:
-  a visitor, or a worker whose own vouch carries the consume right) and
+  a visitor, or a worker an admin told it may consume, `Network::own_status`) and
   answers a typed `ModelRefusal` (`ambiguous_model` with `choices`, `unknown_network`,
   `not_transitive`: a remote target that reaches a handler came from another node, since a
   local client's is sent on by `delegation::member_layer`, decision 6). `chat_completions`/`completions` -> `blocking_response` or
@@ -1368,6 +1357,13 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 `docs/subsystems/inference.md`.
 
 ## Open items
+
+- **Preloading member answers at launch.** A worker that receives the first
+  frame from a hop it does not know asks an admin
+  (`Network::is_member_key`, then cached 5 min); the plan's preload of
+  `member_status` frames to each hop at launch (network key identity plan,
+  3.7) is not done, so the first call to a new neighbour costs one round
+  trip to the admin.
 
 - **Providers on `/v1/messages`.** `openai::chat_completions_entry` sends a
   `<model>@<provider>` request to the provider (`crate::providers`), but

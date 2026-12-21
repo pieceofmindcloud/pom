@@ -94,7 +94,7 @@ so every task here compiles and tests on its own.
 
 Written beside the rest and used by nothing until 3.1, like phase 1.
 
-- [ ] **2.1 The file and its rows.** New file
+- [x] **2.1 The file and its rows.** New file
   `crates/node/src/network_db.rs`:
   - `NetworkDb::open(net)` opens `<slug>-network-<NetworkId>.db` (through
     `rusqlite`, like `db.rs`), with one table
@@ -112,17 +112,17 @@ Written beside the rest and used by nothing until 3.1, like phase 1.
   - a secondary's `settings` row is refused;
   - a stranger's row is refused;
   - a row from the future past `CLOCK_LEEWAY_SECS` is refused.
-- [ ] **2.2 Merging.** `NetworkDb::merge(rows) -> Vec<SharedRow>` keeps the
+- [x] **2.2 Merging.** `NetworkDb::merge(rows) -> Vec<SharedRow>` keeps the
   newer `updated_at` per `(tbl, key)`, with the author key breaking ties,
   and returns what changed. Tests:
   - the newer of a ban and an approval wins, either order;
   - merging the same rows twice changes nothing;
   - a row from an admin no longer in the roster is refused.
-- [ ] **2.3 Digest and exchange.** `digest()` hashes the sorted
+- [x] **2.3 Digest and exchange.** `digest()` hashes the sorted
   `(tbl, key, updated_at, author)`; `versions()` and `missing(theirs)` drive
   the exchange. Test: two databases that differ in both directions converge
   in one exchange in each direction.
-- [ ] **2.4 Typed access.** Thin typed wrappers over the rows:
+- [x] **2.4 Typed access.** Thin typed wrappers over the rows:
   - `admissions()` and `set_admission(record)` over `AdmissionRecord`, with
     `last_seen_at` left out because it stays local;
   - `roster()`, `card()`, `settings()`, `sidecar_links()` and their setters,

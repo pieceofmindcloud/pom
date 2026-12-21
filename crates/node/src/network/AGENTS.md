@@ -191,6 +191,10 @@ dedicated or member, with iroh's hole punching), are in
   A context's profile is the admitted role unless the roster it holds names
   this machine an admin (`membership_profile`; a visitor is never raised), so
   a secondary admin of a remote network keeps the role across restarts.
+  `attach_with_trust` also sets the context's validator and admin delegation
+  flags from the membership (`memberships_ui::apply_to_contexts` again on a
+  change), so a delegated worker announces `admin/delegated-v1` in that
+  network; `Network::attach` starts both off.
   `context_for_message` dispatches the network and its assignment together. A
   `PeerRequest` answered in a membership must announce that membership's runtime
   assignment (empty for non-serving roles), never the own network's assignment.

@@ -178,12 +178,14 @@ async fn apply_to_contexts(own: &crate::config::Config) {
         return;
     };
     for membership in &own.memberships.remote {
-        let Some((auth, _)) = registry
-            .get(&membership.network_id)
-            .and_then(|context| context.admission_parts())
-        else {
+        let Some(context) = registry.get(&membership.network_id) else {
             continue;
         };
+        let Some((auth, _)) = context.admission_parts() else {
+            continue;
+        };
+        // The announce carries the delegation too, so the admins see it.
+        context.set_admin_delegated(membership.delegated);
         let mut config = auth.write().await;
         config.admin_delegated = membership.delegated;
         config.serving_quotas = membership.quotas;

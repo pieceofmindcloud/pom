@@ -382,6 +382,18 @@ name, organization and three questions, signed by the key, never an address),
 `NetworkAuthority`, the persisted state (`found`, `adopt`, `adopt_roster`,
 `adopt_card`, `refresh_card`, `change_roster`).
 
+`network_db.rs` is what the admins of one network share (same spec, 4.6;
+used by nothing until phase 3): one SQLite file per network and per admin,
+one `rows` table of signed rows (`SharedRow`: table, key, JSON value,
+`updated_at` in ms, author, signature). `may_write` is the rule - the
+admission list any admin's, `roster`/`card`/`settings`/`sidecar_links` the
+principal's; `verify_row` adds the signature and refuses a row from the
+future; `merge` keeps the newer per key, the author key breaking ties;
+`digest`, `versions`, `newer_than`, `wanted_from` and `rows_for` drive the
+exchange. `local_seen` holds this admin's own `last_seen_at`, never synced.
+Typed access: `admissions`, `set_admission`, `singleton`, `set_singleton`,
+`sidecar_links`, `set_sidecar_links` (a removed link is written as `null`).
+
 `memberships.rs` holds the networks a node joined besides its own (spec
 `docs/superpowers/specs/2026-11-28-multi-network-membership-design.md`):
 `RemoteMembership` (network id = the trust anchor's fingerprint, role

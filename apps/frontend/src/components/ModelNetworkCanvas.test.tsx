@@ -9,6 +9,7 @@ import type { ChatTelemetryPeerPerf, ChatTelemetryRtt, ClusterView } from "../li
 import { fakeCluster, fakeNode, fakePeer, fakeSlicePeer, fakeSystem } from "../test/fixtures";
 import { CARD_HEIGHT, deploymentLayoutKey, writePositions } from "../lib/networkLayout";
 import { SERVICE_TETHER_HEIGHT } from "./PluginServices";
+import { withDeploymentParts } from "../lib/deploymentParts";
 
 const zoomOf = (element: HTMLElement) => parseFloat(/scale\(([^)]+)\)/.exec(element.style.transform)![1]);
 
@@ -185,6 +186,37 @@ describe("ModelNetworkCanvas: edge RTT", () => {
     // Leg by leg, from the entry at the gateway to the return.
     expect(routes[1]).toMatch(/Gateway → head-slow18\.0 ms/);
     expect(routes[1]).toMatch(/tail → Gateway3\.0 ms/);
+  });
+});
+
+describe("ModelNetworkCanvas: a machine known only by what the admins shared", () => {
+  afterEach(cleanup);
+
+  it("draws its name, layers and readiness, and no meter it cannot know", () => {
+    const self = fakeCluster([fakePeer({ node_id: "me", is_self: true, model: "", capabilities: [] })]);
+    const view = withDeploymentParts(self, {
+      full: true,
+      deployments: [{
+        model: "m1",
+        deploy_id: "d1",
+        total_layers: 30,
+        ready: true,
+        parts: [
+          { node_name: "ksia", start_layer: 0, end_layer: 14, ready: true },
+          { node_name: "tail", start_layer: 15, end_layer: 29, ready: false },
+        ],
+      }],
+    });
+    mount({ ...view, active_model: "" });
+    const cards = screen.getAllByTestId("machine-shared-only");
+    expect(cards).toHaveLength(2);
+    expect(cards[0].textContent).toContain("ksia");
+    expect(cards[0].textContent).toContain("L0 - L14");
+    expect(cards[0].textContent).toContain("Pronta");
+    expect(cards[1].textContent).toContain("Não está pronta");
+    expect(screen.getAllByTestId("machine-shared-note")[0].textContent).toContain("administradores da rede");
+    expect(screen.queryByText(/desconhecido/)).toBeNull();
+    expect(screen.queryAllByTestId("machine-meter-group")).toHaveLength(0);
   });
 });
 

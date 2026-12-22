@@ -40,6 +40,24 @@ const enginePlugin: ActivePluginUi = {
   },
 };
 
+// An engine with a screen but no menu entry (Basalt): no dock tile, yet its
+// row opens the screen.
+const screenEngine: ActivePluginUi = {
+  code: "basalt",
+  version: "1.0.0",
+  running: true,
+  on_demand: true,
+  manifest: {
+    schema: "pom-plugin-ui/v1",
+    plugin_code: "basalt",
+    display_name: { en: "Basalt" },
+    menu: [],
+    routes: [{ path: "/main", screen: "main" }],
+    screens: { main: { module: "ui/main.js" } },
+    assets: ["ui/main.js"],
+  },
+};
+
 const appPlugin: ActivePluginUi = {
   code: "notes",
   version: "1.0.0",
@@ -58,9 +76,10 @@ const appPlugin: ActivePluginUi = {
 
 vi.mock("./PiecesProvider", () => ({
   usePiecesOptional: () => ({
-    plugins: [servicePlugin, enginePlugin, appPlugin],
+    plugins: [servicePlugin, enginePlugin, screenEngine, appPlugin],
     isOpen: (plugin: ActivePluginUi) => plugin.running === true,
-    routeOf: (code: string) => (code === "vllm" ? null : `/${code}/main`),
+    routeOf: (code: string) => (code === "vllm" || code === "basalt" ? null : `/${code}/main`),
+    screenOf: (code: string) => (code === "vllm" ? null : `/${code}/main`),
     launching: null,
     busy: null,
     nameOf: (plugin: ActivePluginUi) => plugin.manifest.display_name?.en ?? plugin.code,
@@ -123,6 +142,13 @@ describe("BackgroundServicesWidget", () => {
     const row = screen.getByTestId("background-service-whisper.cpp");
     fireEvent.click(within(row).getByRole("button", { name: "backgroundServices.closeNamed" }));
     expect(askClose).toHaveBeenCalledWith(servicePlugin);
+  });
+
+  it("opens the screen of an engine that has a route but no menu entry", () => {
+    setPluginUi([screenEngine]);
+    render(<BackgroundServicesWidget />);
+    fireEvent.click(screen.getByTestId("background-service-open-basalt"));
+    expect(openScreen).toHaveBeenCalledWith(screenEngine);
   });
 
   it("draws no open action for an app with no screen", () => {

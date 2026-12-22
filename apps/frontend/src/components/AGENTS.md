@@ -265,7 +265,10 @@ Per-file list:
   Notification Center's `BackgroundServicesWidget` lists them (with or without
   a route of their own): a click on the row of one with a screen, or its
   window button, opens that screen (`PiecesState.openScreen`: a window outside
-  full screen mode, launching it first when stopped) and closes the center,
+  full screen mode, launching it first when stopped) and closes the center;
+  the screen is `screenOf` - the menu's destination, else the plugin's first
+  route (`pluginScreenRoute`), so a menu-less engine such as Basalt, which has
+  no dock tile, still opens its screen there,
   and its gear opens their settings window; its X closes any of them but
   `ALWAYS_ON_PLUGINS`, resident ones included (they come back when opened or
   when POM starts again; `isOpen` reads `running`); a long name or description is

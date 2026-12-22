@@ -74,7 +74,7 @@ The **Cluster console** at the bottom opens upwards with the process and engine 
 :::
 
 :::warn Other profiles see less
-A worker or a visitor sees only the Flow, with this machine's own model, slice and requests. The Details view, Add and Undeploy belong to the administrator, and the node refuses those actions to anyone else whatever the screen shows.
+A worker or a visitor sees only the Flow, with this machine's own model, slice and requests. A model this machine does not serve shows in the map's bar only when the admin opens the network's deployments to its role, and a change the admin saves (privacy, who sees the deployments, whether workers may use the models) shows here within a few seconds. The Details view, Add and Undeploy belong to the administrator, and the node refuses those actions to anyone else whatever the screen shows.
 :::
 
 :::deep docs/subsystems/web-ui.md

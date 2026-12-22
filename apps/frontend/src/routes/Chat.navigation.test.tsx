@@ -107,6 +107,7 @@ const chatScenario = vi.hoisted(() => ({
 vi.mock("../lib/queries", () => ({
   usePublicPluginCatalog: () => ({ data: { plugins: [] } }),
   useChatAgents: () => ({ data: { agents: [] }, isLoading: false }),
+  useViewRevisionRefresh: () => undefined,
   useAdminSurface: () => ({ data: "available", isLoading: false, isError: false }),
   useAdminAccess: () => ({ data: { default_password: false } }),
   usePluginUi: () => ({ data: { plugins: [] }, isLoading: false, isError: false }),

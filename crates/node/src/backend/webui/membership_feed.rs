@@ -968,7 +968,43 @@ async fn adopt_from_feed(
     }
 }
 
+fn view_revisions() -> &'static std::sync::atomic::AtomicU64 {
+    static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    &REVISION
+}
+
+/// How many frames that change what this member may see or call it has
+/// applied: `NodeInfo.view_revision`, which the panel watches to reload its
+/// models and deployments as soon as an admin's change lands.
+pub(crate) fn view_revision() -> u64 {
+    view_revisions().load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether applying `frame` may change what the panel shows of the network.
+/// The admin sends these only when they changed; the relay passes, which it
+/// resends on a timer, and the directory, which is not a view, do not count.
+fn changes_the_view(frame: &FeedFrame) -> bool {
+    matches!(
+        frame,
+        FeedFrame::Admins { .. }
+            | FeedFrame::Card { .. }
+            | FeedFrame::You { .. }
+            | FeedFrame::Removed { .. }
+            | FeedFrame::Settings { .. }
+            | FeedFrame::Access { .. }
+            | FeedFrame::Models { .. }
+    )
+}
+
 async fn apply_frame(state: &GatewayState, target: &Target, frame: FeedFrame, from_principal: bool) {
+    let moves = changes_the_view(&frame);
+    apply_frame_inner(state, target, frame, from_principal).await;
+    if moves {
+        view_revisions().fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+async fn apply_frame_inner(state: &GatewayState, target: &Target, frame: FeedFrame, from_principal: bool) {
     match frame {
         FeedFrame::Hello { .. } | FeedFrame::Ping | FeedFrame::PkarrRelays { .. } => {}
         FeedFrame::Admins { roster } => {
@@ -1046,6 +1082,18 @@ mod tests {
             &text[..],
             b"{\"kind\":\"pkarr_relays\",\"urls\":[\"https://a.example/api/public/pkarr\"]}\n"
         );
+    }
+
+    /// The frames that change what the panel shows move the revision the
+    /// panel watches; the timed relay passes, the directory and the pings do
+    /// not, so the views are not reloaded every few seconds for nothing.
+    #[test]
+    fn only_a_frame_that_changes_the_view_moves_the_revision() {
+        assert!(changes_the_view(&FeedFrame::Models { models: Vec::new() }));
+        assert!(changes_the_view(&FeedFrame::Access { full: false }));
+        assert!(!changes_the_view(&FeedFrame::Ping));
+        assert!(!changes_the_view(&FeedFrame::Relays { relays: Vec::new() }));
+        assert!(!changes_the_view(&FeedFrame::Directory { entries: Vec::new(), gone: Vec::new() }));
     }
 
     #[test]

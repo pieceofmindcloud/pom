@@ -10,7 +10,7 @@
 import { useNetworkScope } from "./networkScope";
 import type { ActivePluginUi } from "./pluginUi";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import {
   ApiError,
   api,
@@ -397,6 +397,28 @@ export function useNode(enabled = true) {
     enabled,
     refetchInterval: 4000,
   });
+}
+
+/**
+ * A member's views of a network (its models, the deployments it is shown, the
+ * cluster) come from its admins' feed; `NodeInfo.view_revision` moves when a
+ * frame changed one of them. Reloading them then makes an admin's saved
+ * setting show here in seconds instead of at each view's own poll.
+ */
+export function useViewRevisionRefresh(enabled = true) {
+  const client = useQueryClient();
+  const node = useNode(enabled);
+  const revision = node.data?.view_revision;
+  const seen = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (revision == null) return;
+    const before = seen.current;
+    seen.current = revision;
+    if (before == null || before === revision) return;
+    for (const queryKey of [keys.openaiModels, ["network-deployments"], keys.cluster, keys.chatCapabilities]) {
+      void client.invalidateQueries({ queryKey });
+    }
+  }, [client, revision]);
 }
 
 export function useCluster() {

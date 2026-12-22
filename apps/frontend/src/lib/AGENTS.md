@@ -602,7 +602,12 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   while running or 10s idle, `useTransfers(enabled)` 2s, `useOffers(enabled)` 2s while
   waiting or 10s idle, `useAdminNodes()` 8s, `usePluginUi()` 30s (the active
   plugins' `pom-plugin-ui/v1` manifests),
-  `useServableModels()` 30s. The latter preserves `context_length`,
+  `useServableModels()` 30s. `useViewRevisionRefresh(enabled)`, mounted
+  once by `App.tsx` past the gate, invalidates `/v1/models`, the
+  network deployments, the cluster and the Chat capabilities when
+  `NodeInfo.view_revision` moves (an admin's feed changed what this member
+  may see or call), so a saved setting shows within the 4 s node poll.
+  The latter preserves `context_length`,
   `max_input_tokens` and `x_pom.engine`/`x_pom.engines` from `/v1/models` (the
   Chat attachment guard and host SDK engine model picker). A refusal
   or transport failure in the capability read becomes the explicit

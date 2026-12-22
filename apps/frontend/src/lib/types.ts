@@ -466,6 +466,8 @@ export interface NodeInfo {
   cluster_version?: import("./clusterVersion").ClusterVersionStatus;
   /** The last machine backup and whether the network changed since. */
   backup?: import("../components/MachineBackup").BackupStatus;
+  /** Moves when an admin's feed changed what this member may see or call (`useViewRevisionRefresh`). */
+  view_revision?: number;
   /**
    * The cluster's connection key, which this interface shows under "Connection
    * Key" and keeps to authenticate the calls that require it.

@@ -2059,10 +2059,13 @@ impl GatewayState {
     /// The model the panel shows: the one this node serves, or, on a node
     /// that serves nothing (an admin that only coordinates), the model the
     /// network serves. Without it, the Dashboard of such a node had no active
-    /// model, so no routes, RTT or measured speeds.
+    /// model, so no routes, RTT or measured speeds. Only an admin looks at
+    /// the network: a member that is not one knows what its admins tell it
+    /// (need to know, spec 12.2), so a model it does not serve is never
+    /// named here.
     pub async fn displayed_model(&self) -> String {
         let own = self.active_model().await;
-        if !own.is_empty() {
+        if !own.is_empty() || !crate::webui::is_admin(self) {
             return own;
         }
         network_model(&self.all_peers().await)
@@ -2606,6 +2609,30 @@ mod network_model_tests {
         ];
         assert_eq!(network_model(&peers), "Ornith");
         assert_eq!(network_model(&[]), "");
+    }
+
+    /// Need to know (spec 12.2): a member that is not an admin, serving
+    /// nothing, names no model, not even the one an admin it hears from
+    /// serves - its Dashboard drew that model in the map's bar.
+    #[tokio::test]
+    async fn a_member_that_is_not_an_admin_names_no_model_it_does_not_serve() {
+        let mut admin = crate::gateway::testkit::peer("admin", "admin", 8080);
+        admin.model = "Ornith".into();
+        admin.idle = true;
+        let mut state = crate::gateway::testkit::state_with("worker", vec![admin]).await;
+        assert_eq!(state.displayed_model().await, "Ornith", "an admin shows what its network serves");
+        let key = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let principal = crate::network_authority::AuthorityPrincipal::from_signing_key(
+            "primary",
+            crate::identity::trust_peer_id(key.verifying_key().as_bytes()),
+            &key,
+        );
+        state.admin_trust = std::sync::Arc::new(
+            crate::network_authority::NetworkAuthority::bootstrap_primary_in_memory(principal, &key)
+                .expect("test chain"),
+        );
+        assert!(!crate::webui::is_admin(&state));
+        assert_eq!(state.displayed_model().await, "");
     }
 }
 

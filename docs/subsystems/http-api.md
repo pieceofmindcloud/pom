@@ -347,7 +347,12 @@ last):
   `pkarr_relays` (`urls`: the pkarr relays the admin serves as a directory
   host, which the member pins to that admin and falls back on where the DHT
   does not answer it, `backend/pkarr_relays.rs`; empty while it serves none)
-  - and a `ping` on a 30 s tick with nothing to send. The admin looks at once when
+  - and a `ping` on a 30 s tick with nothing to send. Each frame the member
+  applies that can change what its panel shows (`admins`, `card`, `you`,
+  `removed`, `settings`, `access`, `models`; not `relays`, `directory` or
+  `ping`) moves `NodeInfo.view_revision` (`membership_feed::view_revision`),
+  which the panel watches to reload its models, deployments and cluster at
+  once (`useViewRevisionRefresh`). The admin looks at once when
   something changes (`feed_changed`: a decision on the admission list, the
   roster or card adopted or fanned out, settings saved, the key rotated) and
   ends the stream when the member is no longer one, after a last

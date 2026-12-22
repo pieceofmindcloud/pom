@@ -38,6 +38,11 @@ pub struct NodeInfo {
     pub cluster_version: serde_json::Value,
     /// The last machine backup: `{last_at, stale}` (`webui/backup.rs`).
     pub backup: serde_json::Value,
+    /// Moves whenever an admin's feed changed what this member may see or
+    /// call (its standing, the settings, the deployments it is shown, the
+    /// models it is offered): the panel reloads those views when it moves
+    /// instead of waiting for their own polls (`membership_feed::view_revision`).
+    pub view_revision: u64,
     /// This cluster's connection key. It is not screen decoration: the interface
     /// shows it under "Connection Key" **and** keeps it to authenticate the calls
     /// that require `ConnectionAuth` (`lib/queries.ts`, `useNode`). It is the
@@ -306,6 +311,7 @@ pub(super) async fn node_info(
         standby_network: None,
         cluster_version: crate::admin::chain_status(&state).await,
         backup: super::backup_status(&state),
+        view_revision: super::membership_feed::view_revision(),
         connection_key,
         authority_level,
         authority_fingerprint,

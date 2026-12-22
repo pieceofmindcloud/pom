@@ -579,7 +579,8 @@ boundary.
   by the admin, `offered_models_of` on the member), the member directory (`directory`
   frames, need to know, diffed per subscriber) and the admin's own pkarr
   relays (`pkarr_relays`, `backend/pkarr_relays.rs`) as NDJSON lines when they
-  change (`feed_changed`, called from the hooks that change them); the
+  change (`feed_changed`, called from the hooks that change them; a frame
+  that changes the member's view moves `NodeInfo.view_revision`); the
   member hands its own announce back at `POST /api/internal/membership/entry`
   (`internal_entry`, `send_entries`). The member
   side (`spawn_membership_feeds`, one per network) applies the frames, and
@@ -938,7 +939,9 @@ boundary.
   list is open to also gets each part's node name and layers, `shows_topology`), and the operator's
   `GET /api/ui/network-deployments?network=` asks the own network's or a
   membership's admins. On a node that is not an admin `webui/cluster.rs` lists
-  only itself. See `http-api.md`.
+  only itself, and `GatewayState::displayed_model` (the cluster's
+  `active_model`, the Chat capabilities' default) names only the model it
+  serves, never one it hears an admin announce. See `http-api.md`.
 - `remote_management.rs` - admin delegation, admin side: `forward_layer`
   re-sends a `/api/ui/plugins*` or `/api/ui/plugin-catalog*` call that names
   another machine (`?node_id=`) to it, signed by this node

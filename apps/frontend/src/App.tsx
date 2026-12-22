@@ -13,7 +13,7 @@ import {
 } from "./lib/api";
 import { useProfile } from "./lib/profile";
 import { ChatSessionProvider } from "./lib/chatStore";
-import { useAdminSurface, useNode, usePluginUi } from "./lib/queries";
+import { useAdminSurface, useNode, usePluginUi, useViewRevisionRefresh } from "./lib/queries";
 import { pluginUiSnapshot, resolvePluginRoute, setPluginUi } from "./lib/pluginUi";
 import { PluginScreen } from "./components/PluginScreen";
 import { LogsTabs } from "./components/LogsTabs";
@@ -716,6 +716,8 @@ export default function App() {
   const [sessionKnown, setSessionKnown] = useState(false);
   const pastGate =
     adminSurface.data === "available" || (adminSurface.data === "requires-password" && adminReady);
+  // An admin's change to what this machine may see lands at once.
+  useViewRevisionRefresh(pastGate);
   useEffect(() => {
     if (!pastGate) return;
     let live = true;

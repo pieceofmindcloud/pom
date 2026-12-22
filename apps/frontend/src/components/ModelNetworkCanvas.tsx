@@ -234,6 +234,35 @@ function NetworkNode({ range, position, dragging, perf, speed = UNRATED, compact
   const failure = unread ? null : range.node?.status.failure ?? null;
   const statusTone = rediscovering ? "amber" : unreachable ? "rose" : serverStateTone(range.node?.status.state);
   const statusLabel = rediscovering ? t("pipeline.rediscovering") : unreachable ? "timeout" : serverStateLabel(range.node?.status.state);
+  // A machine known only by what the admins shared: its name, its layers and
+  // whether its part is ready. No meter is drawn for what this member may not see.
+  const sharedOnly = range.shared_only === true;
+  if (sharedOnly) {
+    const ready = !unreachable;
+    const label = t(ready ? "canvas.sharedReady" : "canvas.sharedNotReady");
+    return <article
+      data-testid="machine-shared-only"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      className={clsx("absolute select-none rounded-xl border bg-ink/95 p-3 shadow-panel backdrop-blur transition-[box-shadow,border-color]", dragging ? "cursor-grabbing border-iris shadow-lift" : "cursor-grab border-line-strong hover:border-iris/55 hover:shadow-lift", compact ? "px-2.5 pb-2 pt-2" : undefined)}
+      style={{ left: position.left, top: position.top, width: compact ? COMPACT_CARD_WIDTH : CARD_WIDTH, height: compact ? COMPACT_CARD_HEIGHT : undefined, touchAction: "none" }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised"><MachineIcon system={null} size="sm" /></span>
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold text-fg">{hostname}</h3>
+            <span data-testid="machine-layers" className="font-mono text-[10px] font-semibold text-iris">L{range.start_layer} - L{range.end_layer}</span>
+          </div>
+        </div>
+        <span data-testid="machine-status" title={label} className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted"><Dot tone={ready ? "lime" : "amber"} />{compact ? null : label}</span>
+        {onToggleCompact && <div className="-mr-1.5 -mt-1"><CompactToggle compact={compact} onToggle={onToggleCompact} /></div>}
+      </div>
+      {!compact && <p data-testid="machine-shared-note" className="mt-2 text-[11px] leading-snug text-faint">{t("canvas.sharedOnlyNote")}</p>}
+    </article>;
+  }
   const cardEvents = {
     onPointerDown,
     onPointerMove,

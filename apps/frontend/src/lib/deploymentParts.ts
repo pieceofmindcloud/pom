@@ -18,6 +18,7 @@ export function withDeploymentParts(cluster: ClusterView, view: NetworkDeploymen
       extra.push({
         node_id: `part:${deployment.deploy_id ?? ""}:${name}:${part.start_layer}`,
         short_id: name,
+        shared_only: true,
         addr: "",
         model: deployment.model,
         deployment_name: deployment.deployment_name,

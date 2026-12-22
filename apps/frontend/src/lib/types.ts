@@ -765,6 +765,12 @@ export interface NetworkChatSnapshot {
 }
 
 export interface PeerView {
+  /**
+   * Drawn on the panel only (`lib/deploymentParts.ts`): a machine of the
+   * network this member knows by the name and layers its admins shared,
+   * never its hardware. Its card shows those facts and nothing it cannot know.
+   */
+  shared_only?: boolean;
   /** The plugin engine that runs this machine's model; null for llama.cpp. A pipeline is built on one engine. */
   engine?: string | null;
   /** That engine's part in a prefill/decode split; absent when the machine does both. */

@@ -338,6 +338,9 @@ canvas.memory,Memory,Memória
 canvas.meterUnknown,unknown,desconhecido
 canvas.modelGroupAria,Model,Modelo
 canvas.noCapacity,No inference capacity announced yet.,Nenhuma capacidade de inferência anunciada ainda.
+canvas.sharedReady,Ready,Pronta
+canvas.sharedNotReady,Not ready,Não está pronta
+canvas.sharedOnlyNote,"Hardware details are shared only with the network's admins.","Os detalhes de hardware são compartilhados só com os administradores da rede."
 canvas.noModel,No model deployed,Nenhum modelo implantado
 canvas.openDetails,Double-click to open this machine''s details,Duplo clique abre os detalhes desta máquina
 canvas.pipelineCostBreakdown,network {network} ms · compute {compute} ms,rede {network} ms · compute {compute} ms

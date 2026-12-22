@@ -44,9 +44,10 @@ export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; noti
   const { t } = useI18n();
   // Auto-approve may have answered it as it arrived (`lib/autoApprove.ts`).
   const [state, setState] = useState<State>(() => {
-    const label = autoAnsweredLabel(notice.id);
+    const label = event.autoApproved ?? autoAnsweredLabel(notice.id);
     return label ? { kind: "answered", label, auto: true } : { kind: "open" };
   });
+  const [showAuto, setShowAuto] = useState(false);
   const payload = (event.payload ?? {}) as { name?: unknown; summary?: unknown };
   const who = typeof payload.name === "string" ? payload.name : event.plugin;
   const question = notice.body ?? (typeof payload.summary === "string" ? payload.summary : "");
@@ -61,6 +62,28 @@ export function ChatNoticeQuestion({ event, notice }: { event: PluginEvent; noti
       if (error instanceof ApiError && (error.status === 409 || error.status === 404)) setState({ kind: "closed" });
       else setState({ kind: "failed", message: error instanceof Error ? error.message : String(error) });
     }
+  }
+
+  // Answered by auto-approve: one quiet line, the request folded behind it.
+  if (state.kind === "answered" && state.auto) {
+    return (
+      <div data-testid="chat-notice-auto" className="mt-2 text-xs text-muted">
+        <button
+          type="button"
+          aria-expanded={showAuto}
+          onClick={() => setShowAuto((value) => !value)}
+          className="inline-flex items-center gap-1.5 hover:text-fg"
+        >
+          <MessageCircleQuestion className="h-3 w-3" aria-hidden="true" />
+          <span>{t("chatPlugins.asks", { name: who })}</span>
+          <span aria-hidden="true">·</span>
+          <span>{t("chatPlugins.autoAnswered", { option: state.label })}</span>
+        </button>
+        {showAuto && question && (
+          <p className="mt-1 max-h-48 overflow-y-auto overscroll-y-contain whitespace-pre-wrap break-words rounded-lg border border-line px-2.5 py-1.5 font-mono text-[0.7rem] text-muted">{question}</p>
+        )}
+      </div>
+    );
   }
 
   return (

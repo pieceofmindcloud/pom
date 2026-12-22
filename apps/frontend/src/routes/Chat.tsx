@@ -52,7 +52,8 @@ import { storageKey } from "../lib/brand";
 import { useWindowFrame } from "../lib/inlineWindow";
 import { MentionText, PluginChips, PluginMentionList, mentionMatches, mentionQuery, withMention } from "../components/PluginMention";
 import { ChatToolConfirm } from "../components/ChatToolConfirm";
-import { APPROVE_ACTION, markAutoAnswered, useAutoApprove } from "../lib/autoApprove";
+import { APPROVE_ACTION, isAutoAnsweredEvent, markAutoAnswered, useAutoApprove } from "../lib/autoApprove";
+import { markPluginNoticeAutoAnswered } from "../lib/pluginInbox";
 import { api } from "../lib/api";
 import { useChatMcp } from "../lib/chatMcp";
 import { splitVoice } from "../lib/chatVoice";
@@ -358,12 +359,15 @@ function AnswerActivity({ message, live, voice = [] }: { message: ChatMessage; l
 }
 
 /** The questions among these events (an agent's ask_user), answered with buttons in the conversation. */
-function NoticeQuestions({ events }: { events: PluginEvent[] }) {
+function NoticeQuestions({ events, calm = false }: { events: PluginEvent[]; calm?: boolean }) {
+  // Calm mode keeps only what still waits for the person: an approval
+  // auto-approve answered is not drawn there.
   return (
     <>
       {events.map((event, index) => {
         const notice = noticeOf(event);
-        return notice ? <ChatNoticeQuestion key={notice.id ?? index} event={event} notice={notice} /> : null;
+        if (!notice || (calm && isAutoAnsweredEvent(event))) return null;
+        return <ChatNoticeQuestion key={notice.id ?? index} event={event} notice={notice} />;
       })}
     </>
   );
@@ -395,7 +399,7 @@ function useCalmMode(): [boolean, (next: boolean) => void] {
 function EventsGroup({ events, calm }: { events: PluginEvent[]; calm?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (calm) return events.some((event) => noticeOf(event)) ? <div><NoticeQuestions events={events} /></div> : null;
+  if (calm) return events.some((event) => noticeOf(event) && !isAutoAnsweredEvent(event)) ? <div><NoticeQuestions events={events} calm /></div> : null;
   return (
     <div data-testid="chat-events-group">
       <ActivityChip active={open} onClick={() => setOpen((value) => !value)} testId="chat-events">
@@ -567,7 +571,10 @@ export function Bubble({
     [onWidgetTurn, streaming, widgetsDisabled],
   );
   // Calm mode keeps the conversation only: no "model changed to" marks between the turns.
-  if (message.role === "event") return message.pluginEvent ? <PluginEventCard event={message.pluginEvent} /> : calm ? null : <EventMark message={message} />;
+  if (message.role === "event") {
+    if (message.pluginEvent) return calm && isAutoAnsweredEvent(message.pluginEvent) ? null : <PluginEventCard event={message.pluginEvent} />;
+    return calm ? null : <EventMark message={message} />;
+  }
   // The Chat's own turn that handed plugin events to the model: the answer shows them.
   if (message.eventTurn) return null;
   const isUser = message.role === "user";
@@ -624,7 +631,7 @@ export function Bubble({
               <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
             </ChatWidgetContext.Provider>
           )}
-          {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} />}
+          {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} calm={calm} />}
           {message.imageProgress && (
             <div className="py-2" data-testid="chat-image-progress">
               <MissingPiece
@@ -1197,8 +1204,14 @@ function ChatScreen() {
     const approve = notice?.actions.find((action) => action.id === APPROVE_ACTION);
     if (notice && approve && autoApproveRef.current) {
       markAutoAnswered(notice.id, approve.label);
+      // The bell takes it as answered and read: no toast, no unread count.
+      markPluginNoticeAutoAnswered(notice.id, approve.id, approve.label);
       traceChat("chat.event.auto_approved", sessionRef.current.id, `${event.plugin} ${event.type}: ${approve.label}`, { event });
       void api.post(`/api/ui/notifications/${encodeURIComponent(notice.id)}/answer`, { action: approve.id }).catch(() => undefined);
+      // Saved with the conversation, so a reload still knows it was answered.
+      pendingEvents.current.push({ ...event, autoApproved: approve.label });
+      setEventTick((tick) => tick + 1);
+      return;
     }
     pendingEvents.current.push(event);
     setEventTick((tick) => tick + 1);
@@ -1361,29 +1374,44 @@ function ChatScreen() {
   // of the session and would drop a row added under it.
   useEffect(() => {
     if (streamingSessionId || pendingEvents.current.length === 0) return;
-    const events = pendingEvents.current.splice(0);
-    const current = sessionRef.current;
+    const arrived = pendingEvents.current.splice(0);
+    let current = sessionRef.current;
+    // The rest only join the last answer's Events block.
+    const showOnly = (shown: PluginEvent[]) => {
+      if (shown.length === 0) return;
+      const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
+      const messages = lastAnswer >= 0
+        ? current.messages.map((message, index) => index === lastAnswer ? { ...message, pluginEvents: [...(message.pluginEvents ?? []), ...shown] } : message)
+        : [
+            ...current.messages,
+            ...shown.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
+          ];
+      current = { ...current, messages };
+      setSession(current);
+      upsert(current);
+    };
+    // An approval auto-approve already answered leaves the person nothing to
+    // decide: it never wakes the model, which would only narrate it.
+    const answered = arrived.filter(isAutoAnsweredEvent);
+    const events = arrived.filter((event) => !isAutoAnsweredEvent(event));
+    if (answered.length > 0) traceChat("chat.event.shown", current.id, `${answered.length} auto-approved event(s) only shown`, { events: answered });
+    if (events.length === 0) {
+      showOnly(answered);
+      return;
+    }
     // Events of what this conversation started go back to the model, which
     // answers the person; a chain of them stops after a few unanswered turns.
     const ours = events.some((event) => eventBelongsTo(event, current.messages));
     const inARow = eventTurnsInARow(current.messages);
     if (ours && inARow < MAX_EVENT_TURNS && sendRef.current) {
       traceChat("chat.event.answered", current.id, `${events.length} event(s) go back to the model: ${events.map((event) => `${event.plugin} ${event.type}`).join(", ")}`, { events });
+      // The answered approvals join the reply once that turn ends.
+      pendingEvents.current.unshift(...answered);
       void sendRef.current({ events });
       return;
     }
     traceChat("chat.event.shown", current.id, `${events.length} event(s) only shown (${ours ? `${inARow} event turns in a row` : "not this conversation's"})`, { events, ours });
-    // The rest only join the last answer's Events block.
-    const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
-    const messages = lastAnswer >= 0
-      ? current.messages.map((message, index) => index === lastAnswer ? { ...message, pluginEvents: [...(message.pluginEvents ?? []), ...events] } : message)
-      : [
-          ...current.messages,
-          ...events.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
-        ];
-    const updated: ChatSession = { ...current, messages };
-    setSession(updated);
-    upsert(updated);
+    showOnly([...answered, ...events]);
   }, [eventTick, streamingSessionId, setSession, upsert]);
 
   // `@` lists the plugins with tools: arrows move, Enter or Tab picks, Esc closes.

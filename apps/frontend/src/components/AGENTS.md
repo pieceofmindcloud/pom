@@ -119,7 +119,7 @@ Per-file list:
   contact, the footer link goes to the plugin's card in the site's store. While no plugin
   serves `/logs` or `/statistics`, `nav.ts` folds the Logs section and
   Statistics into one "Business Pack" entry. Tests in `EnterpriseFeatureShowcase.test.tsx`.
-- `PluginBridge.tsx` - mounted once in the shell (`App.tsx`). It publishes
+- `PluginBridge.tsx` - mounted once in the shell (`App.tsx`). It publishes A node notice with an `approve` action that the Chat's Auto-approve answered enters the bell answered and read with no toast; with Auto-approve on, the toast of such a notice waits `AUTO_APPROVE_TOAST_GRACE_MS` (4 s) and is dropped once the notice is answered.
   `locale.changed`/`theme.changed`, forwards the node's events read every 3 s
   in `GET /api/ui/plugins/events`, runs the plugins' commands (a local toast, a `plugin_notice`
   warning to the network through the network Chat, a confirmation in the bell or in a dialog with
@@ -198,7 +198,7 @@ Per-file list:
   the mention stays in the message, and `MentionText` draws each `@code` of a
   user message in the history as a chip.
 
-- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`; a long body scrolls in a capped box, and a notice the Chat's Auto-approve answered (`lib/autoApprove.ts`) starts as "Approved automatically".
+- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`; a long body scrolls in a capped box, and a notice the Chat's Auto-approve answered (`lib/autoApprove.ts`) is drawn as one quiet "<plugin> asks · Approved automatically" line with the request folded behind it (`chat-notice-auto`); the Chat does not draw it at all in Calm mode.
 - `ChatToolConfirm.tsx` - the Chat's question before a tool that asks first (`lib/toolTrust.ts`), a card above the composer in place of a dialog: the arguments (`readableArgs`, pretty JSON) folded to one line and opened in a `max-h-48` box that scrolls, so the buttons stay on screen; Deny, Run and Always allow (turns Auto-approve on). Tests in `routes/Chat.mcp.test.tsx`.
 - `NoticeAnswer.tsx` - the answer controls shared by the bell and the Chat: one button per option (the `recommended` one marked), toggles plus Send with `multiple`, a text field with `allowText` (the node's `pom.ask_user`); posts `{action}` or `{actions, text}`. Tests in `NoticeAnswer.test.tsx`.
 - `FileViewer.tsx` - the Chat's file viewer: a workspace file in a frame beside

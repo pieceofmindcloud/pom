@@ -51,6 +51,8 @@ export interface PluginEvent {
   plugin: string;
   type: string;
   payload: unknown;
+  /** Set by the Chat: its confirmation was answered by auto-approve, with this option's label. */
+  autoApproved?: string;
 }
 
 export interface McpPluginInfo {

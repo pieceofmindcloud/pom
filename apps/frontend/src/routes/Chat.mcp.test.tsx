@@ -380,6 +380,35 @@ describe("Chat with plugin tools", () => {
     delete fake.results["harness.send_message"];
   });
 
+  it("an approval auto-approve answered wakes no model turn, and Calm mode does not draw it", async () => {
+    window.localStorage.setItem(storageKey("chat.autoApprove"), "1");
+    mountChat();
+    await screen.findByRole("textbox");
+    await pickHarness();
+    fake.results["harness.send_message"] = JSON.stringify({ run_id: "r2" });
+    stream.toolCalls.push({ name: "harness__send_message", arguments: "{}" });
+    await sendText("roda");
+    await screen.findByText("pronto");
+    const turns = stream.bodies.length;
+    act(() => {
+      fake.eventListener!({
+        plugin: "harness",
+        type: "run.needs_approval",
+        payload: { run_id: "r2", notice: { id: "n21", actions: [{ id: "approve", label: "Allow once" }], body: "python3 - <<'EOF'" } },
+      });
+    });
+    await waitFor(() => expect(stream.answers).toEqual([{ path: "/api/ui/notifications/n21/answer", body: { action: "approve" } }]));
+    // One quiet line, the command folded behind it.
+    expect(await screen.findByTestId("chat-notice-auto")).toBeTruthy();
+    expect(screen.queryByText("python3 - <<'EOF'")).toBeNull();
+    // It is this conversation's run, yet the model is not asked to report it.
+    expect(stream.bodies).toHaveLength(turns);
+    fireEvent.click(screen.getByTestId("chat-calm-toggle"));
+    await waitFor(() => expect(screen.queryByTestId("chat-notice-auto")).toBeNull());
+    expect(stream.bodies).toHaveLength(turns);
+    delete fake.results["harness.send_message"];
+  });
+
   it("an event from an open plugin renders a card", async () => {
     mountChat();
     await screen.findByRole("textbox");

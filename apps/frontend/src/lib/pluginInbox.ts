@@ -135,6 +135,18 @@ export function markPluginNoticeAnswered(id: string, action: string, label?: str
   emit();
 }
 
+/**
+ * A confirmation the Chat's auto-approve answered by itself: it closes as
+ * answered and read, so the bell neither counts it nor shows it as new, also
+ * when the notice reaches the bell after the answer.
+ */
+export function markPluginNoticeAutoAnswered(id: string, action: string, label?: string) {
+  rememberRead([id]);
+  if (!notices.some((item) => item.id === id)) return;
+  notices = notices.map((item) => (item.id === id ? { ...item, read: true, answered: action, ...(label && { answeredLabel: label }) } : item));
+  emit();
+}
+
 /** Removes a notice from the bell. */
 export function dismissPluginNotice(id: string) {
   const notice = notices.find((item) => item.id === id);

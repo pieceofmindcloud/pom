@@ -100,7 +100,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
-- `autoApprove.ts` - the Chat's Auto-approve, kept per browser like Calm mode (`useAutoApprove`, `readAutoApprove`): with it on, a tool that would ask runs at once, an ACP permission request is allowed and a plugin notice with an `approve` action is answered as it arrives; `markAutoAnswered`/`autoAnsweredLabel` let `ChatNoticeQuestion` draw that notice as already answered.
+- `autoApprove.ts` - the Chat's Auto-approve, kept per browser like Calm mode (`useAutoApprove`, `readAutoApprove`): with it on, a tool that would ask runs at once, an ACP permission request is allowed and a plugin notice with an `approve` action is answered as it arrives; `markAutoAnswered`/`autoAnsweredLabel` let `ChatNoticeQuestion` draw that notice as already answered, and `isAutoAnsweredEvent` (also true for an event saved with `PluginEvent.autoApproved`) keeps such an approval out of the event turns sent to the model and out of Calm mode. `pluginInbox.ts` `markPluginNoticeAutoAnswered` closes the bell's copy as answered and read, also when it arrives after the answer.
 - `toolTrust.ts` - the prompt injection guard of the Chat's tool rounds:
   `readsOutside` (`pom.fetch`, `pom.web_search`, `mcp-*`) and
   `confirmReason(name, destructive, earlier)`: `destructive`, or `untrusted`

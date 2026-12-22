@@ -14,7 +14,8 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { api, postNetworkChat } from "../lib/api";
-import { addPendingPluginConfirm, addPluginNotice, markPluginNoticeAnswered } from "../lib/pluginInbox";
+import { addPendingPluginConfirm, addPluginNotice, markPluginNoticeAnswered, markPluginNoticeAutoAnswered, pluginNotices } from "../lib/pluginInbox";
+import { APPROVE_ACTION, autoAnsweredLabel, readAutoApprove } from "../lib/autoApprove";
 import {
   forwardNodeEvent,
   installPluginCommandExecutor,
@@ -38,6 +39,8 @@ import { isUserSession } from "../lib/session";
 
 /** Interval for reading the node's events for the plugin screens. */
 const NODE_EVENTS_POLL_MS = 3000;
+/** How long a toast for an approval waits for the Chat's auto-approve to answer it. */
+const AUTO_APPROVE_TOAST_GRACE_MS = 4000;
 
 interface PendingConfirm {
   code: string;
@@ -157,8 +160,26 @@ export function PluginBridge() {
       if (notice === undefined) return false;
       if (notice === null) return true;
       const { toast: show, locale: currentLocale } = latest.current;
-      addPluginNotice({ ...notice, id: notice.id ?? randomId(), source: "local" });
-      show[notice.level](`${pluginDisplayName(notice.code, currentLocale)}: ${notice.title}`, notice.body);
+      const id = notice.id ?? randomId();
+      const toastIt = () => show[notice.level](`${pluginDisplayName(notice.code, currentLocale)}: ${notice.title}`, notice.body);
+      const approve = notice.actions?.find((action) => action.id === APPROVE_ACTION);
+      // An approval the Chat's auto-approve answered: in the bell as answered
+      // and read, with no toast (`lib/autoApprove.ts`).
+      const auto = notice.id ? autoAnsweredLabel(notice.id) : undefined;
+      addPluginNotice({ ...notice, id, source: "local" });
+      if (auto && approve) {
+        markPluginNoticeAutoAnswered(id, approve.id, auto);
+        return true;
+      }
+      // With auto-approve on, an open Chat usually answers it within a moment:
+      // the toast waits for that and is dropped once it is answered.
+      if (approve && readAutoApprove()) {
+        window.setTimeout(() => {
+          if (!pluginNotices().some((item) => item.id === id && item.answered)) toastIt();
+        }, AUTO_APPROVE_TOAST_GRACE_MS);
+        return true;
+      }
+      toastIt();
       return true;
     };
     const poll = async () => {

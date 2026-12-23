@@ -990,7 +990,9 @@ Per-file list:
   (`useNetworkDeployments`, shared query; `lib/deploymentParts.ts`, which
   marks each `shared_only`): `ModelNetworkCanvas` draws such a card with the
   name, the layers and ready or not (`machine-shared-only`) and a note that
-  hardware is shared only with the admins, never a meter reading unknown. Test: `NetworkDeployments.test.tsx`.
+  hardware is shared only with the admins, never a meter reading unknown.
+  The query polls every 15 s, and once a minute while no admin answers (503
+  `no_admin`). Test: `NetworkDeployments.test.tsx`.
 - `NetworkQuickSetup.tsx` - also edits `workers_consume` ("Workers can use
   the network's models"), `privacy` and, with privacy off,
   `deployments_visible_to` (need-to-know workers spec, 12.2-12.3). A

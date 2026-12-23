@@ -682,8 +682,12 @@ other Chat test files mock `McpClient.connect` to fail at once.
   It is not at the screen's top edge because a dock window's title bar
   slides over the top 28px on hover (`pieces/windows.tsx`). The choice is
   kept in `?network=` (`useMemberships`): another
-  network's Dashboard reads its cluster, deployments, image deployments and
-  RTTs through the network header (`lib/networkScope.tsx`), is read-only
+  network's Dashboard reads its cluster and, from its admins, its deployments
+  list through the network header (`lib/networkScope.tsx`). It asks for no
+  route that takes the connection key (`/api/ui/deployments`,
+  `image-deployments`, `audio-deployments`, `chat/telemetry`): a scoped read
+  carries none (`lib/api.ts`), so they only answered 401 every poll, and
+  their data is the admins' anyway. It is read-only
   (no deploy controls, no Details) and describes this machine by that
   network's view of it. A member that is not an admin sees no topology (its
   node lists only itself): `NetworkDeployments` above the map shows that

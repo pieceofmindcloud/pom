@@ -218,7 +218,10 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
   const [pickedModel, setPickedModel] = useState<string | null>(null);
   const cluster = useCluster();
   const node = useNode();
-  const deployments = useDeployments();
+  // Another network's Dashboard reads only what a scoped read may: the
+  // deployments, image deployments and pipeline timings are its admins'
+  // (they take the connection key, which a scoped read does not carry).
+  const deployments = useDeployments(!remote);
   const invalidateAll = useInvalidate();
   const { profile } = useProfile();
   // Deploy controls belong to every admin; the cluster log is the principal's.
@@ -257,11 +260,11 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
     .filter((p) => p.model === group && p.total_layers > 0)
     .sort((a, b) => a.start_layer - b.start_layer || a.short_id.localeCompare(b.short_id));
   // Image deployments (text encoder -> diffusion -> VAE) sit beside the LLMs in the map's bar.
-  const imageDeployments = useImageDeployments();
+  const imageDeployments = useImageDeployments(!remote);
   const images = imageDeployments.data?.deployments ?? [];
   const pickedImageId = deployIdOfImageModel(pickedModel);
   // Audio deployments sit in the same bar, after the image ones; picking one draws its map.
-  const audioDeployments = useAudioDeployments();
+  const audioDeployments = useAudioDeployments(!remote);
   const audios = remote ? [] : audioDeployments.data?.deployments ?? [];
   const pickedAudioId = deployIdOfAudioModel(pickedModel);
   const audioDeployment = audios.find((d) => d.deploy_id === pickedAudioId)
@@ -322,7 +325,7 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
         .flatMap((edge) => [edge.from_node_id, edge.to_node_id]),
     )).sort();
   }, [c]);
-  const networkRtt = useNetworkRtt(rttNodeIds, c != null && Boolean(c.active_model));
+  const networkRtt = useNetworkRtt(rttNodeIds, !remote && c != null && Boolean(c.active_model));
 
   const serving = peers.filter((p) => isServing(p.node?.status.state)).length;
   const inFlightKnown = peers.every((p) => p.load != null);

@@ -548,6 +548,11 @@ export function useChatTelemetryNetwork(nodeIds: string[], enabled: boolean, exe
 }
 
 /** Last RTT observed on the inference edges, for the Panel's map. */
+/**
+ * `enabled` is false on another network's Dashboard: the route takes the
+ * connection key, which a scoped read does not carry (`lib/api.ts`), so it
+ * would only answer 401.
+ */
 export function useNetworkRtt(nodeIds: string[], enabled: boolean) {
   const network = useNetworkScope();
   return useQuery({
@@ -606,12 +611,14 @@ export function useSidecarLinks(enabled = true) {
 }
 
 /** The image models this node deployed by component, with each one's status. */
-export function useImageDeployments() {
+export function useImageDeployments(enabled = true) {
   const network = useNetworkScope();
   return useQuery({
     queryKey: network ? [...keys.imageDeployments, network] : keys.imageDeployments,
     // A demonstration visitor sees what the network serves, read-only.
-    enabled: !isUserSession() || isDemoUser(),
+    // Another network's Dashboard turns it off: the route takes the connection
+    // key, which a scoped read does not carry (`lib/api.ts`).
+    enabled: enabled && (!isUserSession() || isDemoUser()),
     queryFn: () => api.get<{ deployments: ImageDeployment[] }>("/api/ui/image-deployments", { network }),
     refetchInterval: 10_000,
   });
@@ -682,10 +689,12 @@ export function useJobs(enabled = true) {
  * undeploys, not on every heartbeat, and each call here is a fan-out from the
  * node to all the peers.
  */
-export function useDeployments() {
+/** `enabled` is false on another network's Dashboard, for the reason of `useImageDeployments`. */
+export function useDeployments(enabled = true) {
   const network = useNetworkScope();
   return useQuery({
     queryKey: network ? [...keys.deployments, network] : keys.deployments,
+    enabled,
     queryFn: () => optional(listDeployments(network), { node_id: "", deployments: [] }),
     refetchInterval: 10000,
   });

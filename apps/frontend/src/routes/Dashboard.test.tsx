@@ -9,7 +9,7 @@
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dashboard } from "./Dashboard";
 import { MemoryRouter } from "react-router-dom";
 import { LocaleProvider } from "../i18n/provider";
@@ -174,6 +174,36 @@ describe("Dashboard", () => {
     const after = screen.getByTestId("dashboard-network-picker");
     expect(after.querySelectorAll("button")[1].getAttribute("aria-pressed")).toBe("true");
     expect(after.textContent).toContain("Somente leitura");
+  });
+
+  it("asks another network for no route that takes the connection key", async () => {
+    const asked: string[] = [];
+    const served = fakeCluster([fakeSlicePeer("me", 0, 23)], "qwen35");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      asked.push(url);
+      const body = url.includes("/api/ui/cluster") ? served : url.includes("network-deployments") ? { full: false, deployments: [] } : null;
+      return body === null
+        ? new Response(JSON.stringify({ error: "not here" }), { status: 404, headers: { "Content-Type": "application/json" } })
+        : new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    try {
+      const remote = { network_id: "net-b", name: "POM-NETWORK", label: "POM-NETWORK", role: "worker", state: "connected", peers: 4 };
+      mount(fakeCluster([], "qwen35"), "admin", undefined, undefined, undefined, undefined, undefined, {
+        own: { network_id: "net-a", name: "salem-gpus", role: "admin", state: "alone", peers: 1 },
+        remote: [remote],
+        worker_network_id: "net-b",
+      });
+      asked.length = 0;
+      fireEvent.click(Array.from(screen.getByTestId("dashboard-network-picker").querySelectorAll("button"))[1]);
+      await waitFor(() => expect(asked.some((url) => url.includes("/api/ui/cluster"))).toBe(true));
+      await waitFor(() => expect(screen.getByTestId("dashboard-toolbar")).toBeTruthy());
+      for (const path of ["/api/ui/deployments", "/api/ui/image-deployments", "/api/ui/audio-deployments", "/api/ui/chat/telemetry"]) {
+        expect(asked.filter((url) => url.endsWith(path) || url.includes(`${path}?`))).toEqual([]);
+      }
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("renders a single message with the empty network in the extended view", async () => {

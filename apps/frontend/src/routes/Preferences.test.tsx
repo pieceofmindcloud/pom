@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProfileProvider } from "../lib/profile";
@@ -114,7 +114,7 @@ describe("Preferences", () => {
     fireEvent.change(screen.getByLabelText(/desimplantar acima/i), { target: { value: "82" } });
     fireEvent.change(screen.getByLabelText(/margem de segurança/i), { target: { value: "7" } });
     fireEvent.change(screen.getByLabelText(/tempo de resfriamento/i), { target: { value: "45" } });
-    fireEvent.click(screen.getByRole("button", { name: /salvar política térmica/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar política térmica/i }));
 
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledWith("/api/ui/thermal", {
@@ -164,7 +164,7 @@ describe("Preferences", () => {
       target: { value: "network" },
     });
     expect(screen.getByText(/defina uma senha do painel/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /salvar exposição/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar exposição/i }));
     expect(mocks.post).not.toHaveBeenCalledWith("/api/ui/access", expect.anything());
     cleanup();
 
@@ -174,7 +174,7 @@ describe("Preferences", () => {
     fireEvent.change(screen.getByLabelText(/quem pode abrir a interface/i), {
       target: { value: "network" },
     });
-    fireEvent.click(screen.getByRole("button", { name: /salvar exposição/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar exposição/i }));
     await waitFor(() => {
       expect(mocks.post).toHaveBeenCalledWith("/api/ui/access", { admin_exposure: "network", gateway_port: 8080 });
     });
@@ -184,6 +184,17 @@ describe("Preferences", () => {
 });
 
 describe("ThermalPanel", () => {
+  it("offers its Save at the screen's bottom only while the policy changed, and Discard puts it back", () => {
+    mount(<ThermalPanel policy={{ limit_c: 85, hysteresis_c: 8, cooldown_secs: 30 }} onSave={vi.fn()} />);
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+    const limit = screen.getByLabelText(/desimplantar acima/i) as HTMLInputElement;
+    fireEvent.change(limit, { target: { value: "90" } });
+    const bar = screen.getByTestId("save-bar");
+    fireEvent.click(within(bar).getByRole("button", { name: "Descartar alterações" }));
+    expect((screen.getByLabelText(/desimplantar acima/i) as HTMLInputElement).value).toBe("85");
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+  });
+
   it("accepts exactly 70 °C and 60 seconds", () => {
     const onSave = vi.fn();
     mount(
@@ -195,7 +206,7 @@ describe("ThermalPanel", () => {
 
     fireEvent.change(screen.getByLabelText(/desimplantar acima/i), { target: { value: "70" } });
     fireEvent.change(screen.getByLabelText(/tempo de resfriamento/i), { target: { value: "60" } });
-    fireEvent.click(screen.getByRole("button", { name: /salvar política térmica/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar política térmica/i }));
 
     expect(onSave).toHaveBeenCalledWith({ limit_c: 70, hysteresis_c: 8, cooldown_secs: 60 });
   });
@@ -210,7 +221,7 @@ describe("ThermalPanel", () => {
     );
 
     fireEvent.change(screen.getByLabelText(/desimplantar acima/i), { target: { value: "69" } });
-    fireEvent.click(screen.getByRole("button", { name: /salvar política térmica/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar política térmica/i }));
 
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByText(/temperatura de corte deve ser de pelo menos 70 °C/i)).toBeTruthy();
@@ -226,7 +237,7 @@ describe("ThermalPanel", () => {
     );
 
     fireEvent.change(screen.getByLabelText(/tempo de resfriamento/i), { target: { value: "61" } });
-    fireEvent.click(screen.getByRole("button", { name: /salvar política térmica/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar política térmica/i }));
 
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByText(/tempo de resfriamento deve ser de no máximo 60 segundos/i)).toBeTruthy();
@@ -244,7 +255,7 @@ describe("ThermalPanel", () => {
     fireEvent.change(screen.getByLabelText(/desimplantar acima/i), { target: { value: "82" } });
     fireEvent.change(screen.getByLabelText(/margem de segurança/i), { target: { value: "7" } });
     fireEvent.change(screen.getByLabelText(/tempo de resfriamento/i), { target: { value: "45" } });
-    fireEvent.click(screen.getByRole("button", { name: /salvar política térmica/i }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /salvar política térmica/i }));
 
     expect(onSave).toHaveBeenCalledWith({ limit_c: 82, hysteresis_c: 7, cooldown_secs: 45 });
     expect(screen.getByText(/limite de retomada automática: 75 °C/i)).toBeTruthy();

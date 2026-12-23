@@ -13,7 +13,7 @@
  */
 import { Gauge, Save } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Badge, Button, Field, Input, Panel, PanelHeader, Select } from "./ui";
+import { Badge, Field, Input, Panel, PanelHeader, SaveBar, Select } from "./ui";
 import { api } from "../lib/api";
 import { useCluster, usePlugins } from "../lib/queries";
 import { useToast } from "../lib/toast";
@@ -198,18 +198,15 @@ export function MeteringPanel({
             <span className="block text-xs text-faint">{t("metering.pluginEnginesHint")}</span>
           </span>
         </label>
-        <div>
-          <Button
-            variant="primary"
-            icon={<Save className="h-4 w-4" />}
-            loading={saving}
-            disabled={!changed}
-            onClick={() => void save(draft)}
-          >
-            {t("metering.save")}
-          </Button>
-        </div>
       </div>
+      <SaveBar
+        dirty={changed}
+        saving={saving}
+        saveLabel={t("metering.save")}
+        icon={<Save className="h-4 w-4" />}
+        onSave={() => void save(draft)}
+        onDiscard={() => setDraft(current)}
+      />
     </Panel>
   );
 }

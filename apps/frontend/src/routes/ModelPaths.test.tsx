@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { LocaleProvider } from "../i18n/provider";
@@ -116,7 +116,7 @@ describe("ModelPaths", () => {
     fireEvent.change(screen.getByDisplayValue("/data/workspace"), {
       target: { value: "/persisted/workspace" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: "Salvar" }));
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith("/api/ui/paths", expect.objectContaining({

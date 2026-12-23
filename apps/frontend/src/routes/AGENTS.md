@@ -934,7 +934,8 @@ other Chat test files mock `McpClient.connect` to fail at once.
   `../components/EnterpriseFeatureShowcase.tsx`.
 ## Settings leaves
 - `ModelPaths.tsx` - edits `model_dirs` and the workspace via
-  `POST /api/ui/paths`. The Storage screen (`Armazenamento`) has no slice
+  `POST /api/ui/paths`; its Save, in the page header, is also a `SaveBar`
+  after the panels while the form differs from what the node saved. The Storage screen (`Armazenamento`) has no slice
   folder any more (virtual slices serve ranges from the whole model); it still
   posts back the `shard_dir`/`shard_max_gb` it read, so an older value in
   `pom.json` is kept. It keeps `/config/folders` as an alias. **Rescan folders** calls `rescanModels()` for a file
@@ -992,6 +993,8 @@ other Chat test files mock `McpClient.connect` to fail at once.
   administrative exposure mode and gateway port (`POST /api/ui/access`, the
   principal's; the panel hides where the node refuses it), and refuses the
   network mode until a password exists, linking to the password screen. The
+  The exposure and the thermal policy each keep their Save in reach with a
+  `SaveBar` while changed (the switch panels apply at once and need none). The
   "Panel password" card, on every profile, opens `/config/password`
   (`components/ChangePassword.tsx`). It also mounts `HttpsCertificatePanel` (the node's
   local CA, for every profile) and `ThermalPanel` (the Hugging Face token is the
@@ -1109,7 +1112,7 @@ Key logic carriers:
 - `Setup.save` (Setup.tsx) - posts the complete first-access payload, including
   trust document, typed fingerprint, resource policy, storage and network
   visibility, then reloads after the node respawns.
-- `ModelPaths.save` (ModelPaths.tsx:55) - trims/filters the folder list, posts,
+- `ModelPaths.save` (ModelPaths.tsx:90) - trims/filters the folder list, posts,
   and re-syncs state from the server's answer (which is authoritative).
 
 Backend endpoints used (see `backend/webui/` / `backend/gateway/` / `backend/openai.rs`

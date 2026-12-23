@@ -16,6 +16,7 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
+  SaveBar,
   Select,
 } from "../components/ui";
 import { api, clearAdminAccessToken } from "../lib/api";
@@ -238,6 +239,13 @@ function AdminAccessPanel() {
   }
 
   const networkExposed = exposure === "network";
+  const dirty = access.data != null && loaded
+    && (exposure !== access.data.admin_exposure || port !== String(access.data.gateway_port));
+  const discard = () => {
+    if (!access.data) return;
+    setExposure(access.data.admin_exposure);
+    setPort(String(access.data.gateway_port));
+  };
   // The exposure is the principal's setting: elsewhere the node refuses it.
   if (access.isError) return null;
   return (
@@ -298,6 +306,7 @@ function AdminAccessPanel() {
           {t("preferences.accessConnectionKeyNote")}
         </Footnote>
       </div>
+      <SaveBar dirty={dirty} saving={saving} saveLabel={t("preferences.accessSave")} onSave={() => void save()} onDiscard={discard} />
     </Panel>
   );
 }
@@ -377,6 +386,16 @@ export function ThermalPanel({
   }
 
   const resumeAt = Number(limit) - Number(hysteresis);
+  const saved = policy ?? DEFAULT_THERMAL_POLICY;
+  const dirty = limit !== String(saved.limit_c)
+    || hysteresis !== String(saved.hysteresis_c)
+    || cooldown !== String(saved.cooldown_secs);
+  const discard = () => {
+    setLimit(String(saved.limit_c));
+    setHysteresis(String(saved.hysteresis_c));
+    setCooldown(String(saved.cooldown_secs));
+    setValidationError(null);
+  };
   return (
     <Panel>
       <PanelHeader
@@ -408,6 +427,7 @@ export function ThermalPanel({
           {t("network.thermalHint")} {Number.isFinite(resumeAt) && ` ${t("network.thermalResumeAt", { value: resumeAt })}`}
         </Footnote>
       </div>
+      <SaveBar dirty={dirty} saving={busy} saveLabel={t("network.thermalSave")} icon={<Thermometer className="h-3.5 w-3.5" />} onSave={saveThermal} onDiscard={discard} />
     </Panel>
   );
 }

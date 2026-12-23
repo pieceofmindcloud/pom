@@ -24,6 +24,10 @@ O nó serve HTTPS com um certificado assinado pela própria CA local. **Baixar c
 A política de temperatura da GPU para as implantações.
 :::
 
+:::note Salvar
+Enquanto um painel tem uma mudança ainda não salva, o Salvar dele fica também no rodapé da tela, com **Descartar alterações** ao lado.
+:::
+
 :::warn A senha não é a chave de conexão
 A senha do painel é uma credencial humana para esta interface. A chave de conexão autentica as máquinas entre si e nunca é reaproveitada como senha.
 :::

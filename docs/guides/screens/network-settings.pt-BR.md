@@ -27,7 +27,7 @@ Numa rede pública, a localização num mapa, que o diretório usa para a distâ
 :::
 
 :::note Salvar
-O formulário é longo, então enquanto algo mudou e não foi salvo o **Salvar detalhes da rede** fica também no rodapé da tela, com **Descartar alterações** ao lado.
+O formulário é longo, então enquanto algo mudou e não foi salvo o **Salvar detalhes da rede** fica também no rodapé da tela, com **Descartar alterações** ao lado. A medição de trabalho de GPU faz o mesmo com o seu Salvar.
 :::
 
 :::cards

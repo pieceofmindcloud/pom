@@ -968,7 +968,10 @@ export function SaveBar({
   icon,
   onSave,
   onDiscard,
+  className,
 }: {
+  /** Outside a panel (a page-wide Save) a whole border and rounded corners fit. */
+  className?: string;
   dirty: boolean;
   saving?: boolean;
   saveLabel: string;
@@ -984,7 +987,7 @@ export function SaveBar({
       data-testid="save-bar"
       role="region"
       aria-label={t("common.unsavedChanges")}
-      className="sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-iris/40 bg-surface/95 px-5 py-2.5 shadow-[0_-8px_24px_rgb(0_0_0/0.25)] backdrop-blur"
+      className={clsx("sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-iris/40 bg-surface/95 px-5 py-2.5 shadow-[0_-8px_24px_rgb(0_0_0/0.25)] backdrop-blur", className)}
     >
       <span className="mr-auto text-xs text-muted">{t("common.unsavedChanges")}</span>
       {onDiscard && (

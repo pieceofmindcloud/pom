@@ -884,7 +884,8 @@ Per-file list:
   and sets the cycle, grace, samples, challenges, penalty, verifier and plugin
   engine re-execution; it posts the whole network document with only
   `metering` changed and hands the saved document back (`onSaved`) so the
-  screen's own draft does not restore the old values. Read-only for anyone
+  screen's own draft does not restore the old values. Its Save is a
+  `SaveBar`, drawn only while the draft differs. Read-only for anyone
   else; warns when the metering plugin is not active on this machine. Tests in
   `MeteringPanel.test.tsx`.
 - `KvCache.tsx` - the KV cache block of `PeerDetailCard`: disk used by the

@@ -21,6 +21,10 @@ Read-only folders, each read for what it is: an Ollama store, an LM Studio libra
 A file another machine sends lands in one of the full model folders: the first one, or the one you pick when accepting the offer. There is no slice folder any more: a deploy serves each range straight from the whole model (virtual slices).
 :::
 
+:::note Saving
+While something is changed and not saved, **Save** also stays at the bottom of the screen, with **Discard changes** beside it.
+:::
+
 :::note A folder that does not exist yet
 Saving a folder that does not exist creates it, as long as the path is absolute. A path that points to a file is refused.
 :::

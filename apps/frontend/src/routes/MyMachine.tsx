@@ -4,12 +4,13 @@
  * `NetworkSettings.tsx`, which shows the overall picture of the network.
  */
 import { MembershipsPanel } from "../components/MembershipsPanel";
+import { SettingsScope } from "../components/SettingsScope";
 import { MachineBackupPanel } from "../components/MachineBackup";
 import { Check, LogIn, LogOut, Radio, Save, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, PanelHeader } from "../components/ui";
 import { api } from "../lib/api";
-import { useInvalidate, useNode } from "../lib/queries";
+import { useInvalidate, useMemberships, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import type { LanDiscoveryLine, NodeInfo } from "../lib/types";
 import { useI18n } from "../i18n/provider";
@@ -45,6 +46,7 @@ export function MyMachine() {
   const node = useNode();
   const toast = useToast();
   const invalidate = useInvalidate();
+  const ownNetwork = useMemberships().data?.own.name || t("memberships.ownNetwork");
 
   const [busy, setBusy] = useState(false);
   const [advertiseAddr, setAdvertiseAddr] = useState("");
@@ -197,6 +199,7 @@ export function MyMachine() {
   return (
     <>
       <PageHeader title={t("myMachine.title")} subtitle={t("myMachine.subtitle")} />
+      <SettingsScope kind="machine" />
 
       <div className="space-y-5">
         <Panel>
@@ -249,7 +252,7 @@ export function MyMachine() {
         {node.data?.profile === "worker" && (
           <Panel data-testid="admin-delegation">
             <PanelHeader
-              title={t("myMachine.delegationTitle")}
+              title={t("myMachine.delegationTitle", { name: ownNetwork })}
               subtitle={t(node.data.admin_delegated ? "myMachine.delegationOn" : "myMachine.delegationOff")}
               actions={
                 <Button

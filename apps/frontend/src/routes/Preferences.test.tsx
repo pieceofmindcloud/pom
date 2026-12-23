@@ -35,6 +35,7 @@ vi.mock("../lib/api", () => ({
 }));
 
 vi.mock("../lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   useEnterpriseStatus: () => ({ data: { active: mocks.logsPluginActive }, isLoading: false }),
   useAdminAccessInfo: () => ({
     data: { admin_exposure: "localhost", gateway_port: 8080, password_configured: mocks.passwordConfigured },

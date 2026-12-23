@@ -109,6 +109,62 @@ pub(super) async fn list_memberships(
     .into_response()
 }
 
+/// `GET /api/ui/memberships/{id}/network` - what a network this machine
+/// joined tells its members about itself, read from the copy its principal
+/// pushed over the membership feed (`apply_remote_settings`): no call to that
+/// network. Only what every member already holds, never a key, plus what its
+/// rules mean for this machine's role there (`network_view::sees_all`).
+pub(super) async fn membership_network(
+    _auth: ConnectionAuth,
+    State(state): State<GatewayState>,
+    Path(id): Path<String>,
+) -> Response {
+    let id = crate::memberships::NetworkId::new(id.trim());
+    let config = state.auth.read().await;
+    let Some(membership) = config.memberships.remote.iter().find(|m| m.network_id == id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "reason": "not_a_member", "error": "this machine is not a member of that network" })),
+        )
+            .into_response();
+    };
+    Json(joined_network_view(membership)).into_response()
+}
+
+/// The member-facing portrait of a joined network, from its stored settings.
+pub(super) fn joined_network_view(membership: &crate::memberships::RemoteMembership) -> serde_json::Value {
+    let network = &membership.network;
+    let visitor = membership.role == crate::memberships::RemoteRole::Visitor;
+    let role = if visitor {
+        crate::config::EnrollmentRole::Visitor
+    } else {
+        crate::config::EnrollmentRole::Worker
+    };
+    let sees_all_deployments =
+        crate::network_view::sees_all(network, crate::network_view::Viewer::Member(role));
+    json!({
+        "network_id": membership.network_id.as_str(),
+        "name": if network.public_name.is_empty() { membership.display_name.clone() } else { network.public_name.clone() },
+        "organization": network.organization,
+        "description": network.description,
+        "rules": network.rules,
+        "channels": network.channels,
+        "listing": network.listing,
+        "admission": network.admission,
+        "connections": network.connections,
+        "city": network.city,
+        "country_name": network.country_name,
+        "role": membership.role.profile(),
+        "validator": membership.validator,
+        // What the admins' rules give this machine there.
+        "sees_all_deployments": sees_all_deployments,
+        "may_use_models": visitor || network.workers_consume,
+        "chat_open_to_visitors": network.chat_visitors,
+        "metering": network.metering.enabled,
+        "payments": network.payments.enabled,
+    })
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct MembershipUpdate {
     #[serde(default)]
@@ -252,5 +308,58 @@ mod memberships_ui_tests {
         assert_eq!(link_state(false, 3), "unreachable");
         assert_eq!(link_state(true, 0), "connecting");
         assert_eq!(link_state(true, 2), "connected");
+    }
+}
+
+#[cfg(test)]
+mod joined_network_tests {
+    use super::*;
+    use crate::memberships::{NetworkId, RemoteMembership, RemoteRole};
+
+    fn membership(role: RemoteRole, network: crate::config::NetworkSettings) -> RemoteMembership {
+        RemoteMembership {
+            network_id: NetworkId::new("net-b"),
+            display_name: "saved name".into(),
+            role,
+            connection_key: "secret-key".into(),
+            network,
+            bootstrap_nodes: vec![],
+            relay_peers: vec![],
+            delegated: false,
+            quotas: Default::default(),
+            joined_at: 0,
+            inference_port: None,
+            validator: false,
+        }
+    }
+
+    /// A joined network's portrait comes from the settings its principal
+    /// pushed, says what its rules give this machine's role there, and never
+    /// carries that network's connection key.
+    #[test]
+    fn a_joined_network_tells_what_its_rules_give_this_role() {
+        let network = crate::config::NetworkSettings {
+            public_name: "POM-NETWORK".into(),
+            rules: "- Be kind".into(),
+            privacy: false,
+            deployments_visible_to: vec![crate::config::EnrollmentRole::Worker],
+            workers_consume: false,
+            ..Default::default()
+        };
+        let worker = joined_network_view(&membership(RemoteRole::Worker, network.clone()));
+        assert_eq!(worker["name"], "POM-NETWORK");
+        assert_eq!(worker["rules"], "- Be kind");
+        assert_eq!(worker["role"], "worker");
+        assert_eq!(worker["sees_all_deployments"], true);
+        assert_eq!(worker["may_use_models"], false);
+        assert!(!worker.to_string().contains("secret-key"));
+
+        let visitor = joined_network_view(&membership(RemoteRole::Visitor, network));
+        assert_eq!(visitor["sees_all_deployments"], false);
+        assert_eq!(visitor["may_use_models"], true);
+
+        // A network that named itself nothing keeps the name saved at join.
+        let unnamed = joined_network_view(&membership(RemoteRole::Worker, Default::default()));
+        assert_eq!(unnamed["name"], "saved name");
     }
 }

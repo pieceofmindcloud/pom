@@ -31,14 +31,12 @@ For each network: whether this machine announces itself to the network's members
 ### Back up this machine
 The file this card saves restores this machine's key, its own network (admins, card, admission list and bans), the connection key and its name - no models, API keys, provider keys, conversations or other networks. It is sealed with a passphrase of at least 12 characters, which is saved nowhere, and making it asks for the panel password again. The file and its passphrase are the network: keep them apart and safe. The card shows when the last backup was made, with an amber dot once the admins, the card or the admission list changed since. To restore, see Getting started; never restore while this machine still runs, because two machines with one key break each other's connections.
 ### Admin delegation
-On a worker: whether the network's admins may download models and manage plugins on this machine from their own dashboard. It was chosen when joining; **Delegate to admins** and **Withdraw delegation** change it at once. Without delegation, this machine refuses those requests from any other node, an admin's included.
+On a worker of its own network: whether that network's admins may download models and manage plugins on this machine from their own dashboard. It was chosen when joining; **Delegate to admins** and **Withdraw delegation** change it at once. Without delegation, this machine refuses those requests from any other node, an admin's included.
 :::
 
-## Other networks
+## Joined networks
 
-When this machine is in networks besides its own, **Other networks** lists them. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. For that network and for any network where it is a validator, set the most disk the models it brings may take here (empty is no limit); only the network it works for may also manage this machine. **Save** applies it at once. Every network shows the credit left there and what was spent, with a total below. What this machine earned as a worker is not recorded on it yet. **Timeline** on a network's row shows what happened there, as on the Networks screen.
-
-![Other networks on My machine: the network this machine works for (serving) with its disk limit and delegation, a validator network with its disk limit, and a visitor one with its credit.](../images/en/my-machine-networks.webp)
+When this machine is in networks besides its own, **Joined networks** lists them, the same list as Settings > This machine > Joined networks: each one with this machine's role there, its link and the credit left and spent, with a total below. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. A click on a network opens its own page, where its disk limit and delegation are set.
 
 :::note Working for another network
 While this machine works for another network, your own network stays on but serves no model, and its Deploy screen says so. Leave that network to serve your own again.

@@ -2,6 +2,7 @@
  * The network as an administrator sees it: who is connected, who is blocked,
  * and whether this machine is even taking part.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import {
   Ban,
   Network,
@@ -119,6 +120,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
     return (
       <>
         <PageHeader title={t("network.participantsTitle")} subtitle={t("network.participantsSubtitle")} />
+        <SettingsScope kind="own" />
         <ParticipantsPanel nodes={nodes} cluster={cluster.data} isAdmin={isAdmin} devMode={node.data?.pom_dev_mode === true} setPending={setPending} setBlocked={setBlocked} t={t} />
         {(cluster.data?.incompatible_peers?.length ?? 0) > 0 && <IncompatiblePeersPanel peers={cluster.data!.incompatible_peers!} t={t} />}
         <Confirm
@@ -169,6 +171,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
         title={t("network.title")}
         subtitle={t("network.subtitle")}
       />
+      <SettingsScope kind="own" />
 
       <div className="space-y-5">
         {firewall.data?.supported && (

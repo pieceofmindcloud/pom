@@ -20,6 +20,8 @@ The networks icon in the top bar shows up once this machine is in a network besi
 What this machine is in that network: worker (it serves layers there), validator (it re-runs sampled work there) or visitor (it asks that network's models). The one network the machine serves, its own or the one it works for, is marked **serving**.
 ### Machines
 How many machines of that network this machine sees, where it works or validates. A network you only visit shows no count: as a visitor you see its models, not its inside.
+### Open
+A click on a network's name opens its settings: Network information for your own network, the network's own page for one it joined.
 ### Leave
 Leaves that network after asking. Your own network and the other networks keep running, and nothing restarts. Joining again needs a new approval.
 :::

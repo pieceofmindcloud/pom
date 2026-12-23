@@ -8,6 +8,7 @@ const { post, rescanModels, extra } = vi.hoisted(() => ({ post: vi.fn(), rescanM
 
 vi.mock("../lib/api", () => ({ api: { post }, rescanModels }));
 vi.mock("../lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   usePaths: () => ({
     data: {
       model_dirs: [],

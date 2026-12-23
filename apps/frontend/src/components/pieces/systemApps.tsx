@@ -41,7 +41,7 @@ export interface SettingsPane {
 }
 
 /** The menu sections the Settings app gathers. */
-const SETTINGS_SECTIONS = ["nav.network", "nav.settings"];
+const SETTINGS_SECTIONS = ["nav.network", "nav.thisMachine", "nav.settings"];
 export const SETTINGS_APP = "nav.settings";
 
 /** The menu this profile sees, the same the Sidebar draws. */
@@ -94,12 +94,13 @@ const TINTS: Readonly<Record<string, readonly [string, string]>> = {
   documentation: ["#ff9f5a", "#d4321f"],
   "my-keys": ["#ffd85e", "#e06a12"],
   "nav.network": ["#5fd4ff", "#1c4fc4"],
+  "nav.thisMachine": ["#7ce3c8", "#13797a"],
   "nav.settings": ["#b8bec8", "#4a505c"],
 };
 const DEFAULT_TINT = ["#9b8cff", "#2bb3c9"] as const;
 
 function tintKey(section: NavSection): string {
-  if (section.labelKey === "nav.network" || section.labelKey === "nav.settings") return section.labelKey;
+  if (SETTINGS_SECTIONS.includes(section.labelKey)) return section.labelKey;
   if (section.to === "/") return "dashboard";
   return section.to?.split("/").filter(Boolean).pop() ?? section.labelKey;
 }

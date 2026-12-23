@@ -133,22 +133,26 @@ describe("navForProfile", () => {
     expect(sections.find((s) => s.labelKey === "nav.models")?.to).toBe("/models");
   });
 
-  it("keeps Network and Settings as main menus", () => {
+  it("keeps My Network, This machine and Settings as main menus", () => {
     const settings = navForProfile("worker").find((section) => section.labelKey === "nav.settings");
     const network = navForProfile("worker").find((section) => section.labelKey === "nav.network");
+    const machine = navForProfile("worker").find((section) => section.labelKey === "nav.thisMachine");
+    // My Network holds the own network's pages only.
     expect(network?.children?.map((child) => child.to)).toEqual([
       "/config/network",
       "/config/network/participants",
-      "/config/my-machine",
       "/config/administration",
-      "/config/keys/api",
     ]);
-    expect(network?.children?.map((child) => child.labelKey)).toEqual([
-      "nav.networkInfo",
-      "nav.networkParticipants",
+    // This machine holds what applies to it in every network.
+    expect(machine?.children?.map((child) => child.labelKey)).toEqual([
       "nav.myMachine",
-      "nav.administrators",
+      "nav.joinedNetworks",
       "nav.apiKeys",
+    ]);
+    expect(machine?.children?.map((child) => child.to)).toEqual([
+      "/config/my-machine",
+      "/config/networks",
+      "/config/keys/api",
     ]);
     expect(settings?.children?.map((child) => child.to)).toEqual([
       "/config/preferences",
@@ -173,6 +177,7 @@ describe("navForProfile", () => {
       "nav.plugins",
       "nav.pieces",
       "nav.network",
+      "nav.thisMachine",
     ]);
     expect(navFooterForProfile("visitor").map((item) => [item.labelKey, item.to])).toEqual([
       ["nav.documentation", "/documentation"],

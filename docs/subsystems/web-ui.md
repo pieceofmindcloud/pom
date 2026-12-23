@@ -214,7 +214,8 @@ icon (`components/pieces/NetworksMenu.tsx`, plan task 6.2): a wifi icon, crossed
 with an amber dot while a membership is not connected, whose popover lists the
 own network and each membership (`GET /api/ui/memberships`) with its role, link
 state (connected, connecting, unreachable) and peers, and Leave behind a
-confirmation (`DELETE /api/ui/memberships/{id}`). The Chat's model picker
+confirmation (`DELETE /api/ui/memberships/{id}`); a row's name opens that
+network's settings page. The Chat's model picker
 lists other networks' models as `<network> - <model>` (unreachable ones
 disabled) and sends `model@network`; the network Chat gets a network choice
 that reads and posts with `?network_id=` (plan task 6.3). The Networks
@@ -232,12 +233,31 @@ each other; hiding the map brings back the full table. A Models tab
 models grouped with the networks serving them, machines and best latency;
 "Use in Chat" opens `/chat?model=` through the own network or a membership,
 or the best network's lobby. The Chat takes `?model=` once and clears it.
-Joining, the joined networks and leaving them live on that screen too. My Machine lists
-the joined networks (`components/MembershipsPanel.tsx`, plan task 6.5): disk
-limit for the worker and validator memberships, delegation for the one
-network the machine works for (marked "serving", also in the networks icon),
-credit left and spent per network and a total; earnings are not recorded
-locally and show as unknown. A machine serves one network: while it works for
+Joining, the joined networks and leaving them live on that screen too.
+
+**Settings with several networks.** The settings menu separates what governs
+the own network from what governs this machine: My Network holds the own
+network's pages (information, participants, administrators, connection key,
+payments, credit), and This machine (`nav.thisMachine`) holds My machine,
+Joined networks and API keys. Under each settings screen's header
+`components/SettingsScope.tsx` says which: an own-network screen names the
+network ("Network: X, this machine's own network", with a link to Joined
+networks when there are any), a machine-wide screen (Preferences, Storage,
+Providers, MCP servers, My machine) says it applies in every network, only
+when the machine is in more than one. Joined networks (`/config/networks`,
+`routes/JoinedNetwork.tsx`) lists the networks this machine joined
+(`components/MembershipsPanel.tsx`, plan task 6.5) with role, link state and
+credit; each opens its page (`/config/networks/:networkId`): what its
+principal published (`GET /api/ui/memberships/{id}/network`), what its rules
+give this role (using the models, every deployment or only those it serves,
+the network Chat for a visitor, metering, payments), this machine's link to
+it, its timeline, a link to its Dashboard (`/?network=`) and "What it may use
+here": the disk limit for the worker and validator memberships and the
+delegation for the one network the machine works for (marked "serving", also
+in the networks icon), saved with a `SaveBar`, with the credit left and spent
+there; earnings are not recorded locally and show as unknown. My machine
+shows the same list, and its admin delegation panel (a worker's own
+`Config.admin_delegated`) names the own network. A machine serves one network: while it works for
 another, the Deploy screen shows a notice instead of the studio, and a worker
 join that would unload the own slice asks first (spec
 `2026-11-29-single-network-workers-design.md`). Visitors are not part of the cluster: the node lists them apart in
@@ -280,8 +300,8 @@ drawn (the dock and the top bar replace it) and a visit landing on `/` opens
 Pieces (`DesktopHome` in `App.tsx`), when the profile may see it. Below `lg`,
 on a phone, the Sidebar is the menu, opened as a drawer from the top bar, and
 keeps the language and theme at its foot. Each dock icon shows its name above
-it on hover. My Network and Settings are one app, Settings: its window
-(`SettingsWindow.tsx`) lists the pages of both menus on the side, grouped by
+it on hover. My Network, This machine and Settings are one app, Settings: its window
+(`SettingsWindow.tsx`) lists the pages of the three menus on the side, grouped by
 menu, like the macOS System Settings, and turns the list into a picker in a
 narrow window. A divider separates them from the plugin apps.
 A click on the dock opens the app in a window over the current screen

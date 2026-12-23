@@ -8,7 +8,7 @@ order: 280
 ---
 
 :::lead
-API keys are the tokens an app, a harness or a coding agent uses to call this node's OpenAI- and Anthropic-compatible routes. One token per tool or person makes every request show up attributed to it in the Logs.
+API keys are the tokens an app, a harness or a coding agent uses to call this node's OpenAI- and Anthropic-compatible routes. One token per tool or person makes every request show up attributed to it in the Logs. A token works on this machine only and reaches the models of your own network and of every network this machine joined.
 :::
 
 ![API keys: the list of tokens with when each was created, for which machine, for what purpose, and its hint.](../images/en/api-keys.webp)

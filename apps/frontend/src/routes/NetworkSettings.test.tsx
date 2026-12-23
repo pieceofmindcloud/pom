@@ -87,6 +87,7 @@ vi.mock("../lib/admissions", () => ({
   admissionsApi: { decide: admissionMocks.decide },
 }));
 vi.mock("../lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   useNode: () => queryMocks.node,
   useCluster: () => queryMocks.cluster,
   usePlugins: () => ({ data: [] }),

@@ -115,6 +115,7 @@ export const keys = {
   pomCoreUpdate: ["pom-core-update"] as const,
   myQuota: ["quota", "mine"] as const,
   memberships: ["memberships"] as const,
+  joinedNetwork: (id: string) => ["memberships", "network", id] as const,
   networkJournal: ["networkJournal"] as const,
   networkNotices: ["networkNotices"] as const,
   peerRuntime: (nodeId: string) => ["peer-runtime", nodeId] as const,
@@ -1081,5 +1082,38 @@ export function useMemberships(enabled = true) {
     queryFn: () => api.get<MembershipsView>("/api/ui/memberships"),
     enabled,
     refetchInterval: 15_000,
+  });
+}
+
+/** What a joined network's principal published about it and what its rules
+ * give this machine's role there (`GET /api/ui/memberships/{id}/network`),
+ * read from the settings the principal pushed over the membership feed. */
+export interface JoinedNetworkInfo {
+  network_id: string;
+  name: string;
+  organization: string;
+  description: string;
+  rules: string;
+  channels: string;
+  listing: "private" | "hidden" | "public";
+  admission: "closed" | "ask" | "automatic";
+  connections: "direct" | "own_relays" | "any_relay";
+  city: string;
+  country_name: string;
+  role: string;
+  validator: boolean;
+  sees_all_deployments: boolean;
+  may_use_models: boolean;
+  chat_open_to_visitors: boolean;
+  metering: boolean;
+  payments: boolean;
+}
+
+export function useJoinedNetwork(id: string) {
+  return useQuery<JoinedNetworkInfo>({
+    queryKey: keys.joinedNetwork(id),
+    queryFn: () => api.get<JoinedNetworkInfo>(`/api/ui/memberships/${encodeURIComponent(id)}/network`),
+    enabled: id !== "",
+    refetchInterval: 30_000,
   });
 }

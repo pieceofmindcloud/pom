@@ -69,6 +69,8 @@ const INFER_ROUTES = [
   "/pieces",
   "/config/network",
   "/config/my-machine",
+  // The networks this machine joined, each with its own page.
+  "/config/networks",
   // Its own provider keys: every machine's operator has them.
   "/config/providers",
   // Its own remote MCP servers: every machine's operator has them.

@@ -42,6 +42,7 @@ vi.mock("../lib/toast", () => ({
   useToast: () => ({ success: vi.fn(), fromError: vi.fn() }),
 }));
 vi.mock("../lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   useNode: () => queryMocks.node,
   useInvalidate: () => vi.fn(),
 }));

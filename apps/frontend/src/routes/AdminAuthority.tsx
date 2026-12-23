@@ -5,6 +5,7 @@
  * signatures and the initial trust root belong to the node, not to the
  * browser.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { AdminAuthorityPanel, type AdminAuthorityAction } from "../components/AdminAuthorityPanel";
@@ -86,6 +87,7 @@ export function AdminAuthority() {
           </div>
         }
       />
+      <SettingsScope kind="own" />
       <div className="mb-5">
       </div>
       {nodes.isError && isPrincipal && (

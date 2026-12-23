@@ -1057,6 +1057,69 @@ mod tests {
     /// worker membership a person's session reads that network, a write
     /// stays refused, a call naming another network keeps it, and the
     /// operator stays on the own network.
+    /// The Dashboard of a joined network reads its deployments on the
+    /// operator's session, with no connection key: only those reads, only
+    /// with a session, and never for a call another node made.
+    #[tokio::test]
+    async fn the_operator_reads_a_joined_networks_deployments_without_its_key() {
+        let own = testkit::state_with("joined-reads", vec![]).await;
+        let hash = crate::auth::hash_admin_password("operator-secret").unwrap();
+        {
+            let mut cfg = own.auth.write().await;
+            cfg.admin_exposure = crate::config::AdminExposure::Network;
+            cfg.admin_access_token = Some(hash.clone());
+            cfg.connection_key = "own-connection-key".into();
+        }
+        let joined = demo_membership("joined-reads-net", crate::memberships::RemoteRole::Worker);
+        let config = crate::registry::membership_config(&own.auth.read().await.clone(), &joined);
+        let mut member = own.clone();
+        member.auth = std::sync::Arc::new(tokio::sync::RwLock::new(config));
+        member.auth.write().await.connection_key = "joined-connection-key".into();
+        super::http::TEST_MEMBER_STATES
+            .with(|states| states.borrow_mut().insert(joined.network_id.clone(), member));
+        let app =
+            super::http::with_membership_dispatch(own.clone(), super::http::build_app(own.clone()));
+        let session = own.admin_sessions.lock().await.issue(&hash);
+        let cookie = crate::auth::admin_session_cookie_name(&axum::http::HeaderMap::new(), false);
+        let call = |method: &str, path: &str, signed_in: bool, scoped: bool, node: bool| {
+            let mut request = Request::builder().method(method).uri(path);
+            if signed_in {
+                request = request.header("cookie", format!("{cookie}={session}"));
+            }
+            if node {
+                request = request.header(crate::auth::INTERNAL_NODE_REQUEST_HEADER, "1");
+            }
+            let mut request = request.body(axum::body::Body::empty()).unwrap();
+            request.extensions_mut().insert(crate::serve::PeerAddr(
+                "203.0.113.7:5000".parse().unwrap(),
+            ));
+            if scoped {
+                request
+                    .extensions_mut()
+                    .insert(crate::registry::CallNetwork(joined.network_id.clone()));
+            }
+            let app = app.clone();
+            async move { app.oneshot(request).await.unwrap().status() }
+        };
+        for path in ["/api/ui/deployments", "/api/ui/image-deployments"] {
+            assert_eq!(call("GET", path, true, true, false).await, StatusCode::OK);
+            // No session, the own network without its key, and a node's call.
+            assert_ne!(call("GET", path, false, true, false).await, StatusCode::OK);
+            assert_eq!(
+                call("GET", path, true, false, false).await,
+                StatusCode::UNAUTHORIZED
+            );
+            assert_ne!(call("GET", path, true, true, true).await, StatusCode::OK);
+        }
+        // A write, and a read outside the list, still ask for the key.
+        assert!(!call("POST", "/api/ui/image-undeploy", true, true, false)
+            .await
+            .is_success());
+        assert!(!call("GET", "/api/ui/network-chat", true, true, false)
+            .await
+            .is_success());
+    }
+
     #[tokio::test]
     async fn a_demo_visitor_is_served_by_the_worker_membership_router() {
         crate::user_session::TEST_DEMO.with(|demo| demo.set(true));

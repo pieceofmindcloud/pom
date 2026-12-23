@@ -1076,6 +1076,35 @@ where
     }
 }
 
+/// The reads the Dashboard of a joined network makes behind `ConnectionAuth`.
+const JOINED_NETWORK_READS: [&str; 2] = ["/api/ui/deployments", "/api/ui/image-deployments"];
+
+/// This machine's operator reading a network it joined from the panel. The
+/// panel holds only the own network's connection key, which that network's
+/// router refuses, so it sends none and the operator's session is the
+/// credential. The marker is what the administrative gate made of the session
+/// (`user_session::after_gate`); a client cannot set an extension. Only the
+/// listed reads, and never a request that came from another node or a plugin.
+fn operator_reads_joined_network(parts: &Parts) -> bool {
+    let extensions = &parts.extensions;
+    let operator = matches!(
+        extensions.get::<crate::user_session::SessionPrincipal>(),
+        Some(crate::user_session::SessionPrincipal::Operator)
+    );
+    let from_elsewhere = extensions.get::<crate::serve::TransportPeer>().is_some()
+        || extensions.get::<crate::delegation::Delegated>().is_some()
+        || parts.headers.contains_key(CONTROL_SIGNATURE_HEADER)
+        || parts.headers.contains_key(INTERNAL_NODE_REQUEST_HEADER)
+        || parts
+            .headers
+            .contains_key(crate::plugin_host_api::HOST_API_TOKEN_HEADER);
+    operator
+        && !from_elsewhere
+        && extensions.get::<crate::registry::CallNetwork>().is_some()
+        && parts.method == axum::http::Method::GET
+        && JOINED_NETWORK_READS.contains(&parts.uri.path())
+}
+
 #[async_trait]
 impl<S> FromRequestParts<S> for ConnectionAuth
 where
@@ -1116,6 +1145,9 @@ where
                 parts.uri.path(),
             )
             .await?;
+            return Ok(ConnectionAuth);
+        }
+        if operator_reads_joined_network(parts) {
             return Ok(ConnectionAuth);
         }
         let header = parts

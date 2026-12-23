@@ -962,6 +962,13 @@ runtime, context, config, trust chain and Chat. Every route - deploy,
 apply, unload, status, `/api/ui/node` - answers as a single-network member
 of that network would, with that network's role checks.
 
+The Dashboard of a joined network reads through the same router and sends no
+connection key: the panel holds only the own network's. For
+`GET /api/ui/deployments` and `GET /api/ui/image-deployments`,
+`ConnectionAuth` takes the operator's panel session instead
+(`auth::operator_reads_joined_network`), never for a call from another node or
+a plugin. Every other `ConnectionAuth` route still asks for the key.
+
 **One serving network** (spec `2026-11-29-single-network-workers-design.md`).
 A machine serves layers for one network: its own, or the one remote worker
 membership (`role: worker`, `validator: false`). While that membership

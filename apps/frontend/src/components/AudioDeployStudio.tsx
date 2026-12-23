@@ -58,9 +58,11 @@ export interface AudioDeployment {
   }>;
 }
 
-export function useAudioDeployments() {
+/** The own network's audio deployments; `enabled` is false where none is drawn (another network's Dashboard). */
+export function useAudioDeployments(enabled = true) {
   return useQuery({
     queryKey: ["audio-deployments"],
+    enabled,
     queryFn: () => api.get<{ deployments: AudioDeployment[] }>("/api/ui/audio-deployments"),
     refetchInterval: 10_000,
   });

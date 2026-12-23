@@ -63,7 +63,8 @@ export function useNetworkDeployments(network: string | null, enabled = true) {
   return useQuery<NetworkDeploymentsView>({
     queryKey: ["network-deployments", network ?? ""],
     queryFn: () => api.get<NetworkDeploymentsView>(networkDeploymentsPath(network)),
-    refetchInterval: 15_000,
+    // While no admin answers (503 `no_admin`), ask once a minute, not every 15 s.
+    refetchInterval: (query) => (query.state.status === "error" ? 60_000 : 15_000),
     retry: false,
     enabled,
   });

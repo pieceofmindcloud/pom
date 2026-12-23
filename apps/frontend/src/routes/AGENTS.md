@@ -677,7 +677,11 @@ other Chat test files mock `McpClient.connect` to fail at once.
   test in `About.test.tsx` covers the license, the notice and links, the two
   ecosystems, the filter and the on-demand check/application of the update.
 - `Dashboard.tsx` - A machine that joined other networks gets a network
-  picker above the Dashboard (`useMemberships`, kept in `?network=`): another
+  picker, one button per network, under the stats bar (and above the
+  loading and error states, so a network that does not answer can be left).
+  It is not at the screen's top edge because a dock window's title bar
+  slides over the top 28px on hover (`pieces/windows.tsx`). The choice is
+  kept in `?network=` (`useMemberships`): another
   network's Dashboard reads its cluster, deployments, image deployments and
   RTTs through the network header (`lib/networkScope.tsx`), is read-only
   (no deploy controls, no Details) and describes this machine by that

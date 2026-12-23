@@ -9,7 +9,7 @@ import {
   Route as RouteIcon,
   Zap,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { LayerRibbon, PipelineRail } from "../components/PipelineRail";
 import { PeerDetailCard } from "../components/PeerDetailCard";
 import { DeploymentInspector } from "../components/DeploymentInspector";
@@ -24,7 +24,7 @@ import { AudioPipelineMap, audioModelId, deployIdOfAudioModel } from "../compone
 import { canvasModelIds } from "../lib/networkGraph";
 import { withDeploymentParts } from "../lib/deploymentParts";
 import { deployIdOfImageModel, imageModelId } from "../lib/imagePipeline";
-import { Button, Empty, ErrorState, Footnote, Panel, Select, Skeleton } from "../components/ui";
+import { Button, Empty, ErrorState, Footnote, Panel, Skeleton } from "../components/ui";
 import { canSeePeerDetails } from "../lib/access";
 import { engineOfParams, inferenceServiceCatalog, inferenceServicesOf } from "../lib/inferenceServices";
 import { isServing, layerRange, num, pct, since } from "../lib/format";
@@ -168,32 +168,45 @@ export function Dashboard() {
     else copy.delete("network");
     setParams(copy, { replace: true });
   };
+  // Below the stats bar, not at the screen's top edge: in a dock window the
+  // title bar slides over the top 28px on hover (`pieces/windows.tsx`) and
+  // took the pointer from a picker drawn there.
+  const picker = remote.length > 0 ? (
+    <div data-testid="dashboard-network-picker" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/80 px-3 py-1.5 text-xs text-muted">
+      <span className="eyebrow">{t("dashboard.networkPicker")}</span>
+      <div role="group" aria-label={t("dashboard.networkPicker")} className="flex flex-wrap gap-1">
+        {[{ id: "", label: memberships.data?.own.name || t("dashboard.ownNetwork"), role: null as string | null }, ...remote.map((m) => ({ id: m.network_id, label: m.label || m.name, role: m.role as string | null }))].map((entry) => {
+          const on = (network ?? "") === entry.id;
+          return (
+            <button
+              key={entry.id || "own"}
+              type="button"
+              aria-pressed={on}
+              onClick={() => pick(entry.id)}
+              className={clsx(
+                "rounded-md border px-2.5 py-1 text-[0.72rem] font-medium transition-colors",
+                on ? "border-iris/60 bg-iris/15 text-fg" : "border-line bg-raised/60 text-muted hover:border-iris/40 hover:text-fg",
+              )}
+            >
+              {entry.label}
+              {entry.role && <span className="ml-1.5 text-faint">{t(`memberships.role.${entry.role}`)}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {network && <span className="text-faint">{t("dashboard.remoteReadOnly")}</span>}
+    </div>
+  ) : null;
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {remote.length > 0 && (
-        <div data-testid="dashboard-network-picker" className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-4 py-1.5 text-xs text-muted">
-          <span>{t("dashboard.networkPicker")}</span>
-          <Select compact aria-label={t("dashboard.networkPicker")} value={network ?? ""} onChange={(event) => pick(event.target.value)} className="max-w-[16rem]">
-            <option value="">{memberships.data?.own.name || t("dashboard.ownNetwork")}</option>
-            {remote.map((m) => (
-              <option key={m.network_id} value={m.network_id}>
-                {m.label || m.name} · {m.role}
-              </option>
-            ))}
-          </Select>
-          {network && <span className="text-faint">{t("dashboard.remoteReadOnly")}</span>}
-        </div>
-      )}
-      <div className="min-h-0 flex-1">
-        <NetworkScopeProvider network={network}>
-          <DashboardView key={network ?? "own"} remote={network !== null} network={network} />
-        </NetworkScopeProvider>
-      </div>
+      <NetworkScopeProvider network={network}>
+        <DashboardView key={network ?? "own"} remote={network !== null} network={network} picker={picker} />
+      </NetworkScopeProvider>
     </div>
   );
 }
 
-function DashboardView({ remote, network }: { remote: boolean; network: string | null }) {
+function DashboardView({ remote, network, picker }: { remote: boolean; network: string | null; picker?: ReactNode }) {
   const { t } = useI18n();
   const [viewOverride, setViewOverride] = useState<View | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -326,11 +339,11 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
     }));
 
   if (cluster.isError) {
-    return <div className="p-6"><ErrorState title={t("dashboard.nodeNoResponse")} error={cluster.error} onRetry={() => void cluster.refetch()} /></div>;
+    return <div className="flex h-full min-h-0 flex-col pt-8">{picker}<div className="p-6"><ErrorState title={t("dashboard.nodeNoResponse")} error={cluster.error} onRetry={() => void cluster.refetch()} /></div></div>;
   }
 
   if (cluster.isLoading || !c) {
-    return <div className="grid h-full place-items-center p-6"><div className="w-full max-w-xl space-y-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-[32rem] w-full" /></div></div>;
+    return <div className="flex h-full min-h-0 flex-col pt-8">{picker}<div className="grid min-h-0 flex-1 place-items-center p-6"><div className="w-full max-w-xl space-y-4"><Skeleton className="h-16 w-full" /><Skeleton className="h-[32rem] w-full" /></div></div></div>;
   }
 
   // How many machines the active model depends on and this node could not read.
@@ -442,6 +455,7 @@ function DashboardView({ remote, network }: { remote: boolean; network: string |
         {detailed && <ViewSwitch view={view} onChange={(next) => setViewOverride(next)} />}
       </div>
     </div>
+    {picker}
 
     <div className="flex min-h-0 flex-1">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">

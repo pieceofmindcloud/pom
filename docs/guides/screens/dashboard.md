@@ -73,6 +73,10 @@ Drag the dotted background to move the map anywhere, past any edge, and drop it 
 The **Cluster console** at the bottom opens upwards with the process and engine logs of the machines, live. It needs no plugin; turn on the collection in Administrative preferences. The Logs plugin keeps the history in Deployment Logs.
 :::
 
+:::note A machine in several networks
+A machine that joined other networks shows a **Network** row under the stats bar, one button per network. Pick one to see that network's Dashboard; another network's Dashboard is read-only, since this machine works for it but is not its admin.
+:::
+
 :::warn Other profiles see less
 A worker or a visitor sees only the Flow, with this machine's own model, slice and requests. A model this machine does not serve shows in the map's bar only when the admin opens the network's deployments to its role; the other machines of that deployment are then drawn by name, layers and whether they are ready, since their hardware is shared only with the network's admins, and a change the admin saves (privacy, who sees the deployments, whether workers may use the models) shows here within a few seconds. The Details view, Add and Undeploy belong to the administrator, and the node refuses those actions to anyone else whatever the screen shows.
 :::

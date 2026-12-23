@@ -163,11 +163,17 @@ describe("Dashboard", () => {
       remote: [remote],
       worker_network_id: "net-b",
     });
+    // Below the stats bar, out of the band the window's title bar slides over.
+    const toolbar = screen.getByTestId("dashboard-toolbar");
     const picker = screen.getByTestId("dashboard-network-picker");
-    const select = picker.querySelector("select")!;
-    expect(Array.from(select.options).map((option) => option.textContent)).toEqual(["salem-gpus", "POM-NETWORK · worker"]);
-    fireEvent.change(select, { target: { value: "net-b" } });
-    expect(picker.textContent).toContain("Somente leitura");
+    expect(toolbar.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const buttons = Array.from(picker.querySelectorAll("button"));
+    expect(buttons.map((button) => button.textContent)).toEqual(["salem-gpus", "POM-NETWORKWorker"]);
+    expect(buttons[0].getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(buttons[1]);
+    const after = screen.getByTestId("dashboard-network-picker");
+    expect(after.querySelectorAll("button")[1].getAttribute("aria-pressed")).toBe("true");
+    expect(after.textContent).toContain("Somente leitura");
   });
 
   it("renders a single message with the empty network in the extended view", async () => {

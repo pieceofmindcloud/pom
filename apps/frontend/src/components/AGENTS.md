@@ -60,8 +60,8 @@ Per-file list:
   `Input`/`Select`/`Field`, `Badge`/`Dot`/`Progress`/`Meter` (the shared `Tone`
   palette: neutral/iris/aqua/amber/rose/sky/lime), `Empty`/`Skeleton`/
   `ErrorState` (renders the error message as the node wrote it),
-  `Mono`/`ScrollX`/`Footnote`/`KeyValue`, `SaveBar` (a long form's Save
-  kept in reach: sticky at the bottom of the scroll area, inside its panel,
+  `Mono`/`ScrollX`/`Footnote`/`KeyValue`, `SaveBar` (a settings form's
+  only Save, kept in reach: sticky at the bottom of the scroll area, inside its panel,
   while the form is dirty, with an optional Discard). Everything is token-based class names
   (e.g. `bg-iris`, `border-line`) with `clsx`, no runtime styling.
   `FullBleedHeader`/`FullBleedToolbar` are the shared contract for a

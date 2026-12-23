@@ -78,8 +78,8 @@ export function ModelPaths() {
     setLoaded(true);
   }, [paths.data, loaded]);
 
-  // The panels are long and the Save sits in the page header: while
-  // something changed, a `SaveBar` keeps it at the screen's bottom too.
+  // The panels are long: the only Save is a `SaveBar` at the screen's
+  // bottom, there while something changed.
   const dirty = loaded && paths.data != null && (
     JSON.stringify(dirs) !== JSON.stringify(paths.data.model_dirs.map((d) => d.path))
     || shardDir !== paths.data.shard_dir.path
@@ -125,15 +125,6 @@ export function ModelPaths() {
               onClick={() => void rescan()}
             >
               {t("paths.rescan")}
-            </Button>
-            <Button
-              variant="primary"
-              icon={<Save className="h-3.5 w-3.5" />}
-              loading={saving}
-              onClick={() => void save()}
-              disabled={!loaded}
-            >
-              {t("paths.save")}
             </Button>
           </>
         }

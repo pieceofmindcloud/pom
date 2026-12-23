@@ -192,8 +192,12 @@ describe("NetworkSettings", () => {
       </LocaleProvider>,
     );
 
-    expect(screen.getByRole("button", { name: "Salvar detalhes da rede" })).toBeTruthy();
+    // Editable fields, and one Save only, in the bar a change brings.
+    expect(screen.getByLabelText(/^Regras da rede/).tagName).toBe("TEXTAREA");
     expect(screen.queryByText("Cartão da rede")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Salvar detalhes da rede" })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/^Regras da rede/), { target: { value: "- Nova regra" } });
+    expect(screen.getAllByRole("button", { name: "Salvar detalhes da rede" })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Salvar detalhes da rede" }));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/settings", expect.anything()));
   });

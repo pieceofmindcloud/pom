@@ -22,7 +22,7 @@ Um arquivo que outra máquina envia vai para uma das pastas de modelos inteiros:
 :::
 
 :::note Salvar
-Enquanto algo mudou e não foi salvo, o **Salvar** fica também no rodapé da tela, com **Descartar alterações** ao lado.
+Assim que algo muda, o **Salvar** aparece no rodapé da tela, com **Descartar alterações** ao lado.
 :::
 
 :::note Uma pasta que ainda não existe

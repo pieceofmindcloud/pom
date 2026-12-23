@@ -499,8 +499,8 @@ function NetworkInfoPanel({
   // The pairing window acts on the saved settings: it shows while the
   // network is saved as private, whatever the draft says.
   const savedPrivate = info?.network.listing === "private";
-  // The form is long (five or six questions): its Save also follows the
-  // screen's bottom while something changed (`SaveBar`).
+  // The form is long (five or six questions): its only Save is the
+  // `SaveBar`, which follows the screen's bottom while something changed.
   const dirty = editable && info != null && JSON.stringify(draft) !== JSON.stringify(info.network);
   return (
     <Panel>
@@ -520,7 +520,8 @@ function NetworkInfoPanel({
                 {t("network.forgetNetwork")}
               </Button>
             )}
-            {editable ? <Button variant="primary" icon={<Save className="h-3.5 w-3.5" />} loading={saving} onClick={onSave}>{t("network.infoSave")}</Button> : <Badge tone="neutral">{t("network.readOnly")}</Badge>}
+            {/* The Save is the `SaveBar` below, there while the draft changed. */}
+            {!editable && <Badge tone="neutral">{t("network.readOnly")}</Badge>}
           </>
         }
       />

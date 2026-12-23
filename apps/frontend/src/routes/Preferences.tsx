@@ -254,15 +254,6 @@ function AdminAccessPanel() {
         eyebrow={t("preferences.accessEyebrow")}
         title={t("preferences.accessTitle")}
         subtitle={t("preferences.accessSubtitle")}
-        actions={
-          <Button
-            variant="primary"
-            loading={saving}
-            onClick={() => void save()}
-          >
-            {t("preferences.accessSave")}
-          </Button>
-        }
       />
       <div className="space-y-4 px-5 py-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_9rem]">
@@ -401,16 +392,6 @@ export function ThermalPanel({
       <PanelHeader
         title={t("network.thermalTitle")}
         subtitle={t("network.thermalSubtitle")}
-        actions={
-          <Button
-            variant="primary"
-            icon={<Thermometer className="h-3.5 w-3.5" />}
-            loading={busy}
-            onClick={saveThermal}
-          >
-            {t("network.thermalSave")}
-          </Button>
-        }
       />
       <div className="grid gap-4 px-5 py-4 sm:grid-cols-3">
         <Field label={t("network.thermalLimitLabel")}>

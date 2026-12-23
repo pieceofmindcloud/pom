@@ -8,7 +8,7 @@
  * disabled for use but the **state** stays visible - hiding the panel would leave
  * the operator of an ordinary node nowhere to see whether their machine's traffic is encrypted.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../i18n/provider";
 import { NetworkParticipants, NetworkSettings } from "./NetworkSettings";
@@ -196,6 +196,34 @@ describe("NetworkSettings", () => {
     expect(screen.queryByText("Cartão da rede")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Salvar detalhes da rede" }));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/settings", expect.anything()));
+  });
+
+  it("keeps the Save of the long form at the screen's bottom while something changed", async () => {
+    queryMocks.node.data.profile = "admin";
+    queryMocks.node.data.authority_level = "primary";
+    queryMocks.networkInfo.data.can_edit = true;
+    queryMocks.networkInfo.data.network.rules = "- Seja gentil";
+    render(
+      <LocaleProvider initialLocale="pt-BR">
+        <NetworkSettings />
+      </LocaleProvider>,
+    );
+
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+    const rules = screen.getByLabelText(/^Regras da rede/) as HTMLTextAreaElement;
+    fireEvent.change(rules, { target: { value: "- Seja gentil\n- Sem spam" } });
+    const bar = screen.getByTestId("save-bar");
+    expect(bar.className).toContain("sticky");
+    expect(bar.textContent).toContain("Alterações não salvas");
+
+    // Discard puts the saved value back and the bar leaves.
+    fireEvent.click(within(bar).getByRole("button", { name: "Descartar alterações" }));
+    expect((screen.getByLabelText(/^Regras da rede/) as HTMLTextAreaElement).value).toBe("- Seja gentil");
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(/^Regras da rede/), { target: { value: "- Sem spam" } });
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: "Salvar detalhes da rede" }));
+    await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/settings", expect.objectContaining({ rules: "- Sem spam" })));
   });
 
   it("asks the quick setup's questions in its order, and only those that apply to the discovery", async () => {

@@ -26,6 +26,10 @@ Direct is always tried first; this says what comes after. **Direct only** uses t
 On a public network, the location on a map, which the directory uses for the distance between networks.
 :::
 
+:::note Saving
+The form is long, so while something is changed and not saved its **Save network details** also stays at the bottom of the screen, with **Discard changes** beside it.
+:::
+
 :::cards
 ### Relay
 When the internet reaches an admin, it relays for the members of its own network by default (a worker only when the principal lets workers relay); relaying for everyone is an option here, open only to an admin of a public network.

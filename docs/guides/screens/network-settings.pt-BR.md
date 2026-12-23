@@ -26,6 +26,10 @@ O direto é sempre tentado primeiro; isto diz o que vem depois. **Só direto** u
 Numa rede pública, a localização num mapa, que o diretório usa para a distância entre redes.
 :::
 
+:::note Salvar
+O formulário é longo, então enquanto algo mudou e não foi salvo o **Salvar detalhes da rede** fica também no rodapé da tela, com **Descartar alterações** ao lado.
+:::
+
 :::cards
 ### Relé
 Quando a internet alcança um administrador, ele faz relé para os membros da própria rede por padrão (um worker só quando o principal deixa os workers fazerem relé); fazer relé para todos é uma opção aqui, aberta só a um administrador de uma rede pública.

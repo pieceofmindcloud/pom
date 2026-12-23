@@ -24,6 +24,10 @@ The node serves HTTPS with a certificate signed by its own local CA. **Download 
 The GPU temperature policy for deployments.
 :::
 
+:::note Saving
+While a panel has a change not saved yet, its Save also stays at the bottom of the screen, with **Discard changes** beside it.
+:::
+
 :::warn The password is not the connection key
 The panel password is a human credential for this interface. The connection key authenticates the machines to each other and is never reused as the password.
 :::

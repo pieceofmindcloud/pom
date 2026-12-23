@@ -27,7 +27,7 @@ On a public network, the location on a map, which the directory uses for the dis
 :::
 
 :::note Saving
-The form is long, so while something is changed and not saved its **Save network details** also stays at the bottom of the screen, with **Discard changes** beside it.
+The form is long, so while something is changed and not saved its **Save network details** also stays at the bottom of the screen, with **Discard changes** beside it. GPU work metering does the same with its own Save.
 :::
 
 :::cards

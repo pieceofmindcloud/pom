@@ -4,7 +4,7 @@
  * Network screen; the whole network document goes back with only `metering`
  * changed, and a machine that does not run the ledger plugin says so.
  */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../i18n/provider";
@@ -40,11 +40,11 @@ describe("MeteringPanel", () => {
     const onSaved = vi.fn();
     vi.mocked(api.post).mockResolvedValue({ network: { ...network, metering: { ...METERING_DEFAULTS, enabled: true } }, can_edit: true });
     mount({ onSaved }, [{ code: "metering", active: true }]);
-    const save = screen.getByRole("button", { name: /save metering/i }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // Nothing changed, nothing to save: the bar only comes with a change.
+    expect(screen.queryByTestId("save-bar")).toBeNull();
     fireEvent.click(screen.getByTestId("metering-enabled"));
     fireEvent.change(screen.getByRole("combobox", { name: /payout cycle/i }), { target: { value: "3600" } });
-    fireEvent.click(save);
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /save metering/i }));
     await waitFor(() => expect(api.post).toHaveBeenCalled());
     const [path, body] = vi.mocked(api.post).mock.calls[0] as [string, NetworkSettings & { metering: typeof METERING_DEFAULTS }];
     expect(path).toBe("/api/ui/network/settings");

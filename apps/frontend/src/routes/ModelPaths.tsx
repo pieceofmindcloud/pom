@@ -19,6 +19,7 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
+  SaveBar,
   Skeleton,
 } from "../components/ui";
 import { api, rescanModels } from "../lib/api";
@@ -62,15 +63,29 @@ export function ModelPaths() {
     }
   }
 
+  // The form as the node saved it, for the load, the Discard and the dirty check.
+  const resetFrom = (data: PathsResponse) => {
+    setDirs(data.model_dirs.map((d) => d.path));
+    setShardDir(data.shard_dir.path);
+    setWorkspaceRoot(data.workspace_root.path);
+    setShardMaxGb(String(data.shard_max_gb || 100));
+  };
+
   // Load once: re-syncing on every poll would fight the operator's typing.
   useEffect(() => {
     if (loaded || !paths.data) return;
-    setDirs(paths.data.model_dirs.map((d) => d.path));
-    setShardDir(paths.data.shard_dir.path);
-    setWorkspaceRoot(paths.data.workspace_root.path);
-    setShardMaxGb(String(paths.data.shard_max_gb || 100));
+    resetFrom(paths.data);
     setLoaded(true);
   }, [paths.data, loaded]);
+
+  // The panels are long and the Save sits in the page header: while
+  // something changed, a `SaveBar` keeps it at the screen's bottom too.
+  const dirty = loaded && paths.data != null && (
+    JSON.stringify(dirs) !== JSON.stringify(paths.data.model_dirs.map((d) => d.path))
+    || shardDir !== paths.data.shard_dir.path
+    || workspaceRoot !== paths.data.workspace_root.path
+    || shardMaxGb !== String(paths.data.shard_max_gb || 100)
+  );
 
   async function save() {
     setSaving(true);
@@ -270,6 +285,15 @@ export function ModelPaths() {
           </Panel>
         </div>
       )}
+      <SaveBar
+        className="mt-5 rounded-xl border"
+        dirty={dirty}
+        saving={saving}
+        saveLabel={t("paths.save")}
+        icon={<Save className="h-3.5 w-3.5" />}
+        onSave={() => void save()}
+        onDiscard={paths.data ? () => resetFrom(paths.data!) : undefined}
+      />
     </>
   );
 }

@@ -21,6 +21,10 @@ Pastas só de leitura, cada uma lida pelo que é: um repositório do Ollama, uma
 Um arquivo que outra máquina envia vai para uma das pastas de modelos inteiros: a primeira, ou a que você escolhe ao aceitar a oferta. Não existe mais pasta de fatias: a implantação serve cada faixa direto do modelo inteiro (fatias virtuais).
 :::
 
+:::note Salvar
+Enquanto algo mudou e não foi salvo, o **Salvar** fica também no rodapé da tela, com **Descartar alterações** ao lado.
+:::
+
 :::note Uma pasta que ainda não existe
 Salvar uma pasta que não existe cria a pasta, desde que o caminho seja absoluto. Um caminho que aponta para um arquivo é recusado.
 :::

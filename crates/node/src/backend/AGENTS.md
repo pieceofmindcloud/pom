@@ -1341,6 +1341,14 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 
 ## Defects noted
 
+- **The Dashboard of a joined network gets 401 on its deployments.** With a
+  network scope the panel sends no `Authorization` (`apps/frontend/src/lib/api.ts`,
+  the read goes "on the operator's session alone"), but `ConnectionAuth`
+  (`auth.rs`) takes only a person's (`User`) session, a control signature or the
+  connection key. `GET /api/ui/deployments` and `GET /api/ui/image-deployments`
+  answer `missing Authorization header`; `/api/ui/cluster` asks for no such
+  credential and works.
+
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or
   shared-state dependent, not traced. On 2026-12-10 it failed again in the full

@@ -1299,6 +1299,31 @@ fn announce_addresses(
 }
 
 impl PeerInfo {
+    /// Fills in the tunnel capability an announce left out although its
+    /// endpoint is up. Releases up to 1.0.5 omit it in the announce of a joined
+    /// network, and without it the admission probe never tried the tunnel, the
+    /// only way to a member behind NAT. Published endpoint addresses are the
+    /// evidence. A pinned address is published even if the endpoint failed to
+    /// bind; the cost there is a tunnel call that fails. This only opens a
+    /// path to ask; admission still needs the proof of the key.
+    pub(crate) fn infer_tunnel_capability(&mut self) {
+        let endpoint_is_up = !self.direct_only
+            && !self.endpoint_addrs.is_empty()
+            && self
+                .endpoint_id
+                .as_deref()
+                .and_then(crate::p2p::parse_endpoint_id)
+                .is_some();
+        let announced = self
+            .inference_frame_capabilities
+            .iter()
+            .any(|cap| cap == crate::p2p::TUNNEL_CAPABILITY);
+        if endpoint_is_up && !announced {
+            self.inference_frame_capabilities
+                .push(crate::p2p::TUNNEL_CAPABILITY.into());
+        }
+    }
+
     pub fn layer_range(&self) -> String {
         format!("{}-{}", self.start_layer, self.end_layer)
     }
@@ -1634,7 +1659,8 @@ pub struct Network {
     /// would send peers to dial a key that can never answer.
     /// Mutable through `&self` (mirrors `detached`) because it's known only
     /// after `Network` is already behind an `Arc` and shared.
-    p2p_tunnel_ready: AtomicBool,
+    /// Shared with every attached membership: one endpoint serves them all.
+    p2p_tunnel_ready: Arc<AtomicBool>,
     /// Is the `nextn` (MTP) draft head actually mounted in this node's engine?
     /// Only the inference server knows - it depends on the loaded GGUF, not
     /// on the configuration: a model without a `nextn` block, or any slice that is not
@@ -2144,6 +2170,10 @@ impl Network {
             },
         );
         attached.endpoint_id = self.endpoint_id.clone();
+        // The same endpoint answers for every network of this machine. With a
+        // flag of its own, never set, a membership did not announce the tunnel,
+        // and a member behind NAT was never admitted by the network it joined.
+        attached.p2p_tunnel_ready = self.p2p_tunnel_ready.clone();
         attached.set_tls(self.tls_enabled());
         attached.set_direct_only(self.direct_only.load(Ordering::Relaxed));
         if let Ok(name) = self.hostname.read() {
@@ -2200,7 +2230,7 @@ impl Network {
             routes: Arc::new(crate::route::RouteTable::new()),
             rtts: Arc::new(crate::route::RttTable::new()),
             endpoint_id: None,
-            p2p_tunnel_ready: AtomicBool::new(false),
+            p2p_tunnel_ready: Arc::new(AtomicBool::new(false)),
             mtp_ready: Arc::new(AtomicBool::new(false)),
             batching_ready: Arc::new(AtomicBool::new(false)),
             admission: None,
@@ -4260,6 +4290,7 @@ impl Network {
                     direct_only,
                     instance,
                 };
+                peer.infer_tunnel_capability();
 
                 self.remember_public_discovery_peer(&peer).await;
                 if !self.admit_peer(&peer).await {

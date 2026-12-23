@@ -1596,7 +1596,7 @@ fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
     else {
         return None;
     };
-    Some(PeerInfo {
+    let mut peer = PeerInfo {
         deploy_id,
         deployment_name,
         node_id: node_id.clone(),
@@ -1641,7 +1641,9 @@ fn peer_from_announce(message: P2PMessage) -> Option<PeerInfo> {
         lent,
         direct_only,
         instance,
-    })
+    };
+    peer.infer_tunnel_capability();
+    Some(peer)
 }
 
 /// One request that arrived through the tunnel, answered by one of this node's
@@ -2492,6 +2494,38 @@ mod tests {
     }
 
     use super::*;
+
+    /// What a 1.0.5 member behind NAT sends to the network it joined: an
+    /// endpoint with addresses and no tunnel capability. The receiver tries
+    /// the tunnel anyway, and only when there is an endpoint to dial.
+    #[tokio::test]
+    async fn an_announce_without_the_tunnel_capability_is_still_reached_by_tunnel() {
+        let net = crate::network::Network::testkit("me".into(), "pk".into(), vec![], None, None)
+            .await
+            .expect("UDP socket on an ephemeral port");
+        let announce = |id: Option<String>, addrs: Vec<String>, direct: bool| {
+            let mut value = serde_json::to_value(net.self_announce(None)).unwrap();
+            // The enum is tagged either inside or around its fields.
+            let fields = if value.get("node_id").is_some() {
+                &mut value
+            } else {
+                value.as_object_mut().unwrap().values_mut().next().unwrap()
+            };
+            fields["endpoint_id"] = serde_json::json!(id);
+            fields["endpoint_addrs"] = serde_json::json!(addrs);
+            fields["direct_only"] = serde_json::json!(direct);
+            peer_from_announce(serde_json::from_value(value).unwrap()).expect("an announce")
+        };
+        let id = Some(key(7).public().to_string());
+        let addrs = vec!["203.0.113.7:52777".to_string()];
+        let reachable =
+            |peer: &PeerInfo| crate::peer_client::TunnelPeer::from_peer(peer).is_some();
+
+        assert!(reachable(&announce(id.clone(), addrs.clone(), false)));
+        assert!(!reachable(&announce(id.clone(), vec![], false)));
+        assert!(!reachable(&announce(id, addrs.clone(), true)));
+        assert!(!reachable(&announce(None, addrs, false)));
+    }
 
     /// A signed announce carrying `lent` keeps it on the gossip path, and
     /// leaves it out of the wire while false (older nodes verify the same bytes).

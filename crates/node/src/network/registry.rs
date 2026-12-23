@@ -852,6 +852,30 @@ mod tests {
         }
     }
 
+    /// A joined network announces the tunnel as soon as the machine's endpoint
+    /// is up, whichever came first: it is how that network's admins reach a
+    /// member behind NAT to admit it.
+    #[tokio::test]
+    async fn a_membership_announces_the_machines_tunnel() {
+        let own = Network::testkit("me".into(), "me-pk".into(), vec![], None, None)
+            .await
+            .unwrap();
+        let announces = |network: &Network| match network.self_announce(None) {
+            crate::network::P2PMessage::Announce {
+                inference_frame_capabilities,
+                ..
+            } => inference_frame_capabilities
+                .iter()
+                .any(|cap| cap == crate::p2p::TUNNEL_CAPABILITY),
+            _ => panic!("not an announce"),
+        };
+        let before = own.attach();
+        assert!(!announces(&before));
+        own.set_p2p_tunnel_ready(true);
+        assert!(announces(&before));
+        assert!(announces(&own.attach()));
+    }
+
     #[test]
     fn the_endpoint_keeps_the_most_permissive_relay_policy() {
         use crate::config::RelayPolicy::{All, Members, None};

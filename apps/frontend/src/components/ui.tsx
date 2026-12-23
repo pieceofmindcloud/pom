@@ -955,6 +955,50 @@ export function ScrollX({
  * a phrase gets pulled out of the text flow and the sentence comes apart into
  * columns. Keeping the prose inside a single child makes that impossible.
  */
+/**
+ * The Save of a long form, kept in reach: while the form has unsaved changes
+ * it sticks to the bottom of the screen's scroll area, inside its panel, so
+ * a change made far below the panel's header is saved without scrolling back
+ * up to it. Draws nothing while nothing changed.
+ */
+export function SaveBar({
+  dirty,
+  saving = false,
+  saveLabel,
+  icon,
+  onSave,
+  onDiscard,
+}: {
+  dirty: boolean;
+  saving?: boolean;
+  saveLabel: string;
+  icon?: ReactNode;
+  onSave: () => void;
+  /** Puts the saved values back; without it no Discard is offered. */
+  onDiscard?: () => void;
+}) {
+  const { t } = useI18n();
+  if (!dirty) return null;
+  return (
+    <div
+      data-testid="save-bar"
+      role="region"
+      aria-label={t("common.unsavedChanges")}
+      className="sticky bottom-0 z-20 flex flex-wrap items-center justify-end gap-2 rounded-b-xl border-t border-iris/40 bg-surface/95 px-5 py-2.5 shadow-[0_-8px_24px_rgb(0_0_0/0.25)] backdrop-blur"
+    >
+      <span className="mr-auto text-xs text-muted">{t("common.unsavedChanges")}</span>
+      {onDiscard && (
+        <Button variant="ghost" disabled={saving} onClick={onDiscard}>
+          {t("common.discardChanges")}
+        </Button>
+      )}
+      <Button variant="primary" icon={icon} loading={saving} onClick={onSave}>
+        {saveLabel}
+      </Button>
+    </div>
+  );
+}
+
 export function Footnote({
   icon,
   children,

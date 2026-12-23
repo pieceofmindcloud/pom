@@ -166,7 +166,9 @@ Per-file list:
   the three answers and location; an authorized administrator may edit the whole
   block. Editing writes on the node, propagates the signed envelope to the peers and
   updates the public discovery. The editable block asks the questions of the
-  Networks screen's quick setup, in the same order and drawing, with the
+  Networks screen's quick setup, in the same order and drawing (its Save is
+  also a `SaveBar` at the screen's bottom while the draft differs from the
+  saved settings), with the
   components `../components/NetworkQuickSetup.tsx` exports (`SetupSection`,
   `DiscoveryChoices`, `InfoFields`, `AccessFields`, `ConnectionsChoices`,
   then `LocationEditor`): who sees it (private, hidden - listed on the LAN -,

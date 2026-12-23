@@ -72,8 +72,12 @@ Arraste o fundo pontilhado para levar o mapa a qualquer lugar, além de qualquer
 O **Console do cluster**, embaixo, abre para cima com os logs de processo e dos motores das máquinas, ao vivo. Não precisa de plugin; ligue a coleta nas Preferências administrativas. O plugin de Logs guarda o histórico em Logs de implantação.
 :::
 
+:::note Uma máquina em várias redes
+Uma máquina que entrou em outras redes mostra uma linha **Rede** abaixo da barra de números, com um botão por rede. Escolha uma para ver o Painel dela; o Painel de outra rede é só leitura, porque esta máquina trabalha para ela, mas não é admin dela.
+:::
+
 :::warn Os outros perfis veem menos
-Um worker ou um visitante vê só o Fluxo, com o modelo, a fatia e as requisições desta máquina. A visão Detalhes, Adicionar e Desimplantar são do administrador, e o nó recusa essas ações a qualquer outro, mostre a tela o que mostrar.
+Um worker ou um visitante vê só o Fluxo, com o modelo, a fatia e as requisições desta máquina. Um modelo que esta máquina não serve aparece na barra do mapa só quando o admin abre as implantações da rede ao papel dela; as outras máquinas dessa implantação aparecem então pelo nome, pelas camadas e por estarem prontas ou não, porque o hardware delas é compartilhado só com os admins da rede, e uma mudança que o admin salva (privacidade, quem vê as implantações, se os workers podem usar os modelos) aparece aqui em poucos segundos. A visão Detalhes, Adicionar e Desimplantar são do administrador, e o nó recusa essas ações a qualquer outro, mostre a tela o que mostrar.
 :::
 
 :::deep docs/subsystems/web-ui.md

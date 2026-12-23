@@ -701,12 +701,14 @@ cloudTotals.vram,Total VRAM,VRAM total
 cluster.peerCount,"{count, plural, one {{count} node} other {{count} nodes}}","{count, plural, one {{count} nó} other {{count} nós}}"
 common.cancel,Cancel,Cancelar
 common.close,Close,Fechar
+common.discardChanges,Discard changes,Descartar alterações
 common.dismiss,Dismiss,Fechar aviso
 common.loadFailed,Could not load,Não deu para carregar
 common.next,Next,Próxima
 common.previous,Previous,Anterior
 common.retry,Retry,Tentar de novo
 common.serverDetails,The node returned details in an unsupported language.,O nó retornou detalhes em um idioma não suportado.
+common.unsavedChanges,Unsaved changes,Alterações não salvas
 common.viewWarningFor,View warning for {label},Ver aviso para {label}
 common.warningFor,Warning for {label},Aviso para {label}
 common.whatIs,What is {label},O que é {label}

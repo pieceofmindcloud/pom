@@ -35,6 +35,7 @@ import {
   PageHeader,
   Panel,
   PanelHeader,
+  SaveBar,
   Skeleton,
 } from "../components/ui";
 import { api } from "../lib/api";
@@ -498,6 +499,9 @@ function NetworkInfoPanel({
   // The pairing window acts on the saved settings: it shows while the
   // network is saved as private, whatever the draft says.
   const savedPrivate = info?.network.listing === "private";
+  // The form is long (five or six questions): its Save also follows the
+  // screen's bottom while something changed (`SaveBar`).
+  const dirty = editable && info != null && JSON.stringify(draft) !== JSON.stringify(info.network);
   return (
     <Panel>
       <PanelHeader
@@ -555,6 +559,14 @@ function NetworkInfoPanel({
         </dl>
       )}
       {info?.network.listing === "public" && <Footnote className="border-t border-line px-5 py-3" icon={<Radio className="h-3.5 w-3.5" />}>{t("network.publicInfoPropagation")}</Footnote>}
+      <SaveBar
+        dirty={dirty}
+        saving={saving}
+        saveLabel={t("network.infoSave")}
+        icon={<Save className="h-3.5 w-3.5" />}
+        onSave={onSave}
+        onDiscard={info ? () => onChange(info.network) : undefined}
+      />
     </Panel>
   );
 }

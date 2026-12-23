@@ -22,7 +22,7 @@ A file another machine sends lands in one of the full model folders: the first o
 :::
 
 :::note Saving
-While something is changed and not saved, **Save** also stays at the bottom of the screen, with **Discard changes** beside it.
+As soon as something changes, **Save** appears at the bottom of the screen, with **Discard changes** beside it.
 :::
 
 :::note A folder that does not exist yet

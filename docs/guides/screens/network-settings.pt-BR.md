@@ -27,7 +27,7 @@ Numa rede pública, a localização num mapa, que o diretório usa para a distâ
 :::
 
 :::note Salvar
-O formulário é longo, então enquanto algo mudou e não foi salvo o **Salvar detalhes da rede** fica também no rodapé da tela, com **Descartar alterações** ao lado. A medição de trabalho de GPU faz o mesmo com o seu Salvar.
+Assim que algo muda, o **Salvar detalhes da rede** aparece no rodapé da tela e fica lá enquanto você rola, com **Descartar alterações** ao lado; ele sai quando a mudança é salva ou descartada. A medição de trabalho de GPU salva do mesmo jeito.
 :::
 
 :::cards

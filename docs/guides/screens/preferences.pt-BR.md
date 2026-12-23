@@ -25,7 +25,7 @@ A política de temperatura da GPU para as implantações.
 :::
 
 :::note Salvar
-Enquanto um painel tem uma mudança ainda não salva, o Salvar dele fica também no rodapé da tela, com **Descartar alterações** ao lado.
+Um painel com formulário não tem Salvar até algo mudar: o Salvar dele aparece então no rodapé da tela, com **Descartar alterações** ao lado.
 :::
 
 :::warn A senha não é a chave de conexão

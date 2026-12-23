@@ -1,19 +1,26 @@
 /**
- * My Machine's networks panel (plan task 6.5): for each network this machine
- * joined, the disk limit for the models it brings (worker and validators),
- * the delegation of this machine's management to the one network it works
- * for, and the credit it holds there, with a total. Saved through `PUT /api/ui/memberships/{id}`, applied by the node at
- * once. Earnings as a worker are not recorded on this machine yet: shown as
- * unknown, never as zero.
+ * The networks this machine joined besides its own (plan task 6.5), in two
+ * pieces:
+ * - `MembershipsPanel`: the list on the Joined networks screen
+ *   (`/config/networks`), one row per network with its role, state and
+ *   credit, each opening that network's page, and the credit total;
+ * - `MembershipSettings`: on that network's page (`routes/JoinedNetwork.tsx`),
+ *   what it may use on this machine - the disk limit for the models it brings
+ *   (worker and validators) and, for the one network this machine works for,
+ *   the delegation of its management - with the credit held there. Saved
+ *   through `PUT /api/ui/memberships/{id}`, applied by the node at once, with
+ *   the settings screens' `SaveBar`. Earnings as a worker are not recorded on
+ *   this machine yet: shown as unknown, never as zero.
  */
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { ChevronRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../i18n/provider";
 import { api } from "../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import { Button, Panel, PanelHeader } from "./ui";
-import { NetworkJournalDialog } from "./NetworkJournal";
+import { Panel, PanelHeader, SaveBar } from "./ui";
 
 const GIB = 1024 ** 3;
 
@@ -32,18 +39,36 @@ function gib(bytes?: number): string {
   return bytes == null ? "" : String(Math.round((bytes / GIB) * 10) / 10);
 }
 
-function MembershipRow({ membership }: { membership: RemoteMembershipView }) {
+/** The role a membership's row and page name: a validator is a worker that serves no slice. */
+export function membershipRole(membership: RemoteMembershipView): string {
+  return membership.validator ? "validator" : membership.role;
+}
+
+function CreditFacts({ membership }: { membership: RemoteMembershipView }) {
+  const { t } = useI18n();
+  const balance = membership.credit.balance_micro;
+  return (
+    <dl className="grid grid-cols-3 gap-2 text-xs">
+      <div><dt className="text-muted">{t("myMachine.creditBalance")}</dt><dd className="text-fg">{balance == null ? "-" : credit(balance)}</dd></div>
+      <div><dt className="text-muted">{t("myMachine.creditSpent")}</dt><dd className="text-fg">{credit(membership.credit.spent_micro)}</dd></div>
+      <div><dt className="text-muted">{t("myMachine.earnings")}</dt><dd className="text-fg">{membership.earnings_micro == null ? t("myMachine.earningsUnknown") : credit(membership.earnings_micro)}</dd></div>
+    </dl>
+  );
+}
+
+/** What a joined network may use on this machine, edited on its own page. */
+export function MembershipSettings({ membership }: { membership: RemoteMembershipView }) {
   const { t } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
   const [disk, setDisk] = useState(gib(membership.quotas.disk_bytes));
   const [delegated, setDelegated] = useState(membership.delegated);
   const [saving, setSaving] = useState(false);
-  const [timeline, setTimeline] = useState(false);
-  useEffect(() => {
+  const reset = () => {
     setDisk(gib(membership.quotas.disk_bytes));
     setDelegated(membership.delegated);
-  }, [membership.quotas.disk_bytes, membership.delegated]);
+  };
+  useEffect(reset, [membership.quotas.disk_bytes, membership.delegated]); // eslint-disable-line react-hooks/exhaustive-deps
   // Disk limits apply to whatever brings models here (the worker and
   // validators); delegation only to the one network this machine works for.
   const worker = membership.role === "worker";
@@ -67,42 +92,26 @@ function MembershipRow({ membership }: { membership: RemoteMembershipView }) {
     }
   };
 
-  const balance = membership.credit.balance_micro;
   return (
-    <li data-testid={`membership-${membership.network_id}`} className="grid gap-3 border-t border-line px-5 py-4 first:border-t-0">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <p className="text-sm font-semibold text-fg">{membership.label}</p>
-        <div className="flex items-center gap-2">
-          <p className="text-xs text-muted">{t(`memberships.role.${membership.validator ? "validator" : membership.role}`)}{membership.serving ? ` · ${t("memberships.serving")}` : ""} · {t(`memberships.state.${membership.state}`)}</p>
-          <Button size="sm" variant="ghost" data-testid={`membership-timeline-${membership.network_id}`} onClick={() => setTimeline(true)}>{t("networkJournal.open")}</Button>
-        </div>
+    <Panel data-testid={`membership-${membership.network_id}`}>
+      <PanelHeader title={t("joined.machineTitle")} subtitle={t("joined.machineSubtitle")} />
+      <div className="grid gap-4 px-5 py-4">
+        {worker && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="grid gap-1 text-xs text-muted">
+              {t("myMachine.quotaDisk")}
+              <input data-testid={`quota-disk-${membership.network_id}`} inputMode="decimal" value={disk} placeholder={t("myMachine.quotaNone")} onChange={(e) => setDisk(e.target.value)} className="h-8 rounded-md border border-line bg-raised px-2 text-sm text-fg" />
+            </label>
+            {membership.serving && <label className="flex items-center gap-2 text-xs text-fg sm:col-span-2">
+              <input type="checkbox" data-testid={`delegated-${membership.network_id}`} checked={delegated} onChange={(e) => setDelegated(e.target.checked)} />
+              {t("myMachine.membershipDelegated")}
+            </label>}
+          </div>
+        )}
+        <CreditFacts membership={membership} />
       </div>
-      {timeline && <NetworkJournalDialog networkId={membership.network_id} name={membership.label} onClose={() => setTimeline(false)} />}
-      {worker && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="grid gap-1 text-xs text-muted">
-            {t("myMachine.quotaDisk")}
-            <input data-testid={`quota-disk-${membership.network_id}`} inputMode="decimal" value={disk} placeholder={t("myMachine.quotaNone")} onChange={(e) => setDisk(e.target.value)} className="h-8 rounded-md border border-line bg-raised px-2 text-sm text-fg" />
-          </label>
-          {membership.serving && <label className="flex items-center gap-2 text-xs text-fg sm:col-span-2">
-            <input type="checkbox" data-testid={`delegated-${membership.network_id}`} checked={delegated} onChange={(e) => setDelegated(e.target.checked)} />
-            {t("myMachine.membershipDelegated")}
-          </label>}
-        </div>
-      )}
-      <dl className="grid grid-cols-3 gap-2 text-xs">
-        <div><dt className="text-muted">{t("myMachine.creditBalance")}</dt><dd className="text-fg">{balance == null ? "-" : credit(balance)}</dd></div>
-        <div><dt className="text-muted">{t("myMachine.creditSpent")}</dt><dd className="text-fg">{credit(membership.credit.spent_micro)}</dd></div>
-        <div><dt className="text-muted">{t("myMachine.earnings")}</dt><dd className="text-fg">{membership.earnings_micro == null ? t("myMachine.earningsUnknown") : credit(membership.earnings_micro)}</dd></div>
-      </dl>
-      {worker && (
-        <div>
-          <Button size="sm" variant="primary" disabled={!changed} loading={saving} data-testid={`membership-save-${membership.network_id}`} onClick={() => void save()}>
-            {t("myMachine.membershipSave")}
-          </Button>
-        </div>
-      )}
-    </li>
+      <SaveBar dirty={worker && changed} saving={saving} saveLabel={t("myMachine.membershipSave")} onSave={() => void save()} onDiscard={reset} />
+    </Panel>
   );
 }
 
@@ -120,7 +129,24 @@ export function MembershipsPanel() {
         subtitle={t(memberships.data?.worker_network_id ? "myMachine.membershipsSubtitleWorking" : "myMachine.membershipsSubtitle")}
       />
       <ul>
-        {remote.map((m) => <MembershipRow key={m.network_id} membership={m} />)}
+        {remote.map((m) => (
+          <li key={m.network_id} className="border-t border-line first:border-t-0">
+            <Link
+              to={`/config/networks/${encodeURIComponent(m.network_id)}`}
+              data-testid={`membership-link-${m.network_id}`}
+              className="grid gap-2 px-5 py-4 transition-colors hover:bg-fg/5"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <p className="text-sm font-semibold text-fg">{m.label}</p>
+                <p className="flex items-center gap-1 text-xs text-muted">
+                  {t(`memberships.role.${membershipRole(m)}`)}{m.serving ? ` · ${t("memberships.serving")}` : ""} · {t(`memberships.state.${m.state}`)}
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </p>
+              </div>
+              <CreditFacts membership={m} />
+            </Link>
+          </li>
+        ))}
       </ul>
       <p data-testid="memberships-total" className="border-t border-line px-5 py-3 text-xs text-muted">
         {t("myMachine.creditTotal", { balance: credit(balance), spent: credit(spent) })}

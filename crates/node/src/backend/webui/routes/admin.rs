@@ -92,6 +92,7 @@ pub(super) fn routes() -> Router<GatewayState> {
             axum::routing::put(update_membership).delete(delete_membership),
         )
         .route("/api/ui/memberships/:id/unload", post(unload_membership))
+        .route("/api/ui/memberships/:id/network", get(membership_network))
         .route(
             "/api/ui/memberships/notices",
             get(crate::network_journal::notices),

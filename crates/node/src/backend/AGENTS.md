@@ -595,7 +595,10 @@ boundary.
   "Membership feed".
 - `webui/memberships_ui.rs` - the local operator's memberships routes
   (plan task 6.1): list with link state and credit, `PUT` quotas and
-  delegation (applied to running contexts), `DELETE` to leave.
+  delegation (applied to running contexts), `DELETE` to leave, and
+  `GET /api/ui/memberships/{id}/network` (`joined_network_view`): what a
+  joined network's principal published and what its rules give this role,
+  from the settings stored off the feed, no key.
 - `webui/membership.rs` - membership at run time (network key identity
   spec, 4.5). Every admin holds the admission list in the shared database
   (`webui/network_sync.rs`) and decides on it itself (`apply_decision`,

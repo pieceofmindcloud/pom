@@ -2,6 +2,7 @@
  * Local preferences of this node: administrative boundary, TLS between nodes,
  * thermal protection and optional credential for the Hugging Face provider.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import { Ban, KeyRound, Lock, MessagesSquare, ScrollText, ShieldCheck, Thermometer, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -496,6 +497,7 @@ export function Preferences({ administrative = false }: { administrative?: boole
         title={t(administrative ? "preferences.adminTitle" : "preferences.title")}
         subtitle={t(administrative ? "preferences.adminSubtitle" : "preferences.subtitle")}
       />
+      <SettingsScope kind={administrative ? "own" : "machine"} />
       <div className="space-y-5">
         {administrative ? <>
           <QuicPanel enabled={quicEnabled} authority={node.data?.quic_authority ?? false} busy={quicSaving} onToggle={(next) => void toggleQuic(next)} />

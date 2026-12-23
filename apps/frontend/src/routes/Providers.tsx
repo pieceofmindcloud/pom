@@ -6,6 +6,7 @@
  * logged (`crates/node/src/providers`, `/api/ui/providers`). A saved key is
  * never shown again, only its last four characters.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, ErrorState, Input, PageHeader, Panel, Skeleton } from "../components/ui";
@@ -106,6 +107,7 @@ export function Providers() {
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5 p-5">
       <PageHeader title={t("providers.title")} subtitle={t("providers.subtitle")} />
+      <SettingsScope kind="machine" />
       {list.isLoading ? (
         <Panel><div className="p-5"><Skeleton className="h-10" /></div></Panel>
       ) : list.isError ? (

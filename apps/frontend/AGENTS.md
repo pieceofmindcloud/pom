@@ -181,8 +181,11 @@ a choice.
   alias `/logs/statistics` still redirects to `/statistics`.
 - `/documentation` -> Documentation (full-bleed, two tabs, each with its search: the guides for people (markdown under `docs/guides/` and `docs/human/`, rendered by `src/guides/`) and the repository's living markdown embedded by `scripts/build-docs.mjs`; see `src/routes/AGENTS.md` and `src/guides/AGENTS.md`). On mobile the sidebar takes the whole screen and the reader disappears until an explicit selection or a deep link; selecting opens the reader with a Back button at the top, which only closes the mobile view (the selection in `?doc=`/`?guide=` remains).
 - `/config/network` -> NetworkSettings; the main My Network section also gathers
-  `/config/network/participants`, `/config/administration` (Administrators),
-  and `/config/keys/api`. There is no Sharing or trust root screen: the
+  `/config/network/participants`, `/config/administration` (Administrators)
+  and the connection key: the own network's pages. This machine gathers
+  `/config/my-machine`, `/config/networks` (the joined networks, each at
+  `/config/networks/:networkId`, `routes/JoinedNetwork.tsx`) and
+  `/config/keys/api`. There is no Sharing or trust root screen: the
   network is its principal's key, and the Networks screen's Share exports
   the network's signed card.
 - `/plugins` -> Plugins, lists every plugin in the catalog, active or not, with

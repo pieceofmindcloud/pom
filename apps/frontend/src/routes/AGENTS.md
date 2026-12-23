@@ -218,9 +218,11 @@ Per-file list:
   work metering at run time (principal only, read-only for others, hidden on a
   visitor).
 - `MyMachine.tsx` machine backup: on the own network's principal (`own_network`) it mounts `components/MachineBackup.tsx` `MachineBackupPanel` below the memberships.
-- `MyMachine.tsx` admin delegation: on a worker, a panel shows whether the
-  machine delegated its management to the admins (`node.admin_delegated`) and
-  gives or withdraws it (`POST /api/ui/network/admin-delegation`).
+- `MyMachine.tsx` admin delegation: on a worker of the own network, a panel
+  titled with that network's name shows whether the machine delegated its
+  management to its admins (`node.admin_delegated`) and gives or withdraws it
+  (`POST /api/ui/network/admin-delegation`); a joined network's delegation is
+  on that network's page.
 - `Plugins.tsx` cluster management: every action of a card stays on this
   machine. On an admin with delegated workers in sight (`lib/pluginCluster.ts`
   `clusterMachines`), a banner says how many it manages, and each card with a
@@ -317,11 +319,20 @@ Per-file list:
   catalog does not publish that target, the screen shows no release rather than
   suggesting one for another platform.
 - `MyMachine.tsx` other networks (plan task 6.5): with memberships it mounts
-  `components/MembershipsPanel.tsx` - per joined network the disk limit
-  (worker and validator memberships), the delegation checkbox (only the
-  serving worker membership), both saved with `PUT /api/ui/memberships/{id}`,
-  the credit left and spent there and a total; earnings show "not recorded
-  here". Tests in `components/MembershipsPanel.test.tsx`. While the machine
+  `components/MembershipsPanel.tsx`, the joined networks list, each row
+  opening that network's page; earnings show "not recorded here". Tests in
+  `components/MembershipsPanel.test.tsx`.
+- `JoinedNetwork.tsx` - `JoinedNetworks` (`/config/networks`, Settings >
+  This machine, every profile) lists the joined networks, or says there is
+  none with a link to the Networks screen; `JoinedNetwork`
+  (`/config/networks/:networkId`) is one of them: this machine's link there
+  (role, state, peers, served model, join date), what its rules give this
+  role (`Grant` rows: models, deployments, the Chat for a visitor, metering,
+  payments) and what its principal published, from `useJoinedNetwork`
+  (`GET /api/ui/memberships/{id}/network`), then `MembershipSettings` (disk
+  limit and delegation with a `SaveBar`, credit), Timeline and "Open its
+  Dashboard" (`/?network=`). Read-only but for that editor. Tests in
+  `JoinedNetwork.test.tsx` (with `components/SettingsScope.tsx`). While the machine
   works for another network, `components/DeployTabs.tsx` shows a notice in
   place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
   second confirmation before a worker join unloads the own slice.

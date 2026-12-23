@@ -9,6 +9,7 @@
  * (`crates/node/src/payments/runtime.rs`). See
  * `docs/superpowers/specs/2026-11-09-visitor-charging-design.md`.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import { Check, Coins, Plus, Save, Trash2, Wallet, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -164,6 +165,7 @@ export function Payments() {
         subtitle={t("payments.subtitle")}
         actions={<Badge tone={data.enabled ? "aqua" : "neutral"}>{data.enabled ? t("payments.on") : t("payments.off")}</Badge>}
       />
+      <SettingsScope kind="own" />
       <Panel>
         <PanelHeader title={t("payments.settings")} subtitle={t("payments.settingsHint")} />
         <div className="grid gap-3 px-4 pb-4">

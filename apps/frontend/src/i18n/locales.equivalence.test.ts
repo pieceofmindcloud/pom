@@ -17,6 +17,17 @@ const dump = reference as ReferenceDump;
 // The dump is the frozen pre-ICU baseline. Keep intentional product-copy
 // revisions here rather than rewriting the generated 1.8 MB single-line file.
 const copyUpdates: Record<string, string> = {
+  // A machine in several networks: each settings screen says which network it governs.
+  "en:network.subtitle": "What this network publishes about itself, who may join it and how its machines connect.",
+  "pt-BR:network.subtitle": "O que esta rede publica sobre si, quem pode entrar nela e como as máquinas dela se conectam.",
+  "en:keys.connectionSubtitle": "The operator credential of this network: the same string on every machine of it.",
+  "pt-BR:keys.connectionSubtitle": "A credencial de operador desta rede: a mesma string em todas as máquinas dela.",
+  "en:keys.tokenSubtitle": "One token per harness. A token works on this machine only and reaches the models of your network and of every network it joined. Every request made with a token is attributed to it on the Logs screen.",
+  "pt-BR:keys.tokenSubtitle": "Um token por harness. O token funciona só nesta máquina e alcança os modelos da sua rede e de todas as redes em que ela entrou. Toda requisição com token fica atribuída a ele na tela de Logs.",
+  "en:myMachine.membershipsTitle": "Joined networks",
+  "pt-BR:myMachine.membershipsTitle": "Redes em que entrou",
+  "en:myMachine.membershipsSubtitle": "Each network this machine joined besides its own, with the credit it holds there. Open one to see its rules and what it may use here.",
+  "pt-BR:myMachine.membershipsSubtitle": "Cada rede em que esta máquina entrou além da sua, com o crédito que ela tem lá. Abra uma para ver as regras dela e o que ela pode usar aqui.",
   // The network is its principal's key; what another machine imports is the network's card.
   "en:network.trustDocument": "Network card",
   "pt-BR:network.trustDocument": "Cartão da rede",
@@ -190,7 +201,9 @@ const removed = (key: string) =>
   /^network\.(clusterVersion(Current|Eyebrow|NewerOn|NoChange|Outdated|Subtitle|Sync|SyncFailed|Synced|Title)|sharingSubtitle|sharingTitle|shareSubtitle)$/.test(key) ||
   /^(nav\.(sharing|trustAnchor|trustMachine)|sidebar\.leaveNetworkDescription)$/.test(key) ||
   // The slice folder left the Storage screen with virtual slices.
-  /^paths\.(maxShardGb|maxShardGbHint|received|shardDetail|shardFolder|defaultHint|usageAria|usedOf)$/.test(key);
+  /^paths\.(maxShardGb|maxShardGbHint|received|shardDetail|shardFolder|defaultHint|usageAria|usedOf)$/.test(key) ||
+  // The API keys screen's subtitle is `keys.tokenSubtitle`; this one was drawn nowhere.
+  key === "keys.inferenceSubtitle";
 const moved = (key: string) =>
   key.startsWith("chat.telemetry.") || MOVED_TO_PLUGINS.has(key) || removed(key);
 

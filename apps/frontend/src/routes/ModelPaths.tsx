@@ -6,6 +6,7 @@
  * place a peer is allowed to pull a file from. Saying so on the screen keeps
  * the second field from looking like one more entry in the first list.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import { AnimatePresence, motion } from "framer-motion";
 import { FolderTree, Lock, Plus, RefreshCw, RotateCcw, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -129,6 +130,7 @@ export function ModelPaths() {
           </>
         }
       />
+      <SettingsScope kind="machine" />
 
       {paths.isError && <ErrorState error={paths.error} onRetry={() => void paths.refetch()} />}
       {paths.isLoading && <Skeleton className="h-64 w-full" />}

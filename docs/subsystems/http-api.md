@@ -1145,6 +1145,16 @@ delegated?}`, saves `pom.json` and copies quotas and delegation into the
 running membership context at once (`404 not_a_member`; delegation on
 anything but the worker membership is `409 not_the_worker_network`). `DELETE /api/ui/memberships/{id}` leaves it, as
 `POST /api/ui/network/leave`; the own network's id gets `409 own_network`.
+`GET /api/ui/memberships/{id}/network` (`membership_network`) answers what a
+joined network's principal published and what its rules give this machine's
+role there, read from the settings the principal pushed over the membership
+feed (`memberships.remote[i].network`): `{network_id, name, organization,
+description, rules, channels, listing, admission, connections, city,
+country_name, role, validator, sees_all_deployments, may_use_models,
+chat_open_to_visitors, metering, payments}` (`404 not_a_member`). It carries
+no key; `sees_all_deployments` is `network_view::sees_all` for the role and
+`may_use_models` is a visitor, or `workers_consume` for a worker. With the
+principal out of sight it is the last copy pushed.
 A download a membership's admin starts is tagged with that network
 (`networks/<id>/files.json`, `memberships::tag_file_in`) and refused past its
 `quotas.disk_bytes` (`409 membership_quota_exceeded`; files no longer on disk

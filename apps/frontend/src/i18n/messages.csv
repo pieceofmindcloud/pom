@@ -1867,6 +1867,43 @@ jobs.sliceModel,Slice a model,Fatiar um modelo
 jobs.started,started,começou
 jobs.subtitle,"Progress belongs to the node, not the browser: reloading or closing this tab does not interrupt the work.","O progresso é do nó, não do navegador: recarregar a página não perde nada, e fechar a aba não interrompe nada."
 jobs.title,Slicing in progress,Fatiamentos em andamento
+joined.aboutSubtitle,As its principal published it.,Como o principal dela publicou.
+joined.aboutTitle,About the network,Sobre a rede
+joined.admission,Admission,Entrada
+joined.channels,Channels,Canais
+joined.connections,Connections,Conexões
+joined.dashboard,Open its Dashboard,Abrir o Dashboard dela
+joined.description,Description,Descrição
+joined.findNetworks,Find networks,Procurar redes
+joined.grant.allDeployments,Sees every deployment of the network,Vê todas as implantações da rede
+joined.grant.chat,May use the network Chat,Pode usar o Chat da rede
+joined.grant.metering,GPU work is metered,O trabalho de GPU é medido
+joined.grant.models,May use the network's models,Pode usar os modelos da rede
+joined.grant.noChat,The network Chat is closed to visitors,O Chat da rede é fechado para visitantes
+joined.grant.noMetering,GPU work is not metered,O trabalho de GPU não é medido
+joined.grant.noModels,May not use the network's models: workers there only serve,Não pode usar os modelos da rede: lá os workers só servem
+joined.grant.noPayments,Using it costs nothing,Usar não custa nada
+joined.grant.ownDeployments,Sees only the deployments it serves a part of,Vê só as implantações de que serve uma parte
+joined.grant.payments,Visitors pay for what they use,Visitantes pagam pelo que usam
+joined.linkTitle,This machine there,Esta máquina lá
+joined.listSubtitle,The networks this machine joined besides its own. Each one's settings are its principal's.,As redes em que esta máquina entrou além da sua. As configurações de cada uma são do principal dela.
+joined.listing,Listing,Listagem
+joined.loaded,Serving,Servindo
+joined.location,Location,Local
+joined.machineSubtitle,"Limits this machine sets for that network, applied at once, and the credit it holds there.","Limites que esta máquina define para essa rede, aplicados na hora, e o crédito que ela tem lá."
+joined.machineTitle,What it may use here,O que ela pode usar aqui
+joined.none,This machine joined no other network,Esta máquina não entrou em outra rede
+joined.noneDetail,Networks you join from the Networks screen are listed here.,As redes em que você entrar pela tela Redes aparecem aqui.
+joined.notAMember,This machine is not in that network,Esta máquina não está nessa rede
+joined.notAMemberDetail,"It may have left it, or the network ended its membership.","Ela pode ter saído, ou a rede encerrou a participação dela."
+joined.peers,Machines in sight,Máquinas à vista
+joined.role,Role,Papel
+joined.rules,Rules,Regras
+joined.rulesSubtitle,Decided by that network's admins for this machine's role.,Decidido pelos admins dessa rede para o papel desta máquina.
+joined.rulesTitle,What its rules give this machine,O que as regras dela dão a esta máquina
+joined.since,Joined on,Entrou em
+joined.state,Link,Ligação
+joined.subtitle,A network this machine joined.,Uma rede em que esta máquina entrou.
 keys.actions,Actions,Ações
 keys.active,active,ativo
 keys.adminAccess,Administration routes (/admin/*) and cluster configuration on this node and its peers.,As rotas de administração (/admin/*) e de configuração de cluster deste nó e dos peers.
@@ -1877,7 +1914,7 @@ keys.clusterKey,This cluster''s key,Chave deste cluster
 keys.clusterKeySubtitle,Paste it into a new machine''s setup screen to let it join the network.,Cole-a na tela de configuração de uma máquina nova para ela entrar na rede.
 keys.connectionKey,connection key,chave de conexão
 keys.connectionOnly,"Until a token exists, the cluster connection key is the only credential that opens the /v1 routes.","Enquanto não houver token, a chave de conexão do cluster é a única credencial que abre as rotas /v1."
-keys.connectionSubtitle,The cluster operator credential: the same string on every machine.,A credencial de operador do cluster: a mesma string em todas as máquinas.
+keys.connectionSubtitle,The operator credential of this network: the same string on every machine of it.,A credencial de operador desta rede: a mesma string em todas as máquinas dela.
 keys.connectionTitle,Connection keys,Chaves de conexão
 keys.copy,Copy {label},Copiar {label}
 keys.create,Create token,Criar token
@@ -1903,7 +1940,6 @@ keys.inferenceEmptyDetail,Generate a key to talk to models available on the netw
 keys.inferenceLabel,Inference,Inferência
 keys.inferenceNewToken,Replace API key,Trocar API key
 keys.inferenceSingle,One active key for this node.,Uma chave ativa para este nó.
-keys.inferenceSubtitle,Use this key to talk to models available on the network. This view keeps one active key for this node.,Use esta chave para conversar com os modelos disponíveis na rede. Esta tela mantém uma chave ativa para este nó.
 keys.inferenceTitle,Your Inference API key,Sua API key de inferência
 keys.issuedCopied,Copied,Copiado
 keys.issuedDetail,"This is the only time this token is shown. This node keeps only its hash and the start and end you see in the list, so copy it now and store it somewhere safe.","Esta é a única vez que este token aparece. Este nó guarda só o hash dele e o começo e o fim que você vê na lista, então copie agora e guarde num lugar seguro."
@@ -1943,7 +1979,7 @@ keys.status,Status,Status
 keys.title,API keys,API keys
 keys.tokenCount,"{count}{count, plural, =1 { token} other { tokens}}","{count}{count, plural, =1 { token} other { tokens}}"
 keys.tokenLabel,token {label},token {label}
-keys.tokenSubtitle,One token per node or harness. Every request made with a token is attributed to it on the Logs screen.,Um token por nó ou harness. Toda requisição com token fica atribuída a ele na tela de Logs.
+keys.tokenSubtitle,One token per harness. A token works on this machine only and reaches the models of your network and of every network it joined. Every request made with a token is attributed to it on the Logs screen.,Um token por harness. O token funciona só nesta máquina e alcança os modelos da sua rede e de todas as redes em que ela entrou. Toda requisição com token fica atribuída a ele na tela de Logs.
 keys.tokenValue,Token,Token
 keys.tokensCoexist,Tokens coexist: creating one does not revoke earlier tokens.,Tokens convivem: criar um novo não revoga os anteriores.
 keys.trackingId,Tracking ID,ID de rastreio
@@ -2134,6 +2170,7 @@ mcpServers.url,Server URL,URL do servidor
 memberships.leave,Leave,Sair
 memberships.leaveDetail,This machine stops serving that network and its slice there is unloaded. Your own network and the other networks keep running. Joining again needs a new approval.,Esta máquina deixa de servir essa rede e a fatia dela é descarregada. A sua rede e as outras redes continuam. Entrar de novo exige uma nova aprovação.
 memberships.leaveTitle,Leave {name}?,Sair de {name}?
+memberships.openPage,Open this network's settings,Abrir as configurações desta rede
 memberships.ownNetwork,My network,Minha rede
 memberships.peers,"{count, plural, one {# machine} other {# machines}}","{count, plural, one {# máquina} other {# máquinas}}"
 memberships.role.admin,Admin,Admin
@@ -2262,7 +2299,7 @@ myMachine.creditTotal,"Total across networks: {balance} left, {spent} spent.","T
 "myMachine.delegationOff","Not delegated: only you download models and manage plugins on this machine.","Não delegada: só você baixa modelos e gerencia plugins nesta máquina."
 "myMachine.delegationOn","Delegated: the network's admins may download models, send files and manage plugins on this machine.","Delegada: os admins da rede podem baixar modelos, enviar arquivos e gerenciar plugins nesta máquina."
 "myMachine.delegationSaveFailed","Could not change the delegation","Não foi possível alterar a delegação"
-"myMachine.delegationTitle","Admin delegation","Delegação aos admins"
+myMachine.delegationTitle,Admin delegation in {name},Delegação aos admins em {name}
 "myMachine.delegationWithdraw","Withdraw delegation","Retirar delegação"
 "myMachine.delegationWithdrawn","Delegation withdrawn","Delegação retirada"
 myMachine.earnings,Earned,Ganho
@@ -2280,9 +2317,9 @@ myMachine.membershipDelegated,Let this network's admins manage this machine,Deix
 myMachine.membershipSave,Save,Salvar
 myMachine.membershipSaveFailed,Could not save the network's limits,Não deu para salvar os limites da rede
 myMachine.membershipSaved,{name} updated,{name} atualizada
-myMachine.membershipsSubtitle,"What each network this machine joined may use here, and the credit it holds there.","O que cada rede em que esta máquina entrou pode usar aqui, e o crédito que ela tem lá."
+myMachine.membershipsSubtitle,"Each network this machine joined besides its own, with the credit it holds there. Open one to see its rules and what it may use here.","Cada rede em que esta máquina entrou além da sua, com o crédito que ela tem lá. Abra uma para ver as regras dela e o que ela pode usar aqui."
 myMachine.membershipsSubtitleWorking,This machine works for one of these networks: your own network serves no model until you leave it.,Esta máquina trabalha para uma destas redes: a sua rede não serve modelo até você sair dela.
-myMachine.membershipsTitle,Other networks,Outras redes
+myMachine.membershipsTitle,Joined networks,Redes em que entrou
 myMachine.nameHint,"Leave it empty to go by the system's hostname. The name is only a label: the machine's identity is its key.","Deixe vazio para usar o hostname do sistema. O nome é só um rótulo: a identidade da máquina é a chave dela."
 myMachine.nameLabel,Name,Nome
 myMachine.nameSaveFailed,Could not save the name,Não foi possível salvar o nome
@@ -2343,6 +2380,7 @@ nav.deployments,Deploy,Implantar
 nav.documentation,Documentation,Documentação
 nav.history,History,Histórico
 nav.inProgress,In progress,Em andamento
+nav.joinedNetworks,Joined networks,Redes em que entrou
 nav.logs,Logs,Logs
 nav.mcpServers,MCP servers,Servidores MCP
 nav.modelFolders,Storage,Armazenamento
@@ -2366,6 +2404,7 @@ nav.setupWizard,Setup wizard,Wizard de configuração
 nav.shareNetwork,Share network access,Compartilhar acesso à rede
 nav.statistics,Statistics,Estatísticas
 nav.storage,Storage,Armazenamento
+nav.thisMachine,This machine,Esta máquina
 network.acceptedEnrollments,Accepting new members,Aceitando novos membros
 network.acceptedEnrollmentsHint,"The roles a machine may ask to join with. With none selected the network shows as closed and nobody can ask to join it. Current members are not affected.","Os papéis com que uma máquina pode pedir para entrar. Sem nenhum marcado, a rede aparece como fechada e ninguém consegue pedir para entrar. Os membros atuais não são afetados."
 network.addrEffective,Currently advertising,Anunciando agora
@@ -2622,7 +2661,7 @@ network.rules,Network rules,Regras da rede
 network.shareEyebrow,Share network access,Compartilhar acesso à rede
 network.shareLoading,Loading the sharing materials,Carregando os materiais para compartilhar
 network.shareTitle,Give another node what it needs,Entregue a outro nó o que ele precisa
-network.subtitle,Which machines this node sees and which it refuses to serve.,"Quem este nó enxerga, e quem ele se recusa a atender."
+network.subtitle,"What this network publishes about itself, who may join it and how its machines connect.","O que esta rede publica sobre si, quem pode entrar nela e como as máquinas dela se conectam."
 network.thermalCooldownInvalid,The cooldown must be at most 60 seconds.,O tempo de resfriamento deve ser de no máximo 60 segundos.
 network.thermalCooldownLabel,Cooldown (seconds),Tempo de resfriamento (segundos)
 network.thermalHint,Automatic recovery starts only when all GPU readings are known and safe.,A retomada automática só começa quando todas as leituras das GPUs são conhecidas e seguras.
@@ -3451,6 +3490,10 @@ release.withSuccessor,Release and hand off,Liberar e passar adiante
 remoteModels.downloadFailed,The model download could not be completed.,Não foi possível concluir o download do modelo.
 remoteModels.downloadStarted,Model download started,Download do modelo começou
 remoteModels.downloadStartedOn,{name} is being downloaded on {machine}.,{name} está sendo baixado em {machine}.
+scope.joined,"Network: {name}, joined by this machine. Its settings are its principal's; only what it may use here is yours to change.","Rede: {name}, em que esta máquina entrou. As configurações dela são do principal dela; só o que ela pode usar aqui é seu para mudar."
+scope.machine,Applies to this machine in every network it is in.,Vale para esta máquina em todas as redes em que ela está.
+scope.ownNetwork,"Network: {name}, this machine's own network.","Rede: {name}, a rede própria desta máquina."
+scope.ownNetworkJoined,The networks it joined have their own pages:,As redes em que ela entrou têm páginas próprias:
 session.demo,Demo,Demo
 session.signOut,Sign out,Sair
 setup.addresses,Addresses other nodes should use,Endereços que os outros nós devem usar

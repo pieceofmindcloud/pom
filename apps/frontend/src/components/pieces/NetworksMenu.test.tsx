@@ -14,6 +14,8 @@ vi.mock("../../lib/queries", async (original) => ({
   useNetworkJournal: (id: string) => ({ data: { network_id: id, entries: [] }, isLoading: false, isError: false }),
 }));
 vi.mock("../../lib/api", () => ({ api: { del: (path: string) => del(path) } }));
+const openScreen = vi.fn();
+vi.mock("./systemApps", () => ({ useOpenScreen: () => openScreen }));
 
 const own = { network_id: "own1", name: "Home", role: "admin", state: "connected" as const, peers: 2 };
 const remote = (id: string, state: "connected" | "connecting" | "unreachable") => ({
@@ -103,5 +105,16 @@ describe("NetworksMenu", () => {
     const confirm = screen.getAllByRole("button").find((b) => /^(Leave|Sair)$/.test(b.textContent ?? "") && !b.dataset.testid);
     fireEvent.click(confirm!);
     await waitFor(() => expect(del).toHaveBeenCalledWith("/api/ui/memberships/lab"));
+  });
+
+  it("opens a joined network's page from its row", () => {
+    view = { own, remote: [remote("far", "connected")], worker_network_id: null };
+    mount();
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    fireEvent.click(screen.getByTestId("network-far-open"));
+    expect(openScreen).toHaveBeenCalledWith("/config/networks/far");
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    fireEvent.click(screen.getByTestId("network-own-open"));
+    expect(openScreen).toHaveBeenCalledWith("/config/network");
   });
 });

@@ -8,7 +8,7 @@ order: 280
 ---
 
 :::lead
-API keys são os tokens que um app, um harness ou um agente de código usa para chamar as rotas compatíveis com OpenAI e Anthropic deste nó. Um token por ferramenta ou pessoa faz cada requisição aparecer atribuída a ele nos Logs.
+API keys são os tokens que um app, um harness ou um agente de código usa para chamar as rotas compatíveis com OpenAI e Anthropic deste nó. Um token por ferramenta ou pessoa faz cada requisição aparecer atribuída a ele nos Logs. Um token funciona só nesta máquina e alcança os modelos da sua rede e de todas as redes em que esta máquina entrou.
 :::
 
 ![API keys: a lista de tokens com quando cada um foi criado, para qual máquina, para quê e a dica dele.](../images/pt-BR/api-keys.webp)

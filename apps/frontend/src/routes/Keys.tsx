@@ -7,6 +7,7 @@
  * it also opens the `/v1` routes. The **API tokens** are what you hand to a
  * harness — one per node, so the Logs screen can say which one paid for what.
  */
+import { SettingsScope } from "../components/SettingsScope";
 import {
   Check,
   Copy,
@@ -114,6 +115,7 @@ export function ConnectionKeys() {
         title={t("keys.connectionTitle")}
         subtitle={t("keys.connectionSubtitle")}
       />
+      <SettingsScope kind="own" />
 
       {node.isLoading && <Skeleton className="h-48 w-full" />}
       {node.isError && <ErrorState error={node.error} onRetry={() => void node.refetch()} />}

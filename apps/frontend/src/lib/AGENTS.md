@@ -236,7 +236,11 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   intervals. `useConnection` reads `GET /api/ui/connection`, every 2 s while
   connecting and every 15 s otherwise. `useServableModels(fast)` reads
   `/v1/models` every 3 s instead of 30 s while `fast` (the Chat passes it
-  while connecting or awaiting the first models). `useCluster`, `useJobs` and `useOffers` use conditional GETs;
+  while connecting or awaiting the first models). `useJoinedNetwork(id)`
+  reads `GET /api/ui/memberships/{id}/network` every 30 s (a joined
+  network's published settings and what its rules give this role, key
+  `["memberships", "network", id]`, so invalidating the memberships refreshes
+  it too). `useCluster`, `useJobs` and `useOffers` use conditional GETs;
   jobs and offers slow to 10s when idle and return to 2s while active.
   `useModelDownloads` derives the `model_download` jobs from `/api/ui/jobs` and
   is shared by the remote-model and transfers screens.

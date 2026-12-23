@@ -31,14 +31,12 @@ Para cada rede: se esta máquina se anuncia aos membros da rede na rede local (u
 ### Backup desta máquina
 O arquivo que este cartão salva restaura a chave desta máquina, a rede dela (admins, cartão, lista de admissão e banimentos), a chave de conexão e o nome - sem modelos, chaves de API, chaves de provedores, conversas ou outras redes. Ele é selado com uma frase secreta de pelo menos 12 caracteres, que não é salva em lugar nenhum, e fazê-lo pede a senha do painel de novo. O arquivo e a frase secreta são a rede: guarde os dois separados e em segurança. O cartão mostra quando foi o último backup, com um ponto âmbar quando os admins, o cartão ou a lista de admissão mudaram desde então. Para restaurar, veja Primeiros passos; nunca restaure com esta máquina ainda ligada, porque duas máquinas com a mesma chave quebram as conexões uma da outra.
 ### Delegação aos admins
-Num worker: se os admins da rede podem baixar modelos e gerenciar plugins nesta máquina a partir do próprio painel. Foi escolhida ao entrar; **Delegar aos admins** e **Retirar delegação** mudam isso na hora. Sem delegação, esta máquina recusa esses pedidos de qualquer outro nó, inclusive de um admin.
+Num worker da própria rede: se os admins dessa rede podem baixar modelos e gerenciar plugins nesta máquina a partir do próprio painel. Foi escolhida ao entrar; **Delegar aos admins** e **Retirar delegação** mudam isso na hora. Sem delegação, esta máquina recusa esses pedidos de qualquer outro nó, inclusive de um admin.
 :::
 
-## Outras redes
+## Redes em que entrou
 
-Quando esta máquina está em redes além da sua, **Outras redes** as lista. Uma máquina trabalha para uma rede por vez: a sua, ou uma rede em que entrou como worker, marcada **servindo**. Para essa rede e para qualquer rede em que ela é validadora, defina o máximo de disco que os modelos que ela traz podem ocupar aqui (vazio é sem limite); só a rede para a qual ela trabalha pode também gerenciar esta máquina. **Salvar** aplica na hora. Toda rede mostra o crédito restante lá e o que foi gasto, com um total abaixo. O que esta máquina ganhou como worker ainda não é registrado nela. **Linha do tempo** na linha de uma rede mostra o que aconteceu lá, como na tela Redes.
-
-![Outras redes em Minha máquina: a rede para a qual esta máquina trabalha (servindo) com limite de disco e delegação, uma rede em que é validadora com limite de disco, e uma em que é visitante com o crédito.](../images/pt-BR/my-machine-networks.webp)
+Quando esta máquina está em redes além da sua, **Redes em que entrou** as lista, a mesma lista de Configurações > Esta máquina > Redes em que entrou: cada uma com o papel desta máquina lá, a ligação e o crédito restante e gasto, com um total abaixo. Uma máquina trabalha para uma rede por vez: a sua, ou uma rede em que entrou como worker, marcada **servindo**. Um clique numa rede abre a página dela, onde se definem o limite de disco e a delegação.
 
 :::note Trabalhando para outra rede
 Enquanto esta máquina trabalha para outra rede, a sua rede continua ligada mas não serve modelo, e a tela de Implantar avisa isso. Saia daquela rede para servir a sua de novo.

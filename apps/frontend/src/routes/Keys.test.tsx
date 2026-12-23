@@ -34,6 +34,7 @@ vi.mock("../lib/api", async (original) => ({
 }));
 
 vi.mock("../lib/queries", () => ({
+  useMemberships: () => ({ data: undefined }),
   useApiKeys: () => ({ data: [mocks.oldKey, mocks.foreignKey], isLoading: false, isError: false, isFetching: false, refetch: mocks.refetch }),
   useCluster: () => ({ data: { peers: [] } }),
   useNode: () => ({ data: fakeNode({ node_id: "inference-node", role: "worker" }) }),

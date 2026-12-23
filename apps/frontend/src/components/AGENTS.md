@@ -312,9 +312,19 @@ Per-file list:
   `data-dragging` makes every iframe yield the pointer. A minimized window
   stays mounted. Without the provider (tests) the dock navigates instead) and
   `shared.tsx` (`AppIcon`, `displayName`, `formatMemory`).
-- `MembershipsPanel.tsx` - My Machine's other networks panel (plan task
-  6.5): disk limit, delegation (serving worker only), credit per membership
-  and a total; each row's Timeline opens `NetworkJournalDialog`.
+- `MembershipsPanel.tsx` - the joined networks (plan task 6.5):
+  `MembershipsPanel` is the list (My Machine and `/config/networks`), one
+  link per membership to its page with role, state and credit, and a total;
+  `MembershipSettings` is that page's "What it may use here": disk limit
+  (worker and validator memberships), delegation (serving worker only) and
+  the credit, saved with `PUT /api/ui/memberships/{id}` through a `SaveBar`.
+- `SettingsScope.tsx` - the line under a settings screen's header saying
+  what it governs: `own` names the own network (`useMemberships().own`,
+  with a link to `/config/networks` when there are memberships), `machine`
+  says it applies in every network, drawn only with memberships. On every
+  own-network and machine-wide settings screen; a joined network's page
+  draws its own. It draws nothing for an answer of another shape, since
+  many screen tests fake every API path with one body.
 - `NetworkJournal.tsx` - a network's timeline (`useNetworkJournal`,
   `GET /api/ui/memberships/journal/:id`): one row per entry with its level
   icon, the node's English summary, the error of its detail, the time and
@@ -325,7 +335,9 @@ Per-file list:
   `NetworkJournal.test.tsx`.
 - `pieces/NetworksMenu.tsx` - the top bar's networks icon (plan task 6.2),
   drawn only with at least one membership: the own network and each joined
-  network with role, link state and peers (`useMemberships`), a Timeline
+  network with role, link state and peers (`useMemberships`), its name a
+  button that opens its settings page through `useOpenScreen`
+  (`/config/network`, or `/config/networks/<id>`), a Timeline
   button on each row (own network too) opening `NetworkJournalDialog`
   outside the popover, and Leave with a confirmation. Chat and Credit per membership are not in it yet. Tests in
   `pieces/NetworksMenu.test.tsx`. When this machine works for another network
@@ -393,8 +405,12 @@ Per-file list:
   once an active plugin serves them.
   Tests in `nav.test.ts`.
   The main My Network section (`nav.network`, "My Network", so it does not read
-  as a twin of "Networks") contains Information, Participants, My Machine,
-  Administrators and API Keys. Usage is not in the menu: it is
+  as a twin of "Networks") holds the own network's pages only: Information,
+  Participants, Administrators, Connection key, Payments and Credit. This
+  machine (`nav.thisMachine`) holds what applies to the machine in every
+  network: My Machine, Joined networks (`/config/networks`) and API Keys.
+  The three sections are one Settings app on the dock
+  (`pieces/systemApps.tsx` `SETTINGS_SECTIONS`). Usage is not in the menu: it is
   `UsageButton`, beside the bell. Settings contains Preferences,
   Storage, Administrative Preferences and About, always in this order; About
   is the last leaf and opens `/config/about`.

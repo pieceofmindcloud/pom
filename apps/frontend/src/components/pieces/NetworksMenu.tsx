@@ -17,6 +17,7 @@ import { api } from "../../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../../lib/queries";
 import { Confirm } from "../Confirm";
 import { NetworkJournalDialog } from "../NetworkJournal";
+import { useOpenScreen } from "./systemApps";
 
 const STATE_TONE: Record<string, string> = {
   connected: "bg-lime",
@@ -26,6 +27,7 @@ const STATE_TONE: Record<string, string> = {
 };
 
 export function NetworksMenu() {
+  const openScreen = useOpenScreen();
   const { t } = useI18n();
   const memberships = useMemberships();
   const queryClient = useQueryClient();
@@ -89,10 +91,21 @@ export function NetworksMenu() {
     </button>
   );
 
-  const row = (name: string, role: string, state: string, peers: number | null, testId: string, action?: React.ReactNode, serving = false) => (
+  // The row's name opens that network's settings page: the own network's
+  // information, or the joined network's own page.
+  const row = (name: string, role: string, state: string, peers: number | null, testId: string, page: string, action?: React.ReactNode, serving = false) => (
     <li key={testId} data-testid={testId} data-state={state} className="flex items-center gap-2.5 rounded-xl px-2 py-1.5 hover:bg-fg/5">
       <span className={clsx("h-2 w-2 shrink-0 rounded-full", STATE_TONE[state] ?? "bg-faint")} />
-      <div className="min-w-0 flex-1">
+      <button
+        type="button"
+        data-testid={`${testId}-open`}
+        title={t("memberships.openPage")}
+        onClick={() => {
+          setOpen(false);
+          openScreen(page);
+        }}
+        className="min-w-0 flex-1 text-left"
+      >
         <div className="truncate text-[0.8rem] font-medium text-fg">
           {name}
           {serving && <span data-testid={`${testId}-serving`} className="ml-1.5 rounded-full bg-lime/15 px-1.5 py-0.5 text-[0.6rem] text-lime">{t("memberships.serving")}</span>}
@@ -102,7 +115,7 @@ export function NetworksMenu() {
           {/* A visitor sees a network's models, not how many machines it has. */}
           {peers != null && <> · {t("memberships.peers", { count: peers })}</>}
         </div>
-      </div>
+      </button>
       {action}
     </li>
   );
@@ -141,6 +154,7 @@ export function NetworksMenu() {
                 data.own.state,
                 data.own.peers,
                 "network-own",
+                "/config/network",
                 timelineButton(data.own.network_id, data.own.name || t("memberships.ownNetwork"), "network-timeline-own"),
                 !data.worker_network_id,
               )}
@@ -151,6 +165,7 @@ export function NetworksMenu() {
                   m.state,
                   m.peers,
                   `network-${m.network_id}`,
+                  `/config/networks/${encodeURIComponent(m.network_id)}`,
                   <>
                     {timelineButton(m.network_id, m.label || m.name, `network-timeline-${m.network_id}`)}
                     <button

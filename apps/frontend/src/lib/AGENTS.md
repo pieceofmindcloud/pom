@@ -300,7 +300,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   POM surfaces. Tests in `access.test.ts`.
 - `theme.tsx` - dark/light theme provider backed by `data-theme` + `localStorage`.
 - `toast.tsx` - toast context (success/error/warning/info) with auto-dismiss.
-- `unsavedChanges.ts` - the registry of forms with unsaved changes: `useUnsavedChanges(dirty)` (called by `SaveBar`) counts the caller in the nearest `UnsavedChangesGuard` (`components/`); apart from the guard so `ui.tsx` does not import the dialog.
+- `unsavedChanges.ts` - the registry of forms with unsaved changes: `useUnsavedChanges(dirty)` (called by `SaveBar`) counts the caller in the nearest `UnsavedChangesGuard` (`components/`); apart from the guard so `ui.tsx` does not import the dialog. `windowUnsaved(key)` is a dock window's guard as the page sees it (inline windows register under their key, an iframe window sets `pomUnsavedChanges` on its own `window`), read by `WindowsProvider` before closing or moving a window.
 - `transferStatus.ts` - predicates over `TransferJob` for the transfers UI and for the bell.
 - `transferLabel.ts` - how a slice names itself on screen (model + layers, hash on the side).
 - `modelProvider.ts` - serializes the remote search, filters download jobs,

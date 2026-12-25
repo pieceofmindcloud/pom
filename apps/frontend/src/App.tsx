@@ -645,7 +645,7 @@ function InlineWindowScreen({ path, appKey }: { path: string; appKey: string }) 
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <InlineWindowProvider appKey={appKey} root={root}>
           <ChatSessionProvider>
-            <UnsavedChangesGuard>
+            <UnsavedChangesGuard windowKey={appKey}>
               <div ref={root} className="h-full min-h-0 w-full overflow-hidden" style={{ containerType: "inline-size" }}>
                 <WindowLeadInset root={root} />
                 <SettingsWindow>

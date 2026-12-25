@@ -40,6 +40,8 @@ import {
 } from "react";
 import { useI18n } from "../../i18n/provider";
 import { windowFrameUrl } from "../../lib/windowFrame";
+import { windowUnsaved } from "../../lib/unsavedChanges";
+import { Confirm } from "../Confirm";
 import { storageKey } from "../../lib/brand";
 
 const STORE = storageKey("windows");
@@ -199,7 +201,18 @@ function useNarrowScreen(): boolean {
 }
 
 export function WindowsProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [windows, setWindows] = useState<AppWindow[]>(loadWindows);
+  const windowsRef = useRef(windows);
+  windowsRef.current = windows;
+  // A window whose screen holds unsaved changes (a `SaveBar` showing) asks
+  // before it closes or moves to another screen; the question waits here.
+  const [pendingLeave, setPendingLeave] = useState<{ proceed: () => void; discard: () => void } | null>(null);
+  const guarded = useCallback((key: string, proceed: () => void) => {
+    const unsaved = windowUnsaved(key);
+    if (unsaved && unsaved.count() > 0) setPendingLeave({ proceed, discard: unsaved.discard });
+    else proceed();
+  }, []);
   const top = useRef(Math.max(1, ...windows.map((w) => w.z)));
   const area = useRef<Area>({ width: 0, height: 0 });
   // Restored windows keep their saved frames when the layer first reports its size.
@@ -234,7 +247,7 @@ export function WindowsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const open = useCallback((next: OpenWindow) => {
+  const openNow = useCallback((next: OpenWindow) => {
     setWindows((all) => {
       top.current += 1;
       const existing = all.find((w) => w.key === next.key);
@@ -263,6 +276,13 @@ export function WindowsProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  // Moving an open window to another screen drops what its screen holds.
+  const open = useCallback((next: OpenWindow) => {
+    const existing = windowsRef.current.find((w) => w.key === next.key);
+    if (existing && existing.path !== next.path) guarded(next.key, () => openNow(next));
+    else openNow(next);
+  }, [guarded, openNow]);
+
   const value = useMemo<WindowsValue>(
     () => ({
       windows,
@@ -270,7 +290,7 @@ export function WindowsProvider({ children }: { children: ReactNode }) {
       setMode,
       open,
       focus,
-      close: (key) => setWindows((all) => retile(all.filter((w) => w.key !== key))),
+      close: (key) => guarded(key, () => setWindows((all) => retile(all.filter((w) => w.key !== key)))),
       minimize: (key) => setWindows((all) => retile(all.map((w) => (w.key === key ? { ...w, minimized: true } : w)))),
       toggleMaximized: (key) => setWindows((all) => all.map((w) => (w.key === key ? { ...w, maximized: !w.maximized } : w))),
       setIcon: (key, icon) => setWindows((all) => (all.some((w) => w.key === key && w.icon == null) ? all.map((w) => (w.key === key ? { ...w, icon } : w)) : all)),
@@ -292,9 +312,28 @@ export function WindowsProvider({ children }: { children: ReactNode }) {
         setWindows((all) => retile(all));
       },
     }),
-    [windows, mode, narrow, setMode, open, focus],
+    [windows, mode, narrow, setMode, open, focus, guarded],
   );
-  return <WindowsContext.Provider value={value}>{children}</WindowsContext.Provider>;
+  return (
+    <WindowsContext.Provider value={value}>
+      {children}
+      <Confirm
+        open={pendingLeave !== null}
+        title={t("unsaved.title")}
+        description={<p className="text-sm text-muted">{t("unsaved.description")}</p>}
+        confirmLabel={t("unsaved.leave")}
+        tone="danger"
+        onConfirm={() => {
+          const leave = pendingLeave;
+          setPendingLeave(null);
+          // Forget the changes first, so the frame's own unload does not ask again.
+          leave?.discard();
+          leave?.proceed();
+        }}
+        onCancel={() => setPendingLeave(null)}
+      />
+    </WindowsContext.Provider>
+  );
 }
 
 /** The windows, or `null` outside a `WindowsProvider` (the dock then navigates). */
@@ -516,6 +555,7 @@ function Window({ window: w, renderInline }: { window: AppWindow; renderInline?:
             title={w.title}
             src={windowFrameUrl(w.path, w.key)}
             data-testid={`window-frame-${w.key}`}
+            data-window-key={w.key}
             className="absolute inset-0 h-full w-full border-0 [[data-dragging]_&]:pointer-events-none"
           />
         )}

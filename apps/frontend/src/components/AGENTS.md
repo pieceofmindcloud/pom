@@ -318,7 +318,7 @@ Per-file list:
   `MembershipSettings` is that page's "What it may use here": disk limit
   (worker and validator memberships), delegation (serving worker only) and
   the credit, saved with `PUT /api/ui/memberships/{id}` through a `SaveBar`.
-- `UnsavedChangesGuard.tsx` - asks before a navigation drops unsaved changes: while a `SaveBar` shows, a move to another pathname through the router's navigator (wrapped, since `useBlocker` needs a data router) opens a `Confirm` (Cancel stays and scrolls the bar into sight, "Leave without saving" goes), and `beforeunload` asks before the tab closes. Mounted in `App.tsx` in the shell, a window frame and each inline window. Tests in `UnsavedChangesGuard.test.tsx`; the gaps are in `docs/subsystems/web-ui.md`, "Unsaved changes".
+- `UnsavedChangesGuard.tsx` - asks before a navigation drops unsaved changes: while a `SaveBar` shows, a move to another pathname through the router's navigator (wrapped, since `useBlocker` needs a data router) opens a `Confirm` (Cancel stays and scrolls the bar into sight, "Leave without saving" goes), and `beforeunload` asks before the tab closes. Mounted in `App.tsx` in the shell, a window frame and each inline window (`windowKey`); a window's guard also tells `pieces/windows.tsx` `WindowsProvider`, which asks before closing the window or sending it to another screen. Tests in `UnsavedChangesGuard.test.tsx`; the gaps are in `docs/subsystems/web-ui.md`, "Unsaved changes".
 - `SettingsScope.tsx` - the line under a settings screen's header saying
   what it governs: `own` names the own network (`useMemberships().own`,
   with a link to `/config/networks` when there are memberships), `machine`

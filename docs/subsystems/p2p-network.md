@@ -1007,7 +1007,11 @@ one record in the DHT, so the two would overwrite each other.
   10 min, and back to every tick once it is alive.
 - **Relays only where the DHT does not answer** (`PkarrNode` fallback,
   network privacy spec 4.1-4.2). A probe at startup and every 10 min
-  (`spawn_dht_probe`: a Mainline bootstrap that finds at least one node), or
+  (`spawn_dht_probe`: a lookup of its own id that finds at least one node,
+  on the process's one long-lived Mainline client, `pkarr_node::shared_dht`,
+  which the directory rendezvous uses too; a throwaway client per probe took
+  a new port each time and logged "Could not bootstrap the routing table"
+  when its id moved to the one its public address calls for), or
   3 failed publishes in a row (`DHT_FAILURES_BEFORE_RELAYS`), take the DHT
   for unreachable - no IPv4, or outbound UDP blocked. Publishes and lookups
   then go to the machine's pkarr relays (`PUT`/`GET <base>/<z-base-32

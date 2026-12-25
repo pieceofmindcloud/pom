@@ -374,7 +374,8 @@ dedicated or member, with iroh's hole punching), are in
   own network is not `local`, and the geo label only while it is `public`.
   The client is the DHT alone (the crate's `dht` feature, `no_relays`):
   pkarr's third-party HTTP relays are never contacted. Where the DHT does not
-  answer (`spawn_dht_probe` at startup and every 10 min, or
+  answer (`spawn_dht_probe` at startup and every 10 min, a lookup on the one long-lived
+  Mainline client `shared_dht`, shared with the directory rendezvous, or
   `DHT_FAILURES_BEFORE_RELAYS` failed publishes) publishes and lookups go to
   the relays `set_relays` gave (`backend/pkarr_relays.rs`), over the clients
   `set_relay_http` installed, until the DHT answers again (network privacy

@@ -126,6 +126,7 @@ export function Confirm({
   title,
   description,
   confirmLabel,
+  cancelLabel,
   tone = "primary",
   busy = false,
   onConfirm,
@@ -135,12 +136,14 @@ export function Confirm({
   title: string;
   description: React.ReactNode;
   confirmLabel: string;
+  /** The way back, when "Cancel" does not say it (unsaved changes: "Stay"). */
+  cancelLabel?: string;
   tone?: "primary" | "danger";
   busy?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
-  const cancelLabel = formatMessage(getActiveLocale(), "common.cancel");
+  const backLabel = cancelLabel ?? formatMessage(getActiveLocale(), "common.cancel");
 
   return (
     <Modal
@@ -150,7 +153,7 @@ export function Confirm({
       footer={
         <>
           <Button variant="ghost" onClick={onCancel} disabled={busy}>
-            {cancelLabel}
+            {backLabel}
           </Button>
           <Button variant={tone} loading={busy} onClick={onConfirm}>
             {confirmLabel}

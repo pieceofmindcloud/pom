@@ -3907,6 +3907,9 @@ undeploy.released,released,liberada
 undeploy.reportTitle,What each machine answered,O que cada máquina respondeu
 undeploy.stillLoaded,still loaded,ainda carregada
 undeploy.title,Take {group} out of service everywhere?,Tirar {group} do ar em todas as máquinas?
+unsaved.description,"This screen has changes that were not saved. Leaving now drops them; stay to save them first.","Esta tela tem alterações que não foram salvas. Sair agora as descarta; fique para salvá-las antes."
+unsaved.leave,Leave without saving,Sair sem salvar
+unsaved.title,Leave without saving?,Sair sem salvar?
 "windows.backToWindows","Back to windows ({name})","Voltar para janelas ({name})"
 "windows.close","Close {name}","Fechar {name}"
 "windows.fullscreen","Full screen {name}","Tela cheia {name}"

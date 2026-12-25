@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { lazy, Suspense, useEffect, useRef, useState, type ContextType } from "react";
 import { AnimatePresence, motion } from "framer-motion";
+import { UnsavedChangesGuard } from "./components/UnsavedChangesGuard";
 import { MemoryRouter, Navigate, Route, Routes, UNSAFE_LocationContext, useLocation, useNavigate } from "react-router-dom";
 import { InlineWindowProvider } from "./lib/inlineWindow";
 import { canAccessRoute, homeRoute, isEnterprisePath } from "./lib/access";
@@ -644,12 +645,14 @@ function InlineWindowScreen({ path, appKey }: { path: string; appKey: string }) 
       <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <InlineWindowProvider appKey={appKey} root={root}>
           <ChatSessionProvider>
-            <div ref={root} className="h-full min-h-0 w-full overflow-hidden" style={{ containerType: "inline-size" }}>
-              <WindowLeadInset root={root} />
-              <SettingsWindow>
-                <RouteViewport />
-              </SettingsWindow>
-            </div>
+            <UnsavedChangesGuard>
+              <div ref={root} className="h-full min-h-0 w-full overflow-hidden" style={{ containerType: "inline-size" }}>
+                <WindowLeadInset root={root} />
+                <SettingsWindow>
+                  <RouteViewport />
+                </SettingsWindow>
+              </div>
+            </UnsavedChangesGuard>
           </ChatSessionProvider>
         </InlineWindowProvider>
       </MemoryRouter>
@@ -802,13 +805,15 @@ export default function App() {
   if (isWindowFrame()) {
     return (
       <ChatSessionProvider>
-        <div className="h-full min-h-0 w-full overflow-hidden">
-          <PluginContextBridge />
-          <WindowLeadInset />
-          <SettingsWindow>
-            <RouteViewport />
-          </SettingsWindow>
-        </div>
+        <UnsavedChangesGuard>
+          <div className="h-full min-h-0 w-full overflow-hidden">
+            <PluginContextBridge />
+            <WindowLeadInset />
+            <SettingsWindow>
+              <RouteViewport />
+            </SettingsWindow>
+          </div>
+        </UnsavedChangesGuard>
       </ChatSessionProvider>
     );
   }
@@ -915,13 +920,15 @@ export default function App() {
   );
   return (
     <ChatSessionProvider>
-      {piecesEnabled ? (
-        <WindowsProvider>
-          <PiecesProvider>{shell}</PiecesProvider>
-        </WindowsProvider>
-      ) : (
-        shell
-      )}
+      <UnsavedChangesGuard>
+        {piecesEnabled ? (
+          <WindowsProvider>
+            <PiecesProvider>{shell}</PiecesProvider>
+          </WindowsProvider>
+        ) : (
+          shell
+        )}
+      </UnsavedChangesGuard>
     </ChatSessionProvider>
   );
 }

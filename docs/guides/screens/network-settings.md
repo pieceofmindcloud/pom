@@ -27,7 +27,7 @@ On a public network, the location on a map, which the directory uses for the dis
 :::
 
 :::note Saving
-As soon as something changes, **Save network details** appears at the bottom of the screen and stays there while you scroll, with **Discard changes** beside it; it leaves once the change is saved or discarded. GPU work metering saves the same way.
+As soon as something changes, **Save network details** appears at the bottom of the screen and stays there while you scroll, with **Discard changes** beside it; it leaves once the change is saved or discarded. GPU work metering saves the same way. Going to another screen before saving asks first: **Cancel** stays to save, **Leave without saving** drops the changes.
 :::
 
 :::cards

@@ -62,7 +62,7 @@ Per-file list:
   `ErrorState` (renders the error message as the node wrote it),
   `Mono`/`ScrollX`/`Footnote`/`KeyValue`, `SaveBar` (a settings form's
   only Save, kept in reach: sticky at the bottom of the scroll area, inside its panel,
-  while the form is dirty, with an optional Discard). Everything is token-based class names
+  while the form is dirty, with an optional Discard; a shown bar counts itself in `../lib/unsavedChanges.ts`, so leaving the page asks first). Everything is token-based class names
   (e.g. `bg-iris`, `border-line`) with `clsx`, no runtime styling.
   `FullBleedHeader`/`FullBleedToolbar` are the shared contract for a
   full-viewport table screen (the one `Deployments`/`PublicNetworks`/
@@ -318,6 +318,7 @@ Per-file list:
   `MembershipSettings` is that page's "What it may use here": disk limit
   (worker and validator memberships), delegation (serving worker only) and
   the credit, saved with `PUT /api/ui/memberships/{id}` through a `SaveBar`.
+- `UnsavedChangesGuard.tsx` - asks before a navigation drops unsaved changes: while a `SaveBar` shows, a move to another pathname through the router's navigator (wrapped, since `useBlocker` needs a data router) opens a `Confirm` (Cancel stays and scrolls the bar into sight, "Leave without saving" goes), and `beforeunload` asks before the tab closes. Mounted in `App.tsx` in the shell, a window frame and each inline window. Tests in `UnsavedChangesGuard.test.tsx`; the gaps are in `docs/subsystems/web-ui.md`, "Unsaved changes".
 - `SettingsScope.tsx` - the line under a settings screen's header saying
   what it governs: `own` names the own network (`useMemberships().own`,
   with a link to `/config/networks` when there are memberships), `machine`

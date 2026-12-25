@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { useI18n } from "../i18n/provider";
+import { useUnsavedChanges } from "../lib/unsavedChanges";
 
 // ── Surfaces ─────────────────────────────────────────────────────────────────
 
@@ -981,6 +982,8 @@ export function SaveBar({
   onDiscard?: () => void;
 }) {
   const { t } = useI18n();
+  // While it shows, leaving the page asks first (`UnsavedChangesGuard`).
+  useUnsavedChanges(dirty);
   if (!dirty) return null;
   return (
     <div

@@ -34,7 +34,7 @@ Decided by that network's admins for this machine's role: whether it may use the
 ### About the network
 Its description, rules and channels, its listing, admission and connections, and its location, as its principal published them.
 ### What it may use here
-For the network this machine works for and for any network where it validates: the most disk the models it brings may take here (empty is no limit). Only the network it works for may also manage this machine. Changes show the save bar at the bottom; **Save** applies them at once. Below, the credit left there and what was spent; what this machine earned as a worker is not recorded on it yet.
+For the network this machine works for and for any network where it validates: the most disk the models it brings may take here (empty is no limit). Only the network it works for may also manage this machine. Changes show the save bar at the bottom; **Save** applies them at once. Going to another screen before saving asks first: **Cancel** stays to save, **Leave without saving** drops the changes. Below, the credit left there and what was spent; what this machine earned as a worker is not recorded on it yet.
 :::
 
 **Timeline** shows what happened in that network, and **Open its Dashboard** shows its deployments as its admins answer them.

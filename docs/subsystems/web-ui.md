@@ -235,6 +235,20 @@ models grouped with the networks serving them, machines and best latency;
 or the best network's lobby. The Chat takes `?model=` once and clears it.
 Joining, the joined networks and leaving them live on that screen too.
 
+**Unsaved changes.** A settings form's only Save is its `SaveBar`
+(`components/ui.tsx`), shown while the form differs from what is saved, and
+every shown bar counts itself in `lib/unsavedChanges.ts`. While one does,
+`components/UnsavedChangesGuard.tsx` asks before a move to another page
+(Cancel stays, "Leave without saving" goes) and the browser asks before the
+tab closes or reloads. The app's `BrowserRouter` and the inline windows'
+`MemoryRouter` are not data routers, so React Router's `useBlocker` is not
+available: the guard wraps each router's navigator (`push`/`replace`/`go`),
+and one is mounted in the shell, in a window frame and in each inline window.
+A change of the query on the same page passes. Not guarded: the browser's
+Back button (the history moves before anyone can ask), closing a dock window,
+and a screen opened into an already-open iframe window from outside it (the
+iframe's address changes).
+
 **Settings with several networks.** The settings menu separates what governs
 the own network from what governs this machine: My Network holds the own
 network's pages (information, participants, administrators, connection key,

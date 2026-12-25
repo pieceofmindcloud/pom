@@ -27,7 +27,7 @@ Numa rede pública, a localização num mapa, que o diretório usa para a distâ
 :::
 
 :::note Salvar
-Assim que algo muda, o **Salvar detalhes da rede** aparece no rodapé da tela e fica lá enquanto você rola, com **Descartar alterações** ao lado; ele sai quando a mudança é salva ou descartada. A medição de trabalho de GPU salva do mesmo jeito.
+Assim que algo muda, o **Salvar detalhes da rede** aparece no rodapé da tela e fica lá enquanto você rola, com **Descartar alterações** ao lado; ele sai quando a mudança é salva ou descartada. A medição de trabalho de GPU salva do mesmo jeito. Ir para outra tela antes de salvar pergunta antes: **Cancelar** fica para salvar, **Sair sem salvar** descarta as alterações.
 :::
 
 :::cards

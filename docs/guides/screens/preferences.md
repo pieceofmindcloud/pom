@@ -25,7 +25,7 @@ The GPU temperature policy for deployments.
 :::
 
 :::note Saving
-A panel with a form has no Save until something changes: its Save then appears at the bottom of the screen, with **Discard changes** beside it.
+A panel with a form has no Save until something changes: its Save then appears at the bottom of the screen, with **Discard changes** beside it. Going to another screen before saving asks first: **Cancel** stays to save, **Leave without saving** drops the changes.
 :::
 
 :::warn The password is not the connection key

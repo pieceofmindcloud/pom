@@ -41,6 +41,31 @@ const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many relays this machine keeps in its list.
 pub const MAX_RELAYS: usize = 16;
 
+/// The process's one Mainline DHT client beside pkarr's own, started on
+/// first use and kept for the life of the process: the reachability probe
+/// (`PkarrNode::dht_bootstraps`) and the directory rendezvous
+/// (`backend/directory_hosts.rs`) share it. A throwaway client per probe
+/// opened a socket on a new port every 10 minutes, and each one learned its
+/// public address, took the id that address calls for and emptied its
+/// routing table, which the library logs as "Could not bootstrap the routing
+/// table" while the DHT answered. Never in tests: a test must not talk to the
+/// real DHT.
+pub(crate) fn shared_dht() -> Option<mainline::async_dht::AsyncDht> {
+    static DHT: std::sync::OnceLock<Option<mainline::async_dht::AsyncDht>> =
+        std::sync::OnceLock::new();
+    if cfg!(test) {
+        return None;
+    }
+    DHT.get_or_init(|| match mainline::Dht::client() {
+        Ok(dht) => Some(dht.as_async()),
+        Err(error) => {
+            warn!("the Mainline DHT client did not start: {error}");
+            None
+        }
+    })
+    .clone()
+}
+
 /// One pkarr relay this machine may use when the DHT cannot be reached: the
 /// base URL the key is appended to (`<base>/<z-base-32 key>`), and, for a
 /// relay a POM machine runs, that machine's node id, which its TLS
@@ -338,17 +363,16 @@ impl PkarrNode {
         due
     }
 
-    /// Asks the Mainline DHT whether it answers this machine: a bootstrap that
-    /// finds at least one node. Never in tests: a test must not talk to the
-    /// real DHT.
+    /// Asks the Mainline DHT whether it answers this machine: a lookup of
+    /// the shared client's own id that finds at least one node. Never in
+    /// tests: a test must not talk to the real DHT.
     pub async fn dht_bootstraps() -> bool {
         if cfg!(test) {
             return true;
         }
-        let Ok(dht) = mainline::Dht::client() else {
+        let Some(dht) = shared_dht() else {
             return false;
         };
-        let dht = dht.as_async();
         tokio::time::timeout(Duration::from_secs(30), dht.bootstrapped())
             .await
             .unwrap_or(false)

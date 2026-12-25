@@ -31,7 +31,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 /// How often a host compares digests with other hosts.
 pub(crate) const SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
@@ -270,21 +270,9 @@ pub(crate) fn rendezvous_hash() -> [u8; 20] {
     sha1_smol::Sha1::from(label.as_bytes()).digest().bytes()
 }
 
-/// The DHT client of the rendezvous, started on first use. Never in tests:
-/// a test must not talk to the real DHT.
+/// The DHT client of the rendezvous: the process's shared one.
 fn dht() -> Option<mainline::async_dht::AsyncDht> {
-    static DHT: OnceLock<Option<mainline::async_dht::AsyncDht>> = OnceLock::new();
-    if cfg!(test) {
-        return None;
-    }
-    DHT.get_or_init(|| match mainline::Dht::client() {
-        Ok(dht) => Some(dht.as_async()),
-        Err(error) => {
-            warn!("directory: the rendezvous DHT did not start: {error}");
-            None
-        }
-    })
-    .clone()
+    crate::pkarr_node::shared_dht()
 }
 
 async fn announce_on_rendezvous(port: u16) {

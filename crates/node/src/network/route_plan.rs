@@ -229,6 +229,21 @@ pub struct RouteBook {
     relayed: RwLock<std::collections::BTreeSet<String>>,
     /// Frames in flight per edge; see `RouteUse`.
     usage: RwLock<HashMap<EdgeKey, EdgeUse>>,
+    /// What each planner last saw, by owner: one planner runs per network
+    /// context (the own network and each remote membership) over this one
+    /// book, so each prunes and reports only its share. Pruning the whole
+    /// book to one network's peers erased the other networks' edges on every
+    /// tick, and their planner measured them again two seconds later.
+    owners: RwLock<HashMap<PlannerOwner, OwnerView>>,
+}
+
+/// The network context a planner runs for (the address of its `Network`).
+pub type PlannerOwner = usize;
+
+#[derive(Default)]
+struct OwnerView {
+    alive: std::collections::BTreeSet<String>,
+    relayed: std::collections::BTreeSet<String>,
 }
 
 /// The process's route book. Global like the `tunnel_sender`: every transport
@@ -518,15 +533,53 @@ impl RouteBook {
             .unwrap_or_default()
     }
 
-    fn set_relayed(&self, nodes: std::collections::BTreeSet<String>) {
-        if let Ok(mut relayed) = self.relayed.write() {
-            *relayed = nodes;
+    /// Records one planner's pass - the live peers of its network and those
+    /// of them reached only through a relay - and forgets the edges of peers
+    /// no planner sees any more.
+    pub fn observe(
+        &self,
+        owner: PlannerOwner,
+        alive: &[String],
+        relayed: std::collections::BTreeSet<String>,
+    ) {
+        if let Ok(mut owners) = self.owners.write() {
+            owners.insert(
+                owner,
+                OwnerView {
+                    alive: alive.iter().cloned().collect(),
+                    relayed,
+                },
+            );
         }
+        self.prune();
     }
 
-    /// Forgets the edges of peers that left the table.
-    pub fn retain_nodes(&self, alive: &[String]) {
-        let keep = |key: &EdgeKey| alive.iter().any(|id| *id == key.0);
+    /// A planner whose network context stopped (a membership left): its
+    /// peers stop counting as seen.
+    pub fn forget_owner(&self, owner: PlannerOwner) {
+        if let Ok(mut owners) = self.owners.write() {
+            owners.remove(&owner);
+        }
+        self.prune();
+    }
+
+    /// Keeps the edges of the peers some planner sees, and the relayed set
+    /// as the union of every planner's.
+    fn prune(&self) {
+        let Ok(owners) = self.owners.read() else {
+            return;
+        };
+        let mut alive = std::collections::BTreeSet::new();
+        let mut relayed = std::collections::BTreeSet::new();
+        for view in owners.values() {
+            alive.extend(view.alive.iter().cloned());
+            relayed.extend(view.relayed.iter().cloned());
+        }
+        drop(owners);
+        if let Ok(mut set) = self.relayed.write() {
+            *set = relayed;
+        }
+        let keep = |key: &EdgeKey| alive.contains(&key.0);
         if let Ok(mut edges) = self.edges.write() {
             edges.retain(|key, _| keep(key));
         }
@@ -905,17 +958,25 @@ async fn measure_and_install(clients: &crate::peer_client::PeerClients, target: 
     book().install(&target.node_id, target.plane, routes, target.fingerprint);
 }
 
-/// Background planner: keeps this node's edges to all the live peers
-/// measured. It runs before any request - the deployment that becomes
-/// `serving` changes the peer's `fingerprint` and fires the analysis right away -
-/// and is woken when an edge exhausts the measured routes.
+/// Background planner: keeps this node's edges to all the live peers of one
+/// network context measured; each context (the own network and each remote
+/// membership) runs one over the shared book. It runs before any request -
+/// the deployment that becomes `serving` changes the peer's `fingerprint` and
+/// fires the analysis right away - and is woken when an edge exhausts the
+/// measured routes.
 pub fn spawn_planner(network: std::sync::Arc<crate::network::Network>) {
     tokio::spawn(async move {
         let clients = crate::peer_client::PeerClients::for_route_probes();
+        let owner = std::sync::Arc::as_ptr(&network) as PlannerOwner;
         loop {
             tokio::select! {
                 _ = book().wake.notified() => {}
                 _ = tokio::time::sleep(PLANNER_TICK) => {}
+            }
+            // A left membership's context stops, and its planner with it.
+            if network.is_stopped() {
+                book().forget_owner(owner);
+                return;
             }
             if network.is_detached() {
                 continue;
@@ -938,21 +999,19 @@ pub fn spawn_planner(network: std::sync::Arc<crate::network::Network>) {
             }
             futures::future::join_all(jobs).await;
             let alive: Vec<String> = peers.iter().map(|peer| peer.node_id.clone()).collect();
-            book().retain_nodes(&alive);
-            book().set_relayed(
-                peers
-                    .iter()
-                    .filter(|peer| {
-                        let links = peer
-                            .endpoint_id
-                            .as_deref()
-                            .map(|id| network.p2p_links(id))
-                            .unwrap_or_default();
-                        !links.is_empty() && links.iter().all(|link| link.relayed)
-                    })
-                    .map(|peer| peer.node_id.clone())
-                    .collect(),
-            );
+            let relayed = peers
+                .iter()
+                .filter(|peer| {
+                    let links = peer
+                        .endpoint_id
+                        .as_deref()
+                        .map(|id| network.p2p_links(id))
+                        .unwrap_or_default();
+                    !links.is_empty() && links.iter().all(|link| link.relayed)
+                })
+                .map(|peer| peer.node_id.clone())
+                .collect();
+            book().observe(owner, &alive, relayed);
         }
     });
 }
@@ -1279,5 +1338,29 @@ mod tests {
             "http://[2804::1]:8181"
         );
         assert_eq!(base_for_quic(&bases, "10.9.9.9:1"), "http://[2804::1]:8181");
+    }
+
+    /// Each network context runs a planner over the one book: a pass of the
+    /// own network's planner must not erase the edges of a remote network's
+    /// peers (the worker re-measured its remote admin every two seconds).
+    #[test]
+    fn a_planner_prunes_only_what_no_planner_sees() {
+        let book = RouteBook::default();
+        let (own, remote) = (1usize, 2usize);
+        // Each planner's pass: install what it measured, then report what it sees.
+        book.install("remote-admin", Plane::Gateway, vec![route(RouteKind::Quic, "http://r", 5)], 1);
+        book.observe(remote, &["remote-admin".to_string()], ["remote-admin".to_string()].into());
+        book.install("own-peer", Plane::Gateway, vec![route(RouteKind::Quic, "http://o", 5)], 1);
+        book.observe(own, &["own-peer".to_string()], Default::default());
+        // The remote planner's next pass keeps the own network's edge.
+        book.observe(remote, &["remote-admin".to_string()], ["remote-admin".to_string()].into());
+        assert!(book.active("remote-admin", Plane::Gateway).is_some());
+        assert!(book.active("own-peer", Plane::Gateway).is_some());
+        assert_eq!(book.relayed_nodes(), vec!["remote-admin".to_string()]);
+        // The remote membership is left: its peers are no longer seen.
+        book.forget_owner(remote);
+        assert!(book.active("remote-admin", Plane::Gateway).is_none());
+        assert!(book.active("own-peer", Plane::Gateway).is_some());
+        assert!(book.relayed_nodes().is_empty());
     }
 }

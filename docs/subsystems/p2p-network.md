@@ -1263,8 +1263,15 @@ frame's deadline. Now the route is **measured once and pinned**.
   edges, and none of it goes into gossip. There are two plans per peer, because
   they are different servers: `Inference` (prefill and decode) and `Gateway`
   (the return of the direct reply and of remote-stream).
+- **One planner per network.** Every network context (the own network and
+  each remote membership) starts its planner over the one process-wide book.
+  Each pass reports that network's live and relayed peers (`observe`), and
+  the book keeps the edges of the peers some planner sees and the union of
+  the relayed sets; a context that stops drops its share (`forget_owner`).
+  Pruning the whole book to one network's peers made a worker re-measure its
+  remote admin every 2 s.
 - **When it measures.** The planner (`spawn_planner`, started by
-  `Network::start`) measures every edge with no analysis, with an analysis
+  `Network::start` and `start_attached`) measures every edge with no analysis, with an analysis
   older than 3 min or whose peer changed addresses, ports, `deploy_id` or layer
   range. A deployment that becomes `serving` changes the announced range, so
   the analysis runs before the first request. An analysis that found no route

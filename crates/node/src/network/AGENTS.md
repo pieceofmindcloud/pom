@@ -460,8 +460,10 @@ dedicated or member, with iroh's hole punching), are in
   `Inference` (prefill/decode) and `Gateway` (the return of the direct reply and of the
   remote-stream). `relayed_nodes` lists the peers reached only through a relay (every live
   connection's selected path on a relay), rebuilt on each turn of the planner from
-  `Network::p2p_links`. `spawn_planner`, started by
-  `Network::start`, measures every edge when beaten (3 min) or when the peer changed addresses,
+  `Network::p2p_links`. `spawn_planner` runs once per network context (`Network::start` and
+  `start_attached`) over the one book: each pass reports its network's live and relayed peers
+  (`observe`, by owner), the book prunes only edges no planner sees and keeps the union of the
+  relayed sets, and a stopped context's planner drops its share (`forget_owner`) and ends. It measures every edge when beaten (3 min) or when the peer changed addresses,
   ports, `deploy_id` or layer range - which is why a deployment that becomes `serving` triggers the
   analysis before the first request. `measure_edge` probes in parallel with the real transport
   (`GET /health` over HTTP with the pinned client, an HTTP/3 POST over the QUIC endpoint - any

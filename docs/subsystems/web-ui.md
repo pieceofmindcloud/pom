@@ -244,10 +244,13 @@ tab closes or reloads. The app's `BrowserRouter` and the inline windows'
 `MemoryRouter` are not data routers, so React Router's `useBlocker` is not
 available: the guard wraps each router's navigator (`push`/`replace`/`go`),
 and one is mounted in the shell, in a window frame and in each inline window.
-A change of the query on the same page passes. Not guarded: the browser's
-Back button (the history moves before anyone can ask), closing a dock window,
-and a screen opened into an already-open iframe window from outside it (the
-iframe's address changes).
+A change of the query on the same page passes. Closing a dock window, or
+sending an open one to another screen, asks the same question from the page:
+each window's guard publishes a handle (`lib/unsavedChanges.ts`: an inline
+window's under its key, an iframe window's on its own `window`, read through
+`iframe[data-window-key]`) that `WindowsProvider` reads in `close` and `open`.
+Not guarded: the browser's Back button (the history moves before anyone can
+ask).
 
 **Settings with several networks.** The settings menu separates what governs
 the own network from what governs this machine: My Network holds the own

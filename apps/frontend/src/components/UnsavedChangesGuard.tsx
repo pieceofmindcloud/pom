@@ -4,7 +4,9 @@
  * Every `SaveBar` with changes counts itself here (`lib/unsavedChanges.ts`). While
  * one does, a move to another page of the same router - a menu item, a link, a
  * `navigate()` - stops on a question: stay (and save), or leave without
- * saving. Closing or reloading the tab gets the browser's own question.
+ * saving. Closing or reloading the tab gets the browser's own question, and
+ * closing a dock window, or sending it to another screen, asks the same
+ * question from the page (`WindowsProvider`, through `lib/unsavedChanges.ts`).
  *
  * The app runs a `BrowserRouter` and each dock window a `MemoryRouter`, and
  * React Router's `useBlocker` works only under a data router, so the guard
@@ -13,13 +15,15 @@
  * page passes (a tab of the screen keeps its form mounted). The browser's Back
  * button moves the history before anyone can ask, so it is not guarded.
  *
- * Mount one inside each router: the page's (`App.tsx`) and an inline window's.
+ * Mount one inside each router: the page's, a window frame's (`App.tsx`) and
+ * an inline window's, which passes `windowKey`.
  */
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { UNSAFE_NavigationContext, useLocation } from "react-router-dom";
 import { Confirm } from "./Confirm";
 import { useI18n } from "../i18n/provider";
-import { UnsavedChangesContext, type UnsavedRegistry } from "../lib/unsavedChanges";
+import { FRAME_UNSAVED_GLOBAL, registerWindowUnsaved, UnsavedChangesContext, type UnsavedRegistry, type WindowUnsaved } from "../lib/unsavedChanges";
+import { isWindowFrame } from "../lib/windowFrame";
 
 /** The path part of what the navigator receives (a string or a `Partial<Path>`). */
 function pathnameOf(to: unknown): string | undefined {
@@ -28,11 +32,14 @@ function pathnameOf(to: unknown): string | undefined {
   return undefined;
 }
 
-export function UnsavedChangesGuard({ children }: { children: ReactNode }) {
+export function UnsavedChangesGuard({ children, windowKey }: {
+  children: ReactNode;
+  /** An inline dock window's key: the window asks before it closes (`windows.tsx`). */
+  windowKey?: string;
+}) {
   const { t } = useI18n();
   const { navigator, basename } = useContext(UNSAFE_NavigationContext);
   const { pathname } = useLocation();
-  const [count, setCount] = useState(0);
   const dirty = useRef(0);
   const here = useRef(pathname);
   here.current = pathname;
@@ -42,13 +49,11 @@ export function UnsavedChangesGuard({ children }: { children: ReactNode }) {
     () => ({
       add: () => {
         dirty.current += 1;
-        setCount(dirty.current);
         let done = false;
         return () => {
           if (done) return;
           done = true;
           dirty.current -= 1;
-          setCount(dirty.current);
         };
       },
     }),
@@ -85,15 +90,34 @@ export function UnsavedChangesGuard({ children }: { children: ReactNode }) {
     };
   }, [navigator, basename]);
 
+  // Reads the count as it is now: a window that closes or moves after its
+  // own question forgets the changes at once (`discard`), before the frame unloads.
   useEffect(() => {
-    if (count === 0) return;
     const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (dirty.current === 0) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", onBeforeUnload);
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
-  }, [count]);
+  }, []);
+
+  // What the page reads before closing or moving the window this guard is in.
+  useEffect(() => {
+    const handle: WindowUnsaved = {
+      count: () => dirty.current,
+      discard: () => {
+        dirty.current = 0;
+      },
+    };
+    if (windowKey) return registerWindowUnsaved(windowKey, handle);
+    if (!isWindowFrame()) return;
+    const global = window as unknown as Record<string, unknown>;
+    global[FRAME_UNSAVED_GLOBAL] = handle;
+    return () => {
+      if (global[FRAME_UNSAVED_GLOBAL] === handle) delete global[FRAME_UNSAVED_GLOBAL];
+    };
+  }, [windowKey]);
 
   const stay = useCallback(() => {
     setPending(null);
@@ -106,7 +130,6 @@ export function UnsavedChangesGuard({ children }: { children: ReactNode }) {
     setPending(null);
     // The form is about to unmount; forget it now so the move is not asked again.
     dirty.current = 0;
-    setCount(0);
     proceed?.();
   }, [pending]);
 

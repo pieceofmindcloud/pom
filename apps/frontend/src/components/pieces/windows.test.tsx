@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Link, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Link, Route, Routes, UNSAFE_LocationContext, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../../i18n/provider";
 import { WindowLayer, WindowsProvider, useWindows, MIN_WIDTH, DOCK_SPACE, drawsInline, tile, type AppWindow } from "./windows";
 import { storageKey } from "../../lib/brand";
+import { useState, type ContextType } from "react";
+import { SaveBar } from "../ui";
+import { UnsavedChangesGuard } from "../UnsavedChangesGuard";
 
 beforeAll(() => {
   // jsdom has no PointerEvent: a MouseEvent carries the coordinates.
@@ -310,6 +313,67 @@ describe("inline windows", () => {
     fireEvent.click(screen.getByText("open"));
     expect(screen.getByTestId("inline-screen").textContent).toBe("system:models /models");
     expect(screen.queryByTestId("window-frame-system:models")).toBeNull();
+  });
+
+  it("asks before closing a window whose screen holds unsaved changes", () => {
+    vi.stubGlobal("CSS", { supports: () => true });
+    function Form() {
+      const [dirty, setDirty] = useState(false);
+      return (
+        <>
+          <button onClick={() => setDirty(true)}>edit</button>
+          <SaveBar dirty={dirty} saveLabel="Save" onSave={() => setDirty(false)} />
+        </>
+      );
+    }
+    function Open() {
+      const windows = useWindows()!;
+      return (
+        <>
+          <button onClick={() => windows.open({ key: "system:prefs", title: "Prefs", path: "/models" })}>open</button>
+          <button onClick={() => windows.open({ key: "system:prefs", title: "Prefs", path: "/chat" })}>move</button>
+        </>
+      );
+    }
+    render(
+      <LocaleProvider initialLocale="en">
+        <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+          <WindowsProvider>
+            <Open />
+            <WindowLayer
+              renderInline={({ appKey }) => (
+                // As `App.tsx` `InlineWindowScreen`: the page's router hidden from the window's.
+                <UNSAFE_LocationContext.Provider value={null as unknown as ContextType<typeof UNSAFE_LocationContext>}>
+                  <MemoryRouter>
+                    <UnsavedChangesGuard windowKey={appKey}>
+                      <Form />
+                    </UnsavedChangesGuard>
+                  </MemoryRouter>
+                </UNSAFE_LocationContext.Provider>
+              )}
+            />
+          </WindowsProvider>
+        </MemoryRouter>
+      </LocaleProvider>,
+    );
+    fireEvent.click(screen.getByText("open"));
+    const close = () => fireEvent.click(screen.getByRole("button", { name: /close prefs/i }));
+    // Nothing unsaved: it closes at once.
+    close();
+    expect(screen.queryByTestId("window-system:prefs")).toBeNull();
+    fireEvent.click(screen.getByText("open"));
+    fireEvent.click(screen.getByText("edit"));
+    close();
+    expect(screen.getByText("Leave without saving?")).toBeTruthy();
+    fireEvent.click(screen.getByText("Cancel"));
+    expect(screen.getByTestId("window-system:prefs")).toBeTruthy();
+    // Sending it to another screen asks too.
+    fireEvent.click(screen.getByText("move"));
+    expect(screen.getByText("Leave without saving?")).toBeTruthy();
+    fireEvent.click(screen.getByText("Cancel"));
+    close();
+    fireEvent.click(screen.getByText("Leave without saving"));
+    expect(screen.queryByTestId("window-system:prefs")).toBeNull();
   });
 });
 

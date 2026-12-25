@@ -141,6 +141,7 @@ export function UnsavedChangesGuard({ children, windowKey }: {
         title={t("unsaved.title")}
         description={<p className="text-sm text-muted">{t("unsaved.description")}</p>}
         confirmLabel={t("unsaved.leave")}
+        cancelLabel={t("unsaved.stay")}
         tone="danger"
         onConfirm={leave}
         onCancel={stay}

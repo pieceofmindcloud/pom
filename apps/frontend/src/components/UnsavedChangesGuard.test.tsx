@@ -45,12 +45,12 @@ describe("UnsavedChangesGuard", () => {
     expect(screen.getByText("other page")).toBeTruthy();
   });
 
-  it("asks before leaving a form with changes, and stays on Cancel", () => {
+  it("asks before leaving a form with changes, and stays on Stay", () => {
     mount();
     fireEvent.click(screen.getByText("edit"));
     fireEvent.click(screen.getByText("go"));
     expect(screen.getByText("Leave without saving?")).toBeTruthy();
-    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByText("Stay"));
     expect(screen.queryByText("other page")).toBeNull();
     expect(screen.getByTestId("save-bar")).toBeTruthy();
   });

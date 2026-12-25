@@ -34,7 +34,7 @@ Decidido pelos admins dessa rede para o papel desta máquina: se ela pode usar o
 ### Sobre a rede
 A descrição, as regras e os canais, a listagem, a entrada e as conexões, e o local, como o principal dela publicou.
 ### O que ela pode usar aqui
-Para a rede para a qual esta máquina trabalha e para qualquer rede em que ela valida: o máximo de disco que os modelos que ela traz podem ocupar aqui (vazio é sem limite). Só a rede para a qual ela trabalha pode também gerenciar esta máquina. Uma mudança mostra a barra de salvar embaixo; **Salvar** aplica na hora. Ir para outra tela antes de salvar pergunta antes: **Cancelar** fica para salvar, **Sair sem salvar** descarta as alterações. Abaixo, o crédito restante lá e o que foi gasto; o que esta máquina ganhou como worker ainda não é registrado nela.
+Para a rede para a qual esta máquina trabalha e para qualquer rede em que ela valida: o máximo de disco que os modelos que ela traz podem ocupar aqui (vazio é sem limite). Só a rede para a qual ela trabalha pode também gerenciar esta máquina. Uma mudança mostra a barra de salvar embaixo; **Salvar** aplica na hora. Ir para outra tela antes de salvar pergunta antes: **Ficar** mantém você na tela para salvar, **Sair sem salvar** descarta as alterações. Abaixo, o crédito restante lá e o que foi gasto; o que esta máquina ganhou como worker ainda não é registrado nela.
 :::
 
 **Linha do tempo** mostra o que aconteceu nessa rede, e **Abrir o Dashboard dela** mostra as implantações dela como os admins respondem.

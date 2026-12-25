@@ -239,7 +239,7 @@ Joining, the joined networks and leaving them live on that screen too.
 (`components/ui.tsx`), shown while the form differs from what is saved, and
 every shown bar counts itself in `lib/unsavedChanges.ts`. While one does,
 `components/UnsavedChangesGuard.tsx` asks before a move to another page
-(Cancel stays, "Leave without saving" goes) and the browser asks before the
+(Stay keeps the page, "Leave without saving" goes) and the browser asks before the
 tab closes or reloads. The app's `BrowserRouter` and the inline windows'
 `MemoryRouter` are not data routers, so React Router's `useBlocker` is not
 available: the guard wraps each router's navigator (`push`/`replace`/`go`),

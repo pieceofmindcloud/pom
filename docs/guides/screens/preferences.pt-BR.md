@@ -25,7 +25,7 @@ A política de temperatura da GPU para as implantações.
 :::
 
 :::note Salvar
-Um painel com formulário não tem Salvar até algo mudar: o Salvar dele aparece então no rodapé da tela, com **Descartar alterações** ao lado. Ir para outra tela antes de salvar pergunta antes: **Cancelar** fica para salvar, **Sair sem salvar** descarta as alterações.
+Um painel com formulário não tem Salvar até algo mudar: o Salvar dele aparece então no rodapé da tela, com **Descartar alterações** ao lado. Ir para outra tela antes de salvar pergunta antes: **Ficar** mantém você na tela para salvar, **Sair sem salvar** descarta as alterações.
 :::
 
 :::warn A senha não é a chave de conexão

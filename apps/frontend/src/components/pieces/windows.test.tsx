@@ -365,12 +365,12 @@ describe("inline windows", () => {
     fireEvent.click(screen.getByText("edit"));
     close();
     expect(screen.getByText("Leave without saving?")).toBeTruthy();
-    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByText("Stay"));
     expect(screen.getByTestId("window-system:prefs")).toBeTruthy();
     // Sending it to another screen asks too.
     fireEvent.click(screen.getByText("move"));
     expect(screen.getByText("Leave without saving?")).toBeTruthy();
-    fireEvent.click(screen.getByText("Cancel"));
+    fireEvent.click(screen.getByText("Stay"));
     close();
     fireEvent.click(screen.getByText("Leave without saving"));
     expect(screen.queryByTestId("window-system:prefs")).toBeNull();

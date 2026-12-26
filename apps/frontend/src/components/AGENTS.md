@@ -556,7 +556,10 @@ Per-file list:
 - `RelayOptions.tsx` - also `DirectoryHostChoice` ("Help other machines find
   public networks", `useDirectoryHost`, `/api/ui/network/directory-host`):
   Automatic / On / Off, saved live, locked while the command line fixed it,
-  its state `needs_public_admin` when On is chosen off a public network's admin,
+  and under it three checkboxes for what a host serves (records, host list,
+  pkarr relay; `services`, posted alone, locked while Off),
+  its state `needs_public_admin` when On is chosen off a public network's admin
+  and `nothing_served` with every part off,
   drawn under the relay cards and, behind a NAT, alone in the panel.
 - `RelayOptions.tsx` - Whom this machine relays for: three cards
   (`RelayChoices`: any network, with the "Recommended" badge, this network,

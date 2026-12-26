@@ -1102,7 +1102,19 @@ and takes other networks' records. A machine that does not host - `off`, or
 `auto`/`on` while their condition does not hold - serves nothing for other
 networks: the records GET answers only its own network's record, and the
 records POST, the digest and the host list answer 403 `not_hosting` and the
-pkarr relay 404 (`directory_hosts::hosting` gates all of them). It hosts with
+pkarr relay 404 (`directory_hosts::hosting` gates all of them). What a host
+serves is a second choice, each part switched on its own
+(`Config.directory_services`, `{records, hosts, pkarr_relay}`, all on by
+default; `directory_hosts::serves(Service)`): the **records** (the records
+GET beyond its own, the POST, the digest), the **host list** and the **pkarr
+relay**. A part switched off answers as it would off a host (403
+`not_hosting`, the relay 404), and with every part off the machine does not
+host (status `nothing_served`). The sync loop runs while the records or the
+host list are served, and a host entry carries `records` (false on a host
+serving the list or the relay alone; absent, from a released host or a bare
+rendezvous address, it reads true), so a principal pushes only to hosts that
+take records and a sync asks only those for a digest; a host that answers
+only the list still counts as answering. It hosts with
 `on` while it is an admin of a public network (`directory_hosts::public_admin`; the
 route refuses `on` elsewhere with 403 `public_role_needs_public_admin` and
 the status reads `needs_public_admin`), or with `auto` while it is the
@@ -1117,7 +1129,7 @@ records, 2 h) or the DHT. It is open to anyone, with a budget per source IP
 `not_hosting`) and refused while the host's own DHT does not answer (502).
 A host lists its relay URL in its host entry only while the DHT answers it
 and it has a public IPv6 address (a machine that needs a relay is usually
-one without IPv4), and an admin sends its own over the membership feed. A host with iroh on that the internet reaches over IPv4
+one without IPv4), and an admin sends its own over the membership feed. A host serving the records or the host list, with iroh on, that the internet reaches over IPv4
 (`RelayGate::reachable_v4`: the DHT records the IPv4 the announce came from,
 which behind NAT nobody can dial even when an IPv6 reaches the machine)
 announces its gateway port on the Mainline DHT under `SHA1("<slug>-directory/1")` every 30 min

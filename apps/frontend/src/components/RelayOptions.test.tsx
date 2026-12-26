@@ -29,6 +29,7 @@ const directory: DirectoryHostStatus = {
   mode: "auto",
   effective: "auto",
   fixed: false,
+  services: { records: true, hosts: true, pkarr_relay: true },
   state: "not_hosting",
   announces: false,
   hosts_known: 0,
@@ -170,6 +171,19 @@ describe("RelayOptions", () => {
     fireEvent.click(screen.getByTestId("directory-host-on"));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { mode: "on" }));
     await waitFor(() => expect(screen.getByTestId("directory-host-state").textContent).toBe("Hosting the public directory"));
+  });
+
+  it("switches one part of hosting off and keeps the others", async () => {
+    answer(base, { ...directory, mode: "on", effective: "on", state: "hosting" });
+    vi.mocked(api.post).mockResolvedValue({ ...directory, mode: "on", effective: "on", state: "hosting", services: { records: true, hosts: true, pkarr_relay: false } });
+    mount();
+    const relay = (await screen.findByTestId("directory-service-pkarr_relay")) as HTMLInputElement;
+    expect(relay.checked).toBe(true);
+    fireEvent.click(relay);
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { services: { records: true, hosts: true, pkarr_relay: false } }),
+    );
+    await waitFor(() => expect((screen.getByTestId("directory-service-pkarr_relay") as HTMLInputElement).checked).toBe(false));
   });
 
   it("shows the directory choice behind a NAT, locked when the command line fixed it", async () => {

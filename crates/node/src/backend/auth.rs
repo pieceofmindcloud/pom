@@ -1995,6 +1995,7 @@ mod tests {
     fn inference_accepts_only_an_active_api_key() {
         let cfg = crate::config::Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2081,6 +2082,7 @@ mod tests {
     fn internal_inference_token_uses_shared_connection_key() {
         let mut cfg = crate::config::Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

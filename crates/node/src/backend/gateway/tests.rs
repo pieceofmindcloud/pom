@@ -4940,6 +4940,7 @@ pub(crate) mod testkit {
         std::fs::create_dir_all(&bench_dir).expect("testkit folder");
         let auth = Arc::new(RwLock::new(Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

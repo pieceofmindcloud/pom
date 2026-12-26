@@ -558,6 +558,37 @@ impl DirectoryHostMode {
     }
 }
 
+/// What a directory host serves (`Config.directory_services`), each part
+/// switched on its own; all three by default.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct DirectoryServices {
+    /// Keeps and answers other networks' signed records, takes the ones
+    /// principals push, answers the digest and syncs with other hosts.
+    pub records: bool,
+    /// Answers the list of the other hosts it knows.
+    pub hosts: bool,
+    /// The pkarr relay: publishes and resolves machines' records on the DHT
+    /// for machines the DHT does not answer.
+    pub pkarr_relay: bool,
+}
+
+impl Default for DirectoryServices {
+    fn default() -> Self {
+        Self { records: true, hosts: true, pkarr_relay: true }
+    }
+}
+
+impl DirectoryServices {
+    pub fn is_all(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn any(&self) -> bool {
+        self.records || self.hosts || self.pkarr_relay
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -649,6 +680,9 @@ pub struct Config {
     /// a property of the machine, it spends its bandwidth.
     #[serde(default, skip_serializing_if = "DirectoryHostMode::is_auto")]
     pub directory_host: DirectoryHostMode,
+    /// Which parts of hosting this machine serves while it hosts.
+    #[serde(default, skip_serializing_if = "DirectoryServices::is_all")]
+    pub directory_services: DirectoryServices,
     /// Address other nodes should keep for this one, e.g.
     /// `"[2804:d55:5579:1000:89f3:3f94:7c07:e183]:42777"` or just the bare IPv6.
     ///
@@ -1895,6 +1929,7 @@ mod tests {
     fn test_roundtrip_principal_config() {
         let cfg = Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2015,6 +2050,7 @@ mod tests {
     fn test_roundtrip_node_config() {
         let cfg = Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2282,6 +2318,7 @@ mod tests {
         ));
         let mut cfg = Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,
@@ -2496,6 +2533,7 @@ mod tests {
     fn test_active_api_key() {
         let cfg = Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

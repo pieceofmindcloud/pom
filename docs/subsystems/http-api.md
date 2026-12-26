@@ -64,14 +64,19 @@ last):
   only those records. `GET /api/public/directory/digest` (`{version,
   entries: [{publisher, fingerprint, sequence}]}`) and
   `GET /api/public/directory/hosts` (`{hosts: [{pkarr_key, addrs,
-  gateway_port, seen_at}]}`) are the directory hosts' sync routes
+  gateway_port, seen_at, records}]}`) are the directory hosts' sync routes
   (`directory_hosts.rs`). On a machine that does not host (`directory_host:
   off`, or `auto`/`on` while it is not a host, `directory_hosts::hosting`)
   the GET answers only this node's own record, and POST, the digest and the
   hosts answer 403 `not_hosting` (`p2p-network.md`, "Federated directory of public networks").
+  A host answers the same for a part its operator switched off
+  (`directory_services`): the records routes and the digest go with
+  `records`, the host list with `hosts`.
   `GET/POST /api/ui/network/directory-host` (`LocalOnly`) read and save that
-  choice: `{mode, effective, fixed, state: hosting|not_hosting|unreachable|needs_public_admin,
-  announces, hosts_known}`, `POST {mode}`; `on` off an admin of a public
+  choice: `{mode, effective, fixed, services: {records, hosts, pkarr_relay},
+  state: hosting|not_hosting|unreachable|needs_public_admin|nothing_served,
+  announces, hosts_known}`, `POST {mode?, services?}` (either or both; the
+  command line fixes only the mode); `on` off an admin of a public
   network is 403 `public_role_needs_public_admin`. A host entry also carries
   `pkarr_relays` (the host's relay URLs, only while its DHT answers and it has
   a public IPv6 address).

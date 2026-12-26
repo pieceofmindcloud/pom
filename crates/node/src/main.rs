@@ -1191,6 +1191,7 @@ fn blank_config(gateway_port: u16, p2p_port: u16) -> config::Config {
         // (spec 2026-11-15).
         no_iroh: false,
         directory_host: Default::default(),
+        directory_services: Default::default(),
         retired_tls_required: (),
         saved_at: None,
         profile: crate::profile::NodeProfile::Admin,

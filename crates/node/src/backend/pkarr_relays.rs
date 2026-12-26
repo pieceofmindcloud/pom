@@ -238,9 +238,10 @@ fn check_put(
     Ok(packet)
 }
 
-/// Whether to serve: this machine hosts the directory.
+/// Whether to serve: this machine hosts the directory with the pkarr relay on.
 async fn relay_open(state: &GatewayState) -> bool {
-    state.pkarr_publisher.is_some() && crate::directory_hosts::hosting(state).await
+    state.pkarr_publisher.is_some()
+        && crate::directory_hosts::serves(state, crate::directory_hosts::Service::PkarrRelay).await
 }
 
 fn source_ip(peer: Option<&axum::Extension<crate::serve::PeerAddr>>) -> std::net::IpAddr {
@@ -254,8 +255,8 @@ fn answer(status: axum::http::StatusCode, reason: &'static str) -> axum::respons
 }
 
 /// `PUT /api/public/pkarr/<key>`: takes a machine's signed packet and writes
-/// it to the DHT. Served only while this machine hosts the directory (404
-/// otherwise). Nothing about the caller is kept beyond its rate budget: no
+/// it to the DHT. Served only while this machine hosts the directory with
+/// the pkarr relay on (404 otherwise). Nothing about the caller is kept beyond its rate budget: no
 /// log names who published which key (network privacy spec, 6.4).
 pub(crate) async fn relay_put(
     axum::extract::State(state): axum::extract::State<GatewayState>,

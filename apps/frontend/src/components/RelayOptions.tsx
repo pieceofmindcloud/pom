@@ -10,8 +10,9 @@
  * relaying anonymously for its network (`anonymous`), where the relay admits
  * anyone holding an admin's pass and never learns who. An admin sees how
  * many visitors relay that way. Below them, whether this machine hosts the
- * public directory for other networks (`DirectoryHostChoice`,
- * `/api/ui/network/directory-host`), drawn whether or not it is reachable.
+ * public directory for other networks and which of its three parts it
+ * serves (`DirectoryHostChoice`, `/api/ui/network/directory-host`), drawn
+ * whether or not it is reachable.
  */
 import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -145,13 +146,27 @@ export function RelayChoices({ value, status, onChange, disabled = false, anonym
 
 export type DirectoryHostMode = "auto" | "on" | "off";
 
+/** The parts of hosting, each switched on its own. */
+export interface DirectoryServices {
+  /** Other networks' records: kept, answered, taken and synced. */
+  records: boolean;
+  /** The list of the other hosts this machine knows. */
+  hosts: boolean;
+  /** The pkarr relay for machines the DHT does not answer. */
+  pkarr_relay: boolean;
+}
+
+const DIRECTORY_SERVICES: (keyof DirectoryServices)[] = ["records", "hosts", "pkarr_relay"];
+
 export interface DirectoryHostStatus {
   /** The saved choice. */
   mode: DirectoryHostMode;
   /** The choice in force: the command line's when `fixed`. */
   effective: DirectoryHostMode;
   fixed: boolean;
-  state: "hosting" | "not_hosting" | "unreachable" | "needs_public_admin";
+  /** What it serves while it hosts. */
+  services: DirectoryServices;
+  state: "hosting" | "not_hosting" | "unreachable" | "needs_public_admin" | "nothing_served";
   /** Listed on the DHT rendezvous, where other machines find hosts. */
   announces: boolean;
   hosts_known: number;
@@ -188,10 +203,10 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
   const toast = useToast();
   const [saving, setSaving] = useState(false);
 
-  async function save(mode: DirectoryHostMode) {
+  async function save(change: { mode: DirectoryHostMode } | { services: DirectoryServices }) {
     setSaving(true);
     try {
-      onSaved(await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", { mode }));
+      onSaved(await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", change));
       toast.success(t("network.relaySaved"), t("network.directoryHostSaved"));
     } catch (e) {
       toast.fromError(t("network.relaySaveFailed"), e);
@@ -220,12 +235,36 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
             aria-checked={shown === mode}
             data-testid={`directory-host-${mode}`}
             disabled={locked}
-            onClick={() => mode !== status.mode && void save(mode)}
+            onClick={() => mode !== status.mode && void save({ mode })}
             className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked ? "opacity-60" : "hover:border-line-strong"}`}
           >
             {t(`network.directoryHostMode.${mode}`)}
           </button>
         ))}
+      </div>
+      <div className="space-y-1.5 sm:ml-8" data-testid="directory-services">
+        {DIRECTORY_SERVICES.map((service) => {
+          const checked = status.services[service];
+          // Off hosts nothing, so there is nothing to pick.
+          const off = saving || shown === "off";
+          return (
+            <label key={service} className={`flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${off ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
+              <input
+                type="checkbox"
+                className="sr-only"
+                data-testid={`directory-service-${service}`}
+                checked={checked}
+                disabled={off}
+                onChange={(event) => void save({ services: { ...status.services, [service]: event.target.checked } })}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm text-fg">{t(`network.directoryService.${service}`)}</span>
+                <span className="mt-0.5 block text-xs leading-relaxed text-muted">{t(`network.directoryServiceHint.${service}`)}</span>
+              </span>
+              <span className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? "border-iris bg-iris text-white" : "border-line"}`}>{checked && <Check className="h-3 w-3" />}</span>
+            </label>
+          );
+        })}
       </div>
       <KeyValue label={t("network.relayStatus")}>
         <span data-testid="directory-host-state">{t(`network.directoryHostState.${status.state}`)}</span>

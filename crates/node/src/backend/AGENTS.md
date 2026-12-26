@@ -788,10 +788,13 @@ boundary.
   phase 3): the `directory_host` choice and its `--directory-host` override,
   the Mainline DHT rendezvous, the known hosts, the digest sync, the push of
   a principal's record, and `/api/public/directory/{digest,hosts}` plus
-  `/api/ui/network/directory-host`. `hosting` gates every route that serves
-  another network (the records routes in `gateway/http.rs`, the digest, the
-  host list, the pkarr relay): a machine that does not host answers only its
-  own record. `public_admin` is the gate of every
+  `/api/ui/network/directory-host`. `hosting` is whether the machine hosts
+  at all, and `serves(Service)` gates each route that serves another network
+  by the part it belongs to (`Config.directory_services`: the records routes
+  in `gateway/http.rs` and the digest with `Records`, the host list with
+  `Hosts`, the pkarr relay with `PkarrRelay`): a machine that does not host,
+  or a part switched off, answers only its own record. `HostEntry.records`
+  tells others whether a host takes records. `public_admin` is the gate of every
   public role (hosting `on`, relaying for everyone in `webui/catalog.rs`):
   an admin of a public network, own or remote. `own_pkarr_relays` is what a
   host lists in its entry and an admin sends over the feed. Contract: `p2p-network.md`, "Federated

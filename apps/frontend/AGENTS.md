@@ -269,6 +269,10 @@ Test fixtures: a hand-written partial peer can still crash a component (see
 - A non-text, non-PDF attachment (a `.docx`, for example) is still read with
   `file.text()` in `routes/Chat.tsx`, so the model receives binary garbage instead
   of a refusal.
+- `routes/Documentation.test.tsx` "a section can be collapsed even while
+  holding the open document" failed once in the full `vitest run`
+  (2026-12-26) and passed three times alone: timing dependent under the full
+  suite's load, not traced.
 
 ## Maintaining this file
 

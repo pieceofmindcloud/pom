@@ -234,7 +234,8 @@ Notable pairs:
   republishing; inside a network the admins push the member directory over
   the membership feed (liveness is the feed), and public networks are kept
   by volunteer directory hosts found through a Mainline DHT rendezvous and
-  synced by digest, with a per-machine `directory_host` opt-out; the shared
+  synced by digest, with a per-machine `directory_host` opt-out (and, since,
+  `directory_services` switching each part a host serves); the shared
   gossip topic was retired with protocol 3. All four phases shipped.
 - `2026-12-18-network-privacy-design.md` - shipped (section 11 lists the
   differences): members report only to

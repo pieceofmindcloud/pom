@@ -16,12 +16,16 @@
 //! Whether this machine hosts is its operator's choice
 //! (`Config.directory_host`, `--directory-host`): `on` hosts on an admin of
 //! a public network and `auto` (the default) on the principal of a public
-//! network the internet reaches. A machine that does not host - `off`, or
-//! the other two when their condition does not hold - answers only its own
-//! network's record and takes none. Only a host the internet reaches over
-//! IPv4 announces on the rendezvous.
+//! network the internet reaches. What a host serves is a second choice, each
+//! part on its own (`Config.directory_services`, `Service`): the records,
+//! the host list and the pkarr relay. A machine that does not host - `off`,
+//! the other two when their condition does not hold, or every part switched
+//! off - answers only its own network's record and takes none, and a host
+//! serves none of the parts switched off. Only a host serving the records or
+//! the host list, reached from the internet over IPv4, announces on the
+//! rendezvous.
 
-use crate::config::DirectoryHostMode;
+use crate::config::{DirectoryHostMode, DirectoryServices};
 use crate::gateway::GatewayState;
 use crate::public_directory::SignedPublicDirectoryRecord;
 use axum::extract::State;
@@ -92,12 +96,10 @@ pub(crate) async fn public_admin(state: &GatewayState) -> bool {
         || crate::registry::is_public_admin(&state.network).await
 }
 
-/// Whether this machine is a host: it syncs with other hosts, lists itself,
-/// and answers and takes other networks' records. `on` on an admin of a
-/// public network, or `auto` on the principal of a public network the
-/// internet reaches. A machine that does not host serves nothing for other
-/// networks: its own record only, no digest, no host list, no pkarr relay.
-pub(crate) async fn hosting(state: &GatewayState) -> bool {
+/// Whether the mode's condition holds: `on` on an admin of a public
+/// network, or `auto` on the principal of a public network the internet
+/// reaches.
+async fn mode_allows(state: &GatewayState) -> bool {
     match mode_of(state).await.0 {
         DirectoryHostMode::Off => false,
         DirectoryHostMode::On => public_admin(state).await,
@@ -110,12 +112,51 @@ pub(crate) async fn hosting(state: &GatewayState) -> bool {
     }
 }
 
-/// Whether this host announces itself on the rendezvous: only one the
-/// internet reaches over IPv4 - the DHT records the IPv4 the announce came
-/// from, which behind NAT nobody can dial even when an IPv6 reaches the
-/// machine - and never one with iroh off (it publishes no key).
+/// The parts the operator left on (`Config.directory_services`).
+pub(crate) async fn services_of(state: &GatewayState) -> DirectoryServices {
+    state.auth.read().await.directory_services
+}
+
+/// Whether this machine is a host: the mode's condition holds and at least
+/// one part is on. A machine that does not host serves nothing for other
+/// networks: its own record only, no digest, no host list, no pkarr relay.
+pub(crate) async fn hosting(state: &GatewayState) -> bool {
+    services_of(state).await.any() && mode_allows(state).await
+}
+
+/// One part of hosting, switched on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Service {
+    /// Other networks' records: `GET` beyond the own one, `POST`, the
+    /// digest, and the sync that keeps them.
+    Records,
+    /// `GET /api/public/directory/hosts`.
+    Hosts,
+    /// `GET`/`PUT /api/public/pkarr/:key` and the relay URLs it lists.
+    PkarrRelay,
+}
+
+/// Whether this machine serves `service` now: it hosts and that part is on.
+pub(crate) async fn serves(state: &GatewayState, service: Service) -> bool {
+    let services = services_of(state).await;
+    let on = match service {
+        Service::Records => services.records,
+        Service::Hosts => services.hosts,
+        Service::PkarrRelay => services.pkarr_relay,
+    };
+    on && mode_allows(state).await
+}
+
+/// Whether this host announces itself on the rendezvous: only one serving
+/// the records or the host list - the two a machine the rendezvous names is
+/// asked for - and only one the internet reaches over IPv4 - the DHT records
+/// the IPv4 the announce came from, which behind NAT nobody can dial even
+/// when an IPv6 reaches the machine - and never one with iroh off (it
+/// publishes no key).
 async fn announces(state: &GatewayState) -> bool {
-    hosting(state).await
+    let services = services_of(state).await;
+    (services.records || services.hosts)
+        && mode_allows(state).await
         && state.network.relay_gate().reachable_v4()
         && !state.network.is_direct_only()
 }
@@ -123,7 +164,7 @@ async fn announces(state: &GatewayState) -> bool {
 // ── Known hosts ──────────────────────────────────────────────────────────────
 
 /// One directory host, as `GET /api/public/directory/hosts` lists it.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct HostEntry {
     /// The host's pkarr key (`pk:...`): resolved, it gives every address the
     /// host publishes, and the host must prove it on the connection. Empty
@@ -141,6 +182,28 @@ pub(crate) struct HostEntry {
     /// a machine the DHT does not answer. Empty on a host that offers none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pkarr_relays: Vec<String>,
+    /// Whether the host serves other networks' records, so a principal
+    /// pushes to it and a sync asks it for a digest. A host only the
+    /// rendezvous or a seed named is assumed to.
+    #[serde(default = "serves_records_unless_told")]
+    pub records: bool,
+}
+
+fn serves_records_unless_told() -> bool {
+    true
+}
+
+impl Default for HostEntry {
+    fn default() -> Self {
+        Self {
+            pkarr_key: String::new(),
+            addrs: Vec::new(),
+            gateway_port: 0,
+            seen_at: 0,
+            pkarr_relays: Vec::new(),
+            records: true,
+        }
+    }
 }
 
 impl HostEntry {
@@ -317,6 +380,7 @@ async fn discover_on_rendezvous(own_port: u16, own_addrs: &[String]) {
                 gateway_port: addr.port(),
                 seen_at: 0,
                 pkarr_relays: Vec::new(),
+                records: true,
             });
             found += 1;
         }
@@ -340,6 +404,7 @@ fn learn_seeds() {
             gateway_port: 1,
             seen_at: 0,
             pkarr_relays: Vec::new(),
+            records: true,
         });
     }
 }
@@ -373,7 +438,7 @@ pub(crate) fn known_pkarr_relays() -> Vec<crate::pkarr_node::PkarrRelay> {
 
 /// The pkarr relay URLs this machine serves (`backend/pkarr_relays.rs`),
 /// for its members' feeds and its own host entry: one per public address,
-/// while it hosts and the DHT answers it, and only when it has a public IPv6
+/// while it serves the pkarr relay and the DHT answers it, and only when it has a public IPv6
 /// address - the machines a pkarr relay exists for are mostly IPv6-only
 /// (network privacy spec, 6.4). Without one it hosts the directory and lists
 /// no relay.
@@ -381,7 +446,7 @@ pub(crate) async fn own_pkarr_relays(state: &GatewayState) -> Vec<String> {
     let Some(publisher) = state.pkarr_publisher.as_ref() else {
         return Vec::new();
     };
-    if !hosting(state).await || publisher.node().via_relays() {
+    if !serves(state, Service::PkarrRelay).await || publisher.node().via_relays() {
         return Vec::new();
     }
     let mut ips: Vec<std::net::IpAddr> = state
@@ -524,38 +589,45 @@ pub(crate) fn newer_on_their_side(ours: &[SignedPublicDirectoryRecord], theirs: 
 }
 
 /// Compares digests with `host`, takes what it holds newer, and learns the
-/// hosts it lists. `true` when it answered.
+/// hosts it lists. `true` when it answered either: a host may serve the
+/// records or the host list alone.
 async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
     let Some((client, bases)) = dial(state, host).await else {
         return false;
     };
-    let Some((base, digest)) =
-        get_json::<DigestResponse>(&client, &bases, "/api/public/directory/digest").await
-    else {
-        return false;
-    };
-    if digest.version != crate::public_directory::PUBLIC_DIRECTORY_VERSION {
-        return false;
-    }
-    let ours = crate::gateway::held_directory_records(state).await;
-    let wanted = newer_on_their_side(&ours, &digest.entries);
-    if !wanted.is_empty() {
-        let path = format!("/api/public/directory/records?publishers={}", wanted.join(","));
-        if let Some((_, answer)) = get_json::<RecordsResponse>(&client, &[base.clone()], &path).await {
-            if answer.version == crate::public_directory::PUBLIC_DIRECTORY_VERSION {
-                let (_, learned) = crate::gateway::merge_into_directory_cache(&state.database, answer.records);
-                if !learned.is_empty() {
-                    debug!("directory: {} record(s) from a host", learned.len());
+    let mut answered = false;
+    let mut bases = bases;
+    if host.records {
+        if let Some((base, digest)) =
+            get_json::<DigestResponse>(&client, &bases, "/api/public/directory/digest").await
+        {
+            if digest.version == crate::public_directory::PUBLIC_DIRECTORY_VERSION {
+                answered = true;
+                let ours = crate::gateway::held_directory_records(state).await;
+                let wanted = newer_on_their_side(&ours, &digest.entries);
+                if !wanted.is_empty() {
+                    let path = format!("/api/public/directory/records?publishers={}", wanted.join(","));
+                    if let Some((_, answer)) = get_json::<RecordsResponse>(&client, &[base.clone()], &path).await {
+                        if answer.version == crate::public_directory::PUBLIC_DIRECTORY_VERSION {
+                            let (_, learned) =
+                                crate::gateway::merge_into_directory_cache(&state.database, answer.records);
+                            if !learned.is_empty() {
+                                debug!("directory: {} record(s) from a host", learned.len());
+                            }
+                        }
+                    }
                 }
+                bases = vec![base];
             }
         }
     }
-    if let Some((_, listed)) = get_json::<HostsResponse>(&client, &[base], "/api/public/directory/hosts").await {
+    if let Some((_, listed)) = get_json::<HostsResponse>(&client, &bases, "/api/public/directory/hosts").await {
+        answered = true;
         for entry in listed.hosts.into_iter().take(HOSTS_PER_ANSWER) {
             learn(HostEntry { seen_at: 0, ..entry });
         }
     }
-    true
+    answered
 }
 
 /// Syncs with up to `count` hosts. Asks the rendezvous first when fewer than
@@ -596,6 +668,9 @@ pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRec
     for host in candidates(HOSTS_MAX) {
         if sent >= PUSH_HOSTS {
             break;
+        }
+        if !host.records {
+            continue;
         }
         let Some((client, bases)) = dial(state, &host).await else {
             continue;
@@ -642,6 +717,7 @@ async fn own_entry(state: &GatewayState) -> Option<HostEntry> {
         gateway_port: state.gateway_port,
         seen_at: now_secs(),
         pkarr_relays: own_pkarr_relays(state).await,
+        records: serves(state, Service::Records).await,
     })
 }
 
@@ -663,8 +739,8 @@ fn looks_public(ip: &std::net::IpAddr) -> bool {
 // ── The loop ─────────────────────────────────────────────────────────────────
 
 /// Runs the host side: announce on the rendezvous every 30 min while
-/// reachable and hosting, and sync with other hosts every 10 min while
-/// hosting. Nothing while the machine does not host.
+/// `announces`, and sync with other hosts every 10 min while serving the
+/// records or the host list. Nothing while the machine serves neither.
 pub(crate) fn spawn_directory_hosts(state: GatewayState) {
     tokio::spawn(async move {
         let mut last_announce: Option<Instant> = None;
@@ -685,7 +761,7 @@ pub(crate) fn spawn_directory_hosts(state: GatewayState) {
                 // Its DHT entry ages out in about 30 min.
                 last_announce = None;
             }
-            if hosting(&state).await {
+            if serves(&state, Service::Records).await || serves(&state, Service::Hosts).await {
                 if last_sync.is_none_or(|at| at.elapsed() >= SYNC_INTERVAL) {
                     last_sync = Some(Instant::now());
                     sync_round(&state, PUSH_HOSTS).await;
@@ -711,7 +787,7 @@ fn not_hosting() -> Response {
 /// fingerprint, sequence}]}` for every record held, so another host fetches
 /// only what it lacks.
 pub(crate) async fn directory_digest(State(state): State<GatewayState>) -> Response {
-    if !hosting(&state).await {
+    if !serves(&state, Service::Records).await {
         return not_hosting();
     }
     let entries = crate::gateway::held_directory_records(&state)
@@ -730,17 +806,15 @@ pub(crate) async fn directory_digest(State(state): State<GatewayState>) -> Respo
     .into_response()
 }
 
-/// `GET /api/public/directory/hosts` - the hosts this machine synced with in
-/// the last hour, keyed ones only, itself first while it hosts.
+/// `GET /api/public/directory/hosts` - itself first, then the hosts this
+/// machine synced with in the last hour, keyed ones only.
 pub(crate) async fn directory_hosts(State(state): State<GatewayState>) -> Response {
-    if !hosting(&state).await {
+    if !serves(&state, Service::Hosts).await {
         return not_hosting();
     }
     let mut hosts = Vec::new();
-    if hosting(&state).await {
-        if let Some(own) = own_entry(&state).await {
-            hosts.push(own);
-        }
+    if let Some(own) = own_entry(&state).await {
+        hosts.push(own);
     }
     let now = now_secs();
     let mut listed: Vec<HostEntry> = known()
@@ -756,16 +830,23 @@ pub(crate) async fn directory_hosts(State(state): State<GatewayState>) -> Respon
     Json(HostsResponse { hosts }).into_response()
 }
 
-#[derive(Debug, Deserialize)]
+/// The body of `POST /api/ui/network/directory-host`: either or both.
+#[derive(Debug, Default, Deserialize)]
 pub(crate) struct SaveDirectoryHost {
-    pub mode: DirectoryHostMode,
+    #[serde(default)]
+    pub mode: Option<DirectoryHostMode>,
+    #[serde(default)]
+    pub services: Option<DirectoryServices>,
 }
 
 async fn status_view(state: &GatewayState) -> serde_json::Value {
     let (effective, saved, fixed) = mode_of(state).await;
     let hosting = hosting(state).await;
+    let services = services_of(state).await;
     let words = if hosting {
         "hosting"
+    } else if effective != DirectoryHostMode::Off && !services.any() {
+        "nothing_served"
     } else if effective == DirectoryHostMode::On && !public_admin(state).await {
         "needs_public_admin"
     } else if effective != DirectoryHostMode::Off && !reachable(state) {
@@ -776,9 +857,10 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
     json!({
         "mode": saved,
         "effective": effective,
+        "services": services,
         "fixed": fixed,
         "state": words,
-        "announces": hosting && announces(state).await,
+        "announces": announces(state).await,
         "hosts_known": known_count(),
     })
 }
@@ -792,14 +874,15 @@ pub(crate) async fn get_directory_host(
     Json(status_view(&state).await).into_response()
 }
 
-/// `POST /api/ui/network/directory-host` `{mode}` - saved and applied at the
-/// next round. A mode the command line fixed is saved but stays fixed.
+/// `POST /api/ui/network/directory-host` `{mode?, services?}` - saved and
+/// applied at the next round. A mode the command line fixed is saved but
+/// stays fixed; the services are never fixed.
 pub(crate) async fn save_directory_host(
     _auth: crate::auth::ConnectionAuth,
     State(state): State<GatewayState>,
     Json(req): Json<SaveDirectoryHost>,
 ) -> Response {
-    if req.mode == DirectoryHostMode::On && !public_admin(&state).await {
+    if req.mode == Some(DirectoryHostMode::On) && !public_admin(&state).await {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({
@@ -811,10 +894,11 @@ pub(crate) async fn save_directory_host(
     }
     {
         let mut cfg = state.auth.write().await;
-        let previous = cfg.directory_host;
-        cfg.directory_host = req.mode;
+        let previous = (cfg.directory_host, cfg.directory_services);
+        cfg.directory_host = req.mode.unwrap_or(previous.0);
+        cfg.directory_services = req.services.unwrap_or(previous.1);
         if let Err(error) = cfg.save() {
-            cfg.directory_host = previous;
+            (cfg.directory_host, cfg.directory_services) = previous;
             return (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "error": format!("could not write the config: {error}") })),
@@ -822,7 +906,7 @@ pub(crate) async fn save_directory_host(
                 .into_response();
         }
     }
-    info!("directory host mode saved from the interface: {:?}", req.mode);
+    info!("directory host choice saved from the interface: {:?} {:?}", req.mode, req.services);
     Json(status_view(&state).await).into_response()
 }
 
@@ -922,6 +1006,58 @@ mod tests {
             assert_eq!(directory_hosts(State(state.clone())).await.status(), StatusCode::OK);
         }
 
+        /// Each part of hosting is switched on its own: a host with the
+        /// records off refuses the digest and lists itself as not serving
+        /// them, one with the host list off refuses the list, and with every
+        /// part off it does not host at all.
+        #[tokio::test]
+        async fn each_part_of_hosting_is_switched_on_its_own() {
+            let state = testkit::state_with("host", vec![]).await;
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            let only = |records, hosts, pkarr_relay| DirectoryServices { records, hosts, pkarr_relay };
+
+            state.auth.write().await.directory_services = only(false, true, true);
+            assert!(hosting(&state).await);
+            assert!(!serves(&state, Service::Records).await);
+            assert!(serves(&state, Service::PkarrRelay).await);
+            assert_eq!(directory_digest(State(state.clone())).await.status(), StatusCode::FORBIDDEN);
+            let listed = testkit::body_of(directory_hosts(State(state.clone())).await).await;
+            if let Some(own) = listed["hosts"].as_array().and_then(|hosts| hosts.first()) {
+                assert_eq!(own["records"], false, "{listed}");
+            }
+
+            state.auth.write().await.directory_services = only(true, false, true);
+            assert_eq!(directory_digest(State(state.clone())).await.status(), StatusCode::OK);
+            assert_eq!(directory_hosts(State(state.clone())).await.status(), StatusCode::FORBIDDEN);
+
+            state.auth.write().await.directory_services = only(false, false, false);
+            assert!(!hosting(&state).await);
+            assert_eq!(status_view(&state).await["state"], "nothing_served");
+        }
+
+        /// The interface saves the parts without touching the mode, and an
+        /// entry from a released host, which names no parts, serves records.
+        #[tokio::test]
+        async fn the_parts_are_saved_apart_from_the_mode() {
+            let state = testkit::state_with("host", vec![]).await;
+            state.auth.write().await.directory_host = DirectoryHostMode::Off;
+            let services = DirectoryServices { records: true, hosts: false, pkarr_relay: false };
+            let saved = save_directory_host(
+                crate::auth::ConnectionAuth,
+                State(state.clone()),
+                Json(SaveDirectoryHost { mode: None, services: Some(services) }),
+            )
+            .await;
+            let body = testkit::body_of(saved).await;
+            assert_eq!(body["mode"], "off");
+            assert_eq!(body["services"]["hosts"], false);
+            assert_eq!(state.auth.read().await.directory_services, services);
+            let old: HostEntry = serde_json::from_value(json!({ "gateway_port": 8080 })).unwrap();
+            assert!(old.records);
+        }
+
         /// `on` is a public role: refused on a machine that is not an admin
         /// of a public network, and a fixed `on` there does not host
         /// (network privacy spec, 6.2).
@@ -933,7 +1069,7 @@ mod tests {
             let refused = save_directory_host(
                 crate::auth::ConnectionAuth,
                 State(state.clone()),
-                Json(SaveDirectoryHost { mode: DirectoryHostMode::On }),
+                Json(SaveDirectoryHost { mode: Some(DirectoryHostMode::On), services: None }),
             )
             .await;
             assert_eq!(refused.status(), StatusCode::FORBIDDEN);
@@ -956,7 +1092,7 @@ mod tests {
             let saved = save_directory_host(
                 crate::auth::ConnectionAuth,
                 State(state.clone()),
-                Json(SaveDirectoryHost { mode: DirectoryHostMode::On }),
+                Json(SaveDirectoryHost { mode: Some(DirectoryHostMode::On), services: None }),
             )
             .await;
             let saved = testkit::body_of(saved).await;

@@ -7033,6 +7033,7 @@ mod tests {
         use crate::config::Config;
         Arc::new(RwLock::new(Config {
             directory_host: Default::default(),
+            directory_services: Default::default(),
             no_iroh: false,
             validator: false,
             admin_delegated: false,

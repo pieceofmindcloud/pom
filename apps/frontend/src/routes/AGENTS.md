@@ -172,7 +172,7 @@ Per-file list:
   components `../components/NetworkQuickSetup.tsx` exports (`SetupSection`,
   `DiscoveryChoices`, `InfoFields`, `AccessFields`, `ConnectionsChoices`,
   then `LocationEditor`): who sees it (private, hidden - listed on the LAN -,
-  public; under a network saved as private, `components/LanWindowControl.tsx`
+  public; inside the Private card of a network saved as private, `components/LanWindowControl.tsx`
   "Show on this LAN for N minutes", the pairing window, posted at once to
   `/api/ui/network/lan-window`), information, who can join (closed, ask an
   admin, automatic - its warning is the choice's own text), how machines

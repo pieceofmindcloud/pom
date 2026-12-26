@@ -2529,7 +2529,7 @@ network.knownDetail,Blocking a node applies to this process. It is no longer acc
 network.lanWindowClose,Close now,Fechar agora
 network.lanWindowClosed,The network is no longer shown on this LAN,A rede não é mais mostrada nesta rede local
 network.lanWindowFailed,Could not change the pairing window,Não foi possível mudar a janela de pareamento
-network.lanWindowHint,A pairing window: machines on this LAN see the network in their Networks screen until it closes by itself.,Uma janela de pareamento: as máquinas desta rede local veem a rede na tela Redes até ela fechar sozinha.
+network.lanWindowHint,"A private network is listed nowhere; a pairing window lets machines on this LAN find it in their Networks screen for a few minutes, then closes by itself.","Uma rede privada não é listada em lugar nenhum; uma janela de pareamento deixa as máquinas desta rede local a encontrarem na tela Redes por alguns minutos, e depois fecha sozinha."
 network.lanWindowMinutes,{count} minutes,{count} minutos
 network.lanWindowOpen,Show,Mostrar
 network.lanWindowOpenUntil,Open until {time} ({count} min left),Aberta até {time} (faltam {count} min)

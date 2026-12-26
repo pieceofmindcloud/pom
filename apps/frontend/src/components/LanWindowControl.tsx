@@ -2,10 +2,11 @@
  * The pairing window of a private network: "Show on this LAN for N minutes"
  * lists the network on the local network like a hidden one until the window
  * closes by itself (`POST /api/ui/network/lan-window`, the principal's).
- * Drawn under the Private choice of Network settings, only while the saved
- * listing is private: a hidden or public network is listed anyway.
+ * Drawn inside the Private choice of Network settings (`DiscoveryChoices`
+ * `extra`), only while the saved listing is private: a hidden or public
+ * network is listed anyway. The caller draws the frame.
  */
-import { Wifi } from "lucide-react";
+import { Timer } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { useInvalidate } from "../lib/queries";
@@ -52,8 +53,8 @@ export function LanWindowControl({ until, t }: { until: number | null | undefine
   }
 
   return (
-    <div className="ml-8 flex flex-wrap items-center gap-2 rounded-lg border border-line px-3 py-2.5 text-xs" data-testid="lan-window">
-      <Wifi className="h-3.5 w-3.5 shrink-0 text-faint" />
+    <div className="flex flex-wrap items-center gap-2 py-2.5 pl-11 pr-3 text-xs" data-testid="lan-window">
+      <Timer className="h-3.5 w-3.5 shrink-0 text-faint" />
       {left ? (
         <>
           <span className="text-fg" data-testid="lan-window-open">{t("network.lanWindowOpenUntil", { time: left.time, count: left.minutes })}</span>

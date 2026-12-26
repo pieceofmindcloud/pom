@@ -572,8 +572,8 @@ local-only notice. Routes:
   needed to ask for admission; without it the lobby window shows no
   conversation, only the hardware card and the request panel. Network
   settings asks the quick setup's questions in its order and drawing
-  (who sees it, with "Show on this LAN for N minutes" under a saved private
-  network - the pairing window, `components/LanWindowControl.tsx`,
+  (who sees it, with "Show on this LAN for N minutes" inside the Private
+  card of a saved private network - the pairing window, `components/LanWindowControl.tsx`,
   `POST /api/ui/network/lan-window` -, information, who can join, how
   machines connect, location, then this machine's relay, saved at once),
   with plain text fields and no Markdown preview. The quick

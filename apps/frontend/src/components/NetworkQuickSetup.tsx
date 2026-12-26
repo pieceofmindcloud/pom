@@ -235,8 +235,16 @@ export function SetupSection({ step, number, t, children }: { step: Exclude<Step
 export function DiscoveryChoices({ draft, update, t, extra }: { draft: NetworkSettings; update: Update; t: Translate; extra?: ReactNode }) {
   return (
     <div className="grid gap-2" role="radiogroup" aria-label={t("network.listing")}>
-      <Choice testId="listing-private" selected={draft.listing === "private"} onSelect={() => update({ listing: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.listing.private")} detail={t("quickSetup.listing.privateDetail")} />
-      {draft.listing === "private" && extra}
+      {draft.listing === "private" && extra ? (
+        // The pairing window belongs to Private: drawn inside its card, so it
+        // never reads as part of the choice below.
+        <div className="overflow-hidden rounded-lg border border-iris/50 bg-iris/[0.08]" data-testid="listing-private-group">
+          <Choice flush testId="listing-private" selected onSelect={() => update({ listing: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.listing.private")} detail={t("quickSetup.listing.privateDetail")} />
+          <div className="border-t border-iris/20">{extra}</div>
+        </div>
+      ) : (
+        <Choice testId="listing-private" selected={draft.listing === "private"} onSelect={() => update({ listing: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.listing.private")} detail={t("quickSetup.listing.privateDetail")} />
+      )}
       <Choice testId="listing-hidden" selected={draft.listing === "hidden"} onSelect={() => update({ listing: "hidden" })} icon={<Wifi className="h-5 w-5" />} title={t("quickSetup.listing.hidden")} detail={t("quickSetup.listing.hiddenDetail")} />
       <Choice testId="listing-public" selected={draft.listing === "public"} onSelect={() => update({ listing: "public" })} icon={<Globe2 className="h-5 w-5" />} title={t("quickSetup.listing.public")} detail={t("quickSetup.listing.publicDetail")} badge={t("quickSetup.recommended")} />
     </div>
@@ -375,10 +383,12 @@ export function AccessFields({ draft, update, t }: { draft: NetworkSettings; upd
   );
 }
 
-function Choice({ selected, onSelect, icon, title, detail, badge, warning = false, disabled = false, testId }: { selected: boolean; onSelect: () => void; icon: ReactNode; title: string; detail: string; badge?: string; warning?: boolean; disabled?: boolean; testId?: string }) {
+/** One choice card. `flush` drops its frame: the caller's group draws it. */
+function Choice({ selected, onSelect, icon, title, detail, badge, warning = false, disabled = false, flush = false, testId }: { selected: boolean; onSelect: () => void; icon: ReactNode; title: string; detail: string; badge?: string; warning?: boolean; disabled?: boolean; flush?: boolean; testId?: string }) {
   const tone = selected ? (warning ? "border-amber/50 bg-amber/[0.07]" : "border-iris/50 bg-iris/[0.08]") : "border-line hover:border-line-strong";
+  const frame = flush ? "" : `rounded-lg border ${tone}`;
   return (
-    <button type="button" role="radio" aria-checked={selected} data-testid={testId} disabled={disabled} onClick={onSelect} className={`flex w-full items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${tone}`}>
+    <button type="button" role="radio" aria-checked={selected} data-testid={testId} disabled={disabled} onClick={onSelect} className={`flex w-full items-start gap-3 px-3 py-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${frame}`}>
       <span className={`mt-0.5 shrink-0 ${selected ? (warning ? "text-amber" : "text-iris") : "text-faint"}`}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">{title}{badge && <span className="rounded-full border border-lime/40 px-1.5 py-px text-[0.62rem] font-normal text-lime">{badge}</span>}</span>

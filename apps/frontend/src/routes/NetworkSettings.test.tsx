@@ -279,7 +279,10 @@ describe("NetworkSettings", () => {
         <NetworkSettings />
       </LocaleProvider>,
     );
-    expect(screen.getByTestId("lan-window")).toBeTruthy();
+    // Drawn inside the Private card, not between it and Hidden.
+    const group = screen.getByTestId("listing-private-group");
+    expect(group.contains(screen.getByTestId("lan-window"))).toBe(true);
+    expect(group.contains(screen.getByTestId("listing-hidden"))).toBe(false);
     fireEvent.click(screen.getByTestId("lan-window-open-button"));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
     queryMocks.networkInfo.data.network.listing = "hidden";

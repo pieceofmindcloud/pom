@@ -1049,7 +1049,8 @@ Per-file list:
   machine (`canRelay`); the
   relay is posted after the network and only if it changed, and a failure
   there is reported apart (`onSaved(saved, relayFailed)`). Its steps are exported (`SetupSection`,
-  `DiscoveryChoices` - with an `extra` slot under Private, where Network
+  `DiscoveryChoices` - with an `extra` slot drawn inside the Private card
+  (`listing-private-group`, the choice `flush` above it), where Network
   settings puts the pairing window -, `InfoFields`, `AccessFields`,
   `ConnectionsChoices`) and Network settings draws its edit form with them,
   so both ask the same questions the same way. Also exports
@@ -1058,8 +1059,9 @@ Per-file list:
   `LISTING_LABELS` (eye-off, wifi, globe), which the Networks screen draws
   before each network's name, and `ADMISSION_LABELS`/`CONNECTIONS_LABELS`.
   Tested through `../routes/PublicNetworks.test.tsx`.
-- `LanWindowControl.tsx` - "Show on this LAN for N minutes" under a private
-  network in Network settings: the pairing window (`LAN_WINDOW_MINUTES`),
+- `LanWindowControl.tsx` - "Show on this LAN for N minutes" inside the
+  Private card of a private network in Network settings (a timer icon, not
+  the Hidden card's wifi, so it never reads as part of Hidden): the pairing window (`LAN_WINDOW_MINUTES`),
   posted at once to `POST /api/ui/network/lan-window` (principal only, 0
   closes it), with the time it closes and "Close now" while open
   (`lanWindowLeft`). Tested through `../routes/NetworkSettings.test.tsx`.

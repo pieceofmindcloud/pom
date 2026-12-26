@@ -1593,6 +1593,7 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
         .with_admission(args.auth.clone(), args.admin_trust.clone()),
     );
     net.relay_gate().set_reachable(args.public_addr_configured);
+    net.relay_gate().set_reachable_v4(args.public_addr_configured);
     // Before `Discovery::new` binds the endpoint: it reads this to bind on the
     // advertised address alone.
     net.set_advertise_only(args.advertise_only);

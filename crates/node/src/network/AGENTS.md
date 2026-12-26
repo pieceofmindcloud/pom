@@ -674,7 +674,8 @@ dedicated or member, with iroh's hole punching), are in
   (`publishable_addrs`: relay URLs and public direct ones) and, from the NAT report,
   the observed address (`global_v4`) and the reachability (`untranslated`: `public`
   when the `global_v4`, or a global `global_v6`, is one of the machine's own
-  addresses).
+  addresses; the IPv4 half alone is `RelayGate::reachable_v4`, which gates the
+  IPv4-only directory rendezvous).
 - `link_tracker` - the hook every connection, in or out, goes through: it follows the
   connection's path list until it closes and writes the selected path into
   `Network::note_link`; a move from a relay path to a direct one is a hole punch

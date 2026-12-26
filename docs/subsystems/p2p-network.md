@@ -854,7 +854,8 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   machine's own interface addresses that is not deprecated (a temporary IPv6
   counts: outgoing IPv6 usually leaves from it) - `discovery::untranslated`.
   So a machine behind IPv4 NAT with its own global IPv6, or one with IPv6
-  only, is reachable; otherwise `private`, and with neither family in the
+  only, is reachable (the IPv4 half alone is kept apart,
+  `RelayGate::set_reachable_v4`, for the IPv4-only DHT rendezvous); otherwise `private`, and with neither family in the
   report the state is left as it was. This proves no NAT translates the
   address, not that a firewall lets unsolicited traffic in: most home routers
   drop inbound IPv6 by default. This replaces libp2p's AutoNAT.
@@ -1103,8 +1104,10 @@ records, 2 h) or the DHT. It is open to anyone, with a budget per source IP
 `not_hosting`) and refused while the host's own DHT does not answer (502).
 A host lists its relay URL in its host entry only while the DHT answers it
 and it has a public IPv6 address (a machine that needs a relay is usually
-one without IPv4), and an admin sends its own over the membership feed. A reachable host with iroh on announces its gateway
-port on the Mainline DHT under `SHA1("<slug>-directory/1")` every 30 min
+one without IPv4), and an admin sends its own over the membership feed. A host with iroh on that the internet reaches over IPv4
+(`RelayGate::reachable_v4`: the DHT records the IPv4 the announce came from,
+which behind NAT nobody can dial even when an IPv6 reaches the machine)
+announces its gateway port on the Mainline DHT under `SHA1("<slug>-directory/1")` every 30 min
 (`mainline` crate, IPv4 only, see the spec); a machine looking for hosts asks
 the same hash (`get_peers`). Hosts also list each other at
 `GET /api/public/directory/hosts` (`{pkarr_key, addrs, gateway_port,

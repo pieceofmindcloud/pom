@@ -1104,12 +1104,13 @@ async fn apply_connections(
 /// stands between it and the internet: the IPv4 the report names, or its IPv6
 /// when that is a global address of an interface here (a temporary one too:
 /// outgoing IPv6 usually leaves from it, and it sits behind the same firewall
-/// as the stable one). `None` while the report names neither family.
+/// as the stable one). Answers `(ipv4, ipv6)`, `None` while the report names
+/// neither family.
 fn untranslated(
     seen_v4: Option<std::net::Ipv4Addr>,
     seen_v6: Option<std::net::Ipv6Addr>,
     locals: &[crate::addrs::LocalAddr],
-) -> Option<bool> {
+) -> Option<(bool, bool)> {
     if seen_v4.is_none() && seen_v6.is_none() {
         return None;
     }
@@ -1127,7 +1128,7 @@ fn untranslated(
     let v4 = seen_v4.is_some_and(|ip| own(ip.into()));
     let v6 = seen_v6
         .is_some_and(|ip| !crate::addrs::is_private_or_local(&ip.to_string()) && own(ip.into()));
-    Some(v4 || v6)
+    Some((v4, v6))
 }
 
 /// One policy round: whom the relay server admits and under which URL this
@@ -1188,9 +1189,11 @@ async fn apply_policy(
         let seen_v4 = report.global_v4.map(|addr| *addr.ip());
         let seen_v6 = report.global_v6.map(|addr| *addr.ip());
         let locals = crate::addrs::local_addrs();
-        if let Some(public) = untranslated(seen_v4, seen_v6, &locals) {
+        if let Some((v4, v6)) = untranslated(seen_v4, seen_v6, &locals) {
+            let public = v4 || v6;
             network.set_nat_status(if public { "public" } else { "private" });
             gate.set_reachable(public);
+            gate.set_reachable_v4(v4);
         }
     }
     let offer_url = network
@@ -2404,16 +2407,25 @@ mod tests {
             local("2001:db8::20", true, false),
         ];
         let seen = v4("203.0.113.7");
-        assert_eq!(super::untranslated(seen, v6("2001:db8::20"), &locals), Some(true));
-        assert_eq!(super::untranslated(seen, None, &locals), Some(false));
+        assert_eq!(
+            super::untranslated(seen, v6("2001:db8::20"), &locals),
+            Some((false, true))
+        );
+        assert_eq!(super::untranslated(seen, None, &locals), Some((false, false)));
     }
 
     /// An IPv6-only machine is judged on its IPv6 alone.
     #[test]
     fn an_ipv6_only_machine_is_judged_on_its_ipv6() {
         let locals = [local("2001:db8::20", false, false)];
-        assert_eq!(super::untranslated(None, v6("2001:db8::20"), &locals), Some(true));
-        assert_eq!(super::untranslated(None, v6("2001:db8::99"), &locals), Some(false));
+        assert_eq!(
+            super::untranslated(None, v6("2001:db8::20"), &locals),
+            Some((false, true))
+        );
+        assert_eq!(
+            super::untranslated(None, v6("2001:db8::99"), &locals),
+            Some((false, false))
+        );
         assert_eq!(super::untranslated(None, None, &locals), None);
     }
 
@@ -2421,16 +2433,25 @@ mod tests {
     #[test]
     fn a_deprecated_or_local_ipv6_proves_nothing() {
         let deprecated = [local("2001:db8::20", false, true)];
-        assert_eq!(super::untranslated(None, v6("2001:db8::20"), &deprecated), Some(false));
+        assert_eq!(
+            super::untranslated(None, v6("2001:db8::20"), &deprecated),
+            Some((false, false))
+        );
         let unique_local = [local("fd00::20", false, false)];
-        assert_eq!(super::untranslated(None, v6("fd00::20"), &unique_local), Some(false));
+        assert_eq!(
+            super::untranslated(None, v6("fd00::20"), &unique_local),
+            Some((false, false))
+        );
     }
 
     /// The IPv4 rule is unchanged: the public IPv4 is one of the machine's own.
     #[test]
     fn an_own_public_ipv4_is_still_reachable() {
         let locals = [local("203.0.113.7", false, false)];
-        assert_eq!(super::untranslated(v4("203.0.113.7"), None, &locals), Some(true));
+        assert_eq!(
+            super::untranslated(v4("203.0.113.7"), None, &locals),
+            Some((true, false))
+        );
     }
 
     /// A tunneled call keeps the network it names (spec 2026-11-28): the

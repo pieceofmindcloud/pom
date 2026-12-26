@@ -598,7 +598,9 @@ boundary.
   delegation (applied to running contexts), `DELETE` to leave, and
   `GET /api/ui/memberships/{id}/network` (`joined_network_view`): what a
   joined network's principal published and what its rules give this role,
-  from the settings stored off the feed, no key.
+  from the settings stored off the feed, no key. Both report the role held
+  there (`held_role`: the context's profile, admin once that network's
+  roster names this machine).
 - `webui/membership.rs` - membership at run time (network key identity
   spec, 4.5). Every admin holds the admission list in the shared database
   (`webui/network_sync.rs`) and decides on it itself (`apply_decision`,
@@ -1015,7 +1017,11 @@ boundary.
   (or coming from a caller only it knows) to a router built over
   `GatewayState::for_membership` - that network's runtime, context, config,
   network authority and Chat - so a membership's deploys run with its own role
-  checks on its own runtime (plan 5.0).
+  checks on its own runtime (plan 5.0). A browser call it routes that carries
+  this node's own connection key and the operator's panel session
+  (`auth::own_panel_operator`) loses the key and gets `auth::ScopedOperator`,
+  which `ConnectionAuth` takes: how a secondary admin of a joined network
+  deploys there from its own panel (`http-api.md`).
 - `serve.rs` - the accept loop: it spies on the first byte, keeps the `PeerAddr` in the
   request (`request_origin`: a request from the loopback carrying the p2p tunnel's mark becomes
   `TUNNELED_ORIGIN`, non-loopback, and that mark header leaves every request - see
@@ -1431,7 +1437,9 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   `prefix_reuse_lab::mid_prefill_transport_failure_does_not_corrupt_recurrent_session`
   failed the same way once (passed alone), and so did
   `webui::peer_runtime_tests::the_peers_health_is_forwarded_whole`
-  (`webui/tests/core_b.rs`).
+  (`webui/tests/core_b.rs`). On 2026-12-26
+  `prefix_reuse_lab::from_the_second_turn_on_the_prompt_is_not_reprocessed`
+  failed once in the full run and passed three times alone.
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

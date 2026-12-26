@@ -316,8 +316,15 @@ Per-file list:
   `MembershipsPanel` is the list (My Machine and `/config/networks`), one
   link per membership to its page with role, state and credit, and a total;
   `MembershipSettings` is that page's "What it may use here": disk limit
-  (worker and validator memberships), delegation (serving worker only) and
-  the credit, saved with `PUT /api/ui/memberships/{id}` through a `SaveBar`.
+  (worker, validator and secondary admin memberships), delegation (serving
+  worker only) and the credit, saved with `PUT /api/ui/memberships/{id}`
+  through a `SaveBar`. `membershipRole` is the role a row names: the one this
+  machine holds there, `secondaryAdmin` for an admin of a joined network.
+- `NetworkPicker.tsx` - the row of network buttons (own network, then the
+  memberships offered, each with `membershipRole`) over the Dashboard and the
+  deploy tabs, kept in `?network=`; `useAdministeredNetwork` is the deploy
+  screens' choice: only networks this machine administers, the served one by
+  default, `?network=` empty for the own one.
 - `UnsavedChangesGuard.tsx` - asks before a navigation drops unsaved changes: while a `SaveBar` shows, a move to another pathname through the router's navigator (wrapped, since `useBlocker` needs a data router) opens a `Confirm` (Stay, its `cancelLabel`, keeps the page and scrolls the bar into sight, "Leave without saving" goes), and `beforeunload` asks before the tab closes. Mounted in `App.tsx` in the shell, a window frame and each inline window (`windowKey`); a window's guard also tells `pieces/windows.tsx` `WindowsProvider`, which asks before closing the window or sending it to another screen. Tests in `UnsavedChangesGuard.test.tsx`; the gaps are in `docs/subsystems/web-ui.md`, "Unsaved changes".
 - `SettingsScope.tsx` - the line under a settings screen's header saying
   what it governs: `own` names the own network (`useMemberships().own`,
@@ -344,6 +351,7 @@ Per-file list:
   `pieces/NetworksMenu.test.tsx`. When this machine works for another network
   (a remote `worker` membership, delegated or not) the icon carries a server
   mark and its title names that network (need-to-know workers spec, 12.6).
+  Each row names the role held there (`membershipRole`).
 - `pieces/WallpaperView.tsx` - the chosen wallpaper drawn to fill its parent (the animations follow the theme: `light` on `PuzzleBackdrop`/`NetworkBackdrop` and a pale gradient in the light theme, the night sky in the dark one)
   (Pieces' desk, with the Unsplash credit) and `ShellWallpaper`, the shell's
   copy behind every other screen in full screen mode, where `App.tsx` tints

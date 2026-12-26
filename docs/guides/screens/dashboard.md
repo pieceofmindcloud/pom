@@ -74,7 +74,7 @@ The **Cluster console** at the bottom opens upwards with the process and engine 
 :::
 
 :::note A machine in several networks
-A machine that joined other networks shows a **Network** row under the stats bar, one button per network. Pick one to see that network's Dashboard; another network's Dashboard is read-only, since this machine works for it but is not its admin.
+A machine that joined other networks shows a **Network** row under the stats bar, one button per network. Each button names the role this machine holds there. Pick one to see that network's Dashboard: read-only where this machine works or visits, and the full admin Dashboard (Details, Add, Undeploy) where that network made it a secondary admin.
 :::
 
 :::warn Other profiles see less

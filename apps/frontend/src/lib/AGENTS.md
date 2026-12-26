@@ -228,10 +228,16 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   their way) and `clusterOutOfSight` (connected, but no other peer in sight).
 - `networkScope.tsx` - `NetworkScopeProvider`/`useNetworkScope`: which
   network a screen reads (`null` the own one). `useCluster`,
-  `useDeployments`, `useImageDeployments` and `useNetworkRtt` send its id
-  as `x-<slug>-network` (`api.ts` `network` option, the conditional cache
-  keyed per network), which the gateway routes to that membership
-  (`backend/gateway/http.rs` `membership_dispatch`); the Dashboard uses it.
+  `useClusterCatalog`, `useDeployments`, `useImageDeployments`,
+  `useSidecarLinks`, `usePeerRuntime`, `useMachineDownloads` and
+  `useNetworkRtt` send its id as `x-<slug>-network` (`api.ts` `network`
+  option, the conditional cache keyed per network), which the gateway routes
+  to that membership (`backend/gateway/http.rs` `membership_dispatch`), and so
+  do the deploy helpers of `api.ts` given a `network` (`addNode`,
+  `removeNode`, `undeployPipeline`, `redeployDeployment`, ...). A scoped call
+  still sends this node's connection key: the node checks it with the
+  operator's session and lets the operator into that network
+  (`auth::ScopedOperator`). The Dashboard and `DeployTabs` provide it.
 - `queries.ts` - every read the panel does, as react-query hooks with polling
   intervals. `useConnection` reads `GET /api/ui/connection`, every 2 s while
   connecting and every 15 s otherwise. `useServableModels(fast)` reads

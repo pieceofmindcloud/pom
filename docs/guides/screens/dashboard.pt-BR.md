@@ -73,7 +73,7 @@ O **Console do cluster**, embaixo, abre para cima com os logs de processo e dos 
 :::
 
 :::note Uma máquina em várias redes
-Uma máquina que entrou em outras redes mostra uma linha **Rede** abaixo da barra de números, com um botão por rede. Escolha uma para ver o Painel dela; o Painel de outra rede é só leitura, porque esta máquina trabalha para ela, mas não é admin dela.
+Uma máquina que entrou em outras redes mostra uma linha **Rede** abaixo da barra de números, com um botão por rede. Cada botão diz o papel que esta máquina tem lá. Escolha uma para ver o Painel dela: só leitura onde esta máquina trabalha ou visita, e o Painel completo de admin (Detalhes, Adicionar, Desimplantar) onde aquela rede a fez admin secundário.
 :::
 
 :::warn Os outros perfis veem menos

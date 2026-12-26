@@ -1873,8 +1873,10 @@ joined.admission,Admission,Entrada
 joined.channels,Channels,Canais
 joined.connections,Connections,Conexões
 joined.dashboard,Open its Dashboard,Abrir o Dashboard dela
+joined.deploy,Deploy on it,Implantar nela
 joined.description,Description,Descrição
 joined.findNetworks,Find networks,Procurar redes
+joined.grant.administers,"Administers it: deploys models, decides admissions and removes workers and visitors","Administra a rede: implanta modelos, decide admissões e remove workers e visitantes"
 joined.grant.allDeployments,Sees every deployment of the network,Vê todas as implantações da rede
 joined.grant.chat,May use the network Chat,Pode usar o Chat da rede
 joined.grant.metering,GPU work is metered,O trabalho de GPU é medido
@@ -2174,6 +2176,7 @@ memberships.openPage,Open this network's settings,Abrir as configurações desta
 memberships.ownNetwork,My network,Minha rede
 memberships.peers,"{count, plural, one {# machine} other {# machines}}","{count, plural, one {# máquina} other {# máquinas}}"
 memberships.role.admin,Admin,Admin
+memberships.role.secondaryAdmin,Secondary admin,Admin secundário
 memberships.role.validator,Validator,Validador
 memberships.role.visitor,Visitor,Visitante
 memberships.role.worker,Worker,Worker

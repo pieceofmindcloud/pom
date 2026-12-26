@@ -1027,6 +1027,21 @@ membership knows, through a router built over that membership's state
 runtime, context, config, network authority and Chat. Every route - deploy,
 apply, unload, status, `/api/ui/node` - answers as a single-network member
 of that network would, with that network's role checks.
+This machine's own operator reaches those routes from its panel too: a call
+the network header names, with no node behind it (no transport peer, no
+signed envelope or internal marker), that carries this node's own connection
+key and a panel session naming the operator (`auth::own_panel_operator`) has
+its key taken off and gets `auth::ScopedOperator`, which that router's
+`ConnectionAuth` accepts in place of the network's key the browser never
+holds. Neither the key alone (every member of the own network holds it) nor
+the session alone (a cross-site page cannot send the key) is enough, and the
+route's profile gate is that network's role: a secondary admin there deploys,
+a worker there reads. `GET /api/ui/memberships` and
+`GET /api/ui/memberships/{id}/network` report as `role` the one this
+machine holds in each network (`memberships_ui::held_role`: the context's
+profile, `admin` once that network's roster names it, a visitor never
+rising); the page gives an admin `sees_all_deployments` and
+`may_use_models`.
 
 **One serving network** (spec `2026-11-29-single-network-workers-design.md`).
 A machine serves layers for one network: its own, or the one remote worker

@@ -245,9 +245,10 @@ export async function request<T>(
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (inference) {
       headers["X-API-Key"] = await ensureChatApiKey(attempt > 0);
-    } else if (auth && connectionKey && !network) {
-      // Another network's router knows its own connection key, not this
-      // one's: a scoped read goes on the operator's session alone.
+    } else if (auth && connectionKey) {
+      // Scoped to another network too: that network's router knows its own
+      // key, not this one's, and the node takes this key with the operator's
+      // session in its place (`auth::ScopedOperator`).
       headers.Authorization = `Bearer ${connectionKey}`;
     }
     if (adminAccessToken && isAdminSurfacePath(path)) {
@@ -333,7 +334,7 @@ export async function requestConditional<T>(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const headers: Record<string, string> = {};
     if (inference) headers["X-API-Key"] = await ensureChatApiKey(attempt > 0);
-    else if (auth && connectionKey && !network) headers.Authorization = `Bearer ${connectionKey}`;
+    else if (auth && connectionKey) headers.Authorization = `Bearer ${connectionKey}`;
     if (adminAccessToken && isAdminSurfacePath(path)) {
       headers[ADMIN_ACCESS_TOKEN_HEADER] = adminAccessToken;
     }
@@ -457,7 +458,7 @@ function nodeQuery(nodeId?: string) {
   return nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : "";
 }
 
-export function startRemoteModelDownload(request: RemoteModelDownloadRequest) {
+export function startRemoteModelDownload(request: RemoteModelDownloadRequest, network?: string | null) {
   return api.post<{
     download_id: string;
     extra_download_ids?: string[];
@@ -470,40 +471,47 @@ export function startRemoteModelDownload(request: RemoteModelDownloadRequest) {
     quantization: request.quantization ?? null,
     ...(request.nodeId ? { node_id: request.nodeId } : {}),
     ...(request.extraFiles?.length ? { extra_files: request.extraFiles } : {}),
-  });
+  }, { network });
 }
 
 /** The model downloads of another machine (or this one), newest first. */
-export function listRemoteModelDownloads(nodeId?: string, signal?: AbortSignal) {
+export function listRemoteModelDownloads(nodeId?: string, signal?: AbortSignal, network?: string | null) {
   return api.get<{ node_id: string; downloads: Job[] }>(
     `/api/ui/model-provider/downloads${nodeQuery(nodeId)}`,
-    { signal },
+    { signal, network },
   );
 }
 
-export function cancelRemoteModelDownload(downloadId: string, nodeId?: string) {
+export function cancelRemoteModelDownload(downloadId: string, nodeId?: string, network?: string | null) {
   return api.post<{ download_id: string; status: string }>(
     `/api/ui/model-provider/downloads/${encodeURIComponent(downloadId)}/cancel${nodeQuery(nodeId)}`,
+    undefined,
+    { network },
   );
 }
 
-export function dismissRemoteModelDownload(downloadId: string, nodeId?: string) {
+export function dismissRemoteModelDownload(downloadId: string, nodeId?: string, network?: string | null) {
   return api.post<{ download_id: string; dismissed: boolean }>(
     `/api/ui/model-provider/downloads/${encodeURIComponent(downloadId)}/dismiss${nodeQuery(nodeId)}`,
+    undefined,
+    { network },
   );
 }
 
-export function retryRemoteModelDownload(downloadId: string, nodeId?: string) {
+export function retryRemoteModelDownload(downloadId: string, nodeId?: string, network?: string | null) {
   return api.post<{ download_id: string }>(
     `/api/ui/model-provider/downloads/${encodeURIComponent(downloadId)}/retry${nodeQuery(nodeId)}`,
+    undefined,
+    { network },
   );
 }
 
 /** Walks a machine's models folders again, after a file was placed by hand. */
-export function rescanModels(nodeId?: string) {
+export function rescanModels(nodeId?: string, network?: string | null) {
   return api.post<{ node_id: string; rescanning: boolean }>(
     "/api/ui/models/rescan",
     nodeId ? { node_id: nodeId } : {},
+    { network },
   );
 }
 
@@ -541,7 +549,7 @@ export function addNode(req: {
   cache_type_k?: KvCacheType;
   cache_type_v?: KvCacheType;
   vision?: boolean;
-}) {
+}, network?: string | null) {
   return api.post<{
     applied: boolean;
     overlapping_layers: number[];
@@ -550,15 +558,16 @@ export function addNode(req: {
   }>(
     "/api/ui/deploy/node",
     req,
+    { network },
   );
 }
 
 /** Inventory and settings of the machine currently chosen in the dialog. */
-export function addNodeOptions(group: string, targetNodeId: string, signal?: AbortSignal) {
+export function addNodeOptions(group: string, targetNodeId: string, signal?: AbortSignal, network?: string | null) {
   return api.post<AddNodeOptionsResponse>(
     "/api/ui/deploy/node/options",
     { group, target_node_id: targetNodeId },
-    { signal },
+    { signal, network },
   );
 }
 
@@ -568,7 +577,7 @@ export function addNodeOptions(group: string, targetNodeId: string, signal?: Abo
  * An empty `uncovered_layers` means another machine serves the same range: the
  * network loses a parallel route and keeps serving.
  */
-export function removeNode(nodeId: string, group: string, deployId?: string) {
+export function removeNode(nodeId: string, group: string, deployId?: string, network?: string | null) {
   return api.post<{
     removed: boolean;
     uncovered_layers: number[];
@@ -578,6 +587,7 @@ export function removeNode(nodeId: string, group: string, deployId?: string) {
   }>(
     "/api/ui/deploy/node/remove",
     { group, target_node_id: nodeId, ...(deployId ? { deploy_id: deployId } : {}) },
+    { network },
   );
 }
 
@@ -609,11 +619,11 @@ export interface UndeployReport {
  * deployment comes back with one click. The response is a machine-by-machine
  * report, and one that did not answer comes with `released: false` and the reason.
  */
-export function undeployPipeline(group: string, deployId?: string) {
+export function undeployPipeline(group: string, deployId?: string, network?: string | null) {
   return api.post<UndeployReport>("/api/ui/undeploy", {
     group,
     ...(deployId ? { deploy_id: deployId } : {}),
-  });
+  }, { network });
 }
 
 /** A deployment with what the screen needs to know about its state. */
@@ -636,10 +646,7 @@ export interface DeploymentRow {
  * asks the peers and merges - no single machine knows the whole list.
  */
 export function listDeployments(network?: string | null) {
-  return api.get<{ node_id: string; deployments: DeploymentRow[] }>(
-    "/api/ui/deployments",
-    ...(network ? [{ network }] : []),
-  );
+  return api.get<{ node_id: string; deployments: DeploymentRow[] }>("/api/ui/deployments", { network });
 }
 
 /**
@@ -661,18 +668,21 @@ export function redeployDeployment(
     version?: number;
     per_node?: Record<string, { n_gpu_layers?: number; offload_kqv?: boolean }>;
   },
+  network?: string | null,
 ) {
   return api.post<{ job_id: string; deploy_id: string }>(
     `/api/ui/deployments/${encodeURIComponent(deployId)}/redeploy`,
     body,
+    { network },
   );
 }
 
 /** Makes this the deployment that serves whoever asks for just the model name. */
-export function activateDeployment(deployId: string) {
+export function activateDeployment(deployId: string, network?: string | null) {
   return api.post<{ activated: boolean; deploy_id: string; model: string }>(
     `/api/ui/deployments/${encodeURIComponent(deployId)}/activate`,
     {},
+    { network },
   );
 }
 

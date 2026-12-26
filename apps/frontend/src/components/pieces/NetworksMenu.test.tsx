@@ -57,6 +57,13 @@ describe("NetworksMenu", () => {
     expect(screen.getByTestId("topbar-networks").getAttribute("title")).toMatch(/work/);
   });
 
+  it("names the role this machine holds in each network, a secondary admin's too", () => {
+    view = { own, remote: [{ ...remote("lab", "connected"), role: "admin", serving: true }], worker_network_id: "lab" };
+    mount();
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    expect(screen.getByTestId("network-lab").textContent).toMatch(/Secondary admin/);
+  });
+
   it("lists the own network and each membership with its state", () => {
     view = { own, remote: [remote("lab", "connected"), remote("far", "unreachable")], worker_network_id: null };
     mount();

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../i18n/provider";
 import { rescanModels, startRemoteModelDownload } from "../lib/api";
 import { isModelDownloadActive, percentOfDownload } from "../lib/modelProvider";
+import { useNetworkScope } from "../lib/networkScope";
 import { keys, useMachineDownloads } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import type { WholeModelEntry } from "../lib/wholeModels";
@@ -47,6 +48,7 @@ export function FilePresence({ nodeId, machine, source, missing, mayDownload = t
   const { t } = useI18n();
   const toast = useToast();
   const queryClient = useQueryClient();
+  const network = useNetworkScope();
   const downloads = useMachineDownloads(nodeId);
   const [busy, setBusy] = useState<"download" | "rescan" | null>(null);
   const running = (downloads.data ?? []).find(
@@ -63,7 +65,7 @@ export function FilePresence({ nodeId, machine, source, missing, mayDownload = t
         filename: source.filename,
         nodeId,
         extraFiles: source.extra_files,
-      });
+      }, network);
       toast.success(t("remoteModels.downloadStarted"), t("remoteModels.downloadStartedOn", { name: source.filename, machine }));
       void downloads.refetch();
     } catch (error) {
@@ -76,7 +78,7 @@ export function FilePresence({ nodeId, machine, source, missing, mayDownload = t
   async function rescan() {
     setBusy("rescan");
     try {
-      await rescanModels(nodeId);
+      await rescanModels(nodeId, network);
       toast.info(t("paths.rescanStarted"));
       void queryClient.invalidateQueries({ queryKey: keys.clusterModels });
     } catch (error) {

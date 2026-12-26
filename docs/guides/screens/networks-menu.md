@@ -17,7 +17,7 @@ The networks icon in the top bar shows up once this machine is in a network besi
 ### State
 **connected** when the network's machines are in sight, **connecting** while this machine is reaching them, **unreachable** when that network is not running here. While any network is not connected, the icon is crossed out with an amber dot.
 ### Role
-What this machine is in that network: worker (it serves layers there), validator (it re-runs sampled work there) or visitor (it asks that network's models). The one network the machine serves, its own or the one it works for, is marked **serving**.
+What this machine is in that network: worker (it serves layers there), secondary admin (that network promoted it: it deploys models there and decides admissions), validator (it re-runs sampled work there) or visitor (it asks that network's models). The one network the machine serves, its own or the one it works for, is marked **serving**.
 ### Machines
 How many machines of that network this machine sees, where it works or validates. A network you only visit shows no count: as a visitor you see its models, not its inside.
 ### Open

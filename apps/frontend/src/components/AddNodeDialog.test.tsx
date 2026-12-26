@@ -230,7 +230,7 @@ describe("AddNodeDialog", () => {
       await waitFor(() => expect(screen.getByText("L0–39 · 40 camadas")).toBeTruthy());
       expect(screen.queryByRole("option", { name: "20-39" })).toBeNull();
       // the machine's configuration is the deployment's active version, edited with the deployment inspector
-      await waitFor(() => expect(get).toHaveBeenCalledWith("/api/ui/deployments"));
+      await waitFor(() => expect(get).toHaveBeenCalledWith("/api/ui/deployments", { network: null }));
       fireEvent.change(screen.getByLabelText("Camadas que esta máquina serve: end"), { target: { value: "20" } });
       expect(screen.getByText("L0–19 · 20 camadas")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Adicionar" }));
@@ -245,11 +245,13 @@ describe("AddNodeDialog", () => {
             cache_type_v: "bf16",
             overrides: { params: expect.objectContaining({ n_ctx: 8192, offload_kqv: true }) },
           }),
+          { network: null },
         );
       });
       expect(post).toHaveBeenLastCalledWith(
         "/api/ui/deploy/node",
         expect.objectContaining({ target_node_id: "n2" }),
+        { network: null },
       );
     } finally {
       post.mockRestore();
@@ -343,7 +345,7 @@ describe("AddNodeDialog", () => {
         </LocaleProvider>,
       );
       // the first machine does not run Strata: no engine choice there
-      await waitFor(() => expect(get).toHaveBeenCalledWith("/api/ui/deployments"));
+      await waitFor(() => expect(get).toHaveBeenCalledWith("/api/ui/deployments", { network: null }));
       expect(screen.queryByRole("option", { name: "Strata" })).toBeNull();
 
       fireEvent.change(screen.getByDisplayValue("maq1"), { target: { value: "n2" } });
@@ -367,6 +369,7 @@ describe("AddNodeDialog", () => {
               params: expect.objectContaining({ inference_service: "strata", n_ctx: 8192, inference_role: "prefill" }),
             },
           }),
+          { network: null },
         );
       });
     } finally {

@@ -183,3 +183,19 @@ describe("loss of the administrative session", () => {
     stop();
   });
 });
+
+describe("a call scoped to another network", () => {
+  it("carries this node's key and the network header: the node checks the key with the operator's session", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => undefined, removeItem: () => undefined });
+    apiModule.setConnectionKey("own-key");
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: true, status: 200, text: vi.fn().mockResolvedValue("{}") }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiModule.api.post("/api/ui/deploy/plan", {}, { network: "lab" });
+
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, { headers: Record<string, string> }])[1].headers;
+    expect(headers.Authorization).toBe("Bearer own-key");
+    expect(Object.entries(headers).some(([name, value]) => name.endsWith("-network") && value === "lab")).toBe(true);
+    apiModule.setConnectionKey("");
+  });
+});

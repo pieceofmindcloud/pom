@@ -26,6 +26,7 @@ import {
   redeployDeployment,
   type DeploymentRow,
 } from "../lib/api";
+import { useNetworkScope } from "../lib/networkScope";
 import { useCluster, useDeployments, useImageDeployments, useInvalidate, useJobs, useNode } from "../lib/queries";
 import { engineOfParams, inferenceServiceCatalog } from "../lib/inferenceServices";
 import { useToast } from "../lib/toast";
@@ -108,6 +109,7 @@ function RedeployPanel({
   const { t } = useI18n();
   const toast = useToast();
   const invalidate = useInvalidate();
+  const network = useNetworkScope();
   const { data: jobsData } = useJobs();
   const [params, setParams] = useState<RuntimeParams>(() => ({ ...editing.seed }));
   const engine = engineOfParams(params.inference_service, useEngineCatalog());
@@ -131,7 +133,7 @@ function RedeployPanel({
       const res = await redeployDeployment(row.deployment.deploy_id, {
         params,
         per_node: perNode,
-      });
+      }, network);
       setJobId(res.job_id);
       toast.success(t("deployments.redeployStarted"), row.deployment.model.label);
       invalidate();
@@ -285,13 +287,14 @@ function VersionList({
   const catalog = useEngineCatalog();
   const invalidate = useInvalidate();
   const [busy, setBusy] = useState<number | null>(null);
+  const network = useNetworkScope();
   const d = row.deployment;
   const versions = [...(d.versions ?? [])].sort((a, b) => b.version - a.version);
 
   async function redeployVersion(version: number) {
     setBusy(version);
     try {
-      await redeployDeployment(d.deploy_id, { version });
+      await redeployDeployment(d.deploy_id, { version }, network);
       toast.success(
         t("deployments.versionRedeployStarted", { n: version }),
         d.model.label,
@@ -372,6 +375,7 @@ function Row({
   const toast = useToast();
   const invalidate = useInvalidate();
   const [expanded, setExpanded] = useState(false);
+  const network = useNetworkScope();
   const d = row.deployment;
   const versionCount = d.versions?.length ?? 1;
   const catalog = useEngineCatalog();
@@ -380,7 +384,7 @@ function Row({
 
   async function activate() {
     try {
-      await activateDeployment(d.deploy_id);
+      await activateDeployment(d.deploy_id, network);
       toast.success(t("deployments.activated", { model: d.model.label }));
       invalidate();
     } catch (e) {
@@ -569,8 +573,11 @@ function MachinesSection({
 }
 
 export function Deployments() {
+  const network = useNetworkScope();
   const images = useImageDeployments().data?.deployments ?? [];
-  const audios = useAudioDeployments().data?.deployments ?? [];
+  // Audio deployments are listed for the own network only (not scoped).
+  const ownAudios = useAudioDeployments().data?.deployments ?? [];
+  const audios = network === null ? ownAudios : [];
   const { t } = useI18n();
   const { data, isLoading } = useDeployments();
   const node = useNode();

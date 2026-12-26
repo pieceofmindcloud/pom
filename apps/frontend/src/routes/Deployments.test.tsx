@@ -266,7 +266,7 @@ describe("Deployments", () => {
     expect(buttons).toHaveLength(1);
 
     click(buttons[0]);
-    await waitFor(() => expect(activateDeployment).toHaveBeenCalledWith("d-bbbbbbbb"));
+    await waitFor(() => expect(activateDeployment).toHaveBeenCalledWith("d-bbbbbbbb", null));
   });
 
   it("offers a demonstration visitor no redeploy, default or undeploy", async () => {
@@ -347,7 +347,7 @@ describe("Deployments", () => {
 
     await waitFor(() => expect(redeployDeployment).toHaveBeenCalledWith("d-aaaaaaaa", {
       version: 1,
-    }));
+    }, null));
   });
 
   it("edits and redeploys from a version, in the same inspector on the right", async () => {

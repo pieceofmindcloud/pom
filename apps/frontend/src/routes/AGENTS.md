@@ -331,7 +331,9 @@ Per-file list:
   payments) and what its principal published, from `useJoinedNetwork`
   (`GET /api/ui/memberships/{id}/network`), then `MembershipSettings` (disk
   limit and delegation with a `SaveBar`, credit), Timeline and "Open its
-  Dashboard" (`/?network=`). Read-only but for that editor. Tests in
+  Dashboard" (`/?network=`). A secondary admin there reads "Secondary admin",
+  gets the `grant-administers` row and "Deploy on it"
+  (`/deploy?network=`). Read-only but for that editor. Tests in
   `JoinedNetwork.test.tsx` (with `components/SettingsScope.tsx`). While the machine
   works for another network, `components/DeployTabs.tsx` shows a notice in
   place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
@@ -696,13 +698,14 @@ other Chat test files mock `McpClient.connect` to fail at once.
   slides over the top 28px on hover (`pieces/windows.tsx`). The choice is
   kept in `?network=` (`useMemberships`): another
   network's Dashboard reads its cluster and, from its admins, its deployments
-  list through the network header (`lib/networkScope.tsx`). It asks for no
-  route that takes the connection key (`/api/ui/deployments`,
-  `image-deployments`, `audio-deployments`, `chat/telemetry`): a scoped read
-  carries none (`lib/api.ts`), so they only answered 401 every poll, and
-  their data is the admins' anyway. It is read-only
-  (no deploy controls, no Details) and describes this machine by that
-  network's view of it. A member that is not an admin sees no topology (its
+  list through the network header (`lib/networkScope.tsx`), the buttons
+  drawn by `components/NetworkPicker.tsx` with this machine's role there.
+  Where this machine is a secondary admin (`role: "admin"`) it is that
+  network's admin Dashboard (`administers`: Details, Add, Undeploy, Remove,
+  the deployments and image deployments reads, the RTT survey), every call
+  scoped. Elsewhere it is read-only (`readOnly`: no deploy controls, no
+  Details, none of the reads its admins hold) and describes this machine by
+  that network's view of it. Audio deployments stay the own network's. A member that is not an admin sees no topology (its
   node lists only itself): `NetworkDeployments` above the map shows that
   network's deployments as its admin answers them (need-to-know workers spec,
   12.2). Cluster overview: the admin sees cluster
@@ -783,6 +786,12 @@ other Chat test files mock `McpClient.connect` to fail at once.
 - `DeployModel.tsx` and `Deployments.tsx` sit under one tab row
   (`components/DeployTabs.tsx`, wrapped in `App.tsx`): Deploy (`/deploy`) and
   History (`/deployments`); the History button left the Deploy Studio's bar.
+  A machine that administers a network it joined gets a `NetworkPicker`
+  under the tabs (`useAdministeredNetwork`, `?network=`, kept across the two
+  tabs; the served one by default) and both screens run under its
+  `NetworkScopeProvider`: the plan, deploy, redeploy, activate and undeploy
+  calls carry its header. The Image and Audio modes are not offered there
+  (their studios are the own network's).
 - `DeployModel.tsx` - "Deploy on the network". Full-bleed Deploy Studio: a
   top bar with the mode (**Pipeline** or **Image model** - slice sets, Whole
   model and Tensor are not modes any more, `kind` is always `whole`), the

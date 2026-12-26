@@ -487,6 +487,41 @@ pub fn api_key_identity(key: &crate::config::ApiKey) -> String {
 
 pub struct ConnectionAuth;
 
+/// Set by `gateway::http::membership_dispatch` on a call this machine's own
+/// operator makes from its panel to one of its remote memberships (the
+/// network header, no node behind it): that network's router knows its own
+/// connection key, which the browser never holds, so the dispatch checks the
+/// own key and the operator's panel session (`own_panel_operator`) and the
+/// membership's `ConnectionAuth` takes this mark instead. A client cannot set
+/// a request extension. The route's profile gate still applies: what the
+/// operator may do there is what the role this machine holds there allows.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ScopedOperator;
+
+/// Whether a browser request is this machine's own operator: the own
+/// connection key as the bearer and a panel session naming the operator
+/// (`panel_principal`: a live session cookie, or loopback in local mode).
+/// Both, so neither a stolen key nor a forged cross-site request alone is
+/// enough: a cross-site page cannot send the key, and a member holding the
+/// key has no session here.
+pub(crate) async fn own_panel_operator(gateway: &crate::gateway::GatewayState, parts: &Parts) -> bool {
+    let Some(token) = parts
+        .headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .and_then(authorization_token)
+    else {
+        return false;
+    };
+    if !connection_key_accepted(&*gateway.auth.read().await, token) {
+        return false;
+    }
+    matches!(
+        panel_principal(gateway, parts).await,
+        Some(crate::user_session::SessionPrincipal::Operator)
+    )
+}
+
 /// Authenticator for node-to-node control calls. The marker separates these
 /// calls from browser traffic, while the signed chain is the trust credential.
 /// A private network may add its shared connection key as a transport guard.
@@ -1101,6 +1136,10 @@ where
             State::from_request_parts(parts, state)
                 .await
                 .map_err(|_| AuthRejection::MissingHeader)?;
+        // This machine's operator on one of its memberships (`ScopedOperator`).
+        if parts.extensions.get::<ScopedOperator>().is_some() {
+            return Ok(ConnectionAuth);
+        }
         // A person's session never sees the connection key. The UI gate puts
         // this marker on a request only after checking the session and the
         // user surface allowlist (`crate::user_session::user_may_call`); a

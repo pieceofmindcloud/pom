@@ -22,6 +22,7 @@ import { useState } from "react";
 import { CircleCheck, CircleX, PowerOff } from "lucide-react";
 import { undeployPipeline, type UndeployReport } from "../lib/api";
 import { layerRange } from "../lib/format";
+import { useNetworkScope } from "../lib/networkScope";
 import { useInvalidate } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { Confirm, Modal } from "./Confirm";
@@ -67,11 +68,12 @@ export function UndeployPipeline({
   const [report, setReport] = useState<UndeployReport | null>(null);
   const toast = useToast();
   const invalidate = useInvalidate();
+  const network = useNetworkScope();
 
   async function undeploy() {
     setBusy(true);
     try {
-      const r = await undeployPipeline(group, deployId);
+      const r = await undeployPipeline(group, deployId, network);
       setReport(r);
       if (r.cancelled && r.results.length === 0) {
         toast.success(t("undeploy.button"), t("undeploy.cancelled"));

@@ -69,6 +69,23 @@ describe("JoinedNetwork", () => {
     expect(screen.getByTestId("quota-disk-far")).toBeTruthy();
   });
 
+  it("names a secondary admin there, with what it may do and Deploy on that network", () => {
+    const admin = { ...far, role: "admin" };
+    mocks.view = { own, remote: [admin], worker_network_id: "far" };
+    mocks.info = { ...info, role: "admin", sees_all_deployments: true };
+    mount("/config/networks/far");
+    expect(screen.getByTestId("joined-role").textContent).toMatch(/Secondary admin · serving/);
+    expect(screen.getByTestId("grant-administers").textContent).toMatch(/deploys models/);
+    expect(screen.getByTestId("joined-deploy").getAttribute("href")).toBe("/deploy?network=far");
+    // Delegation is a worker's choice: an admin there manages itself.
+    expect(screen.queryByTestId("delegated-far")).toBeNull();
+    expect(screen.getByTestId("quota-disk-far")).toBeTruthy();
+    cleanup();
+    // The joined networks list says it too.
+    mount("/config/networks");
+    expect(screen.getByTestId("membership-link-far").textContent).toMatch(/Secondary admin/);
+  });
+
   it("says when this machine is not in that network", () => {
     mocks.view = { own, remote: [], worker_network_id: null };
     mount("/config/networks/gone");

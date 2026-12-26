@@ -273,6 +273,11 @@ pub(crate) async fn membership_dispatch(
     next: middleware::Next,
 ) -> Response {
     let mut request = request;
+    // Named by the network header, not by the caller's network below.
+    let header_named = request
+        .extensions()
+        .get::<crate::registry::CallNetwork>()
+        .is_some();
     if request
         .extensions()
         .get::<crate::registry::CallNetwork>()
@@ -324,6 +329,22 @@ pub(crate) async fn membership_dispatch(
     else {
         return next.run(request).await;
     };
+    // This machine's operator, from its own panel, on one of its
+    // memberships: that router takes the mark instead of a connection key
+    // the browser never holds (`auth::ScopedOperator`). Never for a call a
+    // node makes: those carry that network's key or a signed envelope.
+    if header_named
+        && request.extensions().get::<crate::serve::TransportPeer>().is_none()
+        && !request.headers().contains_key(crate::auth::CONTROL_SIGNATURE_HEADER)
+        && !request.headers().contains_key(crate::auth::INTERNAL_NODE_REQUEST_HEADER)
+    {
+        let (mut parts, body) = request.into_parts();
+        if crate::auth::own_panel_operator(&state, &parts).await {
+            parts.headers.remove(axum::http::header::AUTHORIZATION);
+            parts.extensions.insert(crate::auth::ScopedOperator);
+        }
+        request = axum::extract::Request::from_parts(parts, body);
+    }
     let cached = membership_apps()
         .lock()
         .unwrap_or_else(|e| e.into_inner())

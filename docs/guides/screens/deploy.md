@@ -47,6 +47,10 @@ The life of a slice: only the state the node itself confirmed lets it come back 
 Each category of the inspector has a help button that opens its guide: Default settings and PoM settings.
 :::
 
+:::note Deploying on a network you joined
+When a network this machine joined made it a secondary admin, a **Network** row under the tabs lists your own network and each network you administer, with your role there. Pick one and the studio, the map and the History are that network's: its machines, its deployments, and Deploy puts the model in service there. While this machine serves such a network, that one is picked first. Image and audio models are deployed only on your own network.
+:::
+
 ## Image models
 
 **Image model** in the mode bar turns the studio into an image pipeline. An image model (Z-Image, Qwen Image, Flux...) is served by stage, in the order the image is made: the **text encoder** reads the prompt, the **diffusion model** draws the image step by step, and the **VAE** turns the result into pixels. Each stage runs on machines that run ComfyUI and already hold that stage's file, so a small GPU can hold the diffusion model while the others live elsewhere.

@@ -1177,6 +1177,86 @@ mod tests {
         crate::user_session::TEST_DEMO.with(|demo| demo.set(false));
     }
 
+    /// This machine's operator, promoted to secondary admin of a network it
+    /// joined, calls that network's routes from its own panel: the dispatch
+    /// takes the own connection key and the operator's session in place of
+    /// that network's key, which the browser never holds. Neither alone is
+    /// enough, and a call no header names stays on the own network.
+    #[tokio::test]
+    async fn the_operator_reaches_a_membership_it_administers_from_its_panel() {
+        let own = testkit::state_with("scoped-operator", vec![]).await;
+        let password = crate::auth::hash_admin_password("operator-secret").unwrap();
+        {
+            let mut cfg = own.auth.write().await;
+            cfg.admin_exposure = crate::config::AdminExposure::Network;
+            cfg.admin_access_token = Some(password.clone());
+            cfg.connection_key = "own-connection-key".into();
+            cfg.profile = crate::profile::NodeProfile::Admin;
+        }
+        let joined = demo_membership("scoped-admin", crate::memberships::RemoteRole::Worker);
+        own.auth.write().await.memberships.remote.push(joined.clone());
+        let mut config = crate::registry::membership_config(&own.auth.read().await.clone(), &joined);
+        // The roster of that network names this machine.
+        config.profile = crate::profile::NodeProfile::Admin;
+        let mut member = own.clone();
+        member.auth = std::sync::Arc::new(tokio::sync::RwLock::new(config));
+        super::http::TEST_MEMBER_STATES
+            .with(|states| states.borrow_mut().insert(joined.network_id.clone(), member));
+        let app =
+            super::http::with_membership_dispatch(own.clone(), super::http::build_app(own.clone()));
+        let session = own.admin_sessions.lock().await.issue(&password);
+        let cookie = crate::auth::admin_session_cookie_name(&axum::http::HeaderMap::new(), false);
+        let call = |key: Option<&str>, with_session: bool, named: bool| {
+            let mut request = Request::builder().method("GET").uri("/api/ui/deployments");
+            if with_session {
+                request = request.header("cookie", format!("{cookie}={session}"));
+            }
+            if let Some(key) = key {
+                request = request.header("authorization", format!("Bearer {key}"));
+            }
+            let mut request = request.body(axum::body::Body::empty()).unwrap();
+            request
+                .extensions_mut()
+                .insert(crate::serve::PeerAddr("203.0.113.9:5000".parse().unwrap()));
+            if named {
+                request.extensions_mut().insert(crate::registry::CallNetwork(
+                    crate::memberships::NetworkId::new("scoped-admin"),
+                ));
+            }
+            app.clone().oneshot(request)
+        };
+        let status = |response: Response| response.status();
+        assert_eq!(status(call(Some("own-connection-key"), true, true).await.unwrap()), StatusCode::OK);
+        // The own key without the operator's session, or the session alone.
+        assert!(matches!(status(call(Some("own-connection-key"), false, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+        assert!(matches!(status(call(None, true, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+        // Another key is not the operator's.
+        assert!(matches!(status(call(Some("member-key-of-someone"), true, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+        // Unnamed, the own network answers as before.
+        assert_eq!(status(call(Some("own-connection-key"), true, false).await.unwrap()), StatusCode::OK);
+        // The deploy routes take that network's role: an admin there gets
+        // past every gate to the planner (which finds nothing to deploy).
+        let mut plan = Request::builder()
+            .method("POST")
+            .uri("/api/ui/deploy/plan")
+            .header("cookie", format!("{cookie}={session}"))
+            .header("authorization", "Bearer own-connection-key")
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(r#"{"model":"missing"}"#))
+            .unwrap();
+        plan.extensions_mut()
+            .insert(crate::serve::PeerAddr("203.0.113.9:5000".parse().unwrap()));
+        plan.extensions_mut().insert(crate::registry::CallNetwork(
+            crate::memberships::NetworkId::new("scoped-admin"),
+        ));
+        let planned = app.clone().oneshot(plan).await.unwrap().status();
+        assert!(
+            !matches!(planned, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN),
+            "the planner refused the scoped admin: {planned}"
+        );
+        super::http::TEST_MEMBER_STATES.with(|states| states.borrow_mut().clear());
+    }
+
     /// Leaving the worker network resets the demonstration to the own
     /// network's rule, and an unreachable principal stops it after
     /// `DEMO_FAIL_CLOSED_AFTER` ticks unless the node's own variable is set.

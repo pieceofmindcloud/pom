@@ -1096,11 +1096,14 @@ cache keeps at most 1024 items.
 **Directory hosts** (`backend/directory_hosts.rs`, spec
 `2026-12-13-directory-without-gossip-design.md`, phase 3) make the replica a
 role any machine takes on. `Config.directory_host` (`auto`, `on`, `off`;
-`--directory-host` / `POM_DIRECTORY_HOST` fixes it for a run) decides: `off`
-answers only its own network's record and takes none (403 `not_hosting`),
-`auto` and `on` answer and take records as every node did before, and a
-machine *hosts* - syncs with other hosts and lists itself - with `on` while
-it is an admin of a public network (`directory_hosts::public_admin`; the
+`--directory-host` / `POM_DIRECTORY_HOST` fixes it for a run) decides
+whether a machine *hosts*: syncs with other hosts, lists itself, and answers
+and takes other networks' records. A machine that does not host - `off`, or
+`auto`/`on` while their condition does not hold - serves nothing for other
+networks: the records GET answers only its own network's record, and the
+records POST, the digest and the host list answer 403 `not_hosting` and the
+pkarr relay 404 (`directory_hosts::hosting` gates all of them). It hosts with
+`on` while it is an admin of a public network (`directory_hosts::public_admin`; the
 route refuses `on` elsewhere with 403 `public_role_needs_public_admin` and
 the status reads `needs_public_admin`), or with `auto` while it is the
 principal of a public network the NAT report says the internet reaches.

@@ -34,7 +34,7 @@ Assim que algo muda, o **Salvar detalhes da rede** aparece no rodapé da tela e 
 ### Relé
 Quando a internet alcança um administrador, ele faz relé para os membros da própria rede por padrão (um worker só quando o principal deixa os workers fazerem relé); fazer relé para todos é uma opção aqui, aberta só a um administrador de uma rede pública.
 ### Diretório público
-Abaixo do relé, "Ajudar outras máquinas a encontrar redes públicas" decide se esta máquina guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Um host também repassa registros pkarr à DHT para as máquinas que a DHT não atende. Só um administrador de uma rede pública hospeda: Automático faz isso enquanto esta máquina é a principal de uma rede pública que a internet alcança; Desligado mantém listada só a própria rede.
+Abaixo do relé, "Ajudar outras máquinas a encontrar redes públicas" decide se esta máquina guarda a lista assinada de redes públicas e responde às máquinas que procuram uma. Um host também repassa registros pkarr à DHT para as máquinas que a DHT não atende. Só um administrador de uma rede pública hospeda: Automático faz isso enquanto esta máquina é a principal de uma rede pública que a internet alcança. Uma máquina que não hospeda, seja em Desligado ou esperando essas condições, não serve nada para outras redes: responde só com o registro da própria rede.
 ### Travessia de NAT
 O painel diz, para duas máquinas que não se enxergam, em qual dos três passos falha: o relatório de NAT, os relés ou o hole punch.
 ### Máquinas admitidas

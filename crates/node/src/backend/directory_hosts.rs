@@ -14,10 +14,12 @@
 //! replicas' are.
 //!
 //! Whether this machine hosts is its operator's choice
-//! (`Config.directory_host`, `--directory-host`): `off` answers only its own
-//! network's record and takes none, `on` hosts whatever the network, and
-//! `auto` (the default) hosts on the principal of a public network the
-//! internet reaches. Only a reachable host announces on the rendezvous.
+//! (`Config.directory_host`, `--directory-host`): `on` hosts on an admin of
+//! a public network and `auto` (the default) on the principal of a public
+//! network the internet reaches. A machine that does not host - `off`, or
+//! the other two when their condition does not hold - answers only its own
+//! network's record and takes none. Only a host the internet reaches over
+//! IPv4 announces on the rendezvous.
 
 use crate::config::DirectoryHostMode;
 use crate::gateway::GatewayState;
@@ -82,12 +84,6 @@ fn reachable(state: &GatewayState) -> bool {
     state.network.relay_gate().status().reachable
 }
 
-/// Whether this machine answers directory queries for other networks and
-/// takes their records: every mode but `off`, as every node did before.
-pub(crate) async fn serves(state: &GatewayState) -> bool {
-    mode_of(state).await.0 != DirectoryHostMode::Off
-}
-
 /// Whether this machine is an admin of a public network
 /// (`registry::is_public_admin`): the public roles count only then.
 pub(crate) async fn public_admin(state: &GatewayState) -> bool {
@@ -96,9 +92,11 @@ pub(crate) async fn public_admin(state: &GatewayState) -> bool {
         || crate::registry::is_public_admin(&state.network).await
 }
 
-/// Whether this machine is a host: it syncs with other hosts and lists
-/// itself. `on` on an admin of a public network, or `auto` on the principal
-/// of a public network the internet reaches.
+/// Whether this machine is a host: it syncs with other hosts, lists itself,
+/// and answers and takes other networks' records. `on` on an admin of a
+/// public network, or `auto` on the principal of a public network the
+/// internet reaches. A machine that does not host serves nothing for other
+/// networks: its own record only, no digest, no host list, no pkarr relay.
 pub(crate) async fn hosting(state: &GatewayState) -> bool {
     match mode_of(state).await.0 {
         DirectoryHostMode::Off => false,
@@ -713,7 +711,7 @@ fn not_hosting() -> Response {
 /// fingerprint, sequence}]}` for every record held, so another host fetches
 /// only what it lacks.
 pub(crate) async fn directory_digest(State(state): State<GatewayState>) -> Response {
-    if !serves(&state).await {
+    if !hosting(&state).await {
         return not_hosting();
     }
     let entries = crate::gateway::held_directory_records(&state)
@@ -735,7 +733,7 @@ pub(crate) async fn directory_digest(State(state): State<GatewayState>) -> Respo
 /// `GET /api/public/directory/hosts` - the hosts this machine synced with in
 /// the last hour, keyed ones only, itself first while it hosts.
 pub(crate) async fn directory_hosts(State(state): State<GatewayState>) -> Response {
-    if !serves(&state).await {
+    if !hosting(&state).await {
         return not_hosting();
     }
     let mut hosts = Vec::new();
@@ -905,16 +903,23 @@ mod tests {
             assert!(urls[0].contains("[2001:db8::9]:8080") && urls[0].ends_with("/api/public/pkarr"), "{urls:?}");
         }
 
+        /// A machine that does not host serves nothing for other networks,
+        /// whatever its mode: no digest and no host list. Only a host does.
         #[tokio::test]
-        async fn off_answers_no_digest_and_takes_no_record() {
+        async fn only_a_host_answers_the_digest_and_the_host_list() {
             let state = testkit::state_with("host", vec![]).await;
-            let open = directory_digest(State(state.clone())).await;
-            assert_eq!(open.status(), StatusCode::OK);
-            state.auth.write().await.directory_host = DirectoryHostMode::Off;
-            let closed = directory_digest(State(state.clone())).await;
-            assert_eq!(testkit::body_of(closed).await["reason"], "not_hosting");
-            let hosts = directory_hosts(State(state.clone())).await;
-            assert_eq!(hosts.status(), StatusCode::FORBIDDEN);
+            for mode in [DirectoryHostMode::Auto, DirectoryHostMode::On, DirectoryHostMode::Off] {
+                state.auth.write().await.directory_host = mode;
+                let closed = directory_digest(State(state.clone())).await;
+                assert_eq!(testkit::body_of(closed).await["reason"], "not_hosting", "{mode:?}");
+                let hosts = directory_hosts(State(state.clone())).await;
+                assert_eq!(hosts.status(), StatusCode::FORBIDDEN, "{mode:?}");
+            }
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            assert_eq!(directory_digest(State(state.clone())).await.status(), StatusCode::OK);
+            assert_eq!(directory_hosts(State(state.clone())).await.status(), StatusCode::OK);
         }
 
         /// `on` is a public role: refused on a machine that is not an admin

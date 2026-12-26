@@ -4531,8 +4531,16 @@ mod replicated_admin_logs_tests {
             network,
         )
         .expect("forged record must have a valid proof of work");
+        // Only a host takes other networks' records: this one hosts while it
+        // is offered the forgery, then goes back to a private network.
+        let bench = state.network.profile();
+        state.network.set_profile(crate::profile::NodeProfile::Admin);
+        state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+        state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
         let response = accept_public_directory_record(State(state.clone()), Json(forged)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
+        state.network.set_profile(bench);
         assert!(state
             .database
             .public_directory_records()
@@ -4626,8 +4634,27 @@ mod replicated_admin_logs_tests {
             .unwrap()
         };
         let listed = sign(1, network.clone());
+        // Only a host takes records: hosting needs an admin of a public
+        // network, and the listing below is read as a private one's.
+        // and the bench's own profile comes back after, or a private
+        // network's admin would publish its own record's withdrawal.
+        let bench = state.network.profile();
+        let hosting = |on: bool| {
+            let state = state.clone();
+            async move {
+                state.network.set_profile(if on { crate::profile::NodeProfile::Admin } else { bench });
+                state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
+                state.auth.write().await.network.listing = if on {
+                    crate::config::NetworkListing::Public
+                } else {
+                    crate::config::NetworkListing::Private
+                };
+            }
+        };
+        hosting(true).await;
         let accepted = accept_public_directory_record(State(state.clone()), Json(listed)).await;
         assert_eq!(accepted.status(), StatusCode::CREATED);
+        hosting(false).await;
         let shown = |state: GatewayState| async move {
             let response =
                 public_networks(State(state), Query(PublicNetworksQuery::default())).await.into_response();
@@ -4637,8 +4664,10 @@ mod replicated_admin_logs_tests {
         assert_eq!(shown(state.clone()).await, 1);
 
         let withdrawal = sign(2, crate::public_directory::PublicDirectoryNetwork { withdrawn: true, ..network.clone() });
+        hosting(true).await;
         let accepted = accept_public_directory_record(State(state.clone()), Json(withdrawal)).await;
         assert!(accepted.status().is_success());
+        hosting(false).await;
         assert_eq!(shown(state.clone()).await, 0, "withdrawn: no longer listed");
 
         let filtered = |query: &str| {
@@ -4657,6 +4686,59 @@ mod replicated_admin_logs_tests {
         assert_eq!(held[0]["sequence"], 2);
         assert_eq!(held[0]["network"]["withdrawn"], true);
         assert!(filtered("publishers=someone-else").await.is_empty());
+    }
+
+    /// A machine that does not host takes no record and answers only its
+    /// own: another network's record is refused, and one it already held
+    /// is not handed out.
+    #[tokio::test]
+    async fn a_machine_that_does_not_host_serves_no_other_networks_record() {
+        let state = testkit::state_with("not-a-host", vec![]).await;
+        // Another network's record, signed by its principal (`test_card`'s key).
+        let principal = ed25519_dalek::SigningKey::from_bytes(&[77; 32]);
+        let card = crate::network_authority::test_card("Other");
+        let net = crate::network_authority::NetworkId::of_key(&card.key).0;
+        let network = crate::public_directory::PublicDirectoryNetwork {
+            withdrawn: false,
+            protocol: crate::network::NETWORK_PROTOCOL,
+            cluster_id: net.clone(),
+            name: "Other".into(),
+            fingerprint: net,
+            card,
+            organization: String::new(),
+            description: String::new(),
+            rules: String::new(),
+            channels: String::new(),
+            country_code: String::new(),
+            country_name: String::new(),
+            city: String::new(),
+            geo_label: String::new(),
+            admission: crate::config::Admission::Automatic,
+            accepted_enrollments: Default::default(),
+            public_stats: false,
+            lobby_chat: false,
+            location: None,
+            relay_hints: Vec::new(),
+            directory_replicas: Vec::new(),
+        };
+        let now = crate::public_directory::current_time_secs().unwrap();
+        let record =
+            crate::public_directory::SignedPublicDirectoryRecord::sign(&principal, 1, now, network)
+                .unwrap();
+        let refused = accept_public_directory_record(State(state.clone()), Json(record.clone())).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert_eq!(testkit::body_of(refused).await["reason"], "not_hosting");
+        state.database.save_public_directory_records(&[record]).unwrap();
+        let response = public_directory_records(State(state.clone()), None).await.into_response();
+        let body = testkit::body_of(response).await;
+        assert!(body["records"].as_array().unwrap().is_empty(), "{body}");
+        // A host hands the same record out: it was valid, only not served.
+        state.network.set_profile(crate::profile::NodeProfile::Admin);
+        state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+        state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
+        let response = public_directory_records(State(state.clone()), None).await.into_response();
+        let body = testkit::body_of(response).await;
+        assert_eq!(body["records"].as_array().unwrap().len(), 1, "{body}");
     }
 }
 

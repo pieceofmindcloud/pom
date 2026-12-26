@@ -1125,7 +1125,7 @@ pub(crate) async fn public_directory_records(
     let query = query.map(|axum::extract::Query(query)| query).unwrap_or_default();
     let mut records = held_directory_records(&state).await;
     // A machine that does not host answers for its own network only.
-    if !crate::directory_hosts::serves(&state).await {
+    if !crate::directory_hosts::hosting(&state).await {
         let own = hex::encode(state.authority_signing_key.verifying_key().as_bytes());
         records.retain(|record| record.publisher_pubkey == own);
     }
@@ -1147,7 +1147,7 @@ pub(super) async fn accept_public_directory_record(
 ) -> Response {
     let now = crate::public_directory::current_time_secs()
         .unwrap_or_else(|_| chrono::Utc::now().timestamp());
-    if !crate::directory_hosts::serves(&state).await {
+    if !crate::directory_hosts::hosting(&state).await {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({

@@ -34,7 +34,7 @@ As soon as something changes, **Save network details** appears at the bottom of 
 ### Relay
 When the internet reaches an admin, it relays for the members of its own network by default (a worker only when the principal lets workers relay); relaying for everyone is an option here, open only to an admin of a public network.
 ### Public directory
-Below the relay, "Help other machines find public networks" decides whether this machine keeps the signed list of public networks and answers the machines looking for one. A host also passes pkarr records to the DHT for machines the DHT does not answer. Only an admin of a public network hosts: Automatic does it while this machine is the principal of a public network the internet reaches; Off keeps only its own network listed.
+Below the relay, "Help other machines find public networks" decides whether this machine keeps the signed list of public networks and answers the machines looking for one. A host also passes pkarr records to the DHT for machines the DHT does not answer. Only an admin of a public network hosts: Automatic does it while this machine is the principal of a public network the internet reaches. A machine that does not host, whether set to Off or waiting for those conditions, serves nothing for other networks: it answers only with its own network's record.
 ### NAT traversal
 The panel tells, for two machines that cannot see each other, at which of the three steps it fails: the NAT report, the relays or the hole punch.
 ### Admitted machines

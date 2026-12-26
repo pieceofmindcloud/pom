@@ -847,11 +847,17 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   endpoint that used it), and the old one lives ten more minutes.
 - **Reachability (the NAT report).** Every policy round reads the endpoint's
   NAT report (`Endpoint::net_report`, the `unstable-net-report` feature). Its
-  `global_v4` is the public address the relays saw: it becomes the observed
-  address (`Network::set_observed_addr`, with this node's UDP port), and when
-  it is one of the machine's own interface addresses the node is `public` and
-  reachable (`RelayGate::set_reachable(true)`); otherwise `private`. This
-  replaces libp2p's AutoNAT.
+  `global_v4` is the public IPv4 the relays saw and becomes the observed
+  address (`Network::set_observed_addr`, with this node's UDP port). The node
+  is `public` and reachable (`RelayGate::set_reachable(true)`) when that IPv4,
+  or the report's `global_v6` when it is a global address, is one of the
+  machine's own interface addresses that is not deprecated (a temporary IPv6
+  counts: outgoing IPv6 usually leaves from it) - `discovery::untranslated`.
+  So a machine behind IPv4 NAT with its own global IPv6, or one with IPv6
+  only, is reachable; otherwise `private`, and with neither family in the
+  report the state is left as it was. This proves no NAT translates the
+  address, not that a firewall lets unsolicited traffic in: most home routers
+  drop inbound IPv6 by default. This replaces libp2p's AutoNAT.
 - **Direct announce** (`pom/announce-direct/1`, `AnnounceCodec`, frames up
   to 64 KiB). `main.rs` publishes the `Announce` of each network this node is
   in when it changes and at least once per `Network::announce_floor` (15 s,

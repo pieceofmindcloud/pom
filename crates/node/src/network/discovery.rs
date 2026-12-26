@@ -1100,6 +1100,36 @@ async fn apply_connections(
     }
 }
 
+/// Whether the relays saw this machine at one of its own addresses, so no NAT
+/// stands between it and the internet: the IPv4 the report names, or its IPv6
+/// when that is a global address of an interface here (a temporary one too:
+/// outgoing IPv6 usually leaves from it, and it sits behind the same firewall
+/// as the stable one). `None` while the report names neither family.
+fn untranslated(
+    seen_v4: Option<std::net::Ipv4Addr>,
+    seen_v6: Option<std::net::Ipv6Addr>,
+    locals: &[crate::addrs::LocalAddr],
+) -> Option<bool> {
+    if seen_v4.is_none() && seen_v6.is_none() {
+        return None;
+    }
+    let own = |ip: std::net::IpAddr| {
+        locals.iter().any(|local| {
+            !local.deprecated
+                && local
+                    .ip
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|parsed| parsed == ip)
+        })
+    };
+    let v4 = seen_v4.is_some_and(|ip| own(ip.into()));
+    let v6 = seen_v6
+        .is_some_and(|ip| !crate::addrs::is_private_or_local(&ip.to_string()) && own(ip.into()));
+    Some(v4 || v6)
+}
+
 /// One policy round: whom the relay server admits and under which URL this
 /// node offers it, which member relays this node uses, which dial addresses
 /// it learns, what the `Announce` publishes as this endpoint's
@@ -1148,15 +1178,17 @@ async fn apply_policy(
         }
     }
 
-    // Reachability, from the NAT report: the public address the relays saw
-    // is one of this machine's own addresses, so nothing translates it.
+    // Reachability, from the NAT report: the public address the relays saw,
+    // in either family, is one of this machine's own addresses, so nothing
+    // translates it.
     if let Some(report) = endpoint.net_report().get() {
         if let Some(global) = report.global_v4 {
-            let ip = global.ip().to_string();
-            network.set_observed_addr(&format!("{ip}:{udp_port}"));
-            let public = crate::addrs::local_addrs()
-                .iter()
-                .any(|local| local.ip == ip);
+            network.set_observed_addr(&format!("{}:{udp_port}", global.ip()));
+        }
+        let seen_v4 = report.global_v4.map(|addr| *addr.ip());
+        let seen_v6 = report.global_v6.map(|addr| *addr.ip());
+        let locals = crate::addrs::local_addrs();
+        if let Some(public) = untranslated(seen_v4, seen_v6, &locals) {
             network.set_nat_status(if public { "public" } else { "private" });
             gate.set_reachable(public);
         }
@@ -2346,6 +2378,61 @@ async fn relay_chat(
 
 #[cfg(test)]
 mod tests {
+    fn local(ip: &str, temporary: bool, deprecated: bool) -> crate::addrs::LocalAddr {
+        crate::addrs::LocalAddr {
+            ip: ip.into(),
+            interface: Some("eth0".into()),
+            deprecated,
+            temporary,
+        }
+    }
+
+    fn v4(ip: &str) -> Option<std::net::Ipv4Addr> {
+        Some(ip.parse().unwrap())
+    }
+
+    fn v6(ip: &str) -> Option<std::net::Ipv6Addr> {
+        Some(ip.parse().unwrap())
+    }
+
+    /// A machine behind IPv4 NAT with a global IPv6 of its own is reachable:
+    /// the IPv6 the relays saw is not translated.
+    #[test]
+    fn an_own_global_ipv6_makes_a_machine_behind_ipv4_nat_reachable() {
+        let locals = [
+            local("192.168.1.20", false, false),
+            local("2001:db8::20", true, false),
+        ];
+        let seen = v4("203.0.113.7");
+        assert_eq!(super::untranslated(seen, v6("2001:db8::20"), &locals), Some(true));
+        assert_eq!(super::untranslated(seen, None, &locals), Some(false));
+    }
+
+    /// An IPv6-only machine is judged on its IPv6 alone.
+    #[test]
+    fn an_ipv6_only_machine_is_judged_on_its_ipv6() {
+        let locals = [local("2001:db8::20", false, false)];
+        assert_eq!(super::untranslated(None, v6("2001:db8::20"), &locals), Some(true));
+        assert_eq!(super::untranslated(None, v6("2001:db8::99"), &locals), Some(false));
+        assert_eq!(super::untranslated(None, None, &locals), None);
+    }
+
+    /// A deprecated address, or one that is not global, proves nothing.
+    #[test]
+    fn a_deprecated_or_local_ipv6_proves_nothing() {
+        let deprecated = [local("2001:db8::20", false, true)];
+        assert_eq!(super::untranslated(None, v6("2001:db8::20"), &deprecated), Some(false));
+        let unique_local = [local("fd00::20", false, false)];
+        assert_eq!(super::untranslated(None, v6("fd00::20"), &unique_local), Some(false));
+    }
+
+    /// The IPv4 rule is unchanged: the public IPv4 is one of the machine's own.
+    #[test]
+    fn an_own_public_ipv4_is_still_reachable() {
+        let locals = [local("203.0.113.7", false, false)];
+        assert_eq!(super::untranslated(v4("203.0.113.7"), None, &locals), Some(true));
+    }
+
     /// A tunneled call keeps the network it names (spec 2026-11-28): the
     /// header reaches the loopback server, which checks membership in that
     /// network (`registry::take_call_network`).

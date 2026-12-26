@@ -1439,7 +1439,9 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   `webui::peer_runtime_tests::the_peers_health_is_forwarded_whole`
   (`webui/tests/core_b.rs`). On 2026-12-26
   `prefix_reuse_lab::from_the_second_turn_on_the_prompt_is_not_reprocessed`
-  failed once in the full run and passed three times alone.
+  failed once in the full run and passed three times alone, and later that
+  day `mid_prefill_transport_failure_does_not_corrupt_recurrent_session`
+  did the same again.
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

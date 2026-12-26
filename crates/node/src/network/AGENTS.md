@@ -671,9 +671,10 @@ dedicated or member, with iroh's hole punching), are in
   removed from the relay map (up to `MEMBER_RELAYS`, 2, beside n0's and the dedicated
   ones), the relays in use for the traversal panel, the admitted peers' dial
   addresses, the published endpoint addresses
-  (`publishable_addrs`: relay URLs and public direct ones) and, from the NAT report's
-  `global_v4`, the observed address and the reachability (`public` when it is one of
-  the machine's own addresses).
+  (`publishable_addrs`: relay URLs and public direct ones) and, from the NAT report,
+  the observed address (`global_v4`) and the reachability (`untranslated`: `public`
+  when the `global_v4`, or a global `global_v6`, is one of the machine's own
+  addresses).
 - `link_tracker` - the hook every connection, in or out, goes through: it follows the
   connection's path list until it closes and writes the selected path into
   `Network::note_link`; a move from a relay path to a direct one is a hole punch

@@ -13,7 +13,7 @@ The Chat talks to the model your network serves, through the same OpenAI-compati
 
 ![The model picker with a model of another network chosen, named after that network.](../images/en/chat-network-models.webp)
 
-![The Chat with an empty conversation: the box to write in, the model picker and the inference head picker below it.](../images/en/chat.webp)
+![The Chat with an empty conversation: the box to write in and the model picker below it.](../images/en/chat.webp)
 
 ## Below the box
 

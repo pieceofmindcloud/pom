@@ -11,7 +11,7 @@ order: 200
 Minha máquina mostra quem esta máquina é na rede - a chave, as portas, o perfil e a autoridade - e deixa mudar as três coisas que são suas: o nome, o endereço que ela anuncia e como ela se conecta.
 :::
 
-![Minha máquina: o painel de identidade no topo, depois o nome da máquina e o endereço anunciado.](../images/pt-BR/my-machine.webp)
+![Minha máquina: o painel de identidade no topo, depois o cartão de backup e o nome da máquina.](../images/pt-BR/my-machine.webp)
 
 :::cards
 ### node_id

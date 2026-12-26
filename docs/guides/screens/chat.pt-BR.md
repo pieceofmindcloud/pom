@@ -13,7 +13,7 @@ O Chat conversa com o modelo que a sua rede serve, pela mesma rota compatível c
 
 ![O seletor de modelo com um modelo de outra rede escolhido, com o nome daquela rede.](../images/pt-BR/chat-network-models.webp)
 
-![O Chat numa rede que ainda não serve nenhum modelo: a peça que falta e os três passos para chegar lá.](../images/pt-BR/chat.webp)
+![O Chat com uma conversa vazia: a caixa de escrever e o seletor de modelo abaixo dela.](../images/pt-BR/chat.webp)
 
 ## Embaixo da caixa
 

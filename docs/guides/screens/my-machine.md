@@ -11,7 +11,7 @@ order: 200
 My machine shows who this machine is in the network - its key, its ports, its profile and its authority - and lets you change the three things about it that are yours to change: its name, the address it advertises, and how it connects.
 :::
 
-![My machine: the identity panel at the top, then the machine name and the advertised address.](../images/en/my-machine.webp)
+![My machine: the identity panel at the top, then the backup card and the machine name.](../images/en/my-machine.webp)
 
 :::cards
 ### node_id

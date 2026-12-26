@@ -75,7 +75,7 @@ pub(super) async fn list_memberships(
             "network_id": membership.network_id.as_str(),
             "name": membership.display_name,
             "label": crate::openai::memberships_label(&config.memberships, membership),
-            "role": membership.role.profile(),
+            "role": held_role(membership, context.as_deref()),
             "state": link_state(running, peers),
             // A visitor sees a network's models and nothing of its inside:
             // how many machines it sees there stays on this node.
@@ -128,20 +128,43 @@ pub(super) async fn membership_network(
         )
             .into_response();
     };
-    Json(joined_network_view(membership)).into_response()
+    let context = crate::registry::get().and_then(|r| r.get(&membership.network_id));
+    let role = held_role(membership, context.as_deref());
+    Json(joined_network_view(membership, role)).into_response()
 }
 
-/// The member-facing portrait of a joined network, from its stored settings.
-pub(super) fn joined_network_view(membership: &crate::memberships::RemoteMembership) -> serde_json::Value {
+/// The role this machine holds in a joined network: its context's profile,
+/// which is admin once that network's roster names this machine (a
+/// secondary admin, `registry::membership_profile`), else the role it was
+/// admitted with. A membership with no context yet shows the admitted one.
+pub(super) fn held_role(
+    membership: &crate::memberships::RemoteMembership,
+    context: Option<&crate::network::Network>,
+) -> crate::profile::NodeProfile {
+    let admitted = membership.role.profile();
+    match context {
+        Some(context) if admitted != crate::profile::NodeProfile::Visitor => context.profile(),
+        _ => admitted,
+    }
+}
+
+/// The member-facing portrait of a joined network, from its stored settings,
+/// for the role this machine holds there (`held_role`).
+pub(super) fn joined_network_view(
+    membership: &crate::memberships::RemoteMembership,
+    held: crate::profile::NodeProfile,
+) -> serde_json::Value {
     let network = &membership.network;
-    let visitor = membership.role == crate::memberships::RemoteRole::Visitor;
+    let visitor = held == crate::profile::NodeProfile::Visitor;
+    let admin = held == crate::profile::NodeProfile::Admin;
     let role = if visitor {
         crate::config::EnrollmentRole::Visitor
     } else {
         crate::config::EnrollmentRole::Worker
     };
+    // An admin holds the network's whole view and plans its own requests.
     let sees_all_deployments =
-        crate::network_view::sees_all(network, crate::network_view::Viewer::Member(role));
+        admin || crate::network_view::sees_all(network, crate::network_view::Viewer::Member(role));
     json!({
         "network_id": membership.network_id.as_str(),
         "name": if network.public_name.is_empty() { membership.display_name.clone() } else { network.public_name.clone() },
@@ -154,11 +177,11 @@ pub(super) fn joined_network_view(membership: &crate::memberships::RemoteMembers
         "connections": network.connections,
         "city": network.city,
         "country_name": network.country_name,
-        "role": membership.role.profile(),
+        "role": held,
         "validator": membership.validator,
         // What the admins' rules give this machine there.
         "sees_all_deployments": sees_all_deployments,
-        "may_use_models": visitor || network.workers_consume,
+        "may_use_models": visitor || admin || network.workers_consume,
         "chat_open_to_visitors": network.chat_visitors,
         "metering": network.metering.enabled,
         "payments": network.payments.enabled,
@@ -346,7 +369,8 @@ mod joined_network_tests {
             workers_consume: false,
             ..Default::default()
         };
-        let worker = joined_network_view(&membership(RemoteRole::Worker, network.clone()));
+        use crate::profile::NodeProfile;
+        let worker = joined_network_view(&membership(RemoteRole::Worker, network.clone()), NodeProfile::Worker);
         assert_eq!(worker["name"], "POM-NETWORK");
         assert_eq!(worker["rules"], "- Be kind");
         assert_eq!(worker["role"], "worker");
@@ -354,12 +378,32 @@ mod joined_network_tests {
         assert_eq!(worker["may_use_models"], false);
         assert!(!worker.to_string().contains("secret-key"));
 
-        let visitor = joined_network_view(&membership(RemoteRole::Visitor, network));
+        let visitor = joined_network_view(&membership(RemoteRole::Visitor, network.clone()), NodeProfile::Visitor);
         assert_eq!(visitor["sees_all_deployments"], false);
         assert_eq!(visitor["may_use_models"], true);
 
+        // A worker that network promoted to secondary admin: its page says
+        // admin, with the whole view and the models, whatever the rules give
+        // a worker.
+        let closed = crate::config::NetworkSettings { deployments_visible_to: vec![], ..network };
+        let admin = joined_network_view(&membership(RemoteRole::Worker, closed), NodeProfile::Admin);
+        assert_eq!(admin["role"], "admin");
+        assert_eq!(admin["sees_all_deployments"], true);
+        assert_eq!(admin["may_use_models"], true);
+
         // A network that named itself nothing keeps the name saved at join.
-        let unnamed = joined_network_view(&membership(RemoteRole::Worker, Default::default()));
+        let unnamed = joined_network_view(&membership(RemoteRole::Worker, Default::default()), NodeProfile::Worker);
         assert_eq!(unnamed["name"], "saved name");
+    }
+
+    /// The role shown for a joined network is the one held there: no
+    /// context yet shows the admitted role, and a visitor never rises.
+    #[test]
+    fn the_held_role_is_the_admitted_one_without_a_context() {
+        use crate::profile::NodeProfile;
+        let worker = membership(RemoteRole::Worker, Default::default());
+        assert_eq!(held_role(&worker, None), NodeProfile::Worker);
+        let visitor = membership(RemoteRole::Visitor, Default::default());
+        assert_eq!(held_role(&visitor, None), NodeProfile::Visitor);
     }
 }

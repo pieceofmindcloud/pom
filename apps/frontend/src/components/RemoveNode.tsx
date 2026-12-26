@@ -14,6 +14,7 @@
 import { useState } from "react";
 import { Unplug } from "lucide-react";
 import { removeNode } from "../lib/api";
+import { useNetworkScope } from "../lib/networkScope";
 import { useInvalidate } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { Confirm } from "./Confirm";
@@ -39,13 +40,14 @@ export function RemoveNode({
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const invalidate = useInvalidate();
+  const network = useNetworkScope();
 
   const uncovered = layersLeftUncovered(existingRanges, range);
 
   async function remove() {
     setBusy(true);
     try {
-      const r = await removeNode(nodeId, group, deployId);
+      const r = await removeNode(nodeId, group, deployId, network);
       if (r.uncovered_layers.length > 0) {
         toast.warning(
           t("deploy.removeNodeTitle"),

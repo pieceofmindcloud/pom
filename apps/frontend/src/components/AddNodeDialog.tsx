@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Route } from "lucide-react";
 import { addNodeOptions, api, listDeployments } from "../lib/api";
+import { useNetworkScope } from "../lib/networkScope";
 import type { AddNodeOption, AddNodeOptionsResponse, CacheTypesResponse, KvCacheType, RuntimeParams } from "../lib/types";
 import { Confirm } from "./Confirm";
 import { DeploymentInspector } from "./DeploymentInspector";
@@ -60,6 +61,7 @@ export function AddNodeDialog({
   onDone?: (overlapping: number[]) => void;
 }) {
   const { t, locale } = useI18n();
+  const network = useNetworkScope();
   const [nodeId, setNodeId] = useState(peers[0]?.node_id ?? "");
   const [options, setOptions] = useState<AddNodeOption[]>(group ? [] : toShardOptions(slices));
   const [optionKey, setOptionKey] = useState(() => keyOf(options[0]));
@@ -105,7 +107,7 @@ export function AddNodeDialog({
   useEffect(() => {
     if (!open || !deployId || !nodeId) return;
     let cancelled = false;
-    void listDeployments()
+    void listDeployments(network)
       .then((result) => {
         if (cancelled) return;
         const row = result.deployments.find((candidate) => candidate.deployment.deploy_id === deployId);
@@ -118,7 +120,7 @@ export function AddNodeDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, deployId, nodeId]);
+  }, [open, deployId, nodeId, network]);
 
   // The choice is only changed when it disappears. New arrays from polling
   // must not send the operator back to the first machine.
@@ -143,7 +145,7 @@ export function AddNodeDialog({
     setLayerCuts(null);
     setRange(null);
     setError(null);
-    void addNodeOptions(group, nodeId, controller.signal)
+    void addNodeOptions(group, nodeId, controller.signal, network)
       .then((result) => {
         setOptions(result.options);
         setLayerCuts(result.layer_cuts ?? null);
@@ -160,7 +162,7 @@ export function AddNodeDialog({
         if (!controller.signal.aborted) setLoadingOptions(false);
       });
     return () => controller.abort();
-  }, [open, group, nodeId, locale]);
+  }, [open, group, nodeId, locale, network]);
 
   // The engines this machine runs, and the chosen one (llama.cpp when none).
   const engines = services.filter((service) => service.nodeIds.includes(nodeId));
@@ -217,7 +219,7 @@ export function AddNodeDialog({
               cache_type_v: cacheTypes.cache_type_v,
             }
           : {}),
-      });
+      }, { network });
       onDone?.(result.overlapping_layers ?? []);
       onClose();
     } catch (reason) {

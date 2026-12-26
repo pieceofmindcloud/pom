@@ -47,6 +47,10 @@ O ciclo de vida de uma fatia: só o estado que o próprio nó confirmou autoriza
 Cada categoria do inspetor tem um botão de ajuda que abre o guia dela: Configurações padrões e Configurações do PoM.
 :::
 
+:::note Implantar numa rede em que entrou
+Quando uma rede em que esta máquina entrou a fez admin secundário, uma linha **Rede** abaixo das abas lista a sua própria rede e cada rede que você administra, com o seu papel lá. Escolha uma e o estúdio, o mapa e o Histórico passam a ser dessa rede: as máquinas dela, as implantações dela, e Implantar põe o modelo em serviço lá. Enquanto esta máquina serve uma dessas redes, é ela que vem escolhida. Modelos de imagem e de áudio são implantados só na sua própria rede.
+:::
+
 ## Modelos de imagem
 
 **Modelo de imagem** na barra de modos transforma o estúdio numa pipeline de imagem. Um modelo de imagem (Z-Image, Qwen Image, Flux...) é servido por estágio, na ordem em que a imagem é feita: o **text encoder** lê o prompt, o **modelo de difusão** desenha a imagem passo a passo e o **VAE** transforma o resultado em pixels. Cada estágio roda em máquinas que rodam o ComfyUI e já têm o arquivo daquele estágio, então uma GPU pequena guarda a difusão enquanto os outros ficam em outras máquinas.

@@ -16,6 +16,7 @@ import { useI18n } from "../../i18n/provider";
 import { api } from "../../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../../lib/queries";
 import { Confirm } from "../Confirm";
+import { membershipRole } from "../MembershipsPanel";
 import { NetworkJournalDialog } from "../NetworkJournal";
 import { useOpenScreen } from "./systemApps";
 
@@ -161,7 +162,7 @@ export function NetworksMenu() {
               {data.remote.map((m) =>
                 row(
                   m.label,
-                  m.validator ? "validator" : m.role,
+                  membershipRole(m),
                   m.state,
                   m.peers,
                   `network-${m.network_id}`,

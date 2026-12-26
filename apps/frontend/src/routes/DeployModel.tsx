@@ -64,6 +64,7 @@ import {
 } from "lucide-react";
 import { LayerRangeSlider, rangeBounds } from "../components/LayerRangeSlider";
 import { api, ApiError } from "../lib/api";
+import { useNetworkScope } from "../lib/networkScope";
 import { withholdsManagement } from "../lib/adminDelegation";
 import { useCacheTypes, useCluster, useClusterCatalog, useInvalidate, useJobs, useNetworkRtt, useNode, useSidecarLinks } from "../lib/queries";
 import type { SidecarPick } from "../components/SidecarPicker";
@@ -298,6 +299,8 @@ export function DeployModel() {
   const cluster = useClusterCatalog();
   const liveCluster = useCluster();
   const node = useNode();
+  // Another network this machine administers (`DeployTabs`), or the own one.
+  const network = useNetworkScope();
   const [group, setGroup] = useState("");
   const [deploymentName, setDeploymentName] = useState("");
   const [strategy, setStrategy] = useState<DeployStrategy>("simple");
@@ -365,8 +368,10 @@ export function DeployModel() {
   const navigate = useNavigate();
   // `?mode=image`: the image model mode (a pipeline of three stages).
   const [searchParams, setSearchParams] = useSearchParams();
-  const imageMode = searchParams.get("mode") === "image";
-  const audioMode = searchParams.get("mode") === "audio";
+  // Image and audio models are deployed on the own network only: their
+  // studios do not carry another network's header.
+  const imageMode = network === null && searchParams.get("mode") === "image";
+  const audioMode = network === null && searchParams.get("mode") === "audio";
   const toast = useToast();
   const invalidate = useInvalidate();
   const jobs = useJobs();
@@ -571,6 +576,7 @@ export function DeployModel() {
       // new choice (or vision turned on) asks again.
       JSON.stringify([useVision, visionPick, mtpPick]),
       serviceCode,
+      network,
     ],
     queryFn: () =>
       api.post<DeployPlan>("/api/ui/deploy/plan", {
@@ -580,7 +586,7 @@ export function DeployModel() {
         vision: useVision,
         ...sidecarChoices(),
         ...(service ? { params: { inference_service: service.code } } : {}),
-      }),
+      }, { network }),
     enabled: chosen.length > 0,
     staleTime: 60_000,
     placeholderData: keepPreviousData,
@@ -1201,7 +1207,7 @@ export function DeployModel() {
           : {}),
         ...sidecarChoices(),
         ...(keepExisting ? { keep_existing: true } : {}),
-      });
+      }, { network });
       setJobId(started.job_id);
       setProgressOpen(true);
       // Written from `rows` and `eff`, not from the possibly-null edit state:
@@ -1380,7 +1386,7 @@ export function DeployModel() {
         ...(params || service ? { params: sentParams } : {}),
         vision: useVision,
         ...sidecarChoices(),
-      });
+      }, { network });
       setChecked(verdict);
       const reasons: string[] = [];
       if (verdict.blocked) reasons.push(verdict.blocked);
@@ -1511,6 +1517,7 @@ export function DeployModel() {
               >
                 {t("deployStudio.kindPipeline")}
               </button>
+              {network === null && <>
               <button
                 type="button"
                 role="radio"
@@ -1529,6 +1536,7 @@ export function DeployModel() {
               >
                 {t("deployStudio.kindAudio")}
               </button>
+              </>}
             </div>
             <div className="flex min-w-[15rem] flex-1 gap-2">
               {inferenceServices.length > 0 && (

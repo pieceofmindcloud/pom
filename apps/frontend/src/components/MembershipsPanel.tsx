@@ -39,8 +39,14 @@ function gib(bytes?: number): string {
   return bytes == null ? "" : String(Math.round((bytes / GIB) * 10) / 10);
 }
 
-/** The role a membership's row and page name: a validator is a worker that serves no slice. */
-export function membershipRole(membership: RemoteMembershipView): string {
+/**
+ * The role a membership's row and page name (`memberships.role.<this>`): a
+ * validator is a worker that serves no slice, and an admin of a network this
+ * machine joined is always a secondary one - that network's principal is its
+ * own node.
+ */
+export function membershipRole(membership: Pick<RemoteMembershipView, "role" | "validator">): string {
+  if (membership.role === "admin") return "secondaryAdmin";
   return membership.validator ? "validator" : membership.role;
 }
 
@@ -71,7 +77,9 @@ export function MembershipSettings({ membership }: { membership: RemoteMembershi
   useEffect(reset, [membership.quotas.disk_bytes, membership.delegated]); // eslint-disable-line react-hooks/exhaustive-deps
   // Disk limits apply to whatever brings models here (the worker and
   // validators); delegation only to the one network this machine works for.
-  const worker = membership.role === "worker";
+  // A secondary admin there keeps the disk limit; delegation is a worker's.
+  const worker = membership.role === "worker" || membership.role === "admin";
+  const delegable = membership.serving && membership.role === "worker";
   const changed =
     quotaBytes(disk) !== membership.quotas.disk_bytes ||
     delegated !== membership.delegated;
@@ -102,7 +110,7 @@ export function MembershipSettings({ membership }: { membership: RemoteMembershi
               {t("myMachine.quotaDisk")}
               <input data-testid={`quota-disk-${membership.network_id}`} inputMode="decimal" value={disk} placeholder={t("myMachine.quotaNone")} onChange={(e) => setDisk(e.target.value)} className="h-8 rounded-md border border-line bg-raised px-2 text-sm text-fg" />
             </label>
-            {membership.serving && <label className="flex items-center gap-2 text-xs text-fg sm:col-span-2">
+            {delegable && <label className="flex items-center gap-2 text-xs text-fg sm:col-span-2">
               <input type="checkbox" data-testid={`delegated-${membership.network_id}`} checked={delegated} onChange={(e) => setDelegated(e.target.checked)} />
               {t("myMachine.membershipDelegated")}
             </label>}

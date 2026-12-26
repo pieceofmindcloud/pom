@@ -32,6 +32,7 @@ import { selectedCanvasModel } from "../lib/networkGraph";
 import { networkPeers } from "../lib/networkPeers";
 import { useCluster, useDeployments, useImageDeployments, useInvalidate, useJobs, useMemberships, useNetworkRtt, useNode } from "../lib/queries";
 import { NetworkScopeProvider } from "../lib/networkScope";
+import { NetworkPicker } from "../components/NetworkPicker";
 import { useSearchParams } from "react-router-dom";
 import { useProfile } from "../lib/profile";
 import type { PeerView, RuntimeParams } from "../lib/types";
@@ -152,8 +153,9 @@ function otherRangesFor(pipeline: PeerView[], peer: PeerView): [number, number][
  * The Dashboard, of the own network or - for a machine that joined others - of
  * one of them: a picker above it chooses, kept in `?network=`. Another
  * network's Dashboard reads that network's cluster through the network header
- * (`lib/networkScope.tsx`) and is read-only: the deploy controls are the own
- * network's admin's.
+ * (`lib/networkScope.tsx`). It is read-only unless this machine is a
+ * secondary admin of that network: then it is that network's admin Dashboard,
+ * every call scoped to it.
  */
 export function Dashboard() {
   const { t } = useI18n();
@@ -168,45 +170,31 @@ export function Dashboard() {
     else copy.delete("network");
     setParams(copy, { replace: true });
   };
+  // This machine's role in the network shown: a secondary admin there gets
+  // the admin's Dashboard, any other role reads it.
+  const administers = network !== null && remote.some((m) => m.network_id === network && m.role === "admin");
   // Below the stats bar, not at the screen's top edge: in a dock window the
   // title bar slides over the top 28px on hover (`pieces/windows.tsx`) and
   // took the pointer from a picker drawn there.
   const picker = remote.length > 0 ? (
-    <div data-testid="dashboard-network-picker" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-line bg-surface/80 px-3 py-1.5 text-xs text-muted">
-      <span className="eyebrow">{t("dashboard.networkPicker")}</span>
-      <div role="group" aria-label={t("dashboard.networkPicker")} className="flex flex-wrap gap-1">
-        {[{ id: "", label: memberships.data?.own.name || t("dashboard.ownNetwork"), role: null as string | null }, ...remote.map((m) => ({ id: m.network_id, label: m.label || m.name, role: m.role as string | null }))].map((entry) => {
-          const on = (network ?? "") === entry.id;
-          return (
-            <button
-              key={entry.id || "own"}
-              type="button"
-              aria-pressed={on}
-              onClick={() => pick(entry.id)}
-              className={clsx(
-                "rounded-md border px-2.5 py-1 text-[0.72rem] font-medium transition-colors",
-                on ? "border-iris/60 bg-iris/15 text-fg" : "border-line bg-raised/60 text-muted hover:border-iris/40 hover:text-fg",
-              )}
-            >
-              {entry.label}
-              {entry.role && <span className="ml-1.5 text-faint">{t(`memberships.role.${entry.role}`)}</span>}
-            </button>
-          );
-        })}
-      </div>
-      {network && <span className="text-faint">{t("dashboard.remoteReadOnly")}</span>}
-    </div>
+    <NetworkPicker
+      testId="dashboard-network-picker"
+      memberships={remote}
+      value={network}
+      onPick={(next) => pick(next ?? "")}
+      note={network && !administers ? <span className="text-faint">{t("dashboard.remoteReadOnly")}</span> : undefined}
+    />
   ) : null;
   return (
     <div className="flex h-full min-h-0 flex-col">
       <NetworkScopeProvider network={network}>
-        <DashboardView key={network ?? "own"} remote={network !== null} network={network} picker={picker} />
+        <DashboardView key={network ?? "own"} remote={network !== null} administers={administers} network={network} picker={picker} />
       </NetworkScopeProvider>
     </div>
   );
 }
 
-function DashboardView({ remote, network, picker }: { remote: boolean; network: string | null; picker?: ReactNode }) {
+function DashboardView({ remote, administers = false, network, picker }: { remote: boolean; administers?: boolean; network: string | null; picker?: ReactNode }) {
   const { t } = useI18n();
   const [viewOverride, setViewOverride] = useState<View | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -218,19 +206,20 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
   const [pickedModel, setPickedModel] = useState<string | null>(null);
   const cluster = useCluster();
   const node = useNode();
-  // Another network's Dashboard reads only what a scoped read may: the
-  // deployments, image deployments and pipeline timings are its admins'
-  // (they take the connection key, which a scoped read does not carry).
-  const deployments = useDeployments(!remote);
+  // Another network's Dashboard is read-only unless this machine is a
+  // secondary admin there: the deployments, image deployments and pipeline
+  // timings are its admins'.
+  const readOnly = remote && !administers;
+  const deployments = useDeployments(!readOnly);
   const invalidateAll = useInvalidate();
   const { profile } = useProfile();
   // Deploy controls belong to every admin; the cluster log is the principal's.
-  // Another network's Dashboard is read-only here: this machine is not its admin.
-  const isAdmin = profile === "admin" && !remote;
+  // Another network's are this machine's only when it administers that network.
+  const isAdmin = administers || (profile === "admin" && !remote);
   // The process log is kept by the logs plugin; without it there is no dock.
   // Without Details only Flow is left, and a single view is not a choice: the
   // selector leaves the screen along with the tab it opened.
-  const detailed = canSeePeerDetails(profile) && !remote;
+  const detailed = administers || (canSeePeerDetails(profile) && !remote);
 
   // Visitors are not part of the cluster: the map, the details, the coverage
   // and the counts are the members'; visitors are counted apart.
@@ -260,7 +249,7 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
     .filter((p) => p.model === group && p.total_layers > 0)
     .sort((a, b) => a.start_layer - b.start_layer || a.short_id.localeCompare(b.short_id));
   // Image deployments (text encoder -> diffusion -> VAE) sit beside the LLMs in the map's bar.
-  const imageDeployments = useImageDeployments(!remote);
+  const imageDeployments = useImageDeployments(!readOnly);
   const images = imageDeployments.data?.deployments ?? [];
   const pickedImageId = deployIdOfImageModel(pickedModel);
   // Audio deployments sit in the same bar, after the image ones; picking one draws its map.
@@ -325,7 +314,7 @@ function DashboardView({ remote, network, picker }: { remote: boolean; network: 
         .flatMap((edge) => [edge.from_node_id, edge.to_node_id]),
     )).sort();
   }, [c]);
-  const networkRtt = useNetworkRtt(rttNodeIds, !remote && c != null && Boolean(c.active_model));
+  const networkRtt = useNetworkRtt(rttNodeIds, !readOnly && c != null && Boolean(c.active_model));
 
   const serving = peers.filter((p) => isServing(p.node?.status.state)).length;
   const inFlightKnown = peers.every((p) => p.load != null);

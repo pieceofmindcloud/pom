@@ -14,7 +14,7 @@
  */
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Check, History, LayoutDashboard, Minus, Network } from "lucide-react";
+import { ArrowLeft, Check, History, LayoutDashboard, Minus, Network, Rocket } from "lucide-react";
 import { ADMISSION_LABELS, CONNECTIONS_LABELS, LISTING_LABELS } from "../components/NetworkQuickSetup";
 import { MembershipSettings, MembershipsPanel, membershipRole } from "../components/MembershipsPanel";
 import { NetworkJournalDialog } from "../components/NetworkJournal";
@@ -86,6 +86,8 @@ export function JoinedNetwork() {
   const name = data?.name || membership.label;
   const role = membershipRole(membership);
   const visitor = membership.role === "visitor";
+  // A secondary admin of that network: it deploys there from this panel.
+  const admin = membership.role === "admin";
   const place = [data?.city, data?.country_name].filter(Boolean).join(", ");
 
   return (
@@ -99,6 +101,11 @@ export function JoinedNetwork() {
           actions={
             <>
               <Button variant="ghost" size="sm" icon={<History className="h-4 w-4" />} onClick={() => setJournal(true)}>{t("networkJournal.open")}</Button>
+              {admin && (
+                <Link to={`/deploy?network=${encodeURIComponent(networkId)}`} data-testid="joined-deploy">
+                  <Button variant="outline" size="sm" icon={<Rocket className="h-4 w-4" />}>{t("joined.deploy")}</Button>
+                </Link>
+              )}
               <Link to={`/?network=${encodeURIComponent(networkId)}`} data-testid="joined-dashboard">
                 <Button variant="outline" size="sm" icon={<LayoutDashboard className="h-4 w-4" />}>{t("joined.dashboard")}</Button>
               </Link>
@@ -131,6 +138,11 @@ export function JoinedNetwork() {
           <Panel>
             <PanelHeader title={t("joined.rulesTitle")} subtitle={t("joined.rulesSubtitle")} />
             <ul className="grid gap-2 px-5 py-4">
+              {admin && (
+                <Grant testId="grant-administers" on>
+                  {t("joined.grant.administers")}
+                </Grant>
+              )}
               <Grant testId="grant-models" on={data.may_use_models}>
                 {t(data.may_use_models ? "joined.grant.models" : "joined.grant.noModels")}
               </Grant>

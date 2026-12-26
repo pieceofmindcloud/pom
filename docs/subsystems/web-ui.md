@@ -215,7 +215,25 @@ with an amber dot while a membership is not connected, whose popover lists the
 own network and each membership (`GET /api/ui/memberships`) with its role, link
 state (connected, connecting, unreachable) and peers, and Leave behind a
 confirmation (`DELETE /api/ui/memberships/{id}`); a row's name opens that
-network's settings page. The Chat's model picker
+network's settings page. The role is the one this machine holds there, not
+the one it was admitted with: a worker that network promoted reads
+"Secondary admin" (`MembershipsPanel.membershipRole`), here, on the joined
+networks list and page and on the pickers below.
+
+**Administering a joined network.** A secondary admin of a network this
+machine joined runs it from its own panel. The Dashboard's network picker
+shows that network's admin Dashboard (Details, Add, Undeploy, Remove), and
+Deploy and History get a picker of their own under their tabs
+(`components/NetworkPicker.tsx`, `DeployTabs`) listing the own network and
+the networks this machine administers; while it serves one of those, that
+one is the default, so the "serves another network" notice no longer hides
+the studio. The choice lives in `?network=` and every call below carries the
+network header (`lib/networkScope.tsx`); image and audio models stay on the
+own network. The joined network's page adds a grant row for it and
+"Deploy on it" (`/deploy?network=`). A scoped call sends this node's
+connection key, which the node trades, with the operator's panel session,
+for that network's access (`http-api.md`, "Calls from a membership's
+nodes"). The Chat's model picker
 lists other networks' models as `<network> - <model>` (unreachable ones
 disabled) and sends `model@network`; the network Chat gets a network choice
 that reads and posts with `?network_id=` (plan task 6.3). The Networks

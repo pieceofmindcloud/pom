@@ -499,12 +499,14 @@ export function useChatCapabilities(model = "") {
  * disappears instead of becoming an error - same criterion as the `optional` above.
  */
 export function usePeerRuntime(nodeId: string, enabled: boolean) {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.peerRuntime(nodeId),
+    queryKey: network ? [...keys.peerRuntime(nodeId), network] : keys.peerRuntime(nodeId),
     queryFn: () =>
       optional(
         api.get<PeerRuntime>(`/api/ui/peer/${encodeURIComponent(nodeId)}/runtime`, {
           auth: false,
+          network,
         }),
         { loaded: false, reason: formatMessage(getActiveLocale(), "peer.routeUnavailable") } as PeerRuntime,
       ),
@@ -602,10 +604,11 @@ export function useLocalCatalog(enabled = true) {
 
 /** Which projector and MTP draft belong to each model (kept on the principal). */
 export function useSidecarLinks(enabled = true) {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.sidecarLinks,
+    queryKey: network ? [...keys.sidecarLinks, network] : keys.sidecarLinks,
     queryFn: () =>
-      api.get<{ links: SidecarLink[]; stale: boolean }>("/api/ui/model-sidecar-links"),
+      api.get<{ links: SidecarLink[]; stale: boolean }>("/api/ui/model-sidecar-links", { network }),
     enabled,
     staleTime: 15_000,
   });
@@ -626,10 +629,11 @@ export function useImageDeployments(enabled = true) {
 }
 
 export function useClusterCatalog(enabled = true) {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: keys.clusterModels,
+    queryKey: network ? [...keys.clusterModels, network] : keys.clusterModels,
     queryFn: () =>
-      api.get<{ peers: PeerCatalog[] }>("/api/ui/cluster/models", { auth: false }),
+      api.get<{ peers: PeerCatalog[] }>("/api/ui/cluster/models", { auth: false, network }),
     enabled,
     // Each peer publishes independently. Poll faster until every successful
     // peer reports complete metadata, then return to the quiet cadence.
@@ -936,9 +940,10 @@ export function useServingMachines() {
 
 /** Another machine's model downloads, polled faster while one runs. */
 export function useMachineDownloads(nodeId: string) {
+  const network = useNetworkScope();
   return useQuery({
-    queryKey: ["machine-downloads", nodeId] as const,
-    queryFn: ({ signal }) => listRemoteModelDownloads(nodeId, signal).then((answer) => answer.downloads),
+    queryKey: network ? ["machine-downloads", nodeId, network] : ["machine-downloads", nodeId],
+    queryFn: ({ signal }) => listRemoteModelDownloads(nodeId, signal, network).then((answer) => answer.downloads),
     refetchInterval: (query) => modelDownloadPollInterval(query.state.data ?? []),
     retry: false,
   });

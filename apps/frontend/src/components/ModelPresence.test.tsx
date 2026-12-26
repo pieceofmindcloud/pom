@@ -47,10 +47,10 @@ describe("ModelPresence", () => {
         filename: "M-00001-of-00002.gguf",
         nodeId: "b",
         extraFiles: ["M-00002-of-00002.gguf"],
-      }),
+      }, null),
     );
     fireEvent.click(screen.getByRole("button", { name: "Rescan" }));
-    await waitFor(() => expect(rescanModels).toHaveBeenCalledWith("b"));
+    await waitFor(() => expect(rescanModels).toHaveBeenCalledWith("b", null));
   });
 
   it("offers only Rescan for a model placed by hand", () => {

@@ -28,7 +28,7 @@ As configurações dela são do principal dela, lidas aqui como foram enviadas p
 
 :::cards
 ### Esta máquina lá
-O papel dela (worker, validadora ou visitante, e **servindo** para a rede para a qual trabalha), a ligação, as máquinas à vista, o modelo que serve lá e quando entrou.
+O papel dela (worker, admin secundário, validadora ou visitante, e **servindo** para a rede para a qual trabalha), a ligação, as máquinas à vista, o modelo que serve lá e quando entrou.
 ### O que as regras dela dão a esta máquina
 Decidido pelos admins dessa rede para o papel desta máquina: se ela pode usar os modelos da rede (um worker só pode quando os admins deixam os workers consumirem), se vê todas as implantações ou só aquelas de que serve uma parte, se um visitante pode usar o Chat da rede, e se o trabalho de GPU é medido e os visitantes pagam.
 ### Sobre a rede
@@ -37,7 +37,7 @@ A descrição, as regras e os canais, a listagem, a entrada e as conexões, e o 
 Para a rede para a qual esta máquina trabalha e para qualquer rede em que ela valida: o máximo de disco que os modelos que ela traz podem ocupar aqui (vazio é sem limite). Só a rede para a qual ela trabalha pode também gerenciar esta máquina. Uma mudança mostra a barra de salvar embaixo; **Salvar** aplica na hora. Ir para outra tela antes de salvar pergunta antes: **Ficar** mantém você na tela para salvar, **Sair sem salvar** descarta as alterações. Abaixo, o crédito restante lá e o que foi gasto; o que esta máquina ganhou como worker ainda não é registrado nela.
 :::
 
-**Linha do tempo** mostra o que aconteceu nessa rede, e **Abrir o Dashboard dela** mostra as implantações dela como os admins respondem.
+**Linha do tempo** mostra o que aconteceu nessa rede, e **Abrir o Dashboard dela** mostra as implantações dela como os admins respondem. Onde aquela rede fez esta máquina admin secundário, a página diz isso, o Dashboard dela é o de admin, e **Implantar nela** abre a tela Implantar nessa rede.
 
 :::note Fora de vista
 Quando o principal da rede está fora de vista, a página mostra as últimas configurações que ele enviou. Sair de uma rede se faz pelo ícone de redes na barra superior ou pela tela Redes.

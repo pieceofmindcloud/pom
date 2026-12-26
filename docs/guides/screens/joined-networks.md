@@ -28,7 +28,7 @@ Its settings are its principal's, read here as they were last sent to this machi
 
 :::cards
 ### This machine there
-Its role (worker, validator or visitor, and **serving** for the one network it works for), the link, the machines in sight, the model it serves there and when it joined.
+Its role (worker, secondary admin, validator or visitor, and **serving** for the one network it works for), the link, the machines in sight, the model it serves there and when it joined.
 ### What its rules give this machine
 Decided by that network's admins for this machine's role: whether it may use the network's models (a worker may only when the admins let workers consume), whether it sees every deployment or only those it serves a part of, whether a visitor may use the network Chat, and whether GPU work is metered and visitors pay.
 ### About the network
@@ -37,7 +37,7 @@ Its description, rules and channels, its listing, admission and connections, and
 For the network this machine works for and for any network where it validates: the most disk the models it brings may take here (empty is no limit). Only the network it works for may also manage this machine. Changes show the save bar at the bottom; **Save** applies them at once. Going to another screen before saving asks first: **Stay** keeps you there to save, **Leave without saving** drops the changes. Below, the credit left there and what was spent; what this machine earned as a worker is not recorded on it yet.
 :::
 
-**Timeline** shows what happened in that network, and **Open its Dashboard** shows its deployments as its admins answer them.
+**Timeline** shows what happened in that network, and **Open its Dashboard** shows its deployments as its admins answer them. Where that network made this machine a secondary admin, the page says so, its Dashboard is the admin one, and **Deploy on it** opens Deploy on that network.
 
 :::note Out of sight
 When the network's principal is out of sight, the page shows the last settings it sent. Leaving a network is done from the networks icon in the top bar or the Networks screen.

@@ -11,7 +11,7 @@ order: 220
 Esta tela é o retrato da rede em que esta máquina está: quem a vê, o que ela diz a eles, quem pode entrar e em que papel, como as máquinas se conectam, e onde ela fica. Um administrador autorizado edita; os demais leem.
 :::
 
-![Informações da rede: quem vê a rede e o nome público, a organização e a descrição dela.](../images/pt-BR/network-settings.webp)
+![Informações da rede: quem pode ver a rede, com a janela de pareamento dentro de Privada, e o nome público e a organização dela.](../images/pt-BR/network-settings.webp)
 
 :::steps
 ### Quem vê esta rede

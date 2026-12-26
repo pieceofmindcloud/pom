@@ -11,7 +11,7 @@ order: 220
 This screen is the portrait of the network this machine is in: who sees it, what it tells them, who may join and in which role, how its machines connect, and where it is. An authorized administrator edits it; everyone else reads it.
 :::
 
-![Network information: who sees the network and its public name, organization and description.](../images/en/network-settings.webp)
+![Network information: who can see the network, with the pairing window inside Private, and its public name and organization.](../images/en/network-settings.webp)
 
 :::steps
 ### Who sees this network

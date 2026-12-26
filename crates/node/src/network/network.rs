@@ -114,6 +114,9 @@ pub struct RelayGate {
     overrides: RelayOverrides,
     /// The NAT report confirmed a public address, or the operator configured one.
     reachable: AtomicBool,
+    /// The same over IPv4: what the DHT rendezvous needs, since the Mainline
+    /// DHT carries IPv4 peers only.
+    reachable_v4: AtomicBool,
     /// The relay server is up (its port was free).
     available: AtomicBool,
     /// Endpoint ids of the admitted members, refreshed by the policy round.
@@ -186,6 +189,7 @@ impl RelayGate {
             transfers: AtomicBool::new(transfers),
             overrides: RelayOverrides::default(),
             reachable: AtomicBool::new(false),
+            reachable_v4: AtomicBool::new(false),
             available: AtomicBool::new(true),
             members: std::sync::RwLock::new(Default::default()),
             url: std::sync::RwLock::new(None),
@@ -326,6 +330,15 @@ impl RelayGate {
 
     pub fn set_reachable(&self, reachable: bool) {
         self.reachable.store(reachable, Ordering::Relaxed);
+    }
+
+    pub fn set_reachable_v4(&self, reachable: bool) {
+        self.reachable_v4.store(reachable, Ordering::Relaxed);
+    }
+
+    /// The internet reaches this node over IPv4 (`set_reachable_v4`).
+    pub fn reachable_v4(&self) -> bool {
+        self.reachable_v4.load(Ordering::Relaxed)
     }
 
     /// Whether the relay server came up. Without it nothing is offered.

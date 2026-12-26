@@ -113,9 +113,13 @@ pub(crate) async fn hosting(state: &GatewayState) -> bool {
 }
 
 /// Whether this host announces itself on the rendezvous: only one the
-/// internet reaches, and never one with iroh off (it publishes no key).
+/// internet reaches over IPv4 - the DHT records the IPv4 the announce came
+/// from, which behind NAT nobody can dial even when an IPv6 reaches the
+/// machine - and never one with iroh off (it publishes no key).
 async fn announces(state: &GatewayState) -> bool {
-    hosting(state).await && reachable(state) && !state.network.is_direct_only()
+    hosting(state).await
+        && state.network.relay_gate().reachable_v4()
+        && !state.network.is_direct_only()
 }
 
 // ── Known hosts ──────────────────────────────────────────────────────────────
@@ -954,6 +958,27 @@ mod tests {
             assert_eq!(saved["mode"], "on");
             assert_eq!(saved["state"], "hosting");
             assert_eq!(saved["announces"], false, "not reachable: hosts for the LAN only");
+        }
+
+        /// A principal the internet reaches only over IPv6 hosts the
+        /// directory but stays off the IPv4-only DHT rendezvous, which would
+        /// list the IPv4 its NAT translates.
+        #[tokio::test]
+        async fn a_host_reached_only_over_ipv6_hosts_but_stays_off_the_rendezvous() {
+            let state = testkit::state_with("host", vec![]).await;
+            state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+            let gate = state.network.relay_gate();
+            gate.set_reachable(true);
+            gate.set_reachable_v4(false);
+            let auth = crate::auth::ConnectionAuth;
+            let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
+            assert_eq!(view["state"], "hosting");
+            assert_eq!(view["announces"], false);
+            gate.set_reachable_v4(true);
+            let auth = crate::auth::ConnectionAuth;
+            let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
+            assert_eq!(view["announces"], true);
         }
     }
 }

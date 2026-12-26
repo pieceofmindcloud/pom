@@ -390,6 +390,46 @@ impl PublishBackoff {
 /// goes to it, even when it is the operator's pin. That path stays in the
 /// `Announce`, which only admitted members read.
 pub(crate) fn record_addrs(addrs: &[String], pinned: Option<&str>) -> (Vec<String>, Vec<String>) {
+    record_addrs_with(addrs, pinned, &crate::addrs::local_addrs())
+}
+
+/// Where a direct address goes in the record, which keeps only the first
+/// `pkarr_node::MAX_RECORD_ADDRS`: the operator's pin, then a stable IPv6 of
+/// an interface here, then IPv4, then the other IPv6 (temporary ones rotate,
+/// an observed one may not be this machine's), and a deprecated one last. A
+/// machine with several temporary IPv6 otherwise pushed its stable one out.
+fn record_rank(
+    addr: &str,
+    socket: std::net::SocketAddr,
+    pinned: Option<&str>,
+    locals: &[crate::addrs::LocalAddr],
+) -> u8 {
+    if pinned == Some(addr) {
+        return 0;
+    }
+    let std::net::IpAddr::V6(ip) = socket.ip() else {
+        return 2;
+    };
+    let local = locals.iter().find(|local| {
+        local
+            .ip
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|parsed| parsed == ip)
+    });
+    match local {
+        Some(local) if local.deprecated => 4,
+        Some(local) if !local.temporary => 1,
+        _ => 3,
+    }
+}
+
+fn record_addrs_with(
+    addrs: &[String],
+    pinned: Option<&str>,
+    locals: &[crate::addrs::LocalAddr],
+) -> (Vec<String>, Vec<String>) {
     let mut direct = Vec::new();
     let mut relays = Vec::new();
     for addr in addrs {
@@ -408,6 +448,11 @@ pub(crate) fn record_addrs(addrs: &[String], pinned: Option<&str>) -> (Vec<Strin
             relays.push(addr.clone());
         }
     }
+    // A stable sort: within one rank the order the endpoint gave stays.
+    direct.sort_by_key(|addr: &String| {
+        let socket = addr.parse().expect("parsed above");
+        record_rank(addr, socket, pinned, locals)
+    });
     (direct, relays)
 }
 
@@ -2389,7 +2434,9 @@ pub(super) fn runtime_capacity_from_peers(
 
 #[cfg(test)]
 mod pkarr_record_tests {
-    use super::{record_addrs, PublishBackoff, PKARR_CHECK_INTERVAL, PKARR_REFRESH};
+    use super::{
+        record_addrs, record_addrs_with, PublishBackoff, PKARR_CHECK_INTERVAL, PKARR_REFRESH,
+    };
     use std::time::Instant;
 
     async fn handle(visibility: &str, detached: bool) -> super::PkarrPublishHandle {
@@ -2535,6 +2582,50 @@ mod pkarr_record_tests {
                 "100.117.187.102:52778".to_string(),
                 "203.0.113.7:52778".to_string(),
             ]
+        );
+    }
+
+    /// The stable IPv6 leads the record, so the temporary ones a machine
+    /// rotates through cannot push it past the record's cap; a deprecated
+    /// one goes last.
+    #[test]
+    fn the_stable_ipv6_leads_the_record() {
+        let local = |ip: &str, temporary: bool, deprecated: bool| crate::addrs::LocalAddr {
+            ip: ip.into(),
+            interface: Some("eth0".into()),
+            deprecated,
+            temporary,
+        };
+        let locals = [
+            local("2001:db8::a", true, false),
+            local("2001:db8::b", true, false),
+            local("2001:db8::c", true, true),
+            local("2001:db8::f", false, false),
+        ];
+        let (direct, _) = record_addrs_with(
+            &[
+                "203.0.113.7:52777".into(),
+                "[2001:db8::a]:52777".into(),
+                "[2001:db8::b]:52777".into(),
+                "[2001:db8::c]:52777".into(),
+                "[2001:db8::f]:52777".into(),
+            ],
+            None,
+            &locals,
+        );
+        assert_eq!(
+            direct,
+            vec![
+                "[2001:db8::f]:52777".to_string(),
+                "203.0.113.7:52777".to_string(),
+                "[2001:db8::a]:52777".to_string(),
+                "[2001:db8::b]:52777".to_string(),
+                "[2001:db8::c]:52777".to_string(),
+            ]
+        );
+        assert_eq!(
+            direct[..crate::pkarr_node::MAX_RECORD_ADDRS].first(),
+            Some(&"[2001:db8::f]:52777".to_string())
         );
     }
 }

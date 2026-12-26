@@ -372,7 +372,9 @@ dedicated or member, with iroh's hole punching), are in
   skips a direct-only node the same way it skips a detached one. Its
   `record_addrs` drops detected private addresses but publishes the operator's
   pin as typed (`Network::pinned_endpoint_addr`), so a node pinned to a
-  Tailscale or LAN address stays dialable by key; it publishes only while the
+  Tailscale or LAN address stays dialable by key, and orders the direct ones
+  so the record's four slots keep the stable IPv6 (`record_rank`: pin, stable
+  IPv6, IPv4, other IPv6, deprecated); it publishes only while the
   own network is not `local`, and the geo label only while it is `public`.
   The client is the DHT alone (the crate's `dht` feature, `no_relays`):
   pkarr's third-party HTTP relays are never contacted. Where the DHT does not

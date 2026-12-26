@@ -995,7 +995,11 @@ one record in the DHT, so the two would overwrite each other.
   (`advertise_addr`, with the endpoint port, `Network::pinned_endpoint_addr`)
   is the exception: it is published as typed, private or not, so a node pinned
   to a Tailscale or LAN address is still dialable by key from machines that
-  reach that address. `spawn_republisher` checks every 15 s and republishes when the
+  reach that address. Only the first four direct addresses fit, so
+  `record_addrs` orders them: the pin, then a stable IPv6 of an interface
+  here, then IPv4, then the other IPv6 (temporary or only observed), and a
+  deprecated IPv6 last - a machine rotating several temporary IPv6 used to
+  push its stable one out of the record. `spawn_republisher` checks every 15 s and republishes when the
   record changed (home relay changed, public address observed, pin changed) or
   every 30 min (`PKARR_REFRESH`) so it does not vanish from the DHT.
   `set_geo_label` republishes immediately when the admin edits the network.

@@ -169,12 +169,20 @@ const PER_MINUTE: f64 = 30.0;
 /// Source IPs tracked before the bucket table is cleared.
 const BUCKETS_CAP: usize = 10_000;
 
-#[derive(Default)]
 struct Relay {
     /// Packets by key, with when they were stored.
     cache: HashMap<String, (std::time::Instant, pkarr::SignedPacket)>,
-    /// Each source IP's tokens and when they were last counted.
-    buckets: HashMap<std::net::IpAddr, (f64, std::time::Instant)>,
+    /// Each source IP's budget.
+    budget: crate::rate_budget::RateBudget<std::net::IpAddr>,
+}
+
+impl Default for Relay {
+    fn default() -> Self {
+        Self {
+            cache: HashMap::new(),
+            budget: crate::rate_budget::RateBudget::new(BURST, PER_MINUTE, BUCKETS_CAP),
+        }
+    }
 }
 
 fn relay() -> &'static Mutex<Relay> {
@@ -185,17 +193,7 @@ fn relay() -> &'static Mutex<Relay> {
 impl Relay {
     /// Takes one token from `ip`'s bucket; false once it is empty.
     fn admit(&mut self, ip: std::net::IpAddr, now: std::time::Instant) -> bool {
-        if self.buckets.len() >= BUCKETS_CAP && !self.buckets.contains_key(&ip) {
-            self.buckets.clear();
-        }
-        let (tokens, at) = self.buckets.entry(ip).or_insert((BURST, now));
-        *tokens = (*tokens + now.duration_since(*at).as_secs_f64() * PER_MINUTE / 60.0).min(BURST);
-        *at = now;
-        if *tokens < 1.0 {
-            return false;
-        }
-        *tokens -= 1.0;
-        true
+        self.budget.admit(ip, now)
     }
 
     fn cached(&mut self, key: &str, now: std::time::Instant) -> Option<pkarr::SignedPacket> {
@@ -244,7 +242,7 @@ async fn relay_open(state: &GatewayState) -> bool {
         && crate::directory_hosts::serves(state, crate::directory_hosts::Service::PkarrRelay).await
 }
 
-fn source_ip(peer: Option<&axum::Extension<crate::serve::PeerAddr>>) -> std::net::IpAddr {
+pub(crate) fn source_ip(peer: Option<&axum::Extension<crate::serve::PeerAddr>>) -> std::net::IpAddr {
     peer.map(|peer| peer.0 .0.ip())
         .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
 }

@@ -60,6 +60,15 @@ Nothing here talks to peers; everything is used by `main.rs` and
   it only controls what `CaptureLayer` queues.
 - `geo.rs` - offline city database and the rule that turns a pinned point
   into a network's published location (see below).
+- `public_ip.rs` - `is_public`: whether an address is one the internet
+  reaches (no loopback, LAN, link-local, CGNAT, documentation, reserved,
+  and the IPv6 forms that embed one: mapped, NAT64, 6to4). The web tools
+  refuse a fetch to any other, and the directory keeps no other in a host
+  entry (`backend/directory_hosts.rs`). Tests in `web_tools.rs`.
+- `rate_budget.rs` - `RateBudget<K>`, a token bucket per key (burst,
+  refill per minute, a table cleared past its cap), and `source_block`
+  (an IPv4 /24 or IPv6 /48). The pkarr relay and the directory's record
+  ingress budget their callers with it.
 - `crash.rs` - native crash report, installed first thing in `main`: on
   SIGSEGV/SIGBUS/SIGILL/SIGFPE/SIGABRT it writes the signal, the faulting
   address, the thread and the native stack as `binary(+offset)` to stderr

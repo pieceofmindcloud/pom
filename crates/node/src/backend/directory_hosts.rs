@@ -61,6 +61,9 @@ const HOST_FRESH_SECS: i64 = 60 * 60;
 const HOST_SKIP_SECS: i64 = 30 * 60;
 /// How many records one digest comparison fetches at most.
 const FETCH_MAX: usize = 256;
+/// How many publishers this machine never saw one digest comparison takes
+/// from a host; the updates of the ones it holds are not counted.
+const NEW_PUBLISHERS_PER_SYNC: usize = 32;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ── The operator's choice ────────────────────────────────────────────────────
@@ -220,7 +223,11 @@ impl HostEntry {
         if !self.pkarr_key.is_empty() && pubkey_hex_of(&self.pkarr_key).is_none() {
             return None;
         }
-        self.addrs.retain(|addr| addr.parse::<std::net::IpAddr>().is_ok());
+        // Only addresses the internet reaches: an entry comes from the DHT or
+        // from another host's list, and anyone may write either, so a
+        // loopback, LAN or metadata address would have this machine probe
+        // and post into its own network on a stranger's word.
+        self.addrs.retain(|addr| is_dialable(addr));
         self.addrs.truncate(ADDRS_PER_HOST);
         self.pkarr_relays.retain(|url| crate::pkarr_node::relay_base(url).is_some());
         self.pkarr_relays.truncate(ADDRS_PER_HOST);
@@ -229,6 +236,15 @@ impl HostEntry {
         }
         Some(self)
     }
+}
+
+/// Whether `addr` is an IP address the internet reaches
+/// (`crate::public_ip::is_public`).
+fn is_dialable(addr: &str) -> bool {
+    addr.trim_start_matches('[')
+        .trim_end_matches(']')
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(crate::public_ip::is_public)
 }
 
 #[derive(Debug, Clone)]
@@ -325,6 +341,158 @@ pub(crate) fn known_count() -> usize {
 fn pubkey_hex_of(key: &str) -> Option<String> {
     let key: pkarr::PublicKey = key.try_into().ok()?;
     Some(hex::encode(key.as_bytes()))
+}
+
+// ── Proven publishers ────────────────────────────────────────────────────────
+
+/// How long a publisher whose lobby answered counts as proven.
+const PROOF_TTL_SECS: i64 = 24 * 60 * 60;
+/// How many held records a host asks about per sync round.
+const PROBES_PER_ROUND: usize = 8;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// When each publisher's lobby last answered this machine, by hex key.
+fn proofs() -> &'static Mutex<HashMap<String, i64>> {
+    static PROOFS: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
+    PROOFS.get_or_init(Default::default)
+}
+
+/// What this machine knows of a record's publisher (`public_directory::Trust`):
+/// its own network, a lobby that answered within `PROOF_TTL_SECS`, or nothing.
+pub(crate) fn trust_of(own_publisher: &str, publisher: &str) -> crate::public_directory::Trust {
+    use crate::public_directory::Trust;
+    if publisher == own_publisher {
+        return Trust::Own;
+    }
+    let proven = proofs()
+        .lock()
+        .expect("proofs lock")
+        .get(publisher)
+        .is_some_and(|at| now_secs().saturating_sub(*at) < PROOF_TTL_SECS);
+    if proven {
+        Trust::Proven
+    } else {
+        Trust::Unproven
+    }
+}
+
+/// Asks the publisher's lobby to describe its network. Any answer proves the
+/// key belongs to a running node, since the lobby is reached by that key's
+/// endpoint id: a key someone made up only to sign records never answers.
+pub(crate) async fn probe_publisher(publisher: &str) -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(publisher) else {
+        return false;
+    };
+    let Ok(client) = crate::network_lobby::client().await else {
+        return false;
+    };
+    let answered = matches!(
+        tokio::time::timeout(
+            PROBE_TIMEOUT,
+            client.request(&key, crate::network_lobby::LobbyRequest::Describe)
+        )
+        .await,
+        Ok(Ok(_))
+    );
+    if answered {
+        let mut proofs = proofs().lock().expect("proofs lock");
+        if proofs.len() >= crate::public_directory::PUBLIC_DIRECTORY_MAX_RECORDS * 2 {
+            let now = now_secs();
+            proofs.retain(|_, at| now.saturating_sub(*at) < PROOF_TTL_SECS);
+        }
+        proofs.insert(publisher.to_string(), now_secs());
+    }
+    answered
+}
+
+/// Probes up to `PROBES_PER_ROUND` held publishers with no fresh proof, the
+/// ones never proven first, so the records of live networks outrank made-up
+/// ones by the time the cache fills.
+async fn probe_held_publishers(state: &GatewayState) {
+    let own = crate::gateway::own_publisher(state);
+    let now = now_secs();
+    let held = crate::gateway::held_directory_records(state).await;
+    let mut due: Vec<(i64, String)> = {
+        let proofs = proofs().lock().expect("proofs lock");
+        held.into_iter()
+            .map(|record| record.publisher_pubkey)
+            .filter(|publisher| *publisher != own)
+            .filter_map(|publisher| {
+                let at = proofs.get(&publisher).copied().unwrap_or(0);
+                (now.saturating_sub(at) >= PROOF_TTL_SECS).then_some((at, publisher))
+            })
+            .collect()
+    };
+    due.sort();
+    due.dedup();
+    for (_, publisher) in due.into_iter().take(PROBES_PER_ROUND) {
+        probe_publisher(&publisher).await;
+    }
+}
+
+// ── The record ingress budget ────────────────────────────────────────────────
+
+/// What one source may post to `POST /api/public/directory/records`: a
+/// principal pushes its record on change and re-signs it every couple of
+/// days, so a handful a minute is far above an honest caller.
+const INGRESS_BURST: f64 = 10.0;
+const INGRESS_PER_MINUTE: f64 = 6.0;
+/// What one IPv4 /24 or IPv6 /48 may post together, so a flood cannot
+/// multiply its budget by walking the addresses of one block.
+const INGRESS_BLOCK_BURST: f64 = 30.0;
+const INGRESS_BLOCK_PER_MINUTE: f64 = 20.0;
+const INGRESS_SOURCES_CAP: usize = 10_000;
+
+struct Ingress {
+    by_source: crate::rate_budget::RateBudget<std::net::IpAddr>,
+    by_block: crate::rate_budget::RateBudget<std::net::IpAddr>,
+}
+
+impl Ingress {
+    fn new() -> Self {
+        Self {
+            by_source: crate::rate_budget::RateBudget::new(
+                INGRESS_BURST,
+                INGRESS_PER_MINUTE,
+                INGRESS_SOURCES_CAP,
+            ),
+            by_block: crate::rate_budget::RateBudget::new(
+                INGRESS_BLOCK_BURST,
+                INGRESS_BLOCK_PER_MINUTE,
+                INGRESS_SOURCES_CAP,
+            ),
+        }
+    }
+
+    /// Takes a token from the source and one from its block, only when
+    /// both have one.
+    fn admit(&mut self, ip: std::net::IpAddr, now: Instant) -> bool {
+        let block = crate::rate_budget::source_block(ip);
+        if !self.by_source.has_token(&ip, now) || !self.by_block.has_token(&block, now) {
+            return false;
+        }
+        self.by_source.admit(ip, now) && self.by_block.admit(block, now)
+    }
+}
+
+/// Whether a record posted from `ip` is within the ingress budget. Behind
+/// a reverse proxy every caller is the proxy's address and shares one
+/// budget.
+pub(crate) fn admit_record_post(ip: std::net::IpAddr) -> bool {
+    // The route tests post from one address in one process; `Ingress` has
+    // its own tests.
+    if cfg!(test) {
+        return true;
+    }
+    static INGRESS: OnceLock<Mutex<Ingress>> = OnceLock::new();
+    INGRESS
+        .get_or_init(|| Mutex::new(Ingress::new()))
+        .lock()
+        .expect("ingress lock")
+        .admit(ip, Instant::now())
 }
 
 // ── The rendezvous ───────────────────────────────────────────────────────────
@@ -503,7 +671,8 @@ async fn dial(state: &GatewayState, host: &HostEntry) -> Option<(reqwest::Client
                         .record
                         .addrs
                         .iter()
-                        .filter_map(|a| crate::gateway::endpoint_addr_host(a)),
+                        .filter_map(|a| crate::gateway::endpoint_addr_host(a))
+                        .filter(|host| is_dialable(host)),
                 );
             }
         }
@@ -573,19 +742,32 @@ struct RecordsResponse {
 
 /// The publishers whose record `theirs` holds newer than `ours`.
 pub(crate) fn newer_on_their_side(ours: &[SignedPublicDirectoryRecord], theirs: &[DigestEntry]) -> Vec<String> {
+    use rand::seq::SliceRandom;
     let held: HashMap<&str, u64> = ours
         .iter()
         .map(|record| (record.publisher_pubkey.as_str(), record.sequence))
         .collect();
-    let mut wanted: Vec<String> = theirs
-        .iter()
-        .filter(|entry| held.get(entry.publisher.as_str()).is_none_or(|seq| entry.sequence > *seq))
-        .map(|entry| entry.publisher.clone())
-        .collect();
-    wanted.sort();
-    wanted.dedup();
-    wanted.truncate(FETCH_MAX);
-    wanted
+    let mut updates: Vec<String> = Vec::new();
+    let mut strangers: Vec<String> = Vec::new();
+    for entry in theirs {
+        match held.get(entry.publisher.as_str()) {
+            Some(seq) if entry.sequence > *seq => updates.push(entry.publisher.clone()),
+            Some(_) => {}
+            None => strangers.push(entry.publisher.clone()),
+        }
+    }
+    updates.sort();
+    updates.dedup();
+    strangers.sort();
+    strangers.dedup();
+    // A host may name any number of publishers this machine never saw: take
+    // a few of them each round, picked at random so a host cannot choose
+    // which, and let the rest come in later rounds or from other hosts.
+    strangers.shuffle(&mut rand::thread_rng());
+    strangers.truncate(NEW_PUBLISHERS_PER_SYNC);
+    updates.extend(strangers);
+    updates.truncate(FETCH_MAX);
+    updates
 }
 
 /// Compares digests with `host`, takes what it holds newer, and learns the
@@ -610,7 +792,11 @@ async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
                     if let Some((_, answer)) = get_json::<RecordsResponse>(&client, &[base.clone()], &path).await {
                         if answer.version == crate::public_directory::PUBLIC_DIRECTORY_VERSION {
                             let (_, learned) =
-                                crate::gateway::merge_into_directory_cache(&state.database, answer.records);
+                                crate::gateway::merge_into_directory_cache(
+                                    &state.database,
+                                    &crate::gateway::own_publisher(state),
+                                    answer.records,
+                                );
                             if !learned.is_empty() {
                                 debug!("directory: {} record(s) from a host", learned.len());
                             }
@@ -765,6 +951,9 @@ pub(crate) fn spawn_directory_hosts(state: GatewayState) {
                 if last_sync.is_none_or(|at| at.elapsed() >= SYNC_INTERVAL) {
                     last_sync = Some(Instant::now());
                     sync_round(&state, PUSH_HOSTS).await;
+                    if serves(&state, Service::Records).await {
+                        probe_held_publishers(&state).await;
+                    }
                 }
             } else {
                 last_sync = None;
@@ -939,7 +1128,16 @@ mod tests {
         ];
         assert_eq!(newer_on_their_side(&[held.clone()], &theirs), vec!["other".to_string()]);
         let theirs = vec![record_entry(&publisher, 6)];
-        assert_eq!(newer_on_their_side(&[held], &theirs), vec![publisher]);
+        assert_eq!(newer_on_their_side(&[held.clone()], &theirs), vec![publisher.clone()]);
+
+        // A host naming a crowd of unknown publishers gets only a few of
+        // them taken per round; an update of a held one always goes first.
+        let mut crowd: Vec<DigestEntry> =
+            (0..500).map(|n| record_entry(&format!("stranger-{n:03}"), 1)).collect();
+        crowd.push(record_entry(&publisher, 7));
+        let wanted = newer_on_their_side(&[held], &crowd);
+        assert_eq!(wanted.len(), 1 + NEW_PUBLISHERS_PER_SYNC);
+        assert_eq!(wanted[0], publisher);
     }
 
     #[test]
@@ -950,19 +1148,19 @@ mod tests {
             .is_none());
         let cleaned = HostEntry {
             pkarr_key: String::new(),
-            addrs: vec!["203.0.113.9".into(), "not-an-ip".into()],
+            addrs: vec!["9.9.9.9".into(), "not-an-ip".into()],
             gateway_port: 8080,
             ..Default::default()
         }
         .sanitized()
         .unwrap();
-        assert_eq!(cleaned.addrs, vec!["203.0.113.9".to_string()]);
+        assert_eq!(cleaned.addrs, vec!["9.9.9.9".to_string()]);
 
         learn(cleaned.clone());
         assert!(known().lock().unwrap().contains_key(&cleaned.id()));
         learn(HostEntry {
             pkarr_key: key.clone(),
-            addrs: vec!["203.0.113.9".into()],
+            addrs: vec!["9.9.9.9".into()],
             gateway_port: 8080,
             seen_at: 1,
             ..Default::default()
@@ -970,6 +1168,63 @@ mod tests {
         let known = known().lock().unwrap();
         assert!(!known.contains_key(&cleaned.id()), "the bare entry gave way to the keyed one");
         assert!(known.contains_key(&key));
+    }
+
+    #[test]
+    fn the_ingress_budget_holds_per_source_and_per_block() {
+        let mut ingress = Ingress::new();
+        let now = Instant::now();
+        let one: std::net::IpAddr = "198.51.100.7".parse().unwrap();
+        for _ in 0..INGRESS_BURST as usize {
+            assert!(ingress.admit(one, now));
+        }
+        assert!(!ingress.admit(one, now), "the source's burst is spent");
+        // The rest of its /24 shares the block's burst.
+        let mut admitted = INGRESS_BURST as usize;
+        for last in 8..=255u8 {
+            if ingress.admit(std::net::IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, last)), now) {
+                admitted += 1;
+            }
+        }
+        assert_eq!(admitted, INGRESS_BLOCK_BURST as usize, "the block caps the walk");
+        assert!(ingress.admit("198.51.101.7".parse().unwrap(), now), "another block has its own");
+        assert!(ingress.admit(one, now + Duration::from_secs(10)), "it refills");
+    }
+
+    /// An entry from the DHT or another host's list cannot point this
+    /// machine at its own network: loopback, LAN, link-local (the cloud
+    /// metadata address), CGNAT and documentation addresses are dropped,
+    /// and an entry left with nothing to dial is no entry.
+    #[test]
+    fn host_entries_keep_only_addresses_the_internet_reaches() {
+        let cleaned = HostEntry {
+            pkarr_key: String::new(),
+            addrs: vec![
+                "127.0.0.1".into(),
+                "10.0.0.5".into(),
+                "192.168.1.20".into(),
+                "169.254.169.254".into(),
+                "100.64.0.1".into(),
+                "203.0.113.9".into(),
+                "[::1]".into(),
+                "fd00::1".into(),
+                "9.9.9.9".into(),
+                "[2606:4700:4700::1111]".into(),
+            ],
+            gateway_port: 8080,
+            ..Default::default()
+        }
+        .sanitized()
+        .unwrap();
+        assert_eq!(cleaned.addrs, vec!["9.9.9.9".to_string(), "[2606:4700:4700::1111]".to_string()]);
+        assert!(HostEntry {
+            pkarr_key: String::new(),
+            addrs: vec!["127.0.0.1".into(), "169.254.169.254".into()],
+            gateway_port: 8080,
+            ..Default::default()
+        }
+        .sanitized()
+        .is_none());
     }
 
     mod route {

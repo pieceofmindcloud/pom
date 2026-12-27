@@ -1081,7 +1081,11 @@ description, rules and channels in Markdown, location, known ingresses and
 network is found by the publisher's key (`publisher_pubkey`, the same as the
 principal's and the pkarr record's). `PUBLIC_DIRECTORY_VERSION` is 3. The
 record carries `version`, `sequence`, `issued_at`, `expires_at`
-and a 16-bit proof of work nonce. The logical identity is
+and a proof of work nonce: the hash of the signed bytes needs at least 16
+leading zero bits to be taken (`PUBLIC_DIRECTORY_POW_BITS`, the floor every
+released record meets), and this build signs at 24
+(`PUBLIC_DIRECTORY_SIGN_POW_BITS`, about a second of one desktop core, off
+the async runtime; the search hashes the bytes before the nonce once). The logical identity is
 `(publisher_pubkey, sequence)`; the merge keeps the highest sequence and
 resolves an identical conflict deterministically by the smallest hash.
 
@@ -1091,7 +1095,17 @@ record to every configured ingress, and a reader queries all of them in
 parallel and writes the merge to `pom.db`. A replica is transport, not a root
 of trust: the Ed25519 signature, chain of trust, cluster and fingerprint are
 validated by the reader and by the ingress. Records expire in seven days and the
-cache keeps at most 1024 items.
+cache keeps at most 1024 items (`PUBLIC_DIRECTORY_MAX_RECORDS`). A full cache
+does not refuse every newcomer: each record has a **standing**
+(`public_directory::Standing`) - its publisher's trust first (`Own`, this
+machine's network; `Proven`, its lobby answered this machine within 24 h;
+`Unproven`), then whether it is fresh (signed within 5 days,
+`PUBLIC_DIRECTORY_FRESH_SECS`; publishers re-sign before that), then the
+work it carries (`work_bits`) - and a record takes the place of the lowest
+one held only when it ranks strictly above it (`make_room`); otherwise the
+merge answers `Full`. A tie keeps what is held, so records made up with
+throwaway keys cannot push out the networks already listed, and a live
+network outranks them once its lobby answers.
 
 **Directory hosts** (`backend/directory_hosts.rs`, spec
 `2026-12-13-directory-without-gossip-design.md`, phase 3) make the replica a
@@ -1125,7 +1139,7 @@ A host also serves a **pkarr relay** at `/api/public/pkarr/<z-base-32 key>`
 packet (verified, at most 1000 bytes of DNS, refused when not newer than the
 one it holds) and publishes it to the DHT, `GET` answers from a cache (4096
 records, 2 h) or the DHT. It is open to anyone, with a budget per source IP
-(a burst of 20, then 30 a minute: 429), closed off a host (404
+(a burst of 20, then 30 a minute: 429; `utils/rate_budget.rs`), closed off a host (404
 `not_hosting`) and refused while the host's own DHT does not answer (502).
 A host lists its relay URL in its host entry only while the DHT answers it
 and it has a public IPv6 address (a machine that needs a relay is usually
@@ -1158,6 +1172,38 @@ withdrawn records. The relay board publication (`spawn_directory_publisher`)
 goes out when the listing changes and otherwise every `PUBLICATION_REFRESH`
 (4 min), inside the 5 min a relay on an earlier build keeps it, instead of
 every 90 s.
+
+**What a stranger can do to a host is bounded.** Anyone can announce on the
+rendezvous, answer a `get_peers` with any address, run a host that lists
+any hosts, sign records with keys made up for the purpose and post them:
+- A host entry keeps only addresses the internet reaches
+  (`HostEntry::sanitized`, and the addresses a keyed host's pkarr record
+  resolves to in `dial`, both through `utils/public_ip.rs`, the rule the
+  web tools use): no loopback, LAN, link-local (a cloud's metadata
+  address), CGNAT, documentation or reserved address, so the rendezvous
+  cannot make a host probe or post into its own network. An entry left
+  with nothing to dial is dropped. The table keeps 64 hosts, a failing one
+  is set aside 30 min, and the seeds come back every round.
+- `POST /api/public/directory/records` has a budget per source IP (a burst
+  of 10, then 6 a minute) and per IPv4 /24 or IPv6 /48 (30, then 20 a
+  minute), both needed (`directory_hosts::admit_record_post`,
+  `utils/rate_budget.rs`, shared with the pkarr relay): 429 `rate_limited`.
+  Behind a reverse proxy every caller is the proxy and shares one budget.
+- One digest comparison takes at most 32 publishers this host never saw
+  (`NEW_PUBLISHERS_PER_SYNC`, picked at random) beside the updates of those
+  it holds, so a host cannot fill another in one round.
+- At the cap, the standing above decides. A host proves publishers by
+  asking their lobby to describe the network (`probe_publisher`: any answer
+  proves the key belongs to a running node, since the lobby is reached by
+  that key's endpoint id), 8 held ones per sync round, those never proven
+  first, and a POST that finds the cache full probes its own publisher
+  before refusing with 507 `directory_full`.
+- No host can forge or alter a record (every one is verified against its
+  publisher's signature); a host that answers can still withhold records,
+  which the other hosts and the seeds make up for.
+
+The work is a cost, not a wall: a flood with GPUs signs fast, which is why
+trust ranks above it.
 
 A private node can query the catalog over outgoing HTTP(S), without a public
 IPv6, an inbound port or a relay. To keep isolation, it does not query the

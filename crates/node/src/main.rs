@@ -126,6 +126,10 @@ pub mod fastest;
 mod gateway;
 #[path = "utils/geo.rs"]
 mod geo;
+#[path = "utils/public_ip.rs"]
+mod public_ip;
+#[path = "utils/rate_budget.rs"]
+mod rate_budget;
 mod gpu_arbiter;
 mod gpu_identity;
 mod home_statement;

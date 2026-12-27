@@ -14,7 +14,23 @@ use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const PUBLIC_DIRECTORY_VERSION: u32 = 3;
+/// The least work a record carries to be taken: leading zero bits of the
+/// hash of its signed bytes. Records of released builds carry this much, so
+/// it stays the floor.
 pub(crate) const PUBLIC_DIRECTORY_POW_BITS: u8 = 16;
+/// The work this build's publisher puts into its record: 2^24 tries on
+/// average, about a second of one desktop core (measured at ~55 ns a try),
+/// once per change or re-sign. A record that carries more than the floor
+/// outranks one that does not when a host is full (`Standing`). It slows a
+/// flood, it does not stop one with GPUs: trust ranks above it. The tests
+/// sign at the floor.
+pub(crate) const PUBLIC_DIRECTORY_SIGN_POW_BITS: u8 =
+    if cfg!(test) { PUBLIC_DIRECTORY_POW_BITS } else { 24 };
+/// A record signed this recently is fresh. A publisher re-signs well before
+/// this (`gateway::publish_local_directory_record`, released builds at about
+/// two thirds of the 7 day life), so only a record nobody keeps alive goes
+/// stale, and a stale one gives way first when a host is full.
+pub(crate) const PUBLIC_DIRECTORY_FRESH_SECS: i64 = 5 * 24 * 60 * 60;
 pub(crate) const PUBLIC_DIRECTORY_MAX_RECORD_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 pub(crate) const PUBLIC_DIRECTORY_CLOCK_SKEW_SECS: i64 = 5 * 60;
 pub(crate) const PUBLIC_DIRECTORY_MAX_RECORDS: usize = 1024;
@@ -151,6 +167,33 @@ pub(crate) enum MergeOutcome {
     Replaced,
     Duplicate,
     Stale,
+    /// The cache is at `PUBLIC_DIRECTORY_MAX_RECORDS` and the record does
+    /// not outrank the lowest one held: nothing changed.
+    Full,
+}
+
+/// How much a holder trusts a publisher, the first part of a record's
+/// standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Trust {
+    /// Nothing known beyond the record itself.
+    Unproven,
+    /// The publisher's lobby answered this holder recently: a live network,
+    /// not a key someone made up to sign records
+    /// (`directory_hosts::trust_of`).
+    Proven,
+    /// This holder's own network.
+    Own,
+}
+
+/// Which record gives way when the cache is full: trust first, then
+/// freshness, then the work it carries. A record replaces the lowest one held
+/// only when it ranks strictly above it, so a tie keeps what is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Standing {
+    pub trust: Trust,
+    pub fresh: bool,
+    pub work: u32,
 }
 
 impl SignedPublicDirectoryRecord {
@@ -171,12 +214,8 @@ impl SignedPublicDirectoryRecord {
             signature: String::new(),
         };
         record.validate_unsigned()?;
-        while !record.has_valid_pow() {
-            record.pow_nonce = record
-                .pow_nonce
-                .checked_add(1)
-                .context("proof of work exhausted the nonce")?;
-        }
+        record.pow_nonce = record.find_nonce(PUBLIC_DIRECTORY_SIGN_POW_BITS)?;
+        debug_assert!(record.has_valid_pow());
         record.signature = hex::encode(signing_key.sign(&record.signing_bytes()).to_bytes());
         Ok(record)
     }
@@ -252,6 +291,41 @@ impl SignedPublicDirectoryRecord {
         .expect("directory record only contains serializable types")
     }
 
+    /// The first nonce whose signed bytes hash to `bits` leading zero bits.
+    /// The nonce is the last field of the signed JSON, so the bytes before
+    /// it are hashed once and each try only adds its digits.
+    fn find_nonce(&self, bits: u8) -> Result<u64> {
+        let probe = Self { pow_nonce: 0, ..self.clone() }.signing_bytes();
+        let tail = b"0}";
+        anyhow::ensure!(probe.ends_with(tail), "the nonce is not the last signed field");
+        let mut prefix = Sha256::new();
+        prefix.update(&probe[..probe.len() - tail.len()]);
+        let mut nonce: u64 = 0;
+        loop {
+            let mut hasher = prefix.clone();
+            hasher.update(nonce.to_string().as_bytes());
+            hasher.update(b"}");
+            if has_leading_zero_bits(&hasher.finalize(), bits) {
+                return Ok(nonce);
+            }
+            nonce = nonce.checked_add(1).context("proof of work exhausted the nonce")?;
+        }
+    }
+
+    /// The leading zero bits of the hash of the signed bytes: the work the
+    /// record carries.
+    pub(crate) fn work_bits(&self) -> u32 {
+        leading_zero_bits(&Sha256::digest(self.signing_bytes()))
+    }
+
+    pub(crate) fn standing(&self, now: i64, trust: Trust) -> Standing {
+        Standing {
+            trust,
+            fresh: now.saturating_sub(self.issued_at) <= PUBLIC_DIRECTORY_FRESH_SECS,
+            work: self.work_bits(),
+        }
+    }
+
     fn has_valid_pow(&self) -> bool {
         has_leading_zero_bits(
             &Sha256::digest(self.signing_bytes()),
@@ -294,6 +368,18 @@ fn validate_network(network: &PublicDirectoryNetwork) -> Result<()> {
     Ok(())
 }
 
+fn leading_zero_bits(digest: &[u8]) -> u32 {
+    let mut bits = 0;
+    for byte in digest {
+        if *byte == 0 {
+            bits += 8;
+        } else {
+            return bits + byte.leading_zeros();
+        }
+    }
+    bits
+}
+
 fn has_leading_zero_bits(digest: &[u8], bits: u8) -> bool {
     let full_bytes = usize::from(bits / 8);
     let remaining_bits = bits % 8;
@@ -304,10 +390,14 @@ fn has_leading_zero_bits(digest: &[u8], bits: u8) -> bool {
                 .is_some_and(|byte| *byte >> (8 - remaining_bits) == 0))
 }
 
+/// Merges `incoming` into `records`. At the cap the lowest-standing record
+/// gives way when `incoming` outranks it (`Standing`), `trust` naming what
+/// the holder knows of each publisher; otherwise the answer is `Full`.
 pub(crate) fn merge_record(
     records: &mut Vec<SignedPublicDirectoryRecord>,
     incoming: SignedPublicDirectoryRecord,
     now: i64,
+    trust: &dyn Fn(&str) -> Trust,
 ) -> Result<MergeOutcome> {
     incoming.validate(now)?;
     prune_records(records, now);
@@ -331,11 +421,39 @@ pub(crate) fn merge_record(
     records.retain(|record| {
         record.publisher_pubkey != incoming.publisher_pubkey || record.sequence >= incoming.sequence
     });
-    if records.len() >= PUBLIC_DIRECTORY_MAX_RECORDS {
-        bail!("the directory cache reached the record limit");
+    if !make_room(records, &incoming, now, trust, PUBLIC_DIRECTORY_MAX_RECORDS) {
+        return Ok(MergeOutcome::Full);
     }
     records.push(incoming);
     Ok(MergeOutcome::Inserted)
+}
+
+/// Whether `incoming` fits in `records` under `cap`: below it always; at
+/// it only by taking the place of the lowest-standing record, which goes,
+/// when `incoming` ranks strictly above it.
+fn make_room(
+    records: &mut Vec<SignedPublicDirectoryRecord>,
+    incoming: &SignedPublicDirectoryRecord,
+    now: i64,
+    trust: &dyn Fn(&str) -> Trust,
+    cap: usize,
+) -> bool {
+    if records.len() < cap {
+        return true;
+    }
+    let coming = incoming.standing(now, trust(&incoming.publisher_pubkey));
+    let lowest = records
+        .iter()
+        .enumerate()
+        .map(|(index, record)| (record.standing(now, trust(&record.publisher_pubkey)), index))
+        .min();
+    match lowest {
+        Some((held, index)) if coming > held => {
+            records.swap_remove(index);
+            records.len() < cap
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn prune_records(records: &mut Vec<SignedPublicDirectoryRecord>, now: i64) {
@@ -449,7 +567,7 @@ mod tests {
         let mut records = vec![newer.clone()];
 
         assert_eq!(
-            merge_record(&mut records, older, 1_700_000_002).expect("merge should work"),
+            merge_record(&mut records, older, 1_700_000_002, &|_| Trust::Unproven).expect("merge should work"),
             MergeOutcome::Stale
         );
         assert_eq!(records, vec![newer]);
@@ -475,11 +593,89 @@ mod tests {
         let mut records = vec![older];
 
         assert_eq!(
-            merge_record(&mut records, newer.clone(), 1_700_000_002)
+            merge_record(&mut records, newer.clone(), 1_700_000_002, &|_| Trust::Unproven)
                 .expect("new version should merge"),
             MergeOutcome::Inserted
         );
         assert_eq!(records, vec![newer]);
+    }
+
+    fn signed_by(seed: u8, issued_at: i64) -> SignedPublicDirectoryRecord {
+        SignedPublicDirectoryRecord::sign(
+            &SigningKey::from_bytes(&[seed; 32]),
+            1,
+            issued_at,
+            PublicDirectoryNetwork::test_fixture(),
+        )
+        .expect("fixture should be signable")
+    }
+
+    /// The nonce found from the hashed prefix is one the full check accepts,
+    /// and the work counted is at least what was asked.
+    #[test]
+    fn the_nonce_search_agrees_with_the_proof_check() {
+        let record = signed_by(11, 1_700_000_000);
+        assert!(record.has_valid_pow());
+        assert!(record.work_bits() >= u32::from(PUBLIC_DIRECTORY_POW_BITS));
+        for bits in [1u8, 4, 9] {
+            let nonce = record.find_nonce(bits).unwrap();
+            let tried = SignedPublicDirectoryRecord { pow_nonce: nonce, ..record.clone() };
+            assert!(tried.work_bits() >= u32::from(bits), "{bits} bits");
+        }
+        assert_eq!(leading_zero_bits(&[0, 0, 0b0001_0000, 0xff]), 19);
+    }
+
+    /// Trust outranks freshness, which outranks work.
+    #[test]
+    fn standing_orders_trust_then_freshness_then_work() {
+        let at = |trust, fresh, work| Standing { trust, fresh, work };
+        assert!(at(Trust::Own, false, 16) > at(Trust::Proven, true, 40));
+        assert!(at(Trust::Proven, false, 16) > at(Trust::Unproven, true, 40));
+        assert!(at(Trust::Unproven, true, 16) > at(Trust::Unproven, false, 40));
+        assert!(at(Trust::Unproven, true, 22) > at(Trust::Unproven, true, 16));
+    }
+
+    /// At the cap a record takes the place of the lowest one only when it
+    /// outranks it: a stale record gives way to a fresh one, an unproven one
+    /// to a proven one, and nothing gives way to a record no better than
+    /// what is held.
+    #[test]
+    fn a_full_cache_gives_way_only_to_a_better_record() {
+        let now = 1_700_000_000 + 10 * 24 * 60 * 60;
+        let stale = signed_by(21, now - 6 * 24 * 60 * 60);
+        let proven = signed_by(22, now - 60);
+        let proven_key = proven.publisher_pubkey.clone();
+        let mut proofs = vec![proven_key.clone()];
+        let trust_in = |proofs: Vec<String>| {
+            move |key: &str| if proofs.iter().any(|p| p == key) { Trust::Proven } else { Trust::Unproven }
+        };
+        let mut records = vec![stale.clone(), proven.clone()];
+
+        let fresh = signed_by(23, now - 60);
+        assert!(make_room(&mut records, &fresh, now, &trust_in(proofs.clone()), 2));
+        assert!(!records.contains(&stale), "the stale one gave way");
+        records.push(fresh.clone());
+
+        // An unproven fresh record ranks with the one held only by its work;
+        // a stale unproven one ranks below everything here.
+        assert!(!make_room(&mut records, &stale, now, &trust_in(proofs.clone()), 2));
+        assert_eq!(records.len(), 2);
+
+        // Once its lobby answers, a publisher outranks the unproven one.
+        let newcomer = signed_by(24, now - 60);
+        proofs.push(newcomer.publisher_pubkey.clone());
+        assert!(make_room(&mut records, &newcomer, now, &trust_in(proofs.clone()), 2));
+        assert!(!records.contains(&fresh));
+        assert!(records.iter().any(|r| r.publisher_pubkey == proven_key));
+
+        // Between proven publishers, a stale record does not push out a fresh one.
+        let mut held = vec![proven.clone(), newcomer.clone()];
+        let old_proven = signed_by(25, now - 6 * 24 * 60 * 60);
+        proofs.push(old_proven.publisher_pubkey.clone());
+        assert!(!make_room(&mut held, &old_proven, now, &trust_in(proofs), 2));
+
+        // Below the cap everything fits.
+        assert!(make_room(&mut Vec::new(), &stale, now, &|_| Trust::Unproven, 2));
     }
 
     #[test]

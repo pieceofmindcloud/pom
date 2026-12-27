@@ -387,9 +387,12 @@ dedicated or member, with iroh's hole punching), are in
   relay a directory host serves (`backend/pkarr_relays.rs`), refused while this
   node itself is on relays.
 - `public_directory.rs` - the federated protocol of the public catalog. Complete
-  records are signed by the network's principal, have a 16 bit proof of work, a
+  records are signed by the network's principal, have a proof of work (16 bits
+  to be taken, 24 when this build signs, `find_nonce`), a
   monotonic sequence, a TTL of seven days and a deterministic merge. The local
-  cache accepts at most 1024 records; replicas are only configurable HTTP(S)
+  cache holds at most 1024 records; at the cap a record replaces the lowest
+  `Standing` (trust, then freshness, then `work_bits`) only when it ranks
+  strictly above it (`make_room`), else the merge is `Full`; replicas are only configurable HTTP(S)
   tickets and not authority. The signed record includes the description, rules and
   channels in Markdown together with the invitation, and `relay_hints` (relay
   URLs with a host name, never an IP - `p2p::relay_hint`). The record carries no address: the network is found by the

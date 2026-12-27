@@ -736,6 +736,7 @@ async fn read_directory_records(
     crate::directory_hosts::lookup(state).await;
     let (records, learned) = merge_directory_replicas(
         &state.database,
+        &own_publisher(state),
         &state.peer_http.plain(),
         directory_settings(state).replicas,
     )
@@ -752,7 +753,9 @@ pub(crate) async fn directory_public_networks(
     client: &reqwest::Client,
     replicas: Vec<String>,
 ) -> Vec<PublicNetworkView> {
-    let (records, _) = merge_directory_replicas(database, client, replicas).await;
+    // Only the deprecated setup wizard calls this, on a node with no
+    // network of its own to keep.
+    let (records, _) = merge_directory_replicas(database, "", client, replicas).await;
     let mut networks: Vec<PublicNetworkView> = Vec::new();
     for record in records.into_iter().filter(|record| !record.network.withdrawn) {
         add_or_upgrade(&mut networks, view_from_directory_record(record));
@@ -833,6 +836,7 @@ pub(crate) async fn listed_public_networks(
 /// returns the cache plus the records learned in this pass.
 async fn merge_directory_replicas(
     database: &crate::db::PomDb,
+    own_publisher: &str,
     client: &reqwest::Client,
     replicas: Vec<String>,
 ) -> (
@@ -863,13 +867,25 @@ async fn merge_directory_replicas(
     }))
     .await;
 
-    merge_into_directory_cache(database, responses.into_iter().flatten().flatten().collect())
+    merge_into_directory_cache(
+        database,
+        own_publisher,
+        responses.into_iter().flatten().flatten().collect(),
+    )
+}
+
+/// The hex key this machine's own network publishes under.
+pub(crate) fn own_publisher(state: &GatewayState) -> String {
+    hex::encode(state.authority_signing_key.verifying_key().as_bytes())
 }
 
 /// Validates `incoming` and merges it into the cached records, saving them
-/// when anything changed. Returns the cache and the records it learned.
+/// when anything changed. Returns the cache and the records it learned. A
+/// full cache keeps the records that stand higher (`public_directory::Standing`,
+/// with `own_publisher`'s own network above all).
 pub(crate) fn merge_into_directory_cache(
     database: &crate::db::PomDb,
+    own_publisher: &str,
     incoming: Vec<crate::public_directory::SignedPublicDirectoryRecord>,
 ) -> (
     Vec<crate::public_directory::SignedPublicDirectoryRecord>,
@@ -886,7 +902,8 @@ pub(crate) fn merge_into_directory_cache(
             continue;
         }
         let learned_record = incoming.clone();
-        match crate::public_directory::merge_record(&mut records, incoming, now) {
+        let trust = |publisher: &str| crate::directory_hosts::trust_of(own_publisher, publisher);
+        match crate::public_directory::merge_record(&mut records, incoming, now, &trust) {
             Ok(crate::public_directory::MergeOutcome::Inserted)
             | Ok(crate::public_directory::MergeOutcome::Replaced) => {
                 changed = true;
@@ -956,7 +973,7 @@ async fn publish_local_directory_record(state: &GatewayState) -> Result<()> {
     }
     let now = crate::public_directory::current_time_secs()?;
     let mut records = state.database.public_directory_records()?;
-    let publisher = hex::encode(state.authority_signing_key.verifying_key().as_bytes());
+    let publisher = own_publisher(state);
     let desired = match local_public_network(state).await {
         Some(local) => directory_network_from_view(&local),
         None => {
@@ -1003,13 +1020,15 @@ async fn publish_local_directory_record(state: &GatewayState) -> Result<()> {
         .unwrap_or(0)
         .max(crate::public_directory::next_sequence()?.saturating_sub(1))
         .saturating_add(1);
-    let record = crate::public_directory::SignedPublicDirectoryRecord::sign(
-        &state.authority_signing_key,
-        sequence,
-        now,
-        desired,
-    )?;
-    let _ = crate::public_directory::merge_record(&mut records, record.clone(), now)?;
+    // The proof of work takes about a second of one core: off the runtime.
+    let signing_key = state.authority_signing_key.clone();
+    let record = tokio::task::spawn_blocking(move || {
+        crate::public_directory::SignedPublicDirectoryRecord::sign(&signing_key, sequence, now, desired)
+    })
+    .await
+    .map_err(|error| anyhow::anyhow!("the record signing task stopped: {error}"))??;
+    let trust = |key: &str| crate::directory_hosts::trust_of(&publisher, key);
+    let _ = crate::public_directory::merge_record(&mut records, record.clone(), now, &trust)?;
     state.database.save_public_directory_records(&records)?;
 
     // On change only (spec 2026-12-13, 5.5): up to three directory hosts,
@@ -1143,6 +1162,7 @@ pub(crate) async fn public_directory_records(
 
 pub(super) async fn accept_public_directory_record(
     State(state): State<GatewayState>,
+    peer: Option<axum::Extension<crate::serve::PeerAddr>>,
     Json(record): Json<crate::public_directory::SignedPublicDirectoryRecord>,
 ) -> Response {
     let now = crate::public_directory::current_time_secs()
@@ -1157,6 +1177,13 @@ pub(super) async fn accept_public_directory_record(
         )
             .into_response();
     }
+    if !crate::directory_hosts::admit_record_post(crate::pkarr_relays::source_ip(peer.as_ref())) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(serde_json::json!({ "error": "too many records from this source", "reason": "rate_limited" })),
+        )
+            .into_response();
+    }
     if let Err(error) = validate_public_directory_semantics(&record) {
         return (
             StatusCode::BAD_REQUEST,
@@ -1168,7 +1195,27 @@ pub(super) async fn accept_public_directory_record(
         .database
         .public_directory_records()
         .unwrap_or_default();
-    match crate::public_directory::merge_record(&mut records, record, now) {
+    let own = own_publisher(&state);
+    let trust = |key: &str| crate::directory_hosts::trust_of(&own, key);
+    let mut merged = crate::public_directory::merge_record(&mut records, record.clone(), now, &trust);
+    // Full, and the record does not outrank what is held: a publisher whose
+    // lobby answers now is a live network, which outranks an unproven one.
+    // The ingress budget above bounds how often a caller makes this ask.
+    if matches!(merged, Ok(crate::public_directory::MergeOutcome::Full))
+        && crate::directory_hosts::probe_publisher(&record.publisher_pubkey).await
+    {
+        merged = crate::public_directory::merge_record(&mut records, record, now, &trust);
+    }
+    match merged {
+        Ok(crate::public_directory::MergeOutcome::Full) => (
+            StatusCode::INSUFFICIENT_STORAGE,
+            Json(serde_json::json!({
+                "accepted": false,
+                "error": "this host is full and holds records that stand higher",
+                "reason": "directory_full",
+            })),
+        )
+            .into_response(),
         Ok(outcome) => {
             if let Err(error) = state.database.save_public_directory_records(&records) {
                 return (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": format!("could not persist the record: {error:#}") }))).into_response();

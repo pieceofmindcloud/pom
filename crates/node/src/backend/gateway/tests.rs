@@ -4537,7 +4537,7 @@ mod replicated_admin_logs_tests {
         state.network.set_profile(crate::profile::NodeProfile::Admin);
         state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
         state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
-        let response = accept_public_directory_record(State(state.clone()), Json(forged)).await;
+        let response = accept_public_directory_record(State(state.clone()), None, Json(forged)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
         state.network.set_profile(bench);
@@ -4652,7 +4652,7 @@ mod replicated_admin_logs_tests {
             }
         };
         hosting(true).await;
-        let accepted = accept_public_directory_record(State(state.clone()), Json(listed)).await;
+        let accepted = accept_public_directory_record(State(state.clone()), None, Json(listed)).await;
         assert_eq!(accepted.status(), StatusCode::CREATED);
         hosting(false).await;
         let shown = |state: GatewayState| async move {
@@ -4665,7 +4665,7 @@ mod replicated_admin_logs_tests {
 
         let withdrawal = sign(2, crate::public_directory::PublicDirectoryNetwork { withdrawn: true, ..network.clone() });
         hosting(true).await;
-        let accepted = accept_public_directory_record(State(state.clone()), Json(withdrawal)).await;
+        let accepted = accept_public_directory_record(State(state.clone()), None, Json(withdrawal)).await;
         assert!(accepted.status().is_success());
         hosting(false).await;
         assert_eq!(shown(state.clone()).await, 0, "withdrawn: no longer listed");
@@ -4725,7 +4725,7 @@ mod replicated_admin_logs_tests {
         let record =
             crate::public_directory::SignedPublicDirectoryRecord::sign(&principal, 1, now, network)
                 .unwrap();
-        let refused = accept_public_directory_record(State(state.clone()), Json(record.clone())).await;
+        let refused = accept_public_directory_record(State(state.clone()), None, Json(record.clone())).await;
         assert_eq!(refused.status(), StatusCode::FORBIDDEN);
         assert_eq!(testkit::body_of(refused).await["reason"], "not_hosting");
         state.database.save_public_directory_records(&[record]).unwrap();

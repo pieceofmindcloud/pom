@@ -646,7 +646,7 @@ deactivation, update, installation and a failed heartbeat (which may stop the ho
 (`src/mcp_servers.rs`, `GatewayState.mcp_servers`) to the plugins' ones, and
 `call` sends a `mcp-<id>.<name>` tool to that server (`call_remote`, traced
 with source `mcp:<code>`). `src/web_tools.rs` is `pom.fetch` and
-`pom.web_search` (public addresses only), and `src/workspace_view.rs` the
+`pom.web_search` (public addresses only, `utils/public_ip.rs`), and `src/workspace_view.rs` the
 Chat's file viewer links. See `docs/subsystems/mcp-servers.md`.
 
 `src/providers/` and `src/provider_secrets.rs` are the commercial model

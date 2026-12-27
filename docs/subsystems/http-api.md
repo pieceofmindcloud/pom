@@ -56,7 +56,10 @@ last):
 - **Federated public directory** (`gateway/http.rs`): `GET` and `POST
   /api/public/directory/records` are public metadata ingresses. GET delivers
   signed records and POST only accepts records with a compatible signature,
-  proof of work, chain of trust and principal. The local cache is bounded and
+  proof of work, chain of trust and principal. POST answers 429
+  `rate_limited` past the budget of its source IP or of its /24 or /48, and
+  507 `directory_full` when the cache is full of records that stand higher
+  (`p2p-network.md`, "Federated directory of public networks"). The local cache is bounded and
   expiring; none of these routes carries bootstrap data, addresses or private
   network credentials: the record names the network by the publisher's key and
   the relays by `relay_hints` (relay URLs with host names, never IPs).

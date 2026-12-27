@@ -783,7 +783,8 @@ boundary.
   operator's relay. No relay is built in. It is also the relay a directory
   host serves (spec 4.3): `GET`/`PUT /api/public/pkarr/:key` (`relay_get`,
   `relay_put`), with the signed-packet checks (`check_put`), a cache
-  (`CACHE_CAP`, `CACHE_TTL`) and a per-IP token bucket; closed off a host.
+  (`CACHE_CAP`, `CACHE_TTL`) and a per-IP token bucket
+  (`utils/rate_budget.rs`); closed off a host.
 - `directory_hosts.rs` - public directory hosts (directory spec 2026-12-13,
   phase 3): the `directory_host` choice and its `--directory-host` override,
   the Mainline DHT rendezvous, the known hosts, the digest sync, the push of
@@ -797,7 +798,16 @@ boundary.
   tells others whether a host takes records. `public_admin` is the gate of every
   public role (hosting `on`, relaying for everyone in `webui/catalog.rs`):
   an admin of a public network, own or remote. `own_pkarr_relays` is what a
-  host lists in its entry and an admin sends over the feed. Contract: `p2p-network.md`, "Federated
+  host lists in its entry and an admin sends over the feed. What a
+  stranger can do is bounded here: host entries keep public addresses only
+  (`HostEntry::sanitized`, `is_dialable`), the record POST has a budget per
+  source and per /24 or /48 (`admit_record_post`), one digest round takes at
+  most `NEW_PUBLISHERS_PER_SYNC` unknown publishers, and the host proves
+  publishers by their lobby (`probe_publisher`, `trust_of`, 8 a round) so a
+  full cache keeps live networks over made-up keys
+  (`public_directory::Standing`; `gateway::merge_into_directory_cache` and
+  the POST pass `trust_of`, the POST probes before answering 507
+  `directory_full`). Contract: `p2p-network.md`, "Federated
   directory of public networks".
 - `admin.rs` - the operator's control plane: nodes, blocking, keys and
   authority. `promote_node_to_admin` refuses an inference target before

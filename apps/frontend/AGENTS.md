@@ -269,14 +269,6 @@ Test fixtures: a hand-written partial peer can still crash a component (see
 - A non-text, non-PDF attachment (a `.docx`, for example) is still read with
   `file.text()` in `routes/Chat.tsx`, so the model receives binary garbage instead
   of a refusal.
-- POM Cloud's Models tab (`components/CloudModels.tsx` `groupByModel`, fed
-  by `routes/PublicNetworks.tsx`) takes a joined network's models only from
-  its published stats (`usePublicStatsMany`, asked only for a listing with
-  `public_stats`). A joined network that is private, or imported from its
-  card (which carries no `public_stats`), lists no model there, though this
-  machine can use it and `/v1/models` already names it (`model@network`,
-  from the membership feed's `models` frame). The guide says the models you
-  can use come first (seen 2026-12-26).
 - `routes/Documentation.test.tsx` "a section can be collapsed even while
   holding the open document" failed once in the full `vitest run`
   (2026-12-26) and passed three times alone: timing dependent under the full

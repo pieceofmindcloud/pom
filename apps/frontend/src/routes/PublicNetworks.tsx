@@ -25,12 +25,13 @@ import { usePublicStats, usePublicStatsMany } from "../lib/publicStats";
 import { CloudMap, type MapNetwork } from "../components/CloudMap";
 import { CloudTotals } from "../components/CloudTotals";
 import { CloudList, YourNetworks, type ListNetwork } from "../components/CloudList";
-import { CloudModels } from "../components/CloudModels";
+import { CloudModels, modelsByMembership, withMembershipModels } from "../components/CloudModels";
+import { remoteModels } from "../lib/chatModels";
 import { LanNetworks } from "../components/LanNetworks";
 import { joinableLanNetworks } from "../lib/lanNetworks";
 import type { LanNetwork } from "../lib/types";
 import { reloadPanel } from "../lib/windowFrame";
-import { useCluster, useInvalidate, useLanNetworks, useMemberships, useNetworkInfo, useNode } from "../lib/queries";
+import { useCluster, useInvalidate, useLanNetworks, useMemberships, useNetworkInfo, useNode, useServableModels } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
 import { ENROLLMENT_ROLES } from "../lib/types";
@@ -478,6 +479,11 @@ export function PublicNetworks() {
         gap: protocolGap(network.protocol, ourProtocol),
       };
     });
+  // A joined network publishes its models only with `public_stats`; what this
+  // machine may use there is in `/v1/models` (`model@network`), read only for
+  // the Models tab.
+  const servable = useServableModels(false, activeLobby === MODELS_TAB && (memberships.data?.remote.length ?? 0) > 0);
+  const modelNetworks = withMembershipModels(listNetworks, memberships.data?.remote ?? [], modelsByMembership(remoteModels(servable.data ?? [])));
   const latencyByName = (name: string) => {
     const row = others.find((entry) => (entry.network.name || entry.network.cluster_id).toLowerCase() === name.toLowerCase());
     return row ? latencies[row.network.publisher_key] : undefined;
@@ -684,7 +690,7 @@ export function PublicNetworks() {
       {activeLobby === MODELS_TAB && (
         <div className="flex min-h-0 flex-1 overflow-hidden border-y border-line bg-surface/35" data-testid="networks-models-tab">
           <CloudModels
-            networks={listNetworks}
+            networks={modelNetworks}
             own={metrics.models.length > 0 ? { name: ownNetwork?.name || node.data?.hostname || "", models: metrics.models } : null}
             labelOf={(name) => memberships.data?.remote.find((m) => m.name.toLowerCase() === name.toLowerCase())?.label ?? null}
             onLobby={(id) => {

@@ -1,6 +1,7 @@
 /**
  * The POM Cloud Models view: "where can I run this model?". The networks this
- * machine knows are grouped by the models they serve (what each published),
+ * machine knows are grouped by the models they serve (what each published,
+ * and for a joined network what `/v1/models` names of it),
  * with how many networks and machines serve it and the best latency measured
  * to one of them. A model the own network or a membership serves is used in
  * the Chat at once; otherwise its best network's lobby opens, to join it.
@@ -10,6 +11,8 @@ import clsx from "clsx";
 import { useMemo, useState } from "react";
 import { latencyColor, type MapLatency } from "./CloudMap";
 import type { ListNetwork } from "./CloudList";
+import type { RemoteModel } from "../lib/chatModels";
+import type { RemoteMembershipView } from "../lib/queries";
 
 type T = (key: string, values?: Record<string, string | number>) => string;
 
@@ -65,6 +68,59 @@ export function groupByModel(networks: ListNetwork[], own: { name: string; model
     || latencyValue(a.best) - latencyValue(b.best)
     || b.servers.length - a.servers.length
     || a.model.localeCompare(b.model));
+}
+
+/** The models each joined network serves, keyed by its network id, from what
+ *  `/v1/models` lists of other networks (`model@network`, `x_pom.network_id`). */
+export function modelsByMembership(remote: ReadonlyMap<string, RemoteModel>): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [id, entry] of remote) {
+    const suffix = `@${entry.network}`;
+    const model = id.endsWith(suffix) ? id.slice(0, -suffix.length) : id;
+    const list = out.get(entry.network_id) ?? [];
+    if (!list.includes(model)) list.push(model);
+    out.set(entry.network_id, list);
+  }
+  return out;
+}
+
+/**
+ * Adds to the listed networks the models of the networks this machine joined.
+ * A network publishes its models only with `public_stats`, so a private one,
+ * or one known from its card, would list none though this machine uses it. A
+ * membership the directory does not list at all gets a row of its own.
+ */
+export function withMembershipModels(
+  networks: ListNetwork[],
+  memberships: ReadonlyArray<Pick<RemoteMembershipView, "network_id" | "name" | "role" | "validator">>,
+  served: ReadonlyMap<string, string[]>,
+): ListNetwork[] {
+  const matched = new Set<string>();
+  const membershipOf = (network: ListNetwork) =>
+    memberships.find((m) => m.network_id === network.id) ?? memberships.find((m) => m.name.toLowerCase() === network.name.toLowerCase());
+  const merged = networks.map((network) => {
+    const membership = membershipOf(network);
+    if (!membership) return network;
+    matched.add(membership.network_id);
+    const models = served.get(membership.network_id);
+    if (!models?.length) return network;
+    return { ...network, models: Array.from(new Set([...(network.models ?? []), ...models])) };
+  });
+  const unlisted = memberships
+    .filter((m) => !matched.has(m.network_id) && (served.get(m.network_id)?.length ?? 0) > 0)
+    .map((m): ListNetwork => ({
+      id: m.network_id,
+      name: m.name,
+      place: "",
+      distanceKm: null,
+      latency: undefined,
+      models: served.get(m.network_id),
+      joinable: false,
+      incompatible: false,
+      cached: false,
+      role: m.validator ? "validator" : m.role === "worker" ? "worker" : "visitor",
+    }));
+  return [...merged, ...unlisted];
 }
 
 export function CloudModels({ networks, own, labelOf, onLobby, t }: {

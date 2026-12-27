@@ -2,7 +2,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CloudModels, groupByModel } from "./CloudModels";
+import { CloudModels, groupByModel, modelsByMembership, withMembershipModels } from "./CloudModels";
+import { remoteModels } from "../lib/chatModels";
 
 // Without dock windows the screen opens the Chat as the page (`useOpenScreen`).
 vi.mock("./pieces/systemApps", () => ({ useOpenScreen: () => useNavigate() }));
@@ -75,5 +76,43 @@ describe("CloudModels", () => {
     const onLobby = mount([net("Far", { models: ["kimi"], latency: 300 }), net("Near", { models: ["kimi"], latency: 40 })]);
     fireEvent.click(screen.getByTestId("cloud-model-use-kimi"));
     expect(onLobby).toHaveBeenCalledWith("Near");
+  });
+});
+
+describe("a joined network's models", () => {
+  const served = modelsByMembership(remoteModels([
+    { id: "qwen@Harbor", x_pom: { network: "Harbor", network_id: "fp-harbor", status: "available" } },
+    { id: "kimi@Harbor", x_pom: { network: "Harbor", network_id: "fp-harbor", status: "available" } },
+    { id: "gemma@Hidden", x_pom: { network: "Hidden", network_id: "fp-hidden", status: "unreachable" } },
+    { id: "own-model" },
+  ]));
+  const memberships = [
+    { network_id: "fp-harbor", name: "Harbor", role: "visitor", validator: false },
+    { network_id: "fp-hidden", name: "Hidden", role: "worker", validator: false },
+    { network_id: "fp-quiet", name: "Quiet", role: "visitor", validator: false },
+  ];
+
+  it("come from what /v1/models names of each network, without the network suffix", () => {
+    expect(served.get("fp-harbor")).toEqual(["qwen", "kimi"]);
+    expect(served.get("fp-hidden")).toEqual(["gemma"]);
+    expect(served.has("own-model")).toBe(false);
+  });
+
+  it("join a listed network that published none, and a joined network the list lacks gets a row", () => {
+    const merged = withMembershipModels([net("fp-harbor", { name: "Harbor", role: "visitor" }), net("Far", { models: ["qwen"] })], memberships, served);
+    expect(merged.find((n) => n.id === "fp-harbor")?.models).toEqual(["qwen", "kimi"]);
+    expect(merged.find((n) => n.id === "Far")?.models).toEqual(["qwen"]);
+    expect(merged.find((n) => n.id === "fp-hidden")).toMatchObject({ name: "Hidden", role: "worker", models: ["gemma"] });
+    expect(merged.some((n) => n.id === "fp-quiet")).toBe(false);
+
+    const groups = groupByModel(merged, null);
+    const qwen = groups.find((g) => g.model === "qwen");
+    expect(qwen?.pick).toMatchObject({ reachable: true, network: { name: "Harbor" } });
+    expect(groups.find((g) => g.model === "gemma")?.pick.reachable).toBe(true);
+  });
+
+  it("are not repeated when the network also published them", () => {
+    const merged = withMembershipModels([net("fp-harbor", { name: "Harbor", models: ["qwen"] })], memberships, served);
+    expect(merged[0].models).toEqual(["qwen", "kimi"]);
   });
 });

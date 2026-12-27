@@ -7,9 +7,17 @@ import { resetPublicLocatorCache } from "../lib/publicLocator";
 import { resetPublicStatsCache } from "../lib/publicStats";
 import { latencyBand, PublicNetworks } from "./PublicNetworks";
 
+// The Models tab's "Use in Chat" opens a screen through the dock, which needs a
+// router this file does not mount.
+vi.mock("../components/pieces/systemApps", async (original) => ({
+  ...(await original<typeof import("../components/pieces/systemApps")>()),
+  useOpenScreen: () => () => undefined,
+}));
+
 const mocks = vi.hoisted(() => ({
   lanNetworks: [] as Array<{ key: string; name: string; admins: Record<string, string[]>; member: boolean }>,
   memberships: undefined as unknown,
+  servable: [] as unknown[],
   chatOpen: false as boolean,
   chatUnread: 0,
   search: "",
@@ -86,6 +94,7 @@ vi.mock("../lib/queries", () => ({
   useNetworkInfo: () => mocks.networkInfo,
   useInvalidate: () => () => undefined,
   useMemberships: () => ({ data: mocks.memberships }),
+  useServableModels: (_fast?: boolean, enabled = true) => ({ data: enabled ? mocks.servable : undefined }),
   useLanNetworks: () => ({ data: mocks.lanNetworks }),
 }));
 // The network Chat tab: its screen, the address and the unread counts.
@@ -950,6 +959,25 @@ describe("PublicNetworks", () => {
     mocks.chatOpen = false;
     mocks.chatUnread = 0;
     mocks.search = "";
+  });
+
+  it("lists in the Models tab the models of a joined network that publishes none", async () => {
+    mocks.memberships = {
+      own: { network_id: "own", name: "Studio", role: "admin", state: "alone", peers: 0 },
+      remote: [{ network_id: "fp-harbor", name: "Harbor", label: "Harbor", role: "visitor", state: "connected", peers: null, delegated: false, validator: false, serving: false, quotas: {}, inference_port: null, joined_at: 0, metered: false, loaded: null, credit: { balance_micro: null, spent_micro: 0 }, earnings_micro: null }],
+      worker_network_id: null,
+    };
+    mocks.servable = [{ id: "qwen-joined@Harbor", x_pom: { network: "Harbor", network_id: "fp-harbor", status: "available" } }];
+    mocks.search = "tab=models";
+    try {
+      render(<LocaleProvider initialLocale="en"><PublicNetworks /></LocaleProvider>);
+      expect(await screen.findByTestId("cloud-model-qwen-joined")).toBeTruthy();
+      expect(screen.getByTestId("cloud-model-use-qwen-joined").textContent).toBe("Use in Chat");
+    } finally {
+      mocks.memberships = undefined;
+      mocks.servable = [];
+      mocks.search = "";
+    }
   });
 
   it("has no page title: the tab row carries the list's actions", async () => {

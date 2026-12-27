@@ -248,7 +248,11 @@ numbered cluster. On a wide screen the list stands beside it - your networks
 first, then compact rows of the others, sortable - and a row and its dot mark
 each other; hiding the map brings back the full table. A Models tab
 (`components/CloudModels.tsx`) answers "where can I run this model?":
-models grouped with the networks serving them, machines and best latency;
+models grouped with the networks serving them, machines and best latency.
+A network's models are what it publishes (`public_stats`), and for a network
+this machine joined also what `/v1/models` names of it (`model@network`,
+`x_pom.network_id`), so a private or imported one is listed too, and one the
+directory does not list gets a row of its own;
 "Use in Chat" opens `/chat?model=` through the own network or a membership,
 or the best network's lobby. The Chat takes `?model=` once and clears it.
 Joining, the joined networks and leaving them live on that screen too.

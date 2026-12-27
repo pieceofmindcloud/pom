@@ -875,9 +875,10 @@ export function useApiKeys() {
 }
 
 /** `fast` polls every 3 s, for a screen waiting on a network's first models. */
-export function useServableModels(fast = false) {
+export function useServableModels(fast = false, enabled = true) {
   return useQuery({
     queryKey: keys.openaiModels,
+    enabled,
     queryFn: () =>
       api.get<{
         data: Array<{

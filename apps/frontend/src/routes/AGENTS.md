@@ -490,7 +490,11 @@ while the node does not answer.
   each other (`hoveredId`). Hiding the map brings the table back; a phone keeps
   the cards under the map. A Models tab (`?tab=models`,
   `components/CloudModels.tsx`, `groupByModel`) groups the known networks by
-  the models they publish, with networks, machines and best latency; "Use in
+  the models they publish, with networks, machines and best latency; a joined
+  network's models also come from `/v1/models` (`useServableModels`, asked
+  only on that tab with memberships; `modelsByMembership` and
+  `withMembershipModels`, which adds a row for a membership the list lacks),
+  since a private or imported network publishes none; "Use in
   Chat" opens `/chat?model=` (`model@label` for a membership; the Chat picks
   it once servable and clears it) through the own network or a membership,
   else the best network's lobby. The outline is `lib/worldOutline.ts`

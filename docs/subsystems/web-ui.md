@@ -579,7 +579,8 @@ local-only notice. Routes:
   (who sees it, with "Show on this LAN for N minutes" inside the Private
   card of a saved private network - the pairing window, `components/LanWindowControl.tsx`,
   `POST /api/ui/network/lan-window` -, information, who can join, how
-  machines connect, location, then this machine's relay, saved at once),
+  machines connect, location, then this machine's relay and directory
+  hosting, held in the same draft and sent by the same Save),
   with plain text fields and no Markdown preview. The quick
   setup also has the relay step, suggesting "Relay for any network" to
   strengthen the distributed network; it is saved after the network. Both

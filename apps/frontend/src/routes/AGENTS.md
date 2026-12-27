@@ -178,10 +178,13 @@ Per-file list:
   admin, automatic - its warning is the choice's own text), how machines
   connect (direct only with its NAT warning, this network's relays with
   "Workers relay for the members too", any relay), location (public only),
-  and last this machine's relay (`RelayOptions` with `section`, saved at
-  once, not by the Save button), only when the internet reaches this
-  machine. Who cannot edit the network gets the relay as a panel below the
-  read-only block, under the same condition. It includes "Accepting new
+  and last this machine's relay and directory hosting
+  (`MachineNetworkChoices` over a `useMachineNetwork` draft the screen
+  holds, sent by the same `SaveBar` after the network's settings, each part
+  only when it changed; Discard drops it too), the relay only when the
+  internet reaches this machine. Who cannot edit the network gets them as
+  the `RelayOptions` panel below the read-only block, with its own
+  `SaveBar`. It includes "Accepting new
   members", one card per `EnrollmentRole` (`ENROLLMENT_ROLES` in
   `lib/types.ts`) with its icon, hidden on a closed network; unchecking all
   of them advertises the network as closed. "Visitors can use the network

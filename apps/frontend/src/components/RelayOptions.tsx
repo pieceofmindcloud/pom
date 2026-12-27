@@ -1,9 +1,9 @@
 /**
- * Whom this machine relays for. Switches applied live by the node
- * (`/api/ui/network/relay`); an option the command line fixed for this run is
- * shown but cannot be changed here. The choices are drawn as the quick setup
- * draws its questions: the same cards in the wizard, which saves them at the
- * end, and in Network settings, which saves each change at once. Both draw
+ * Whom this machine relays for (`/api/ui/network/relay`, applied live by the
+ * node once saved); an option the command line fixed for this run is shown
+ * but cannot be changed here. The choices are drawn as the quick setup draws
+ * its questions: the same cards in the wizard and in Network settings, both
+ * holding them as a draft until their Save (`useMachineNetwork`). Both draw
  * nothing while the internet does not reach this machine (`reachable`, from
  * the NAT report or a configured public address): behind a NAT it cannot relay for
  * anyone, so there is nothing to choose. A visitor gets a fourth choice:
@@ -14,10 +14,10 @@
  * serves (`DirectoryHostChoice`, `/api/ui/network/directory-host`), drawn
  * whether or not it is reachable.
  */
-import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network, Save } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { KeyValue, Panel, PanelHeader } from "./ui";
+import { KeyValue, Panel, PanelHeader, SaveBar } from "./ui";
 import { api } from "../lib/api";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
@@ -181,13 +181,13 @@ const DIRECTORY_MODES: DirectoryHostMode[] = ["auto", "on", "off"];
 
 /**
  * "Help other machines find public networks": whether this machine hosts the
- * public directory (spec 2026-12-13, section 6). Saved live; locked with the
- * reason while the command line fixed it. Draws nothing when the node does
- * not answer.
+ * public directory (spec 2026-12-13, section 6), read from the node. Draws
+ * nothing when the node does not answer.
  */
-export function useDirectoryHost() {
+export function useDirectoryHost(enabled = true) {
   const [status, setStatus] = useState<DirectoryHostStatus | null>(null);
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     void api
       .get<DirectoryHostStatus>("/api/ui/network/directory-host")
@@ -199,32 +199,103 @@ export function useDirectoryHost() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [enabled]);
   return [status, setStatus] as const;
 }
 
-export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHostStatus; onSaved: (saved: DirectoryHostStatus) => void }) {
+/** The directory choice as the screen edits it. */
+export type DirectoryChoice = Pick<DirectoryHostStatus, "mode" | "services">;
+
+function relayChoiceOf(status: RelayStatus): RelayChoice {
+  return { everyone: status.everyone, cluster: status.cluster, transfers: status.transfers, anonymous: status.anonymous ?? false };
+}
+
+function sameServices(a: DirectoryServices, b: DirectoryServices): boolean {
+  return DIRECTORY_SERVICES.every((service) => a[service] === b[service]);
+}
+
+/**
+ * This machine's relay and directory choices as a draft: edited on screen,
+ * sent only by `save` (the screen's `SaveBar`), dropped by `discard`. Each
+ * part is posted only when it changed; a part the node refuses stays in the
+ * draft, with the node's reason in a toast.
+ */
+export function useMachineNetwork(enabled = true) {
   const { t } = useI18n();
   const toast = useToast();
-  const [saving, setSaving] = useState(false);
+  const [relayStatus, setRelayStatus] = useRelayStatus(enabled);
+  const [directoryStatus, setDirectoryStatus] = useDirectoryHost(enabled);
+  const [relayDraft, setRelayDraft] = useState<RelayChoice | null>(null);
+  const [directoryDraft, setDirectoryDraft] = useState<DirectoryChoice | null>(null);
+  const relay = relayDraft ?? (relayStatus ? relayChoiceOf(relayStatus) : null);
+  const directory = directoryDraft ?? (directoryStatus ? { mode: directoryStatus.mode, services: directoryStatus.services } : null);
+  const relayChanged = Boolean(relayStatus && relayDraft && RELAY_OPTIONS.some((option) => relayDraft[option] !== relayChoiceOf(relayStatus)[option]));
+  const modeChanged = Boolean(directoryStatus && directoryDraft && directoryDraft.mode !== directoryStatus.mode);
+  const servicesChanged = Boolean(directoryStatus && directoryDraft && !sameServices(directoryDraft.services, directoryStatus.services));
 
-  async function save(change: { mode: DirectoryHostMode } | { services: DirectoryServices }) {
-    setSaving(true);
-    try {
-      onSaved(await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", change));
-      toast.success(t("network.relaySaved"), t("network.directoryHostSaved"));
-    } catch (e) {
-      toast.fromError(t("network.relaySaveFailed"), e);
-    } finally {
-      setSaving(false);
+  /** Sends what changed; true when every part the node was asked took it. */
+  async function save(): Promise<boolean> {
+    let saved = true;
+    if (relayChanged && relayDraft) {
+      try {
+        setRelayStatus(await api.post<RelayStatus>("/api/ui/network/relay", relayDraft));
+        setRelayDraft(null);
+      } catch (e) {
+        toast.fromError(t("network.relaySaveFailed"), e);
+        saved = false;
+      }
     }
+    if ((modeChanged || servicesChanged) && directoryDraft) {
+      try {
+        setDirectoryStatus(
+          await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", {
+            ...(modeChanged ? { mode: directoryDraft.mode } : {}),
+            ...(servicesChanged ? { services: directoryDraft.services } : {}),
+          }),
+        );
+        setDirectoryDraft(null);
+      } catch (e) {
+        toast.fromError(t("network.directoryHostSaveFailed"), e);
+        saved = false;
+      }
+    }
+    return saved;
   }
 
-  const shown = status.fixed ? status.effective : status.mode;
-  const locked = saving || status.fixed;
+  return {
+    relayStatus,
+    directoryStatus,
+    relay,
+    directory,
+    dirty: relayChanged || modeChanged || servicesChanged,
+    setRelay: (option: RelayOption, checked: boolean) => relay && setRelayDraft({ ...relay, [option]: checked }),
+    setDirectory: (change: Partial<DirectoryChoice>) => directory && setDirectoryDraft({ ...directory, ...change }),
+    save,
+    discard: () => {
+      setRelayDraft(null);
+      setDirectoryDraft(null);
+    },
+  };
+}
+
+export type MachineNetwork = ReturnType<typeof useMachineNetwork>;
+
+const RELAY_OPTIONS: RelayOption[] = ["everyone", "cluster", "transfers", "anonymous"];
+
+export function DirectoryHostChoice({ status, value, onChange, disabled = false }: {
+  /** What the node saved and does now. */
+  status: DirectoryHostStatus;
+  /** The choice on screen, saved or not. */
+  value: DirectoryChoice;
+  onChange: (change: Partial<DirectoryChoice>) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useI18n();
+  const shown = status.fixed ? status.effective : value.mode;
+  const locked = disabled || status.fixed;
   // `on` is a public role: the node refuses it elsewhere, so it is not offered.
-  // One already saved stays drawn so it can be left.
-  const onRefused = status.public_role === false && shown !== "on";
+  // One already saved stays drawn so it can be left, and picked back.
+  const onRefused = status.public_role === false && status.mode !== "on";
   return (
     <div className="space-y-2 rounded-lg border border-line px-3 py-3" data-testid="directory-host">
       <div className="flex items-start gap-3">
@@ -235,28 +306,33 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
         </span>
       </div>
       <div className="flex flex-wrap gap-1.5 sm:ml-8" role="radiogroup" aria-label={t("network.directoryHost")}>
-        {DIRECTORY_MODES.map((mode) => (
-          <button
-            key={mode}
-            type="button"
-            role="radio"
-            aria-checked={shown === mode}
-            data-testid={`directory-host-${mode}`}
-            disabled={locked || (mode === "on" && onRefused)}
-            title={mode === "on" && onRefused ? t("network.directoryHostOnNeedsPublic") : undefined}
-            onClick={() => mode !== status.mode && void save({ mode })}
-            className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked || (mode === "on" && onRefused) ? "opacity-60" : "hover:border-line-strong"}`}
-          >
-            {t(`network.directoryHostMode.${mode}`)}
-          </button>
-        ))}
+        {DIRECTORY_MODES.map((mode) => {
+          const refused = mode === "on" && onRefused;
+          return (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={shown === mode}
+              data-testid={`directory-host-${mode}`}
+              disabled={locked || refused}
+              title={refused ? t("network.directoryHostOnNeedsPublic") : undefined}
+              onClick={() => onChange({ mode })}
+              className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked || refused ? "opacity-60" : "hover:border-line-strong"}`}
+            >
+              {t(`network.directoryHostMode.${mode}`)}
+            </button>
+          );
+        })}
       </div>
       <div className="space-y-1.5 sm:ml-8" data-testid="directory-services">
         {DIRECTORY_SERVICES.map((service) => {
-          const checked = status.services[service];
+          const checked = value.services[service];
           // Off hosts nothing, so there is nothing to pick.
-          const off = saving || shown === "off";
+          const off = disabled || shown === "off";
           return (
+            // `relative` holds the hidden input inside its card: placed higher up
+            // the page, focusing it on a click scrolled the window off its content.
             <label key={service} className={`relative flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${off ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
               <input
                 type="checkbox"
@@ -264,7 +340,7 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
                 data-testid={`directory-service-${service}`}
                 checked={checked}
                 disabled={off}
-                onChange={(event) => void save({ services: { ...status.services, [service]: event.target.checked } })}
+                onChange={(event) => onChange({ services: { ...value.services, [service]: event.target.checked } })}
               />
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-fg">{t(`network.directoryService.${service}`)}</span>
@@ -283,18 +359,23 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
 }
 
 /**
- * The live editor: each change goes to the node at once. `section` replaces
- * the panel frame with the caller's own section, drawn only once the node
- * answered, so a form never shows a question with nothing under it.
+ * This machine's relay and directory choices, drawn from a `useMachineNetwork`
+ * draft: Network settings' form holds it beside the network's and saves both
+ * with its one `SaveBar`. `section` replaces the panel frame with the caller's
+ * own section, drawn only once the node answered, so a form never shows a
+ * question with nothing under it.
  */
-export function RelayOptions({ section }: { section?: (content: ReactNode) => ReactNode }) {
+export function MachineNetworkChoices({ machine, disabled = false, section }: {
+  machine: MachineNetwork;
+  disabled?: boolean;
+  section?: (content: ReactNode) => ReactNode;
+}) {
   const { t } = useI18n();
-  const toast = useToast();
   const { profile } = useProfile();
-  const [status, setStatus] = useRelayStatus();
-  const [directory, setDirectory] = useDirectoryHost();
-  const [saving, setSaving] = useState(false);
-  const directoryChoice = directory ? <DirectoryHostChoice status={directory} onSaved={setDirectory} /> : null;
+  const { relayStatus: status, relay, directoryStatus, directory } = machine;
+  const directoryChoice = directoryStatus && directory
+    ? <DirectoryHostChoice status={directoryStatus} value={directory} disabled={disabled} onChange={machine.setDirectory} />
+    : null;
 
   // An admin behind a NAT relays for nobody, but still learns how many
   // visitors relay anonymously for its network.
@@ -304,59 +385,60 @@ export function RelayOptions({ section }: { section?: (content: ReactNode) => Re
       <span data-testid="relay-visitors">{t("network.relayVisitorsCount", { count: visitorRelayCount })}</span>
     </KeyValue>
   ) : null;
-  if (!canRelay(status)) {
+  let content: ReactNode;
+  if (!canRelay(status) || !relay) {
     // Not reachable: no relay to choose, but hosting the directory for the
     // machines that do reach this one is still the operator's choice.
     const shownRelays = visitorRelayCount > 0 ? visitorRelays : null;
     if (!shownRelays && !directoryChoice) return null;
-    const content = (
+    content = (
       <div className="space-y-2">
         {shownRelays}
         {directoryChoice}
       </div>
     );
-    return section ? section(content) : <Panel><PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} /><div className="px-5 py-4">{content}</div></Panel>;
+  } else {
+    content = (
+      <div className="space-y-2">
+        <RelayChoices value={relay} status={status} disabled={disabled} anonymousOffered={profile === "visitor"} onChange={machine.setRelay} t={t} />
+        {visitorRelays}
+        {directoryChoice}
+      </div>
+    );
   }
+  return section ? section(content) : <Panel><PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} /><div className="px-5 py-4">{content}</div></Panel>;
+}
 
-  async function save(option: RelayOption, value: boolean) {
-    if (!status) return;
+/**
+ * The same choices on their own, for a machine that does not edit the
+ * network: a panel with its own `SaveBar`.
+ */
+export function RelayOptions() {
+  const { t } = useI18n();
+  const toast = useToast();
+  const machine = useMachineNetwork();
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
     setSaving(true);
     try {
-      const saved = await api.post<RelayStatus>("/api/ui/network/relay", {
-        everyone: status.everyone,
-        cluster: status.cluster,
-        transfers: status.transfers,
-        anonymous: status.anonymous ?? false,
-        [option]: value,
-      });
-      setStatus(saved);
-      toast.success(t("network.relaySaved"), t("network.relaySavedDetail"));
-    } catch (e) {
-      toast.fromError(t("network.relaySaveFailed"), e);
+      if (await machine.save()) toast.success(t("network.relaySaved"), t("network.relaySavedDetail"));
     } finally {
       setSaving(false);
     }
   }
 
-  const choices = (
-    <>
-      <RelayChoices value={status} status={status} disabled={saving} anonymousOffered={profile === "visitor"} onChange={(option, checked) => void save(option, checked)} t={t} />
-      {visitorRelays}
-      {directoryChoice}
-    </>
-  );
-  if (section) {
-    return section(
-      <div className="space-y-2">
-        {choices}
-        <p className="text-xs text-faint">{t("quickSetup.relayLive")}</p>
-      </div>,
-    );
-  }
   return (
-    <Panel>
-      <PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} />
-      <div className="px-5 py-4">{choices}</div>
-    </Panel>
+    <MachineNetworkChoices
+      machine={machine}
+      disabled={saving}
+      section={(content) => (
+        <Panel>
+          <PanelHeader title={t("network.relayTitle")} subtitle={t("network.relaySubtitle")} />
+          <div className="px-5 py-4">{content}</div>
+          <SaveBar dirty={machine.dirty} saving={saving} saveLabel={t("network.relaySave")} icon={<Save className="h-3.5 w-3.5" />} onSave={() => void save()} onDiscard={machine.discard} />
+        </Panel>
+      )}
+    />
   );
 }

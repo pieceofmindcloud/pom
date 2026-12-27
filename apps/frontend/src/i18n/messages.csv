@@ -2478,11 +2478,11 @@ network.description,Description,Descrição
 network.detached,Disconnected from network,Fora da rede
 network.directoryHost,Help other machines find public networks,Ajudar outras máquinas a encontrar redes públicas
 network.directoryHostHint,"Only an admin of a public network hosts; Automatic hosts while this machine is the principal of a public network the internet reaches. Below, what it serves while it hosts; serving the records or the list, it announces itself on the DHT so new machines find it.","Só um administrador de uma rede pública hospeda; Automático hospeda enquanto esta máquina é a principal de uma rede pública que a internet alcança. Abaixo, o que ela serve enquanto hospeda; servindo os registros ou a lista, ela se anuncia na DHT para que máquinas novas a encontrem."
-network.directoryHostOnNeedsPublic,"Only an admin of a public network hosts with On: make this network public first, or leave it on Automatic.","Só um administrador de uma rede pública hospeda com Ligado: torne esta rede pública antes, ou deixe em Automático."
 network.directoryHostMode.auto,Automatic,Automático
 network.directoryHostMode.off,Off,Desligado
 network.directoryHostMode.on,On,Ligado
-network.directoryHostSaved,The directory choice applies within a minute.,A escolha do diretório vale em até um minuto.
+network.directoryHostOnNeedsPublic,"Only an admin of a public network hosts with On: make this network public first, or leave it on Automatic.","Só um administrador de uma rede pública hospeda com Ligado: torne esta rede pública antes, ou deixe em Automático."
+network.directoryHostSaveFailed,Could not save the directory choice,Não foi possível salvar a escolha do diretório
 network.directoryHostState.hosting,Hosting the public directory,Hospedando o diretório público
 network.directoryHostState.needs_public_admin,Not hosting: only an admin of a public network hosts the directory,Não hospeda: só um administrador de uma rede pública hospeda o diretório
 network.directoryHostState.nothing_served,Not hosting: every part below is off,Não hospeda: todas as partes abaixo estão desligadas
@@ -2642,6 +2642,7 @@ network.relayEveryone,Relay for any network,Servir de relé para qualquer rede
 network.relayEveryoneHint,"Makes this machine a public relay: nodes of other networks may use it too. A public relay never carries file transfers.","Torna esta máquina um relé público: nós de outras redes também podem usá-la. Um relé público nunca transporta arquivos."
 network.relayEveryoneNeedsPublic,"Only an admin of a public network relays for every network: make this network public first.","Só um administrador de uma rede pública faz relay para todas as redes: torne esta rede pública antes."
 network.relayFixed,Set on the command line for this run,Definido na linha de comando nesta execução
+network.relaySave,Save relay options,Salvar opções de relé
 network.relaySaveFailed,Could not save the relay options,Não foi possível salvar as opções de relé
 network.relaySaved,Relay options saved,Opções de relé salvas
 network.relaySavedDetail,They apply now; no restart is needed.,"Valem a partir de agora, sem reiniciar."
@@ -3480,7 +3481,6 @@ quickSetup.published,Network published,Rede publicada
 quickSetup.publishedDetail,Other machines can now find it in the public directory.,Outras máquinas já podem encontrá-la no diretório público.
 quickSetup.recommended,Recommended,Recomendado
 quickSetup.relayFailedDetail,The network was saved; set the relay again in Network settings.,A rede foi salva; ajuste o relé de novo nas configurações da rede.
-quickSetup.relayLive,"Applied to this machine as soon as it changes, without the Save button.","Aplicado a esta máquina assim que muda, sem o botão Salvar."
 quickSetup.role.visitor,Use the network's models,Usam os modelos da rede
 quickSetup.role.worker,Hold and serve model slices,Guardam e servem fatias de modelos
 quickSetup.rulesHint,What members agree to when they join.,O que os membros aceitam ao entrar.

@@ -231,6 +231,31 @@ describe("NetworkSettings", () => {
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/settings", expect.objectContaining({ rules: "- Sem spam" })));
   });
 
+  it("holds this machine's relay choice for the form's one Save, sending only what changed", async () => {
+    queryMocks.node.data.profile = "admin";
+    queryMocks.node.data.authority_level = "primary";
+    queryMocks.networkInfo.data.can_edit = true;
+    vi.mocked(api.post).mockClear();
+    render(
+      <LocaleProvider initialLocale="pt-BR">
+        <NetworkSettings />
+      </LocaleProvider>,
+    );
+
+    const transfers = (await screen.findByTestId("relay-transfers")) as HTMLInputElement;
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+    fireEvent.click(transfers);
+    expect(transfers.checked).toBe(false);
+    expect(vi.mocked(api.post)).not.toHaveBeenCalled();
+    expect(screen.queryByText(/sem o botão Salvar/)).toBeNull();
+
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: "Salvar detalhes da rede" }));
+    await waitFor(() =>
+      expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/relay", expect.objectContaining({ transfers: false })),
+    );
+    expect(vi.mocked(api.post)).not.toHaveBeenCalledWith("/api/ui/network/settings", expect.anything());
+  });
+
   it("asks the quick setup's questions in its order, and only those that apply to the discovery", async () => {
     queryMocks.node.data.profile = "admin";
     queryMocks.node.data.authority_level = "primary";

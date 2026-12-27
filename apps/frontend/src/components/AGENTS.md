@@ -555,7 +555,7 @@ Per-file list:
   error is reported so the dialog can say the map is unavailable.
 - `RelayOptions.tsx` - also `DirectoryHostChoice` ("Help other machines find
   public networks", `useDirectoryHost`, `/api/ui/network/directory-host`):
-  Automatic / On / Off, saved live, locked while the command line fixed it,
+  Automatic / On / Off, held in the draft like the relay cards, locked while the command line fixed it,
   On locked with the reason while the node says `public_role: false` (a
   saved On stays drawn so it can be left),
   and under it three checkboxes for what a host serves (records, host list,
@@ -574,10 +574,15 @@ Per-file list:
   the badge, while the node says `public_role: false` (only an admin of a
   public network may relay for everyone; one already on can still be turned
   off); the quick setup passes `publicRole` from the listing it is about
-  to save, and suggests it only for a public network. `RelayOptions` saves each change at once with `POST`,
-  which the node applies live, inside a panel or, with `section`, inside the
-  caller's own section (Network settings); the quick setup uses
-  `RelayChoices` as a draft and saves it at the end. Nothing is drawn while
+  to save, and suggests it only for a public network. No click sends
+  anything: `useMachineNetwork` holds the relay and directory choices as a
+  draft (`dirty`, `save` posting only the part that changed - the directory
+  with only the changed `mode` or `services` -, a refused part kept in the
+  draft with its toast, `discard`), which the node applies live once saved.
+  `MachineNetworkChoices` draws it inside the caller's section (Network
+  settings, whose form `SaveBar` saves it after the network's settings);
+  `RelayOptions` is the same in a panel with its own `SaveBar`; the quick
+  setup uses `RelayChoices` as a draft and saves it at the end. Nothing is drawn while
   the report says `reachable: false` (`canRelay`): the NAT report has not confirmed
   a public address and none is configured, so behind a NAT the machine
   cannot relay for anyone and there is nothing to choose. An option the command line fixed for this run is

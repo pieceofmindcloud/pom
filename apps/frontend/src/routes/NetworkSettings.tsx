@@ -22,7 +22,7 @@ import { MachineIcon } from "../components/MachineIcon";
 import { Markdown } from "../components/Markdown";
 import { ADMISSION_LABELS, AccessFields, CONNECTIONS_LABELS, ConnectionsChoices, DiscoveryChoices, InfoFields, LISTING_LABELS, SetupSection } from "../components/NetworkQuickSetup";
 import { LanWindowControl } from "../components/LanWindowControl";
-import { RelayOptions } from "../components/RelayOptions";
+import { MachineNetworkChoices, RelayOptions, useMachineNetwork, type MachineNetwork } from "../components/RelayOptions";
 import { MeteringPanel } from "../components/MeteringPanel";
 import {
   Badge,
@@ -79,6 +79,9 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
 
   const [networkDraft, setNetworkDraft] = useState<NetworkSettingsData | null>(null);
   const [networkSaving, setNetworkSaving] = useState(false);
+  // This machine's relay and directory choices, the form's last question:
+  // a draft saved by the same Save as the network's settings.
+  const machine = useMachineNetwork(networkEditable);
   const [firewallBusy, setFirewallBusy] = useState(false);
 
   useEffect(() => {
@@ -86,16 +89,28 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
     setNetworkDraft(networkInfo.data.network);
   }, [networkDraft, networkEditable, networkInfo.data]);
 
+  /** The network's settings when they changed, then this machine's choices
+   * when they did; each refusal is told apart and leaves its part unsaved. */
   async function saveNetworkInfo() {
     if (!networkDraft) return;
     setNetworkSaving(true);
     try {
-      const saved = await api.post<NetworkInfoView>("/api/ui/network/settings", networkDraft);
-      setNetworkDraft(saved.network);
-      toast.success(t("network.infoSaved"), t("network.infoSavedDetail"));
-      invalidate();
-    } catch (e) {
-      toast.fromError(t("network.infoSaveFailed"), e);
+      const networkChanged = networkInfo.data == null || JSON.stringify(networkDraft) !== JSON.stringify(networkInfo.data.network);
+      let networkSaved = false;
+      if (networkChanged) {
+        try {
+          const saved = await api.post<NetworkInfoView>("/api/ui/network/settings", networkDraft);
+          setNetworkDraft(saved.network);
+          networkSaved = true;
+          invalidate();
+        } catch (e) {
+          toast.fromError(t("network.infoSaveFailed"), e);
+          return;
+        }
+      }
+      const machineSaved = machine.dirty ? await machine.save() : false;
+      if (networkSaved) toast.success(t("network.infoSaved"), t("network.infoSavedDetail"));
+      else if (machineSaved) toast.success(t("network.relaySaved"), t("network.relaySavedDetail"));
     } finally {
       setNetworkSaving(false);
     }
@@ -191,6 +206,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
             saving={networkSaving}
             forgetting={forgettingNetwork}
             onChange={setNetworkDraft}
+            machine={machine}
             onSave={() => void saveNetworkInfo()}
             // A machine's own network is inherent to it and cannot be left;
             // leaving is for a network it joined, and returns to its own.
@@ -482,10 +498,12 @@ function NetworkInfoPanel({
   saving,
   forgetting,
   onChange,
+  machine,
   onSave,
   onForgetNetwork,
   t,
 }: {
+  machine: MachineNetwork;
   info: NetworkInfoView | undefined;
   draft: NetworkSettingsData;
   editable: boolean;
@@ -504,7 +522,7 @@ function NetworkInfoPanel({
   const savedPrivate = info?.network.listing === "private";
   // The form is long (five or six questions): its only Save is the
   // `SaveBar`, which follows the screen's bottom while something changed.
-  const dirty = editable && info != null && JSON.stringify(draft) !== JSON.stringify(info.network);
+  const dirty = editable && ((info != null && JSON.stringify(draft) !== JSON.stringify(info.network)) || machine.dirty);
   return (
     <Panel>
       <PanelHeader
@@ -543,8 +561,8 @@ function NetworkInfoPanel({
               <div className="mt-4 min-w-0"><KeyValue label={t("network.geoLabel")}><Mono className="break-all">{draft.geo_label || t("network.notPublished")}</Mono></KeyValue></div>
             </SetupSection>
           )}
-          {/* This machine's own setting, applied as soon as it changes. */}
-          <RelayOptions section={(content) => <SetupSection step="relay" number={publicNetwork ? 6 : 5} t={t}>{content}</SetupSection>} />
+          {/* This machine's own setting, saved with the rest by the Save below. */}
+          <MachineNetworkChoices machine={machine} disabled={saving} section={(content) => <SetupSection step="relay" number={publicNetwork ? 6 : 5} t={t}>{content}</SetupSection>} />
         </div>
       ) : (
         <dl className="grid min-w-0 gap-x-6 gap-y-4 px-5 py-5 sm:grid-cols-2">
@@ -569,7 +587,10 @@ function NetworkInfoPanel({
         saveLabel={t("network.infoSave")}
         icon={<Save className="h-3.5 w-3.5" />}
         onSave={onSave}
-        onDiscard={info ? () => onChange(info.network) : undefined}
+        onDiscard={info ? () => {
+          onChange(info.network);
+          machine.discard();
+        } : undefined}
       />
     </Panel>
   );

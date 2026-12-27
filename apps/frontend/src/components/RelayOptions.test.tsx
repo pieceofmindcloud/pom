@@ -83,14 +83,18 @@ describe("RelayOptions", () => {
     expect(screen.getAllByText("iroh is off on this machine: it serves no relay of any kind")).toHaveLength(3);
   });
 
-  it("saves one option at a time and shows what the node answered", async () => {
+  it("holds a change until Save, then shows what the node answered", async () => {
     answer(base);
     vi.mocked(api.post).mockResolvedValue({ ...base, transfers: false });
     mount();
 
     const transfers = (await screen.findByTestId("relay-transfers")) as HTMLInputElement;
     expect(transfers.checked).toBe(true);
+    expect(screen.queryByTestId("save-bar")).toBeNull();
     fireEvent.click(transfers);
+    expect(transfers.checked).toBe(false);
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
 
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/api/ui/network/relay", {
@@ -141,6 +145,7 @@ describe("RelayOptions", () => {
 
     const anonymous = (await screen.findByTestId("relay-anonymous")) as HTMLInputElement;
     fireEvent.click(anonymous);
+    fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/api/ui/network/relay", {
         everyone: false,
@@ -169,8 +174,42 @@ describe("RelayOptions", () => {
     mount();
     expect((await screen.findByTestId("directory-host-state")).textContent).toBe("Not hosting the public directory");
     fireEvent.click(screen.getByTestId("directory-host-on"));
+    expect(screen.getByTestId("directory-host-on").getAttribute("aria-checked")).toBe("true");
+    expect(api.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { mode: "on" }));
+    expect(api.post).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByTestId("directory-host-state").textContent).toBe("Hosting the public directory"));
+  });
+
+  it("puts every choice back on Discard and sends nothing", async () => {
+    answer(base, directory);
+    mount();
+    fireEvent.click(await screen.findByTestId("relay-cluster"));
+    fireEvent.click(screen.getByTestId("directory-service-records"));
+    fireEvent.click(screen.getByTestId("directory-host-off"));
+    expect((screen.getByTestId("directory-service-records") as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect((screen.getByTestId("relay-cluster") as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByTestId("directory-service-records") as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId("directory-host-auto").getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  it("keeps a refused part in the draft and saves the other", async () => {
+    answer(base, directory);
+    vi.mocked(api.post).mockImplementation((url: string) =>
+      url.includes("directory-host") ? Promise.reject(new Error("refused")) : Promise.resolve({ ...base, transfers: false }),
+    );
+    mount();
+    fireEvent.click(await screen.findByTestId("relay-transfers"));
+    fireEvent.click(screen.getByTestId("directory-host-off"));
+    fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save relay options" })).toBeTruthy());
+    expect(screen.getByTestId("directory-host-off").getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByTestId("relay-transfers") as HTMLInputElement).checked).toBe(false);
   });
 
   it("does not offer On off an admin of a public network, but lets a saved On be left", async () => {
@@ -207,6 +246,7 @@ describe("RelayOptions", () => {
     const relay = (await screen.findByTestId("directory-service-pkarr_relay")) as HTMLInputElement;
     expect(relay.checked).toBe(true);
     fireEvent.click(relay);
+    fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
     await waitFor(() =>
       expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { services: { records: true, hosts: true, pkarr_relay: false } }),
     );

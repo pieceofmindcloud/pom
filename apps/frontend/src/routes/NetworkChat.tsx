@@ -8,6 +8,7 @@ import { admissionsApi, useAdmissions, type AdmissionRecord } from "../lib/admis
 import { downloadNetworkChatFile, postNetworkChat } from "../lib/api";
 import { isNearBottom } from "../lib/chatScroll";
 import { randomId } from "../lib/id";
+import { NetworkPicker } from "../components/NetworkPicker";
 import { useCluster, useMemberships, useNetworkChat, useNode } from "../lib/queries";
 import { markLobbyRead, markNetworkChatRead } from "../lib/networkChatUnread";
 import { useToast } from "../lib/toast";
@@ -492,21 +493,7 @@ export function NetworkChat() {
         className="!mb-0 shrink-0 border-b border-line bg-surface/75 px-3 py-3 sm:px-4"
       />
       {memberships.data && memberships.data.remote.length > 0 && (
-        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface/60 px-3 py-2 sm:px-4">
-          <label htmlFor="network-chat-network" className="text-xs text-muted">{t("networkChat.network")}</label>
-          <select
-            id="network-chat-network"
-            data-testid="network-chat-network"
-            value={networkId ?? ""}
-            onChange={(e) => chooseNetwork(e.target.value)}
-            className="h-7 rounded-md border border-line bg-raised px-2 text-xs text-fg"
-          >
-            <option value="">{memberships.data.own.name || t("memberships.ownNetwork")}</option>
-            {memberships.data.remote.map((m) => (
-              <option key={m.network_id} value={m.network_id}>{m.label}</option>
-            ))}
-          </select>
-        </div>
+        <NetworkPicker testId="network-chat-network" memberships={memberships.data.remote} value={networkId} onPick={(next) => chooseNetwork(next ?? "")} />
       )}
       {snapshot?.lobbyEnabled && !networkId && (
         <Tabs

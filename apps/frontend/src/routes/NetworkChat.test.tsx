@@ -102,11 +102,15 @@ describe("NetworkChat", () => {
     };
     mount("/network-chat?network_id=lab1");
     expect(await screen.findByText("Olá da rede")).toBeTruthy();
-    expect((screen.getByTestId("network-chat-network") as HTMLSelectElement).value).toBe("lab1");
+    expect(screen.getByTestId("network-chat-network-lab1").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("network-chat-network-own").getAttribute("aria-pressed")).toBe("false");
     expect(mocks.chatArgs.at(-1)?.[2]).toBe("lab1");
     fireEvent.change(screen.getByPlaceholderText("Escreva para a rede…"), { target: { value: "oi" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith(expect.anything(), "lab1"));
+
+    fireEvent.click(screen.getByTestId("network-chat-network-own"));
+    await waitFor(() => expect(mocks.chatArgs.at(-1)?.[2]).toBeNull());
   });
 
   it("draws no network choice without memberships", async () => {

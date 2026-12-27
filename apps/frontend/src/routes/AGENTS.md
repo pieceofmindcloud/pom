@@ -526,7 +526,8 @@ while the node does not answer.
   the id sent is `model@network`, and for such a model the Chat skips this
   network's head picker and coverage badges (they describe only this
   network). With memberships, the network Chat draws a
-  network choice (`?network_id=`, `useMemberships`); a membership's Chat has
+  network choice (`components/NetworkPicker.tsx`, the button row the
+  Dashboard and Deploy draw; `?network_id=`, `useMemberships`); a membership's Chat has
   the main room only and does not touch the menu's unread counter.
 - `NetworkChat.tsx` - drawn as the "Network Chat" tab of `PublicNetworks.tsx`
   (`?tab=chat`, a red unread count on the tab; `/network-chat` redirects

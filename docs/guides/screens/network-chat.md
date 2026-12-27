@@ -26,6 +26,8 @@ Chat traffic yields to inference: a message never slows a question being answere
 
 :::note Unread messages
 Network Chat is a tab of the Networks screen. The Networks menu entry, its dock icon and the tab count the messages you have not read (the lobby included, for an admin); opening the tab marks them as read.
+
+On a machine that joined other networks, a row of buttons under the header picks whose Chat you read, your own network first, each with the role you hold there, as on the Dashboard and the Deploy screen. Another network's Chat has the main room only.
 :::
 
 :::deep docs/subsystems/p2p-network.md

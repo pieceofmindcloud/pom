@@ -26,6 +26,8 @@ O tráfego do chat cede lugar à inferência: uma mensagem nunca atrasa uma perg
 
 :::note Mensagens não lidas
 O Network Chat é uma aba da tela Networks. A entrada Networks do menu, o ícone dela no dock e a aba contam as mensagens que você não leu (incluindo o lobby, para um admin); abrir a aba marca como lidas.
+
+Numa máquina que entrou em outras redes, uma fileira de botões abaixo do cabeçalho escolhe de qual rede é o Chat, a sua primeiro, cada uma com o papel que você tem nela, como no Dashboard e na tela de Deploy. O Chat de outra rede tem só a sala principal.
 :::
 
 :::deep docs/subsystems/p2p-network.md

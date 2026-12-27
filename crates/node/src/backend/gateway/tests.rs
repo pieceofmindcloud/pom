@@ -4536,7 +4536,7 @@ mod replicated_admin_logs_tests {
         let bench = state.network.profile();
         state.network.set_profile(crate::profile::NodeProfile::Admin);
         state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
-        state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
+        state.network.relay_gate().set_reachable(true);
         let response = accept_public_directory_record(State(state.clone()), None, Json(forged)).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
@@ -4643,7 +4643,7 @@ mod replicated_admin_logs_tests {
             let state = state.clone();
             async move {
                 state.network.set_profile(if on { crate::profile::NodeProfile::Admin } else { bench });
-                state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
+                state.network.relay_gate().set_reachable(true);
                 state.auth.write().await.network.listing = if on {
                     crate::config::NetworkListing::Public
                 } else {
@@ -4735,7 +4735,7 @@ mod replicated_admin_logs_tests {
         // A host hands the same record out: it was valid, only not served.
         state.network.set_profile(crate::profile::NodeProfile::Admin);
         state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
-        state.auth.write().await.directory_host = crate::config::DirectoryHostMode::On;
+        state.network.relay_gate().set_reachable(true);
         let response = public_directory_records(State(state.clone()), None).await.into_response();
         let body = testkit::body_of(response).await;
         assert_eq!(body["records"].as_array().unwrap().len(), 1, "{body}");

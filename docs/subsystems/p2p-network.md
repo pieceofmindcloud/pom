@@ -1109,11 +1109,12 @@ network outranks them once its lobby answers.
 
 **Directory hosts** (`backend/directory_hosts.rs`, spec
 `2026-12-13-directory-without-gossip-design.md`, phase 3) make the replica a
-role any machine takes on. `Config.directory_host` (`auto`, `on`, `off`;
-`--directory-host` / `POM_DIRECTORY_HOST` fixes it for a run) decides
-whether a machine *hosts*: syncs with other hosts, lists itself, and answers
-and takes other networks' records. A machine that does not host - `off`, or
-`auto`/`on` while their condition does not hold - serves nothing for other
+role any machine takes on. `Config.directory_host` (`on`, the default, or
+`off`; the `auto` of earlier releases reads as `on`; `--directory-host` /
+`POM_DIRECTORY_HOST` fixes it for a run) decides whether a machine *hosts*:
+syncs with other hosts, lists itself, and answers and takes other networks'
+records. A machine that does not host - `off`, or `on` while its condition
+does not hold - serves nothing for other
 networks: the records GET answers only its own network's record, and the
 records POST, the digest and the host list answer 403 `not_hosting` and the
 pkarr relay 404 (`directory_hosts::hosting` gates all of them). What a host
@@ -1129,10 +1130,11 @@ serving the list or the relay alone; absent, from a released host or a bare
 rendezvous address, it reads true), so a principal pushes only to hosts that
 take records and a sync asks only those for a digest; a host that answers
 only the list still counts as answering. It hosts with
-`on` while it is an admin of a public network (`directory_hosts::public_admin`; the
-route refuses `on` elsewhere with 403 `public_role_needs_public_admin` and
-the status reads `needs_public_admin`), or with `auto` while it is the
-principal of a public network the NAT report says the internet reaches.
+`on` while it is an admin of a public network (`directory_hosts::public_admin`,
+own or joined) the NAT report says the internet reaches, and starts or
+stops by itself as that changes; the status reads `needs_public_admin` or
+`unreachable` while it waits. Unreachable, a host would announce nothing
+and answer only who already knows its address, so it does not host.
 
 A host also serves a **pkarr relay** at `/api/public/pkarr/<z-base-32 key>`
 (`backend/pkarr_relays.rs`, pkarr's relay protocol): `PUT` takes a signed

@@ -531,27 +531,27 @@ pub struct ApiKey {
 }
 
 /// Whether a machine hosts the public directory (`Config.directory_host`).
+/// The `auto` of earlier releases is read as `on`, which took its place.
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum DirectoryHostMode {
-    /// Hosts on the principal of a public network the internet reaches.
+    /// Hosts whenever this machine is an admin of a public network the
+    /// internet reaches.
     #[default]
-    Auto,
-    /// Hosts whatever the network.
+    #[serde(alias = "auto")]
     On,
     /// Answers only its own network's record and takes none.
     Off,
 }
 
 impl DirectoryHostMode {
-    pub fn is_auto(&self) -> bool {
-        *self == Self::Auto
+    pub fn is_on(&self) -> bool {
+        *self == Self::On
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
-            "auto" => Some(Self::Auto),
-            "on" => Some(Self::On),
+            "on" | "auto" => Some(Self::On),
             "off" => Some(Self::Off),
             _ => None,
         }
@@ -678,7 +678,7 @@ pub struct Config {
     /// Whether this machine hosts the public directory for other networks
     /// (spec `2026-12-13-directory-without-gossip-design.md`, section 6):
     /// a property of the machine, it spends its bandwidth.
-    #[serde(default, skip_serializing_if = "DirectoryHostMode::is_auto")]
+    #[serde(default, skip_serializing_if = "DirectoryHostMode::is_on")]
     pub directory_host: DirectoryHostMode,
     /// Which parts of hosting this machine serves while it hosts.
     #[serde(default, skip_serializing_if = "DirectoryServices::is_all")]

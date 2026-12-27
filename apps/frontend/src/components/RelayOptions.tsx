@@ -14,7 +14,7 @@
  * serves (`DirectoryHostChoice`, `/api/ui/network/directory-host`), drawn
  * whether or not it is reachable.
  */
-import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network, Save } from "lucide-react";
+import { ArrowLeftRight, BookOpen, Check, EyeOff, Globe2, Network, Save, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { KeyValue, Panel, PanelHeader, SaveBar } from "./ui";
@@ -146,7 +146,9 @@ export function RelayChoices({ value, status, onChange, disabled = false, anonym
   );
 }
 
-export type DirectoryHostMode = "auto" | "on" | "off";
+/** `on` hosts wherever the machine can (an admin of a public network the
+ * internet reaches); an older node may still answer `auto`, the same thing. */
+export type DirectoryHostMode = "on" | "off" | "auto";
 
 /** The parts of hosting, each switched on its own. */
 export interface DirectoryServices {
@@ -172,18 +174,22 @@ export interface DirectoryHostStatus {
   /** Listed on the DHT rendezvous, where other machines find hosts. */
   announces: boolean;
   hosts_known: number;
-  /** An admin of a public network: the only machine `on` is saved for
-   * (network privacy spec, 6.2). Absent from an older node: read as allowed. */
+  /** An admin of a public network, the only machine that hosts (network
+   * privacy spec, 6.2). */
   public_role?: boolean;
 }
-
-const DIRECTORY_MODES: DirectoryHostMode[] = ["auto", "on", "off"];
 
 /**
  * "Help other machines find public networks": whether this machine hosts the
  * public directory (spec 2026-12-13, section 6), read from the node. Draws
  * nothing when the node does not answer.
  */
+/** An older node's `auto` is the `on` that replaced it. */
+function sameAsOn(status: DirectoryHostStatus): DirectoryHostStatus {
+  const on = (mode: DirectoryHostMode): DirectoryHostMode => (mode === "auto" ? "on" : mode);
+  return { ...status, mode: on(status.mode), effective: on(status.effective) };
+}
+
 export function useDirectoryHost(enabled = true) {
   const [status, setStatus] = useState<DirectoryHostStatus | null>(null);
   useEffect(() => {
@@ -192,7 +198,7 @@ export function useDirectoryHost(enabled = true) {
     void api
       .get<DirectoryHostStatus>("/api/ui/network/directory-host")
       .then((loaded) => {
-        if (!cancelled) setStatus(loaded);
+        if (!cancelled) setStatus(sameAsOn(loaded));
       })
       // Without an answer there is nothing true to show.
       .catch(() => undefined);
@@ -247,12 +253,12 @@ export function useMachineNetwork(enabled = true) {
     }
     if ((modeChanged || servicesChanged) && directoryDraft) {
       try {
-        setDirectoryStatus(
+        setDirectoryStatus(sameAsOn(
           await api.post<DirectoryHostStatus>("/api/ui/network/directory-host", {
             ...(modeChanged ? { mode: directoryDraft.mode } : {}),
             ...(servicesChanged ? { services: directoryDraft.services } : {}),
           }),
-        );
+        ));
         setDirectoryDraft(null);
       } catch (e) {
         toast.fromError(t("network.directoryHostSaveFailed"), e);
@@ -291,45 +297,40 @@ export function DirectoryHostChoice({ status, value, onChange, disabled = false 
   disabled?: boolean;
 }) {
   const { t } = useI18n();
-  const shown = status.fixed ? status.effective : value.mode;
+  const on = (status.fixed ? status.effective : value.mode) !== "off";
   const locked = disabled || status.fixed;
-  // `on` is a public role: the node refuses it elsewhere, so it is not offered.
-  // One already saved stays drawn so it can be left, and picked back.
-  const onRefused = status.public_role === false && status.mode !== "on";
+  // Why this machine cannot host now, whatever the switch says: the parts
+  // wait, locked, and come alive by themselves once it can.
+  const cannot = status.state === "needs_public_admin" || status.state === "unreachable" ? status.state : null;
   return (
     <div className="space-y-2 rounded-lg border border-line px-3 py-3" data-testid="directory-host">
-      <div className="flex items-start gap-3">
+      {/* `relative` holds the hidden input inside its card (see the parts below). */}
+      <label className={`relative flex items-start gap-3 ${locked ? "" : "cursor-pointer"}`}>
+        <input
+          type="checkbox"
+          className="sr-only"
+          data-testid="directory-host-switch"
+          checked={on}
+          disabled={locked}
+          onChange={(event) => onChange({ mode: event.target.checked ? "on" : "off" })}
+        />
         <span className={`mt-0.5 shrink-0 ${status.state === "hosting" ? "text-iris" : "text-faint"}`}><BookOpen className="h-5 w-5" /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-medium text-fg">{t("network.directoryHost")}</span>
           <span className="mt-0.5 block text-xs leading-relaxed text-muted">{status.fixed ? t("network.relayFixed") : t("network.directoryHostHint")}</span>
         </span>
-      </div>
-      <div className="flex flex-wrap gap-1.5 sm:ml-8" role="radiogroup" aria-label={t("network.directoryHost")}>
-        {DIRECTORY_MODES.map((mode) => {
-          const refused = mode === "on" && onRefused;
-          return (
-            <button
-              key={mode}
-              type="button"
-              role="radio"
-              aria-checked={shown === mode}
-              data-testid={`directory-host-${mode}`}
-              disabled={locked || refused}
-              title={refused ? t("network.directoryHostOnNeedsPublic") : undefined}
-              onClick={() => onChange({ mode })}
-              className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked || refused ? "opacity-60" : "hover:border-line-strong"}`}
-            >
-              {t(`network.directoryHostMode.${mode}`)}
-            </button>
-          );
-        })}
-      </div>
+        <span className={`mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? "border-iris bg-iris text-white" : "border-line"} ${locked ? "opacity-60" : ""}`}>{on && <Check className="h-3 w-3" />}</span>
+      </label>
+      {on && cannot && (
+        <p className="flex items-start gap-2 text-xs text-amber sm:ml-8" data-testid="directory-host-cannot">
+          <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />{t(`network.directoryHostCannot.${cannot}`)}
+        </p>
+      )}
       <div className="space-y-1.5 sm:ml-8" data-testid="directory-services">
         {DIRECTORY_SERVICES.map((service) => {
           const checked = value.services[service];
-          // Off hosts nothing, so there is nothing to pick.
-          const off = disabled || shown === "off";
+          // Nothing to pick while it hosts nothing: off, or unable to.
+          const off = disabled || !on || cannot !== null;
           return (
             // `relative` holds the hidden input inside its card: placed higher up
             // the page, focusing it on a click scrolled the window off its content.

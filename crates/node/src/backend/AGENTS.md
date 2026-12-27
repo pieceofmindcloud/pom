@@ -786,7 +786,9 @@ boundary.
   (`CACHE_CAP`, `CACHE_TTL`) and a per-IP token bucket
   (`utils/rate_budget.rs`); closed off a host.
 - `directory_hosts.rs` - public directory hosts (directory spec 2026-12-13,
-  phase 3): the `directory_host` choice and its `--directory-host` override,
+  phase 3): the `directory_host` choice (`on` by default, hosting while an
+  admin of a public network the internet reaches, or `off`; an earlier
+  `auto` reads as `on`) and its `--directory-host` override,
   the Mainline DHT rendezvous, the known hosts, the digest sync, the push of
   a principal's record, and `/api/public/directory/{digest,hosts}` plus
   `/api/ui/network/directory-host`. `hosting` is whether the machine hosts

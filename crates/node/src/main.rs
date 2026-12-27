@@ -486,9 +486,10 @@ struct Args {
     #[arg(long)]
     no_iroh: bool,
 
-    /// Whether this machine hosts the public directory for this run:
-    /// `auto`, `on` or `off` (spec 2026-12-13, section 6). The screen shows
-    /// it locked; without it the saved `directory_host` applies.
+    /// Whether this machine hosts the public directory for this run: `on`
+    /// (where it can) or `off` (spec 2026-12-13, section 6); `auto`, from
+    /// earlier releases, is read as `on`. The screen shows it locked;
+    /// without it the saved `directory_host` applies.
     #[arg(long, value_parser = ["auto", "on", "off"])]
     directory_host: Option<String>,
 

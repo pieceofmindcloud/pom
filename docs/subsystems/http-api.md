@@ -78,10 +78,12 @@ last):
   `GET/POST /api/ui/network/directory-host` (`LocalOnly`) read and save that
   choice: `{mode, effective, fixed, services: {records, hosts, pkarr_relay},
   state: hosting|not_hosting|unreachable|needs_public_admin|nothing_served,
-  announces, hosts_known, public_role}`, `POST {mode?, services?}` (either
-  or both; the command line fixes only the mode); `on` off an admin of a
-  public network is 403 `public_role_needs_public_admin`, and `public_role`
-  says whether this machine is one, so the screen does not offer it. A host entry also carries
+  announces, hosts_known, public_role}`, `mode` `on` (the default) or
+  `off` (an older node may answer `auto`, read as `on`), `POST {mode?,
+  services?}` (either or both; the command line fixes only the mode).
+  `on` is saved anywhere and hosts only while this machine is an admin of
+  a public network the internet reaches; `state` says why it waits
+  (`needs_public_admin`, `unreachable`) and `public_role` whether it is one. A host entry also carries
   `pkarr_relays` (the host's relay URLs, only while its DHT answers and it has
   a public IPv6 address).
 - **pkarr relay** (`backend/pkarr_relays.rs`, public, body limit 2 KiB):

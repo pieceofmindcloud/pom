@@ -555,13 +555,14 @@ Per-file list:
   error is reported so the dialog can say the map is unavailable.
 - `RelayOptions.tsx` - also `DirectoryHostChoice` ("Help other machines find
   public networks", `useDirectoryHost`, `/api/ui/network/directory-host`):
-  Automatic / On / Off, held in the draft like the relay cards, locked while the command line fixed it,
-  On locked with the reason while the node says `public_role: false` (a
-  saved On stays drawn so it can be left),
-  and under it three checkboxes for what a host serves (records, host list,
-  pkarr relay; `services`, posted alone, locked while Off),
-  its state `needs_public_admin` when On is chosen off a public network's admin
-  and `nothing_served` with every part off,
+  one switch in the card's header (`directory-host-switch`, on by default,
+  an older node's `auto` read as on by `sameAsOn`), held in the draft like
+  the relay cards, locked while the command line fixed it, and under it
+  three checkboxes for what a host serves (records, host list, pkarr relay;
+  `services`, posted alone), locked while off and while the machine cannot
+  host, whose reason (`directory-host-cannot`: `needs_public_admin`,
+  `unreachable`) shows in amber under the switch;
+  its state `nothing_served` with every part off,
   drawn under the relay cards and, behind a NAT, alone in the panel.
 - A card that hides its checkbox (`sr-only`: the relay cards, the hosting
   parts, My Machine's transport card) is `relative`: placed higher up the

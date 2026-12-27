@@ -14,13 +14,13 @@
 //! replicas' are.
 //!
 //! Whether this machine hosts is its operator's choice
-//! (`Config.directory_host`, `--directory-host`): `on` hosts on an admin of
-//! a public network and `auto` (the default) on the principal of a public
-//! network the internet reaches. What a host serves is a second choice, each
-//! part on its own (`Config.directory_services`, `Service`): the records,
-//! the host list and the pkarr relay. A machine that does not host - `off`,
-//! the other two when their condition does not hold, or every part switched
-//! off - answers only its own network's record and takes none, and a host
+//! (`Config.directory_host`, `--directory-host`): `on` (the default) hosts
+//! whenever this machine is an admin of a public network the internet
+//! reaches, and stops by itself while that does not hold. What a host serves
+//! is a second choice, each part on its own (`Config.directory_services`,
+//! `Service`): the records, the host list and the pkarr relay. A machine
+//! that does not host - `off`, `on` while its condition does not hold, or
+//! every part switched off - answers only its own network's record and takes none, and a host
 //! serves none of the parts switched off. Only a host serving the records or
 //! the host list, reached from the internet over IPv4, announces on the
 //! rendezvous.
@@ -100,18 +100,12 @@ pub(crate) async fn public_admin(state: &GatewayState) -> bool {
 }
 
 /// Whether the mode's condition holds: `on` on an admin of a public
-/// network, or `auto` on the principal of a public network the internet
-/// reaches.
+/// network the internet reaches. Unreachable, a host would announce nothing
+/// and only answer who already knows its address.
 async fn mode_allows(state: &GatewayState) -> bool {
     match mode_of(state).await.0 {
         DirectoryHostMode::Off => false,
-        DirectoryHostMode::On => public_admin(state).await,
-        DirectoryHostMode::Auto => {
-            reachable(state)
-                && state.network.is_principal()
-                && state.auth.read().await.network.listing
-                    == crate::config::NetworkListing::Public
-        }
+        DirectoryHostMode::On => reachable(state) && public_admin(state).await,
     }
 }
 
@@ -1093,13 +1087,14 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
     let hosting = hosting(state).await;
     let services = services_of(state).await;
     let public_role = public_admin(state).await;
+    let on = effective == DirectoryHostMode::On;
     let words = if hosting {
         "hosting"
-    } else if effective != DirectoryHostMode::Off && !services.any() {
+    } else if on && !services.any() {
         "nothing_served"
-    } else if effective == DirectoryHostMode::On && !public_role {
+    } else if on && !public_role {
         "needs_public_admin"
-    } else if effective != DirectoryHostMode::Off && !reachable(state) {
+    } else if on && !reachable(state) {
         "unreachable"
     } else {
         "not_hosting"
@@ -1112,7 +1107,6 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
         "state": words,
         "announces": announces(state).await,
         "hosts_known": known_count(),
-        // `on` is saved only here (the save route's 403 otherwise).
         "public_role": public_role,
     })
 }
@@ -1134,16 +1128,6 @@ pub(crate) async fn save_directory_host(
     State(state): State<GatewayState>,
     Json(req): Json<SaveDirectoryHost>,
 ) -> Response {
-    if req.mode == Some(DirectoryHostMode::On) && !public_admin(&state).await {
-        return (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "error": "public_role_needs_public_admin",
-                "message": "only an admin of a public network hosts the public directory",
-            })),
-        )
-            .into_response();
-    }
     {
         let mut cfg = state.auth.write().await;
         let previous = (cfg.directory_host, cfg.directory_services);
@@ -1310,7 +1294,7 @@ mod tests {
         #[tokio::test]
         async fn only_a_host_answers_the_digest_and_the_host_list() {
             let state = testkit::state_with("host", vec![]).await;
-            for mode in [DirectoryHostMode::Auto, DirectoryHostMode::On, DirectoryHostMode::Off] {
+            for mode in [DirectoryHostMode::On, DirectoryHostMode::Off] {
                 state.auth.write().await.directory_host = mode;
                 let closed = directory_digest(State(state.clone())).await;
                 assert_eq!(testkit::body_of(closed).await["reason"], "not_hosting", "{mode:?}");
@@ -1319,6 +1303,7 @@ mod tests {
             }
             state.network.set_profile(crate::profile::NodeProfile::Admin);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+            state.network.relay_gate().set_reachable(true);
             state.auth.write().await.directory_host = DirectoryHostMode::On;
             assert_eq!(directory_digest(State(state.clone())).await.status(), StatusCode::OK);
             assert_eq!(directory_hosts(State(state.clone())).await.status(), StatusCode::OK);
@@ -1333,7 +1318,7 @@ mod tests {
             let state = testkit::state_with("host", vec![]).await;
             state.network.set_profile(crate::profile::NodeProfile::Admin);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
-            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            state.network.relay_gate().set_reachable(true);
             let only = |records, hosts, pkarr_relay| DirectoryServices { records, hosts, pkarr_relay };
 
             state.auth.write().await.directory_services = only(false, true, true);
@@ -1376,27 +1361,37 @@ mod tests {
             assert!(old.records);
         }
 
-        /// `on` is a public role: refused on a machine that is not an admin
-        /// of a public network, and a fixed `on` there does not host
-        /// (network privacy spec, 6.2).
+        /// Hosting is a public role: `on` off an admin of a public network
+        /// is saved but does not host, and says why (network privacy spec,
+        /// 6.2); it hosts by itself once the network goes public.
         #[tokio::test]
-        async fn hosting_is_refused_off_an_admin_of_a_public_network() {
+        async fn on_hosts_only_on_an_admin_of_a_public_network() {
             let state = testkit::state_with("host", vec![]).await;
             state.network.set_profile(crate::profile::NodeProfile::Admin);
+            state.network.relay_gate().set_reachable(true);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
-            let refused = save_directory_host(
+            let saved = save_directory_host(
                 crate::auth::ConnectionAuth,
                 State(state.clone()),
                 Json(SaveDirectoryHost { mode: Some(DirectoryHostMode::On), services: None }),
             )
             .await;
-            assert_eq!(refused.status(), StatusCode::FORBIDDEN);
-            assert_eq!(testkit::body_of(refused).await["error"], "public_role_needs_public_admin");
-            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            assert_eq!(saved.status(), StatusCode::OK);
             assert!(!hosting(&state).await);
             let view = testkit::body_of(get_directory_host(crate::auth::ConnectionAuth, State(state.clone())).await).await;
             assert_eq!(view["state"], "needs_public_admin");
             assert_eq!(view["public_role"], false);
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
+            assert!(hosting(&state).await);
+        }
+
+        /// The `auto` an earlier release saved, and the flag's, read as `on`.
+        #[test]
+        fn an_earlier_auto_reads_as_on() {
+            let mode: DirectoryHostMode = serde_json::from_value(json!("auto")).unwrap();
+            assert_eq!(mode, DirectoryHostMode::On);
+            assert_eq!(DirectoryHostMode::parse("auto"), Some(DirectoryHostMode::On));
+            assert_eq!(serde_json::to_value(DirectoryHostMode::On).unwrap(), "on");
         }
 
         /// A proof outlives a restart: saved in `pom.db`, taken back while
@@ -1423,18 +1418,18 @@ mod tests {
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
             let auth = crate::auth::ConnectionAuth;
             let view = testkit::body_of(get_directory_host(auth, State(state.clone())).await).await;
-            assert_eq!(view["mode"], "auto");
-            assert_eq!(view["state"], "unreachable", "auto, and the internet does not reach the test kit");
+            assert_eq!(view["mode"], "on");
+            assert_eq!(view["state"], "unreachable", "the internet does not reach the test kit");
             let saved = save_directory_host(
                 crate::auth::ConnectionAuth,
                 State(state.clone()),
-                Json(SaveDirectoryHost { mode: Some(DirectoryHostMode::On), services: None }),
+                Json(SaveDirectoryHost { mode: Some(DirectoryHostMode::Off), services: None }),
             )
             .await;
             let saved = testkit::body_of(saved).await;
-            assert_eq!(saved["mode"], "on");
-            assert_eq!(saved["state"], "hosting");
-            assert_eq!(saved["announces"], false, "not reachable: hosts for the LAN only");
+            assert_eq!(saved["mode"], "off");
+            assert_eq!(saved["state"], "not_hosting");
+            assert_eq!(saved["announces"], false);
         }
 
         /// A principal the internet reaches only over IPv6 hosts the

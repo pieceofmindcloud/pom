@@ -26,8 +26,8 @@ vi.mock("../lib/toast", () => ({
 }));
 
 const directory: DirectoryHostStatus = {
-  mode: "auto",
-  effective: "auto",
+  mode: "off",
+  effective: "off",
   fixed: false,
   services: { records: true, hosts: true, pkarr_relay: true },
   state: "not_hosting",
@@ -173,8 +173,10 @@ describe("RelayOptions", () => {
     vi.mocked(api.post).mockResolvedValue({ ...directory, mode: "on", effective: "on", state: "hosting" });
     mount();
     expect((await screen.findByTestId("directory-host-state")).textContent).toBe("Not hosting the public directory");
-    fireEvent.click(screen.getByTestId("directory-host-on"));
-    expect(screen.getByTestId("directory-host-on").getAttribute("aria-checked")).toBe("true");
+    const toggle = screen.getByTestId("directory-host-switch") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
     expect(api.post).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith("/api/ui/network/directory-host", { mode: "on" }));
@@ -183,16 +185,16 @@ describe("RelayOptions", () => {
   });
 
   it("puts every choice back on Discard and sends nothing", async () => {
-    answer(base, directory);
+    answer(base, { ...directory, mode: "on", effective: "on", state: "hosting" });
     mount();
     fireEvent.click(await screen.findByTestId("relay-cluster"));
     fireEvent.click(screen.getByTestId("directory-service-records"));
-    fireEvent.click(screen.getByTestId("directory-host-off"));
+    fireEvent.click(screen.getByTestId("directory-host-switch"));
     expect((screen.getByTestId("directory-service-records") as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect((screen.getByTestId("relay-cluster") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId("directory-service-records") as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByTestId("directory-host-auto").getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByTestId("directory-host-switch") as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByTestId("save-bar")).toBeNull();
     expect(api.post).not.toHaveBeenCalled();
   });
@@ -204,28 +206,39 @@ describe("RelayOptions", () => {
     );
     mount();
     fireEvent.click(await screen.findByTestId("relay-transfers"));
-    fireEvent.click(screen.getByTestId("directory-host-off"));
+    fireEvent.click(screen.getByTestId("directory-host-switch"));
     fireEvent.click(screen.getByRole("button", { name: "Save relay options" }));
     await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save relay options" })).toBeTruthy());
-    expect(screen.getByTestId("directory-host-off").getAttribute("aria-checked")).toBe("true");
+    expect((screen.getByTestId("directory-host-switch") as HTMLInputElement).checked).toBe(true);
     expect((screen.getByTestId("relay-transfers") as HTMLInputElement).checked).toBe(false);
   });
 
-  it("does not offer On off an admin of a public network, but lets a saved On be left", async () => {
-    answer(base, { ...directory, public_role: false });
-    mount();
-    const on = (await screen.findByTestId("directory-host-on")) as HTMLButtonElement;
-    expect(on.disabled).toBe(true);
-    expect(on.title).toContain("public network");
-    expect((screen.getByTestId("directory-host-off") as HTMLButtonElement).disabled).toBe(false);
-
-    cleanup();
+  it("locks the parts with the reason while the machine cannot host, the switch still free", async () => {
     answer(base, { ...directory, mode: "on", effective: "on", state: "needs_public_admin", public_role: false });
     mount();
-    const saved = (await screen.findByTestId("directory-host-on")) as HTMLButtonElement;
-    expect(saved.getAttribute("aria-checked")).toBe("true");
-    expect(saved.disabled).toBe(false);
+    expect((await screen.findByTestId("directory-host-cannot")).textContent).toContain("only an admin of a public network");
+    expect((screen.getByTestId("directory-service-records") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByTestId("directory-host-switch") as HTMLInputElement).disabled).toBe(false);
+
+    cleanup();
+    answer(base, { ...directory, mode: "on", effective: "on", state: "unreachable", public_role: true });
+    mount();
+    expect((await screen.findByTestId("directory-host-cannot")).textContent).toContain("internet does not reach");
+
+    // Off says nothing about why: there is nothing waiting.
+    cleanup();
+    answer(base, { ...directory, state: "not_hosting", public_role: false });
+    mount();
+    await screen.findByTestId("directory-host-switch");
+    expect(screen.queryByTestId("directory-host-cannot")).toBeNull();
+  });
+
+  it("reads an older node's Automatic as on, with nothing to save", async () => {
+    answer(base, { ...directory, mode: "auto", effective: "auto", state: "unreachable" });
+    mount();
+    expect(((await screen.findByTestId("directory-host-switch")) as HTMLInputElement).checked).toBe(true);
+    expect(screen.queryByTestId("save-bar")).toBeNull();
   });
 
   it("keeps each hidden checkbox inside its card, so focusing it scrolls nothing", async () => {
@@ -254,10 +267,10 @@ describe("RelayOptions", () => {
   });
 
   it("shows the directory choice behind a NAT, locked when the command line fixed it", async () => {
-    answer({ ...base, reachable: false, serving: false }, { ...directory, mode: "auto", effective: "off", fixed: true });
+    answer({ ...base, reachable: false, serving: false }, { ...directory, mode: "on", effective: "off", fixed: true });
     mount();
-    const off = (await screen.findByTestId("directory-host-off")) as HTMLButtonElement;
-    expect(off.getAttribute("aria-checked")).toBe("true");
+    const off = (await screen.findByTestId("directory-host-switch")) as HTMLInputElement;
+    expect(off.checked).toBe(false);
     expect(off.disabled).toBe(true);
     expect(screen.queryByTestId("relay-choices")).toBeNull();
   });

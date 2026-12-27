@@ -91,8 +91,9 @@ are either workers or visitors.
   the principal lets workers too (`NetworkSettings.worker_relays`), so a
   worker does not see who talks to whom. The public roles - relaying for
   everyone, hosting the public directory and its pkarr relay - are honoured
-  only on an admin of a public network, and their routes refuse them
-  elsewhere (403 `public_role_needs_public_admin`).
+  only on an admin of a public network: the relay route refuses relaying for
+  everyone elsewhere (403 `public_role_needs_public_admin`), and hosting,
+  on by default, waits until the machine is one.
 - A visitor may relay for its network anonymously (`relay.anonymous`, off by
   default): it admits anyone with an admin-signed relay pass for its URL
   (`crate::relay_pass`). An admin signs passes only for a relay URL on a

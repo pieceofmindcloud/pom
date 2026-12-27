@@ -1278,6 +1278,7 @@ mod policy_tests {
         assert_eq!(scope_of("/api/ui/chat-key"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/connection"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/node-names"), RouteScope::LocalOnly);
+        assert_eq!(scope_of("/api/ui/networks/directory-reach"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/quota/reset"), RouteScope::LocalOnly);
         assert_eq!(
             scope_of("/api/internal/api-keys/validate"),

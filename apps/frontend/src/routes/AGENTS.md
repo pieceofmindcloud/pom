@@ -64,7 +64,11 @@ Per-file list:
   table): it paints from there at once, then `refreshLive` asks
   `/api/public/networks` (which records what it finds) and reads the page
   again. A row the live listing did not return shows "Not seen now - last
-  seen ..." (`network-cached-<fingerprint>`). There is no page title:
+  seen ..." (`network-cached-<fingerprint>`). After each live listing the screen reads
+  `GET /api/ui/networks/directory-reach`; when it reached no directory host
+  or relay (`reached: false`) an amber notice (`directory-unreachable`) says
+  the list holds only the networks already known and to check internet
+  access and firewalls. There is no page title:
   the tab row (`Tabs` with `actions`) is the header, with Add network, Quick
   setup and Refresh on its right while the list is shown. The table has six
   columns: name, place, reach with latency below, nodes with VRAM below, the

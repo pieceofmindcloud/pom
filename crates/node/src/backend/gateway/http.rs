@@ -1475,9 +1475,17 @@ pub(super) async fn public_networks(
     let relay_keys = directory_relay_keys(&state).await;
     let (mut networks, from_relays) = tokio::join!(
         collect_public_networks(&state, &query),
-        futures::future::join_all(relay_keys.iter().map(|key| relay_directory(key))),
+        futures::future::join_all(relay_keys.iter().map(|key| relay_directory_answer(key))),
     );
-    for network in from_relays.into_iter().flatten() {
+    // Whether any directory answered, for the screen's warning
+    // (`directory_hosts::note_listing`).
+    let relays = crate::directory_hosts::Reach {
+        asked: from_relays.len(),
+        answered: from_relays.iter().filter(|answer| answer.is_some()).count(),
+        at: chrono::Utc::now().timestamp(),
+    };
+    crate::directory_hosts::note_listing(&state, relays).await;
+    for network in from_relays.into_iter().flatten().flatten() {
         if matches_geo_label(&network.geo_label, &query) {
             add_or_upgrade(&mut networks, network);
         }
@@ -1523,8 +1531,14 @@ pub(crate) fn resolve_places(networks: &mut [PublicNetworkView]) {
 /// own trust document. A relay that is still filling its board is asked once
 /// more; one that does not answer contributes nothing.
 pub(crate) async fn relay_directory(key: &str) -> Vec<PublicNetworkView> {
+    relay_directory_answer(key).await.unwrap_or_default()
+}
+
+/// [`relay_directory`], with `None` when the relay did not answer at all
+/// (an answer with no network is `Some` of an empty list).
+pub(crate) async fn relay_directory_answer(key: &str) -> Option<Vec<PublicNetworkView>> {
     let Ok(client) = crate::network_lobby::client().await else {
-        return Vec::new();
+        return None;
     };
     let mut response = match client
         .request(key, crate::network_lobby::LobbyRequest::Directory)
@@ -1533,7 +1547,7 @@ pub(crate) async fn relay_directory(key: &str) -> Vec<PublicNetworkView> {
         Ok(response) => response,
         Err(error) => {
             debug!("lobby: relay {key} did not answer the directory: {error:#}");
-            return Vec::new();
+            return None;
         }
     };
     if response.accepted && response.pending {
@@ -1545,12 +1559,14 @@ pub(crate) async fn relay_directory(key: &str) -> Vec<PublicNetworkView> {
             response = again;
         }
     }
-    response
-        .networks
-        .into_iter()
-        .take(crate::network_lobby::LobbyLimits::DIRECTORY_NETWORKS)
-        .filter_map(validated_listed_network)
-        .collect()
+    Some(
+        response
+            .networks
+            .into_iter()
+            .take(crate::network_lobby::LobbyLimits::DIRECTORY_NETWORKS)
+            .filter_map(validated_listed_network)
+            .collect(),
+    )
 }
 
 /// The relay keys this node asks for the networks they know: the built-in and

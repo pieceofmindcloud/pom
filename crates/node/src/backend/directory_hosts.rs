@@ -898,10 +898,76 @@ pub(crate) async fn sync_round(state: &GatewayState, count: usize) {
         let own = own_entry(state).await;
         discover_on_rendezvous(state.gateway_port, own.as_ref().map(|e| e.addrs.as_slice()).unwrap_or(&[])).await;
     }
+    let mut round = Reach::default();
     for host in candidates(count) {
         let ok = sync_with(state, &host).await;
         mark(&host.id(), ok);
+        round.asked += 1;
+        round.answered += usize::from(ok);
     }
+    round.at = now_secs();
+    *host_round().lock().expect("reach lock") = Some(round);
+}
+
+// ── Whether a listing reached a directory ────────────────────────────────────
+
+/// How many directory sources one round asked and how many answered.
+#[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
+pub(crate) struct Reach {
+    pub asked: usize,
+    pub answered: usize,
+    /// Unix seconds.
+    pub at: i64,
+}
+
+/// What the last listing of public networks reached
+/// (`GET /api/ui/networks/directory-reach`): the directory hosts' last round
+/// (`sync_round`, at most once a minute on a machine that is not a host)
+/// and the directory relays the listing asked over the lobby. `reached` is
+/// false when nothing answered and this machine is no host itself: the list
+/// then holds only what it already knew, and a fresh machine's is empty.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+pub(crate) struct ListingReach {
+    pub checked_at: i64,
+    pub reached: bool,
+    pub hosting: bool,
+    /// `None` before the first round of the hosts.
+    pub hosts: Option<Reach>,
+    pub relays: Reach,
+}
+
+fn host_round() -> &'static Mutex<Option<Reach>> {
+    static ROUND: Mutex<Option<Reach>> = Mutex::new(None);
+    &ROUND
+}
+
+fn listing_reach() -> &'static Mutex<Option<ListingReach>> {
+    static LAST: Mutex<Option<ListingReach>> = Mutex::new(None);
+    &LAST
+}
+
+/// Records what a listing reached, given the directory relays it asked.
+pub(crate) async fn note_listing(state: &GatewayState, relays: Reach) -> ListingReach {
+    let hosting = hosting(state).await;
+    let hosts = *host_round().lock().expect("reach lock");
+    let reach = ListingReach {
+        checked_at: now_secs(),
+        reached: hosting
+            || relays.answered > 0
+            || hosts.is_some_and(|round| round.answered > 0),
+        hosting,
+        hosts,
+        relays,
+    };
+    *listing_reach().lock().expect("reach lock") = Some(reach);
+    reach
+}
+
+/// `GET /api/ui/networks/directory-reach` - `{reach}`, `null` before the
+/// first listing.
+pub(crate) async fn directory_reach(_auth: crate::auth::ConnectionAuth) -> Response {
+    let reach = *listing_reach().lock().expect("reach lock");
+    Json(json!({ "reach": reach })).into_response()
 }
 
 /// What a listing asks of the hosts on a machine that is not one: one round
@@ -1409,6 +1475,33 @@ mod tests {
             assert_eq!(view["public_role"], false);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
             assert!(hosting(&state).await);
+        }
+
+        /// A listing that reached no directory says so, so the screen can
+        /// warn that its list holds only what this machine already knew; a
+        /// directory relay that answered, or being a host, is reaching one.
+        #[tokio::test]
+        async fn a_listing_says_whether_it_reached_a_directory() {
+            let state = testkit::state_with("lonely", vec![]).await;
+            state.auth.write().await.directory_host = DirectoryHostMode::Off;
+            let nobody = Reach { asked: 2, answered: 0, at: now_secs() };
+            let host_round_answered = (*host_round().lock().unwrap()).is_some_and(|r| r.answered > 0);
+            let reach = note_listing(&state, nobody).await;
+            assert!(!reach.hosting);
+            assert_eq!(reach.reached, host_round_answered, "{reach:?}");
+            assert_eq!(reach.relays, nobody);
+
+            let answered = note_listing(&state, Reach { answered: 1, ..nobody }).await;
+            assert!(answered.reached);
+
+            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            state.network.relay_gate().set_public_roles(true);
+            state.network.relay_gate().set_reachable(true);
+            let host = note_listing(&state, nobody).await;
+            assert!(host.hosting && host.reached, "a host is a directory itself");
+
+            let view = testkit::body_of(directory_reach(crate::auth::ConnectionAuth).await).await;
+            assert!(view["reach"].is_object(), "{view}");
         }
 
         /// A built-in seed is one of the project's own hosts: on that host

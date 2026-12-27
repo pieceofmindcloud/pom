@@ -327,6 +327,24 @@ describe("PublicNetworks", () => {
     expect(screen.getByTestId("distance-origin").textContent).toContain("set your network's location");
   });
 
+  it("warns when the live listing reached no directory, and says nothing when one answered", async () => {
+    const reach = (reached: boolean) => ({ reach: { checked_at: 1, reached, hosting: false, hosts: { asked: 2, answered: reached ? 1 : 0, at: 1 }, relays: { asked: 1, answered: 0, at: 1 } } });
+    let answer = reach(false);
+    mocks.get.mockImplementation((path: string) => {
+      if (path === "/api/public/networks") return Promise.resolve([]);
+      if (path === "/api/ui/networks/directory-reach") return Promise.resolve(answer);
+      return Promise.reject(new Error("HTTP 404"));
+    });
+    mount();
+    const banner = await screen.findByTestId("directory-unreachable");
+    expect(banner.textContent).toContain("No directory could be reached");
+    expect(banner.textContent).toContain("firewall");
+
+    answer = reach(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Refresh" })[0]);
+    await waitFor(() => expect(screen.queryByTestId("directory-unreachable")).toBeNull());
+  });
+
   it("measures latency only when asked, and sorts by it", async () => {
     const rtt: Record<string, number> = { "pk:curitiba": 180, "pk:sao-paulo": 40 };
     const base = mocks.get.getMockImplementation()!;

@@ -812,7 +812,10 @@ boundary.
   full cache keeps live networks over made-up keys
   (`public_directory::Standing`; `gateway::merge_into_directory_cache` and
   the POST pass `trust_of`, the POST probes before answering 507
-  `directory_full`). Contract: `p2p-network.md`, "Federated
+  `directory_full`). Each live listing reports what it reached
+  (`note_listing`: the directory relays asked and answered, beside the last
+  host round's count) and `GET /api/ui/networks/directory-reach`
+  (`directory_reach`) hands it to the Networks screen's warning. Contract: `p2p-network.md`, "Federated
   directory of public networks".
 - `admin.rs` - the operator's control plane: nodes, blocking, keys and
   authority. `promote_node_to_admin` refuses an inference target before
@@ -1481,7 +1484,9 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   failed once in the full run and passed three times alone, and later that
   day `mid_prefill_transport_failure_does_not_corrupt_recurrent_session`
   did the same again, and once more on 2026-12-27 (passed three times
-  alone).
+  alone); later that day it failed again together with
+  `prefix_reuse_lab::a_multi_chunk_prefill_fills_the_pipeline`, with the
+  frontend suite running at the same time, and both passed three times alone).
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

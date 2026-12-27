@@ -1117,6 +1117,15 @@ merge answers `Full`. A tie keeps what is held, so records made up with
 throwaway keys cannot push out the networks already listed, and a live
 network outranks them once its lobby answers.
 
+**Whether a listing reached a directory.** Each live listing records how
+many directory relays it asked and how many answered, beside the last host
+round's count (`directory_hosts::note_listing`); a listing that reached
+none, on a machine that does not host, lists only the networks already in
+`known_public_networks` - nothing on a new machine. The Networks screen reads
+`GET /api/ui/networks/directory-reach` after each live listing and shows a
+warning then, so an empty list behind a firewall is not read as "no public
+network exists".
+
 **Directory hosts** (`backend/directory_hosts.rs`, spec
 `2026-12-13-directory-without-gossip-design.md`, phase 3) make the replica a
 role any machine takes on. `Config.directory_host` (`on`, the default, or

@@ -3,7 +3,7 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemoUser } from "../lib/session";
 import type { ReactNode } from "react";
-import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, History, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
+import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, History, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
 import { ConnectionBadge } from "../components/ConnectionStatus";
 import { Confirm, Modal } from "../components/Confirm";
 import { NetworkJournalDialog } from "../components/NetworkJournal";
@@ -142,6 +142,11 @@ const SEARCH_DEBOUNCE_MS = 300;
 
 type T = (key: string, values?: Record<string, string | number>) => string;
 
+/** `GET /api/ui/networks/directory-reach`: null before the first live listing. */
+interface DirectoryReachAnswer {
+  reach: { checked_at: number; reached: boolean; hosting: boolean; hosts: { asked: number; answered: number; at: number } | null; relays: { asked: number; answered: number; at: number } } | null;
+}
+
 export function PublicNetworks() {
   const { t } = useI18n();
   const toast = useToast();
@@ -159,6 +164,8 @@ export function PublicNetworks() {
   const [removing, setRemoving] = useState(false);
   const importInput = useRef<HTMLInputElement>(null);
   const [refreshing, setRefreshing] = useState(false);
+  /* Whether the last live listing reached any directory host or relay; false means the list holds only what this machine already knew. */
+  const [directoryReached, setDirectoryReached] = useState<boolean | null>(null);
   const networkInfo = useNetworkInfo(Boolean(node.data));
   // Browsed only while this screen is open: each read keeps the node listening for a minute.
   const lanListing = useLanNetworks(Boolean(node.data) && !isDemoUser());
@@ -291,6 +298,9 @@ export function PublicNetworks() {
     try {
       const discovered = await api.get<PublicNetwork[]>("/api/public/networks", { auth: false });
       setLiveFingerprints(new Set(discovered.map((network) => network.fingerprint)));
+      void api.get<DirectoryReachAnswer>("/api/ui/networks/directory-reach")
+        .then((answer) => setDirectoryReached(answer.reach ? answer.reach.reached : null))
+        .catch(() => setDirectoryReached(null));
     } catch (reason) {
       toast.fromError(t("publicNetworks.liveFailed"), reason);
     } finally {
@@ -765,6 +775,15 @@ export function PublicNetworks() {
               </div>
             )}
           </div>
+          {directoryReached === false && (
+            <div role="status" data-testid="directory-unreachable" className="mx-3 mb-3 flex items-start gap-2 rounded-md border border-amber/40 bg-amber/[0.07] px-3 py-2 text-xs text-fg sm:mx-5">
+              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber" aria-hidden="true" />
+              <div>
+                <p className="font-medium">{t("publicNetworks.directoryUnreachable")}</p>
+                <p className="mt-0.5 leading-relaxed text-muted">{t("publicNetworks.directoryUnreachableHint")}</p>
+              </div>
+            </div>
+          )}
           <LanNetworks networks={lanNetworks} onTalk={openLanLobby} t={t} />
           {mapShown && (
             <div data-testid="cloud-overview" className={clsx("space-y-3 px-3 pb-3 sm:px-5", wide ? "flex min-h-0 flex-1 flex-col" : "shrink-0 border-b border-line")}>

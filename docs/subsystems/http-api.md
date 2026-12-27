@@ -158,6 +158,16 @@ last):
   page_size, countries: [{code, name}], cities}`; times are Unix seconds, a
   page past the end answers the last one, and `countries`/`cities` (the latter
   narrowed by `country`) cover every known network, for the filters.
+- **Directory reach**: `GET /api/ui/networks/directory-reach` (`LocalOnly`,
+  connection key or operator session) says whether the last live listing
+  (`GET /api/public/networks`) reached a directory: `{reach: null}` before
+  the first one, else `{reach: {checked_at, reached, hosting, hosts, relays}}`
+  with `hosts` (`{asked, answered, at}` of the last directory host round,
+  `null` before one ran) and `relays` (the directory relays that listing
+  asked and those that answered). `reached` is true when this machine hosts
+  the directory itself or any host or relay answered; false means the list
+  holds only the networks this node already knew, and the Networks screen
+  warns about it (`directory_hosts::note_listing`, `directory_reach`).
 - **Pinned networks**: `GET /api/ui/networks/pinned` (every profile, behind
   the operator session) answers `{own, custom}`: the network this node is in
   whatever its listing, and the networks imported on this machine. Each

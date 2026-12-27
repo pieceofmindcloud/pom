@@ -3327,6 +3327,8 @@ publicNetworks.closedShort,closed,fechada
 publicNetworks.country,Country,País
 publicNetworks.detailsTitle,Details for {name},Detalhes de {name}
 publicNetworks.directoryReplicas,Directory replicas,Réplicas do diretório
+publicNetworks.directoryUnreachable,No directory could be reached,Nenhum diretório pôde ser alcançado
+publicNetworks.directoryUnreachableHint,"No directory host or directory relay answered this machine, so the list shows only the networks it already knew (none on a new machine). Check this machine's internet access and whether a firewall blocks UDP or HTTPS.","Nenhum host ou relé de diretório respondeu a esta máquina, então a lista mostra só as redes que ela já conhecia (nenhuma em uma máquina nova). Verifique o acesso desta máquina à internet e se um firewall bloqueia UDP ou HTTPS."
 publicNetworks.discoveredVia,Discovered via,Descoberta via
 publicNetworks.distance,{value} km away,{value} km de distância
 publicNetworks.distanceApproximate,about {value} km,cerca de {value} km

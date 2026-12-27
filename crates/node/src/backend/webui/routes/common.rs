@@ -239,6 +239,10 @@ pub(super) fn routes() -> Router<GatewayState> {
         )
         .route("/api/ui/networks/pinned", get(pinned_networks))
         .route("/api/ui/networks/known", get(known_networks))
+        .route(
+            "/api/ui/networks/directory-reach",
+            get(crate::directory_hosts::directory_reach),
+        )
         .route("/api/ui/networks/custom", post(import_custom_network))
         .route(
             "/api/ui/networks/custom/:fingerprint",

@@ -609,10 +609,30 @@ async fn discover_on_rendezvous(own_port: u16, own_addrs: &[String]) {
     debug!("directory: the rendezvous named {found} host(s)");
 }
 
+/// This machine's own pkarr key, when it publishes one.
+fn own_key(state: &GatewayState) -> Option<String> {
+    state
+        .pkarr_publisher
+        .as_ref()
+        .map(|publisher| publisher.node().public_key_uri())
+}
+
+/// Drops this machine from the hosts it knows. A built-in seed is itself
+/// one of the project's hosts, and every host lists itself: without this a
+/// seed would sync with itself and list itself twice.
+fn forget_self(state: &GatewayState) {
+    if let Some(own) = own_key(state) {
+        known().lock().expect("hosts lock").retain(|_, k| k.entry.pkarr_key != own);
+    }
+}
+
 /// The built-in and configured seeds, by pkarr key: the floor when the DHT
-/// is blocked or empty, and the only way in without IPv4.
-fn learn_seeds() {
+/// is blocked or empty, and the only way in without IPv4. Never `own`.
+fn learn_seeds(own: Option<&str>) {
     for key in crate::network_lobby::default_directory_relays() {
+        if own == Some(key.as_str()) {
+            continue;
+        }
         let already = known().lock().expect("hosts lock").contains_key(&key);
         if already {
             continue;
@@ -872,7 +892,8 @@ async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
 /// Syncs with up to `count` hosts. Asks the rendezvous first when fewer than
 /// that are known.
 pub(crate) async fn sync_round(state: &GatewayState, count: usize) {
-    learn_seeds();
+    forget_self(state);
+    learn_seeds(own_key(state).as_deref());
     if candidates(count).len() < count {
         let own = own_entry(state).await;
         discover_on_rendezvous(state.gateway_port, own.as_ref().map(|e| e.addrs.as_slice()).unwrap_or(&[])).await;
@@ -902,7 +923,8 @@ pub(crate) async fn lookup(state: &GatewayState) {
 
 /// Pushes `record` to up to `PUSH_HOSTS` hosts: on change, never on a timer.
 pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRecord) {
-    learn_seeds();
+    forget_self(state);
+    learn_seeds(own_key(state).as_deref());
     let mut sent = 0usize;
     for host in candidates(HOSTS_MAX) {
         if sent >= PUSH_HOSTS {
@@ -1062,12 +1084,14 @@ pub(crate) async fn directory_hosts(State(state): State<GatewayState>) -> Respon
         hosts.push(own);
     }
     let now = now_secs();
+    let own = own_key(&state);
     let mut listed: Vec<HostEntry> = known()
         .lock()
         .expect("hosts lock")
         .values()
         .map(|k| k.entry.clone())
         .filter(|e| !e.pkarr_key.is_empty() && now - e.seen_at <= HOST_FRESH_SECS)
+        .filter(|e| own.as_deref() != Some(e.pkarr_key.as_str()))
         .collect();
     listed.sort_by_key(|e| std::cmp::Reverse(e.seen_at));
     hosts.extend(listed);
@@ -1385,6 +1409,56 @@ mod tests {
             assert_eq!(view["public_role"], false);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
             assert!(hosting(&state).await);
+        }
+
+        /// A built-in seed is one of the project's own hosts: on that host
+        /// its own key, learned from another host's list, is listed once
+        /// (its own entry first) and dropped before the next round.
+        #[tokio::test]
+        async fn a_host_never_lists_or_keeps_itself_as_another_host() {
+            let mut state = testkit::state_with("seed", vec![]).await;
+            let node = std::sync::Arc::new(crate::pkarr_node::PkarrNode::with_client(
+                {
+                    let mut builder = pkarr::Client::builder();
+                    builder
+                        .no_default_network()
+                        .bootstrap(&["127.0.0.1:9"])
+                        .dht(|dht| {
+                            dht.bind_address = Some(std::net::Ipv4Addr::LOCALHOST);
+                            dht
+                        })
+                        .dht_request_timeout(Duration::from_millis(100));
+                    builder.build().unwrap()
+                },
+                pkarr::Keypair::random(),
+            ));
+            state.pkarr_publisher = Some(std::sync::Arc::new(crate::gateway::PkarrPublishHandle::new(
+                node,
+                Some(8080),
+                None,
+                state.network.clone(),
+                String::new(),
+            )));
+            state.network.relay_gate().set_public_roles(true);
+            state.network.relay_gate().set_reachable(true);
+            let own = own_key(&state).unwrap();
+            learn(HostEntry {
+                pkarr_key: own.clone(),
+                addrs: vec!["9.9.9.10".into()],
+                gateway_port: 8080,
+                seen_at: now_secs(),
+                ..HostEntry::default()
+            });
+            let listed = testkit::body_of(directory_hosts(State(state.clone())).await).await;
+            let mine = listed["hosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|host| host["pkarr_key"] == own.as_str())
+                .count();
+            assert_eq!(mine, 1, "{listed}");
+            forget_self(&state);
+            assert!(!known().lock().unwrap().contains_key(&own));
         }
 
         /// `--public-roles`: a project's infrastructure machine hosts with no

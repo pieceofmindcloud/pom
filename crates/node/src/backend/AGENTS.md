@@ -1480,7 +1480,8 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   `prefix_reuse_lab::from_the_second_turn_on_the_prompt_is_not_reprocessed`
   failed once in the full run and passed three times alone, and later that
   day `mid_prefill_transport_failure_does_not_corrupt_recurrent_session`
-  did the same again.
+  did the same again, and once more on 2026-12-27 (passed three times
+  alone).
 
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or

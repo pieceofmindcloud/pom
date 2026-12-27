@@ -1172,7 +1172,9 @@ async fn apply_policy(
     gate.set_admin(network.self_is_admin());
     let public_admin = gate.public_roles() || crate::registry::is_public_admin(network).await;
     if gate.set_public_admin(public_admin) && gate.everyone_requested() {
-        if public_admin {
+        if gate.public_roles() {
+            info!("relay: relaying for everyone (--public-roles)");
+        } else if public_admin {
             info!("relay: relaying for everyone, as an admin of a public network");
         } else {
             warn!("relay: relaying for everyone is asked for but ignored - only an admin of a public network serves a public relay");

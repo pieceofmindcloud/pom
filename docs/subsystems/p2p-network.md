@@ -1163,7 +1163,10 @@ seen_at}`, keyed hosts heard within the hour, each with its `pkarr_relays`),
 and the seeds are the built-in keys (`DEFAULT_DIRECTORY_RELAYS`, the
 project's own directory machines) and the directory relay keys the operator
 configured (`POM_DIRECTORY_RELAYS`, `relay_peers`), resolved through pkarr.
-A keyed host is
+A host never keeps its own key among the hosts it knows (`forget_self`,
+each round, and the list leaves it out past its own entry): a built-in seed
+is itself one of the hosts and would otherwise sync with itself and list
+itself twice. A keyed host is
 dialed with the client pinned to its key; an address the rendezvous gave is
 dialed unpinned, since every record is validated anyway. Every 10 min a host
 compares digests with up to 3 hosts (`GET /api/public/directory/digest`,

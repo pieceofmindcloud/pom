@@ -145,6 +145,9 @@ pub struct RelayGate {
     /// for everyone is a public role and counts only then (network privacy
     /// spec, 6.2).
     public_admin: AtomicBool,
+    /// `--public-roles` (`RelayOverrides::public_roles`): the public roles
+    /// need no public network on this machine.
+    public_roles: AtomicBool,
     /// Every endpoint that asked to connect, for the tests to read what a
     /// relay learns.
     #[cfg(test)]
@@ -152,12 +155,17 @@ pub struct RelayGate {
 }
 
 /// Relay options given on the command line or in the environment
-/// (`--serve-relay`, `--no-cluster-relay`, `--no-relay-transfers`).
+/// (`--serve-relay`, `--no-cluster-relay`, `--no-relay-transfers`,
+/// `--public-roles`).
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct RelayOverrides {
     pub everyone: bool,
     pub no_cluster: bool,
     pub no_transfers: bool,
+    /// `--public-roles`: this machine takes the public roles (relaying for
+    /// everyone, hosting the directory and the pkarr relay) without being an
+    /// admin of a public network - a project's own infrastructure node.
+    pub public_roles: bool,
 }
 
 /// The relay options in effect and what this node does with them.
@@ -197,6 +205,7 @@ impl RelayGate {
             admin: AtomicBool::new(false),
             worker_relays: AtomicBool::new(false),
             public_admin: AtomicBool::new(false),
+            public_roles: AtomicBool::new(false),
             anonymous: AtomicBool::new(false),
             direct_only: AtomicBool::new(false),
             passes: std::sync::RwLock::new(None),
@@ -256,6 +265,16 @@ impl RelayGate {
         public_admin != self.public_admin.swap(public_admin, Ordering::Relaxed)
     }
 
+    /// `--public-roles`: the public roles need no public network here.
+    pub fn public_roles(&self) -> bool {
+        self.public_roles.load(Ordering::Relaxed)
+    }
+
+    /// Sets `--public-roles` (the startup, through `with_overrides`; tests).
+    pub fn set_public_roles(&self, on: bool) {
+        self.public_roles.store(on, Ordering::Relaxed);
+    }
+
     /// Relaying for everyone was asked for (the screen or `--serve-relay`),
     /// whether or not this machine may serve it.
     pub fn everyone_requested(&self) -> bool {
@@ -309,6 +328,7 @@ impl RelayGate {
     /// Applies what the command line fixed on top of the saved options.
     pub fn with_overrides(mut self, overrides: RelayOverrides) -> Self {
         self.overrides = overrides;
+        self.set_public_roles(overrides.public_roles);
         self.set(
             self.everyone.load(Ordering::Relaxed),
             self.cluster.load(Ordering::Relaxed),
@@ -359,11 +379,13 @@ impl RelayGate {
         }
     }
 
-    /// A public relay: it relays for any node of any network.
+    /// A public relay: it relays for any node of any network. A public role:
+    /// only an admin of a public network, or a machine started with
+    /// `--public-roles`.
     pub fn everyone(&self) -> bool {
         !self.direct_only()
             && self.policy().allows_any()
-            && self.public_admin.load(Ordering::Relaxed)
+            && (self.public_admin.load(Ordering::Relaxed) || self.public_roles())
             && self.everyone.load(Ordering::Relaxed)
     }
 
@@ -7419,6 +7441,31 @@ mod tests {
         assert!(public.allows(&stranger, None, "conn-5"));
     }
 
+    /// `--public-roles`: an infrastructure node relays for everyone with no
+    /// public network of its own, as `--serve-relay` asks; the flag alone
+    /// asks nothing.
+    #[test]
+    fn public_roles_relay_for_everyone_without_a_public_network() {
+        let stranger = crate::p2p::random_endpoint_id().to_string();
+        let roles = RelayOverrides {
+            public_roles: true,
+            ..RelayOverrides::default()
+        };
+        let relay = RelayGate::new(false, true, true).with_overrides(RelayOverrides {
+            everyone: true,
+            ..roles
+        });
+        assert!(relay.public_roles());
+        assert!(relay.everyone(), "no admin of anything, no public network");
+        assert!(relay.serving());
+        assert!(relay.allows(&stranger, None, "conn-1"));
+        assert!(relay.status().fixed.public_roles);
+
+        let not_asked = RelayGate::new(false, true, true).with_overrides(roles);
+        assert!(!not_asked.everyone(), "relaying for everyone is still asked for");
+        assert!(!RelayGate::new(true, true, true).everyone(), "and without the flag, refused");
+    }
+
     /// A network whose policy allows no relay: this node relays for nobody,
     /// members, the public or pass holders, and offers nothing; `members`
     /// keeps relaying for the cluster.
@@ -7603,6 +7650,7 @@ mod tests {
             everyone: true,
             no_cluster: false,
             no_transfers: true,
+            public_roles: false,
         });
         fixed.set(false, true, true);
         let status = fixed.status();

@@ -23,6 +23,10 @@ services:
       POM_PUBLIC_ADDR: ${POM_RELAY_PUBLIC_IP:?set POM_RELAY_PUBLIC_IP}:42777
       # Relay for any node, not only this node's own network's members.
       POM_SERVE_RELAY: "1"
+      # Take the public roles (relay for everyone, directory and pkarr relay
+      # host) without being an admin of a public network, and stay on the
+      # network so the pkarr record is published.
+      POM_PUBLIC_ROLES: "1"
       POM_DIRECTORY_HOST: "on"
       RUST_LOG: info
     volumes:

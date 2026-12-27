@@ -805,7 +805,13 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   admin of a public network (`RelayGate::set_public_admin`, from
   `registry::is_public_admin` over the own network and every membership), the
   save route refuses it elsewhere (403 `public_role_needs_public_admin`), and
-  `GET /api/ui/network/relay` says whether this machine may (`public_role`). A node behind NAT
+  `GET /api/ui/network/relay` says whether this machine may (`public_role`).
+  `--public-roles` (`POM_PUBLIC_ROLES`, `RelayOverrides::public_roles`) lifts
+  that condition on the project's own infrastructure machines: with
+  `--serve-relay` such a machine relays for everyone with no public network,
+  hosts the directory (below), and is not detached when its own network
+  stands alone (private, closed, no member), so its pkarr record is
+  published and its key resolves. A node behind NAT
   relays for nobody. An iroh relay cannot tell an endpoint that makes it its
   home from one that only sends through it, so a member relay admits members
   only, sender included: a candidate that is not a member yet reaches a member
@@ -1131,7 +1137,8 @@ rendezvous address, it reads true), so a principal pushes only to hosts that
 take records and a sync asks only those for a digest; a host that answers
 only the list still counts as answering. It hosts with
 `on` while it is an admin of a public network (`directory_hosts::public_admin`,
-own or joined) the NAT report says the internet reaches, and starts or
+own or joined, or any machine started with `--public-roles`) the NAT report
+says the internet reaches, and starts or
 stops by itself as that changes; the status reads `needs_public_admin` or
 `unreachable` while it waits. Unreachable, a host would announce nothing
 and answer only who already knows its address, so it does not host.
@@ -1153,9 +1160,10 @@ announces its gateway port on the Mainline DHT under `SHA1("<slug>-directory/1")
 the same hash (`get_peers`). Hosts also list each other at
 `GET /api/public/directory/hosts` (`{pkarr_key, addrs, gateway_port,
 seen_at}`, keyed hosts heard within the hour, each with its `pkarr_relays`),
-and the seeds are the directory relay keys the operator configured
-(`POM_DIRECTORY_RELAYS`, `relay_peers`), resolved through pkarr; none is
-built in. A keyed host is
+and the seeds are the built-in keys (`DEFAULT_DIRECTORY_RELAYS`, the
+project's own directory machines) and the directory relay keys the operator
+configured (`POM_DIRECTORY_RELAYS`, `relay_peers`), resolved through pkarr.
+A keyed host is
 dialed with the client pinned to its key; an address the rendezvous gave is
 dialed unpinned, since every record is validated anyway. Every 10 min a host
 compares digests with up to 3 hosts (`GET /api/public/directory/digest`,
@@ -2231,7 +2239,9 @@ forge one or point it at another key. The descriptive fields (name, city,
 `public_stats`) are as the answering node reports them.
 
 Which relays a fresh installation asks: `DEFAULT_DIRECTORY_RELAYS`
-(`network_lobby.rs`, empty: no third party is built in), the `POM_DIRECTORY_RELAYS` environment
+(`network_lobby.rs`: the keys of the project's own relay and directory
+machines, run with `--public-roles`; section 6.3 of the network privacy spec
+built in none, and this list is the decision to ship them), the `POM_DIRECTORY_RELAYS` environment
 variable (comma separated `pk:` keys), the `relay_peers` already in the
 config, and the keys typed in the wizard. They are keys, resolved through
 pkarr at dial time, never addresses.

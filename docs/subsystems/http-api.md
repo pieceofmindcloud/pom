@@ -581,7 +581,8 @@ source of the scope the gateway enforces:
   how many visitors' anonymous relays this node holds passes for, and
   `public_role`, whether this machine may relay for everyone; saving
   `everyone` off an admin of a public network is 403
-  `public_role_needs_public_admin`), leaving/rejoining
+  `public_role_needs_public_admin`, except on a machine started with
+  `--public-roles`), leaving/rejoining
   the network (`/api/ui/leave`, `/api/ui/rejoin`) and the node's local plugins
   (`/api/ui/plugins*`: activating licenses, GitHub repositories, installing,
   updating and the plugin UIs);

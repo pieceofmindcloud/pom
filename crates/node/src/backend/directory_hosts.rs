@@ -92,9 +92,11 @@ fn reachable(state: &GatewayState) -> bool {
 }
 
 /// Whether this machine is an admin of a public network
-/// (`registry::is_public_admin`): the public roles count only then.
+/// (`registry::is_public_admin`): the public roles count only then - or on
+/// a machine started with `--public-roles` (`RelayGate::public_roles`).
 pub(crate) async fn public_admin(state: &GatewayState) -> bool {
-    (state.network.self_is_admin()
+    state.network.relay_gate().public_roles()
+        || (state.network.self_is_admin()
         && state.auth.read().await.network.listing == crate::config::NetworkListing::Public)
         || crate::registry::is_public_admin(&state.network).await
 }
@@ -1383,6 +1385,26 @@ mod tests {
             assert_eq!(view["public_role"], false);
             state.auth.write().await.network.listing = crate::config::NetworkListing::Public;
             assert!(hosting(&state).await);
+        }
+
+        /// `--public-roles`: a project's infrastructure machine hosts with no
+        /// public network, its own private one standing alone; still not
+        /// while the internet cannot reach it, nor with the switch off.
+        #[tokio::test]
+        async fn public_roles_host_without_a_public_network() {
+            let state = testkit::state_with("infra", vec![]).await;
+            state.auth.write().await.network.listing = crate::config::NetworkListing::Private;
+            state.auth.write().await.directory_host = DirectoryHostMode::On;
+            state.network.relay_gate().set_public_roles(true);
+            assert!(!hosting(&state).await, "unreachable");
+            state.network.relay_gate().set_reachable(true);
+            assert!(hosting(&state).await);
+            assert!(serves(&state, Service::PkarrRelay).await);
+            let view = testkit::body_of(get_directory_host(crate::auth::ConnectionAuth, State(state.clone())).await).await;
+            assert_eq!(view["state"], "hosting");
+            assert_eq!(view["public_role"], true);
+            state.auth.write().await.directory_host = DirectoryHostMode::Off;
+            assert!(!hosting(&state).await);
         }
 
         /// The `auto` an earlier release saved, and the flag's, read as `on`.

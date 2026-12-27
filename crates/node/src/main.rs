@@ -494,6 +494,14 @@ struct Args {
     /// without it the saved `directory_host` applies.
     #[arg(long, value_parser = ["auto", "on", "off"])]
     directory_host: Option<String>,
+    /// Take the public roles without being an admin of a public network:
+    /// relay for everyone (with `--serve-relay`), host the public directory
+    /// and the pkarr relay (with the directory host on), and stay on the
+    /// network even when this machine's own network stands alone (private,
+    /// closed, no member), so its pkarr record is published. For a project's
+    /// own relay and directory machines.
+    #[arg(long)]
+    public_roles: bool,
 
     /// Linux: also install the local web CA in the system trust store, which
     /// every user of the machine reads (asks for root through `pkexec`).
@@ -543,6 +551,7 @@ const ARG_ENV: &[(&str, &str)] = &[
     ("no_pkarr", "NO_PKARR"),
     ("no_iroh", "NO_IROH"),
     ("directory_host", "DIRECTORY_HOST"),
+    ("public_roles", "PUBLIC_ROLES"),
     ("trust_ca_system_wide", "TRUST_CA_SYSTEM_WIDE"),
 ];
 
@@ -1077,6 +1086,7 @@ async fn async_main(
             everyone: args.serve_relay,
             no_cluster: args.no_cluster_relay,
             no_transfers: args.no_relay_transfers,
+            public_roles: args.public_roles,
         },
         args.advertise_addr.clone(),
         args.public_addr.clone(),
@@ -1636,8 +1646,13 @@ async fn start_p2p_stack(args: P2pStackArgs) -> Result<P2pStack> {
     let has_members = args.admin_trust.network_id().is_some_and(|net| {
         crate::network_db::NetworkDb::approves_members_at(&crate::config::network_db_path(&net), net)
     });
-    if args.auth.read().await.network.stands_alone(has_members) {
+    // `--public-roles` keeps an infrastructure machine on the network: it
+    // serves strangers, and its key has to resolve.
+    if args.auth.read().await.network.stands_alone(has_members) && !args.relay_overrides.public_roles {
         net.detach().await;
+    }
+    if args.relay_overrides.public_roles {
+        info!("--public-roles: relaying for everyone and hosting the directory need no public network here");
     }
 
     if args.no_discovery {

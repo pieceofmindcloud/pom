@@ -1170,7 +1170,7 @@ async fn apply_policy(
     apply_connections(endpoint, connections, dedicated, public, policy).await;
     gate.set_members(peers.iter().filter_map(|peer| peer.endpoint_id.clone()));
     gate.set_admin(network.self_is_admin());
-    let public_admin = crate::registry::is_public_admin(network).await;
+    let public_admin = gate.public_roles() || crate::registry::is_public_admin(network).await;
     if gate.set_public_admin(public_admin) && gate.everyone_requested() {
         if public_admin {
             info!("relay: relaying for everyone, as an admin of a public network");

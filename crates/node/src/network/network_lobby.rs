@@ -277,14 +277,18 @@ pub const PUBLICATION_INTERVAL: Duration = Duration::from_secs(90);
 pub const PUBLICATION_REFRESH: Duration = Duration::from_secs(4 * 60);
 
 /// Relay keys (`pk:...`) every installation asks for the public networks, in
-/// addition to `POM_DIRECTORY_RELAYS` and to the relays already configured.
-/// A key here must parse as a pkarr key: `default_directory_relays_are_keys`.
+/// addition to `POM_DIRECTORY_RELAYS` and to the relays already configured,
+/// and the directory hosts every installation knows from the start
+/// (`directory_hosts::learn_seeds`). A key here must parse as a pkarr key:
+/// `default_directory_relays_are_keys`.
 ///
-/// Empty: no directory is built in (network privacy spec, 6.3). Public
-/// networks come from the directory hosts found on the Mainline DHT
-/// rendezvous (`directory_hosts.rs`); `POM_DIRECTORY_RELAYS` stays the
-/// operator's opt-in.
-pub const DEFAULT_DIRECTORY_RELAYS: &[&str] = &[];
+/// The project's own relay and directory machines, run with
+/// `--public-roles` (`docs/subsystems/build-and-run.md`, "Relay-only
+/// image"): the floor when the Mainline DHT rendezvous is blocked or empty.
+/// This revisits section 6.3 of the network privacy spec, which built in no
+/// directory: a fresh machine now asks these when it lists public networks.
+pub const DEFAULT_DIRECTORY_RELAYS: &[&str] =
+    &["pk:mok1ngfwed1nsn694fbg84rq19o94jm5x9k816krgk5ekwja4gzo"];
 
 /// Keys from [`DEFAULT_DIRECTORY_RELAYS`] and the `DIRECTORY_RELAYS`
 /// environment variable (comma separated), without repeats.
@@ -1721,11 +1725,15 @@ mod tests {
         assert_eq!(names, ["both", "only-published"]);
     }
 
-    /// No directory is built in: a fresh machine asks no third party for
-    /// the public networks (network privacy spec, 6.3).
+    /// Every built-in directory is a pkarr key: one that does not parse
+    /// would never be dialed.
     #[test]
-    fn no_directory_relay_is_built_in() {
-        assert!(DEFAULT_DIRECTORY_RELAYS.is_empty());
+    fn default_directory_relays_are_keys() {
+        assert!(!DEFAULT_DIRECTORY_RELAYS.is_empty());
+        for key in DEFAULT_DIRECTORY_RELAYS {
+            let parsed: Result<pkarr::PublicKey, _> = (*key).try_into();
+            assert!(parsed.is_ok(), "{key} is not a pkarr key");
+        }
     }
 
     #[test]

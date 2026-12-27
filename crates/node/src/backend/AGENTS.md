@@ -799,7 +799,8 @@ boundary.
   or a part switched off, answers only its own record. `HostEntry.records`
   tells others whether a host takes records. `public_admin` is the gate of every
   public role (hosting `on`, relaying for everyone in `webui/catalog.rs`):
-  an admin of a public network, own or remote. `own_pkarr_relays` is what a
+  an admin of a public network, own or remote, or a machine started with
+  `--public-roles` (`RelayGate::public_roles`). `own_pkarr_relays` is what a
   host lists in its entry and an admin sends over the feed. What a
   stranger can do is bounded here: host entries keep public addresses only
   (`HostEntry::sanitized`, `is_dialable`), the record POST has a budget per

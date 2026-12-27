@@ -117,7 +117,7 @@ dedicated or member, with iroh's hole punching), are in
   `Publish` lets a network's principal hand its description to a relay over a direct dial
   (`DirectoryBoard::accept_publication`) - the listing path that needs no relay.
   `default_directory_relays` is the relay list a fresh installation asks (`DEFAULT_DIRECTORY_RELAYS`,
-  empty - no third party is built in - and `POM_DIRECTORY_RELAYS`). Admission lives here too: `LobbyRequest::Admission`,
+  the project's own relay and directory machines' keys, and `POM_DIRECTORY_RELAYS`; empty in tests). Admission lives here too: `LobbyRequest::Admission`,
   `AdmissionRecord` / `AdmissionView` / `AdmissionGrant` (the network's signed card and admin
   roster, its settings and connection key; the joiner checks the card's key is the one it asked),
   `apply_admission_request` (pending is refreshed, approved is kept, rejected waits an hour,
@@ -711,7 +711,9 @@ dedicated or member, with iroh's hole punching), are in
 - `network::RelayGate` - whom this node relays for, consulted by the relay server on
   every connecting endpoint (`allows`): everyone with `relay.everyone`/`--serve-relay`,
   honoured only on an admin of a public network (`set_public_admin`, from
-  `registry::is_public_admin`, set by `discovery::apply_policy`);
+  `registry::is_public_admin`, set by `discovery::apply_policy`) or with
+  `--public-roles` (`RelayOverrides::public_roles`, `public_roles()`, which
+  `directory_hosts::public_admin` also reads);
   the admitted members of its cluster when the internet reaches it,
   `relay.cluster` is on (the default) and it is an admin (`set_admin`) or the
   network lets workers relay (`set_worker_relays`, `NetworkSettings.worker_relays`;

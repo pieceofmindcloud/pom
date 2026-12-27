@@ -93,7 +93,10 @@ are either workers or visitors.
   everyone, hosting the public directory and its pkarr relay - are honoured
   only on an admin of a public network: the relay route refuses relaying for
   everyone elsewhere (403 `public_role_needs_public_admin`), and hosting,
-  on by default, waits until the machine is one.
+  on by default, waits until the machine is one. A machine started with
+  `--public-roles` (`POM_PUBLIC_ROLES`) takes them without one: it is for the
+  project's own relay and directory machines, and it also keeps such a
+  machine on the network while its own network stands alone.
 - A visitor may relay for its network anonymously (`relay.anonymous`, off by
   default): it admits anyone with an admin-signed relay pass for its URL
   (`crate::relay_pass`). An admin signs passes only for a relay URL on a

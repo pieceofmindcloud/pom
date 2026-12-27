@@ -396,9 +396,11 @@ async fn apply_network_settings_with_key(
     settings.accepted_enrollments = settings.accepted_enrollments.normalized();
     let settings_before = state.auth.read().await.network.clone();
     let has_members = super::lobby::own_network_has_members(state).await;
-    let discovery_before = !settings_before.stands_alone(has_members);
+    // `--public-roles` keeps the machine on the network whatever is saved.
+    let public_roles = state.network.relay_gate().public_roles();
+    let discovery_before = public_roles || !settings_before.stands_alone(has_members);
     let workers_consume_before = state.auth.read().await.network.workers_consume;
-    let discovery_after = !settings.stands_alone(has_members);
+    let discovery_after = public_roles || !settings.stands_alone(has_members);
     if settings.listing == NetworkListing::Public {
         settings.geo_label = config::geo_network_label(
             &settings.country_code,

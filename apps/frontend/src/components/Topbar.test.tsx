@@ -137,15 +137,13 @@ describe("profile in the toolbar", () => {
     expect(screen.queryByTestId("topbar-network")).toBeNull();
   });
 
-  it("labels a worker's profile and leaves a visitor's out", () => {
-    nodeData = fakeNode({ profile: "worker" });
-    mountTopbar("worker");
-    expect(screen.getByTestId("node-profile").getAttribute("aria-label")).toBe("worker");
-    cleanup();
-
-    nodeData = fakeNode({ profile: "visitor" });
-    mountTopbar("visitor");
-    expect(screen.queryByTestId("node-profile")).toBeNull();
+  it("draws no profile icon: the machine is always its own network's admin", () => {
+    for (const profile of ["admin", "worker", "visitor"] as const) {
+      nodeData = fakeNode({ profile });
+      mountTopbar(profile);
+      expect(screen.queryByTestId("node-profile")).toBeNull();
+      cleanup();
+    }
   });
 
   it("folds the network and node badges into one popover on a narrow screen", () => {
@@ -157,7 +155,7 @@ describe("profile in the toolbar", () => {
     fireEvent.click(screen.getByTestId("topbar-details"));
     const popover = screen.getByTestId("topbar-details-popover");
     expect(popover.textContent).toContain("POM-SALEM");
-    expect(popover.textContent).toContain("worker");
+    expect(screen.queryByTestId("node-profile")).toBeNull();
   });
 
   it("hides the This node button", () => {

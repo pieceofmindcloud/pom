@@ -5,8 +5,6 @@ import {
   Globe2,
   Info,
   Menu,
-  Server,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -176,41 +174,11 @@ function NodeChipButton() {
             <div className="border-b border-line px-4 py-3 font-display text-sm font-semibold text-fg">{t("topbar.details")}</div>
             <div className="flex flex-col items-start gap-2 px-4 py-3 [&>*]:max-w-full">
               <NodeChipItems />
-              <ProfileBadge />
             </div>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
-  );
-}
-
-/** The persisted profile, for an admin or a worker; a visitor's needs no label. */
-/** This machine's role as a glyph; its name shows on hover, like a menu bar icon's tooltip. */
-const PROFILE_ICONS = { admin: ShieldCheck, worker: Server } as const;
-
-function ProfileBadge() {
-  const { profile } = useProfile();
-  const { t } = useI18n();
-  if (profile === "visitor") return null;
-  const Icon = PROFILE_ICONS[profile as keyof typeof PROFILE_ICONS] ?? ShieldCheck;
-  const label = t(`profile.${profile}`);
-
-  return (
-    <span
-      data-testid="node-profile"
-      tabIndex={0}
-      aria-label={label}
-      className="group relative flex h-6 w-7 items-center justify-center rounded-md text-fg/85 outline-none hover:bg-fg/10 hover:text-fg focus-visible:bg-fg/10"
-    >
-      <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute right-0 top-full z-50 mt-1.5 whitespace-nowrap rounded-md border border-white/10 bg-black/75 px-2 py-0.5 text-xs font-medium text-white opacity-0 shadow-lg backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
-      >
-        {label}
-      </span>
-    </span>
   );
 }
 
@@ -252,9 +220,6 @@ export function Topbar() {
 
         <div className="flex shrink-0 items-center gap-0.5">
           <OpenNativeChatWindowButton />
-          <span className="hidden md:contents">
-            <ProfileBadge />
-          </span>
           <DemoClock />
           {/* On a phone they stay at the foot of the Sidebar's drawer. */}
           <span className="hidden lg:contents">

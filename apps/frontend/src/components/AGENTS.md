@@ -657,7 +657,7 @@ Per-file list:
   of one machine - what that member has there is `ConnectionBadge`; below `md`,
   a phone or the macOS menu-bar panel, those badges fold into one Info icon,
   `NodeChipButton`,
-  that opens them in a popover like the bell's), the node's persisted profile as an icon (`ShieldCheck` admin, `Server` worker) whose name shows on hover or focus (not drawn for a visitor, and inside that popover below `md`), the macOS button of
+  that opens them in a popover like the bell's), no profile icon (the machine is always its own network's admin; a role held in a joined network is the networks menu's), the macOS button of
   the larger window, `UsageButton` (a gauge icon drawn only when
   `GET /api/ui/quota` says `configured: true`, i.e. this node has a budget set
   for it, with an amber/rose dot near or over a ceiling; a click opens a

@@ -84,7 +84,9 @@ boundary.
   `prefill_chunk_tokens` and `n_batch`, and the `testkit`
   test scaffold (peer/state_with/body_of).
 - `db.rs` - the only local SQLite store, internal to the crate: schema created at startup,
-  WAL/timeout, deployments, API keys and revocations, thermal preferences,
+  WAL/timeout, deployments (each row tagged with its network, `network_id`, empty for the
+  own one; `PomDb::for_network` is the handle `GatewayState::for_membership` gives a
+  membership, which reads and writes only that network's records), API keys and revocations, thermal preferences,
   the Hugging Face secret, the catalog's durable history, the conversation
   history and the gateway's session pins (`session_pins`: one row per pinned
   conversation with its hop chain, pruned by age and cap on restore). Each

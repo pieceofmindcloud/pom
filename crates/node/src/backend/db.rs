@@ -136,6 +136,11 @@ impl ChatSessionRecord {
 pub struct PomDb {
     path: PathBuf,
     inner: Arc<PomDbInner>,
+    /// The network whose deployment records this handle reads and writes:
+    /// empty for the own network, a membership's id for a remote one
+    /// (`for_network`). One `pom.db` holds every network's records, and a
+    /// network's History must not list another's.
+    deployment_network: Arc<str>,
 }
 
 #[derive(Debug)]
@@ -171,7 +176,18 @@ impl PomDb {
                 #[cfg(test)]
                 setup_count: std::sync::atomic::AtomicUsize::new(1),
             }),
+            deployment_network: Arc::from(""),
         })
+    }
+
+    /// The same database, with its deployment records scoped to the remote
+    /// membership `network` (`GatewayState::for_membership`).
+    pub fn for_network(&self, network: &str) -> Self {
+        Self {
+            path: self.path.clone(),
+            inner: self.inner.clone(),
+            deployment_network: Arc::from(network),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -218,10 +234,11 @@ impl PomDb {
             tx.execute(
                 "INSERT INTO deployments (
                     deploy_id, payload_json, kind, model_label, created_at, activated_at,
-                    active, updated_at
-                 ) VALUES (?, ?, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    active, updated_at, network_id
+                 ) VALUES (?, ?, ?, ?, ?, ?, 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?)
                  ON CONFLICT(deploy_id) DO UPDATE SET
                     payload_json = excluded.payload_json,
+                    network_id = excluded.network_id,
                     kind = excluded.kind,
                     model_label = excluded.model_label,
                     created_at = excluded.created_at,
@@ -235,6 +252,7 @@ impl PomDb {
                     &deployment.model.label,
                     &deployment.created_at,
                     &deployment.activated_at,
+                    &*self.deployment_network,
                 ],
             )?;
             tx.execute(
@@ -250,8 +268,9 @@ impl PomDb {
         self.with_read("read deployment", |connection| {
             let payload = connection
                 .query_row(
-                    "SELECT payload_json FROM deployments WHERE deploy_id = ? AND active = 1",
-                    params![deploy_id],
+                    "SELECT payload_json FROM deployments
+                     WHERE deploy_id = ? AND active = 1 AND network_id = ?",
+                    params![deploy_id, &*self.deployment_network],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?;
@@ -275,9 +294,9 @@ impl PomDb {
         self.with_read("read deployments", |connection| {
             let mut statement = connection.prepare(
                 "SELECT deploy_id, payload_json FROM deployments
-                 WHERE active = 1 ORDER BY deploy_id",
+                 WHERE active = 1 AND network_id = ? ORDER BY deploy_id",
             )?;
-            let rows = statement.query_map([], |row| {
+            let rows = statement.query_map(params![&*self.deployment_network], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
             })?;
             let mut deployments = Vec::new();
@@ -302,8 +321,8 @@ impl PomDb {
             let changed = tx.execute(
                 "UPDATE deployments SET active = 0,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                 WHERE deploy_id = ? AND active = 1",
-                params![deploy_id],
+                 WHERE deploy_id = ? AND active = 1 AND network_id = ?",
+                params![deploy_id, &*self.deployment_network],
             )?;
             tx.execute(
                 "INSERT OR IGNORE INTO deployment_tombstones (deploy_id, removed_at)
@@ -1920,6 +1939,20 @@ fn ensure_schema(connection: &Connection) -> Result<()> {
         )?;
     }
     migrate_api_key_secrets(connection)?;
+    // The network of each deployment record; rows written before it are the
+    // own network's (`PomDb::for_network`).
+    let has_network_id = connection
+        .prepare("PRAGMA table_info(deployments)")?
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .iter()
+        .any(|column| column == "network_id");
+    if !has_network_id {
+        connection.execute(
+            "ALTER TABLE deployments ADD COLUMN network_id TEXT NOT NULL DEFAULT ''",
+            [],
+        )?;
+    }
     let has_user_id = connection
         .prepare("PRAGMA table_info(api_keys)")?
         .query_map([], |row| row.get::<_, String>(1))?
@@ -2523,6 +2556,80 @@ mod tests {
         assert_eq!(loaded.active_version, 2);
         assert_eq!(loaded.versions[1].params.n_ctx, 16_384);
 
+        remove_database(&path);
+    }
+
+    #[test]
+    fn each_network_reads_only_its_own_deployment_records() {
+        use crate::deployment::{Deployment, DeploymentKind, DeploymentModel, DeploymentNode};
+        let path = temporary_path("deployment-networks");
+        let record = |id: &str, label: &str| {
+            Deployment::new(
+                id.into(),
+                DeploymentKind::Whole,
+                DeploymentModel { label: label.into(), total_layers: 32, pom_id: None, identity: None },
+                "admin",
+                vec![DeploymentNode {
+                    node_id: "n1".into(),
+                    hostname: "machine-a".into(),
+                    start_layer: 0,
+                    end_layer: 31,
+                    peer_index: 0,
+                    peer_count: 1,
+                    primary: true,
+                    part_sha256: None,
+                    source_model_path: None,
+                    tp_rank: None,
+                    config: crate::webui::RuntimeParams::default(),
+                }],
+            )
+        };
+        let own = PomDb::open(&path).unwrap();
+        let lab = own.for_network("lab");
+        own.save_deployment(&record("d-0000000a", "own-model")).unwrap();
+        lab.save_deployment(&record("d-0000000b", "lab-model")).unwrap();
+
+        let ids = |db: &PomDb| db.deployments().unwrap().into_iter().map(|d| d.deploy_id).collect::<Vec<_>>();
+        assert_eq!(ids(&own), ["d-0000000a"]);
+        assert_eq!(ids(&lab), ["d-0000000b"]);
+        assert!(own.deployment("d-0000000b").unwrap().is_none(), "another network's record");
+        assert!(!own.remove_deployment("d-0000000b").unwrap(), "nor removed from here");
+        assert!(lab.deployment("d-0000000b").unwrap().is_some());
+
+        // A record the network's admin sends again moves to that network.
+        own.save_deployment(&record("d-0000000c", "lab-model")).unwrap();
+        lab.save_deployment(&record("d-0000000c", "lab-model")).unwrap();
+        assert_eq!(ids(&own), ["d-0000000a"]);
+        assert_eq!(ids(&lab), ["d-0000000b", "d-0000000c"]);
+        drop((own, lab));
+
+        // Reopened, the own network's handle still reads only its own.
+        assert_eq!(ids(&PomDb::open(&path).unwrap()), ["d-0000000a"]);
+        remove_database(&path);
+    }
+
+    #[test]
+    fn deployments_written_before_the_network_column_are_the_own_networks() {
+        let path = temporary_path("deployment-network-migration");
+        {
+            let connection = Connection::open(&path).unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE deployments (
+                        deploy_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
+                        kind TEXT NOT NULL, model_label TEXT NOT NULL,
+                        created_at TEXT NOT NULL, activated_at TEXT NOT NULL,
+                        active INTEGER NOT NULL DEFAULT 1, updated_at TEXT NOT NULL);
+                     INSERT INTO deployments VALUES ('d-old', '{}', 'whole', 'm', 't', 't', 1, 't');",
+                )
+                .unwrap();
+        }
+        let db = PomDb::open(&path).unwrap();
+        let network: String = db
+            .with_read("read", |c| Ok(c.query_row("SELECT network_id FROM deployments WHERE deploy_id = 'd-old'", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(network, "");
+        drop(db);
         remove_database(&path);
     }
 

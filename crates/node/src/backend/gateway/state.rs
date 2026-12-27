@@ -633,6 +633,8 @@ impl GatewayState {
         state.network = network;
         state.auth = auth;
         state.admin_trust = trust;
+        // That network's deployment records only (`PomDb::for_network`).
+        state.database = Arc::new(self.database.for_network(id.as_str()));
         if let Some(chat) = crate::network_chat::remote_chat(id) {
             state.network_chat = chat;
         }

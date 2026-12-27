@@ -2024,7 +2024,14 @@ marks `serving` only when a live peer announces the deployment. The record can
 stay visible with `serving: false` for diagnosis and recovery, but does not
 publish a model to inference clients. `?local=true` answers only the local
 record and does no fan-out; `/v1/models` uses the gateway's live list, not that
-persisted catalog.
+persisted catalog. Both read only the records of the network the call is
+for: one `pom.db` holds every network's records, each row tagged with its
+network (`deployments.network_id`, empty for the own network; rows from
+before the column are the own network's), and a membership's router reads
+and writes through `PomDb::for_network`. So History under the deploy
+screens' network picker lists that network's deployments only, and a peer
+asked with `?local=true` answers for the network that asked. A record saved
+again for another network (its admin sending it) moves to that network.
 
 `POST /api/ui/deploy/node/options` queries the catalog and configuration of the
 machine given in `target_node_id`. It returns the slice and whole-model options

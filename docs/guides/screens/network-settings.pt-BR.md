@@ -11,11 +11,11 @@ order: 220
 Esta tela é o retrato da rede em que esta máquina está: quem a vê, o que ela diz a eles, quem pode entrar e em que papel, como as máquinas se conectam, e onde ela fica. Um administrador autorizado edita; os demais leem.
 :::
 
-![Informações da rede: quem pode ver a rede, com a janela de pareamento dentro de Privada, e o nome público e a organização dela.](../images/pt-BR/network-settings.webp)
+![Informações da rede: quem pode ver a rede, com a janela de pareamento abaixo das três escolhas, e o nome público e a organização dela.](../images/pt-BR/network-settings.webp)
 
 :::steps
 ### Quem vê esta rede
-**Privada** não aparece em lugar nenhum: uma máquina nova a encontra pelo cartão dela, que **Compartilhar** na tela Redes baixa. Serve para o cluster de uma equipe ou empresa, ou uma máquina sozinha, e é como uma instalação nova começa. **Oculta - listada nesta rede local** aparece na tela Redes de toda máquina da mesma rede local, que então fala direto com os administradores, sem nada ir para a internet: um laboratório, um escritório, uma casa. **Pública** é listada na rede local e no diretório público, onde qualquer máquina POM a encontra. Numa rede privada, **Mostrar nesta rede local por N minutos**, dentro do cartão Privada, abre uma janela de pareamento: a rede fica listada na rede local até a janela fechar sozinha, tempo para trazer uma máquina. Redes ocultas e públicas não têm janela, porque ficam listadas na rede local o tempo todo.
+**Privada** não aparece em lugar nenhum: uma máquina nova a encontra pelo cartão dela, que **Compartilhar** na tela Redes baixa. Serve para o cluster de uma equipe ou empresa, ou uma máquina sozinha, e é como uma instalação nova começa. **Oculta - listada nesta rede local** aparece na tela Redes de toda máquina da mesma rede local, que então fala direto com os administradores, sem nada ir para a internet: um laboratório, um escritório, uma casa. **Pública** é listada na rede local e no diretório público, onde qualquer máquina POM a encontra. Abaixo das três escolhas, **Janela de pareamento** - **Mostrar nesta rede local por N minutos** - lista uma rede privada na rede local até a janela fechar sozinha, tempo para trazer uma máquina. Ela vale na hora, sem o botão Salvar, e age sobre a escolha salva: numa rede oculta ou pública fica apagada, porque essas ficam listadas na rede local o tempo todo.
 ### Conte sobre a sua rede
 O nome público, a organização, a descrição e as regras são o que os outros leem antes de pedir para entrar. Descrição e regras aceitam Markdown.
 ### Quem pode entrar

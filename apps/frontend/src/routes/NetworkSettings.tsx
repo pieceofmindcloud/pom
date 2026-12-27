@@ -517,9 +517,6 @@ function NetworkInfoPanel({
   const update = (patch: Partial<NetworkSettingsData>) => onChange({ ...draft, ...patch });
   const publicNetwork = draft.listing === "public";
   const admitting = draft.admission !== "closed";
-  // The pairing window acts on the saved settings: it shows while the
-  // network is saved as private, whatever the draft says.
-  const savedPrivate = info?.network.listing === "private";
   // The form is long (five or six questions): its only Save is the
   // `SaveBar`, which follows the screen's bottom while something changed.
   const dirty = editable && ((info != null && JSON.stringify(draft) !== JSON.stringify(info.network)) || machine.dirty);
@@ -551,7 +548,7 @@ function NetworkInfoPanel({
            setup of the Networks screen: one identity for both. A question a
            discovery choice makes meaningless is not drawn. */
         <div className="min-w-0 space-y-7 px-5 py-5">
-          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={savedPrivate ? <LanWindowControl until={info?.network.lan_window_until} t={t} /> : undefined} /></SetupSection>
+          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} listing={info?.network.listing} t={t} />} /></SetupSection>
           <SetupSection step="info" number={2} t={t}><InfoFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="connections" number={4} t={t}><ConnectionsChoices draft={draft} update={update} t={t} /></SetupSection>

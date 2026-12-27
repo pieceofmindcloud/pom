@@ -11,11 +11,11 @@ order: 220
 This screen is the portrait of the network this machine is in: who sees it, what it tells them, who may join and in which role, how its machines connect, and where it is. An authorized administrator edits it; everyone else reads it.
 :::
 
-![Network information: who can see the network, with the pairing window inside Private, and its public name and organization.](../images/en/network-settings.webp)
+![Network information: who can see the network, with the pairing window under the three choices, and its public name and organization.](../images/en/network-settings.webp)
 
 :::steps
 ### Who sees this network
-**Private** is listed nowhere: a new machine finds it through its card, which **Share** on the Networks screen downloads. It fits a team or company cluster, or a machine alone, and is how a new installation starts. **Hidden - listed on this LAN** shows it in the Networks screen of every machine on the same local network, which then talks straight to its admins, with nothing going to the internet: a lab, an office, a home. **Public** is listed on the LAN and in the public directory, where any POM machine finds it. On a private network, **Show on this LAN for N minutes**, inside the Private card, opens a pairing window: the network is listed on the LAN until the window closes by itself, long enough to bring a machine in. Hidden and public networks have no window, since they are listed on the LAN all the time.
+**Private** is listed nowhere: a new machine finds it through its card, which **Share** on the Networks screen downloads. It fits a team or company cluster, or a machine alone, and is how a new installation starts. **Hidden - listed on this LAN** shows it in the Networks screen of every machine on the same local network, which then talks straight to its admins, with nothing going to the internet: a lab, an office, a home. **Public** is listed on the LAN and in the public directory, where any POM machine finds it. Under the three choices, **Pairing window** - **Show on this LAN for N minutes** - lists a private network on the LAN until the window closes by itself, long enough to bring a machine in. It applies at once, without the Save button, and acts on the saved choice: on a hidden or public network it stays greyed out, since those are listed on the LAN all the time.
 ### Tell people about your network
 The public name, the organization, the description and the rules are what others read before asking to join. Description and rules accept Markdown.
 ### Who can join

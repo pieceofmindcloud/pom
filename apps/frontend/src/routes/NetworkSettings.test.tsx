@@ -275,8 +275,10 @@ describe("NetworkSettings", () => {
     expect(screen.getByTestId("admission-ask").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("connections-own_relays").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("Aceitando novos membros")).toBeTruthy();
-    // The pairing window belongs to a private network only.
-    expect(screen.queryByTestId("lan-window")).toBeNull();
+    // The pairing window is an option of its own, locked off a private
+    // network, which is always listed on the LAN.
+    expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("lan-window-hint").textContent).toContain("Só para uma rede privada");
     // Automatic admission carries its warning in the choice itself.
     fireEvent.click(screen.getByTestId("admission-automatic"));
     expect(screen.getByTestId("admission-automatic").textContent).toContain("sem um administrador olhar");
@@ -304,10 +306,11 @@ describe("NetworkSettings", () => {
         <NetworkSettings />
       </LocaleProvider>,
     );
-    // Drawn inside the Private card, not between it and Hidden.
-    const group = screen.getByTestId("listing-private-group");
-    expect(group.contains(screen.getByTestId("lan-window"))).toBe(true);
-    expect(group.contains(screen.getByTestId("listing-hidden"))).toBe(false);
+    // An option of its own under the three choices, not one of them.
+    const window = screen.getByTestId("lan-window");
+    expect(screen.getByRole("radiogroup", { name: "Quem a vê" }).contains(window)).toBe(false);
+    expect(screen.getByTestId("listing-public").compareDocumentPosition(window) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId("lan-window-open-button"));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
     queryMocks.networkInfo.data.network.listing = "hidden";

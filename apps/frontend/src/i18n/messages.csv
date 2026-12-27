@@ -2527,6 +2527,7 @@ network.infoSaved,Network details saved,Detalhes da rede salvos
 network.infoSavedDetail,Peers will receive the new information and public discovery will be refreshed.,Os peers receberão as novas informações e a descoberta pública será atualizada.
 network.knownCount,"{count}{count, plural, =1 { known node} other { known nodes}}","{count}{count, plural, =1 { nó conhecido} other { nós conhecidos}}"
 network.knownDetail,Blocking a node applies to this process. It is no longer accepted in the handshake.,Bloquear um nó vale para este processo: ele deixa de ser aceito no handshake.
+network.lanWindowAlreadyListed,"Only for a private network: a hidden or public one is always listed on this LAN, so there is nothing to open.","Só para uma rede privada: uma oculta ou pública já é sempre listada nesta rede local, então não há o que abrir."
 network.lanWindowClose,Close now,Fechar agora
 network.lanWindowClosed,The network is no longer shown on this LAN,A rede não é mais mostrada nesta rede local
 network.lanWindowFailed,Could not change the pairing window,Não foi possível mudar a janela de pareamento
@@ -2536,6 +2537,7 @@ network.lanWindowOpen,Show,Mostrar
 network.lanWindowOpenUntil,Open until {time} ({count} min left),Aberta até {time} (faltam {count} min)
 network.lanWindowOpened,The network is shown on this LAN,A rede está sendo mostrada nesta rede local
 network.lanWindowShow,Show on this LAN for,Mostrar nesta rede local por
+network.lanWindowTitle,Pairing window,Janela de pareamento
 network.leave,Leave network,Sair da rede
 network.listFailed,Could not load the node list,A lista de nós não veio
 network.listing,Who can see it,Quem a vê

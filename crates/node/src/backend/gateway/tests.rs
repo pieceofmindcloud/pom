@@ -1244,7 +1244,8 @@ mod tests {
     /// joined, calls that network's routes from its own panel: the dispatch
     /// takes the own connection key and the operator's session in place of
     /// that network's key, which the browser never holds. Neither alone is
-    /// enough, and a call no header names stays on the own network.
+    /// enough (the session alone reads only the Dashboard's deployment list),
+    /// and a call no header names stays on the own network.
     #[tokio::test]
     async fn the_operator_reaches_a_membership_it_administers_from_its_panel() {
         let own = testkit::state_with("scoped-operator", vec![]).await;
@@ -1292,9 +1293,32 @@ mod tests {
         assert_eq!(status(call(Some("own-connection-key"), true, true).await.unwrap()), StatusCode::OK);
         // The own key without the operator's session, or the session alone.
         assert!(matches!(status(call(Some("own-connection-key"), false, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
-        assert!(matches!(status(call(None, true, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+        // The session alone reads the joined network's deployments (the
+        // Dashboard's read, `auth::JOINED_NETWORK_READS`) and nothing more.
+        assert_eq!(status(call(None, true, true).await.unwrap()), StatusCode::OK);
+        let plan_with = |key: Option<&str>| {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/api/ui/deploy/plan")
+                .header("cookie", format!("{cookie}={session}"))
+                .header("content-type", "application/json");
+            if let Some(key) = key {
+                request = request.header("authorization", format!("Bearer {key}"));
+            }
+            let mut request = request
+                .body(axum::body::Body::from(r#"{"model":"missing"}"#))
+                .unwrap();
+            request
+                .extensions_mut()
+                .insert(crate::serve::PeerAddr("203.0.113.9:5000".parse().unwrap()));
+            request.extensions_mut().insert(crate::registry::CallNetwork(
+                crate::memberships::NetworkId::new("scoped-admin"),
+            ));
+            app.clone().oneshot(request)
+        };
+        assert!(matches!(status(plan_with(None).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
         // Another key is not the operator's.
-        assert!(matches!(status(call(Some("member-key-of-someone"), true, true).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
+        assert!(matches!(status(plan_with(Some("member-key-of-someone")).await.unwrap()), StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN));
         // Unnamed, the own network answers as before.
         assert_eq!(status(call(Some("own-connection-key"), true, false).await.unwrap()), StatusCode::OK);
         // The deploy routes take that network's role: an admin there gets

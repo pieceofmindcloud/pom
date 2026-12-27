@@ -11,7 +11,7 @@ order: 20
 POM Cloud (Redes, nas versões anteriores) é o diretório: a sua própria rede fica no topo e, abaixo dela, as redes públicas que esta máquina encontrou, com onde ficam, quantas máquinas têm, que modelos servem e a que distância estão de você.
 :::
 
-![POM Cloud: os totais, o mapa com o pino desta máquina e as redes coloridas pela latência, e as suas redes acima da lista.](../images/pt-BR/networks.webp)
+![POM Cloud numa máquina que está em três redes privadas: os totais, o mapa (uma rede privada não publica lugar, então não desenha ponto), as suas redes com aquela para a qual esta máquina trabalha marcada servindo, e a lista com a latência medida.](../images/pt-BR/networks.webp)
 
 ## O mapa
 
@@ -19,9 +19,9 @@ Acima da lista, o POM Cloud mostra totais - redes, máquinas, VRAM e modelos com
 
 ## Modelos
 
-A aba **Modelos** responde "onde posso rodar este modelo?": cada modelo que as redes publicam, com quantas redes e máquinas o servem e a melhor latência medida até uma delas. Os modelos que você já pode usar - na sua rede ou numa em que entrou - vêm primeiro. **Usar no Chat** abre o Chat com esse modelo escolhido; para um modelo que só outras redes servem, abre o lobby da melhor delas para você pedir para entrar. Selecionar um modelo lista todas as redes que o servem.
+A aba **Modelos** responde "onde posso rodar este modelo?": cada modelo que as redes publicam, e cada um que uma rede em que você entrou serve a você mesmo sem publicar nada, com quantas redes e máquinas o servem e a melhor latência medida até uma delas. Os modelos que você já pode usar - na sua rede ou numa em que entrou - vêm primeiro. **Usar no Chat** abre o Chat com esse modelo escolhido; para um modelo que só outras redes servem, abre o lobby da melhor delas para você pedir para entrar. Selecionar um modelo lista todas as redes que o servem.
 
-![A aba Modelos: cada modelo com suas redes, máquinas e melhor latência, e as redes que servem o selecionado.](../images/pt-BR/cloud-models.webp)
+![A aba Modelos: cada modelo com suas redes, máquinas e melhor latência, e as redes que servem o selecionado - aqui um modelo de uma rede privada que esta máquina visita.](../images/pt-BR/cloud-models.webp)
 
 ## Várias redes ao mesmo tempo
 

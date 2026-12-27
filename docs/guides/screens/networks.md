@@ -11,7 +11,7 @@ order: 20
 POM Cloud (Networks, in earlier releases) is the directory: your own network sits at the top, and below it the public networks this machine has found, with where they are, how many machines they have, which models they serve and how far they are from you.
 :::
 
-![POM Cloud: the totals, the map with this machine's pin and the networks coloured by latency, and your networks above the list.](../images/en/networks.webp)
+![POM Cloud on a machine in three private networks: the totals, the map (a private network publishes no place, so it draws no dot), your networks with the one this machine works for marked serving, and the list with the measured latency.](../images/en/networks.webp)
 
 ## The map
 
@@ -19,9 +19,9 @@ Over the list, POM Cloud shows totals - networks, machines, VRAM and models as t
 
 ## Models
 
-The **Models** tab answers "where can I run this model?": every model the networks publish, with how many networks and machines serve it and the best latency measured to one of them. Models you can use already - on your own network or one you joined - come first. **Use in Chat** opens the Chat with that model chosen; for a model only other networks serve, it opens the best one's lobby so you can ask to join. Selecting a model lists every network that serves it.
+The **Models** tab answers "where can I run this model?": every model the networks publish, and every one a network you joined serves you even when it publishes nothing, with how many networks and machines serve it and the best latency measured to one of them. Models you can use already - on your own network or one you joined - come first. **Use in Chat** opens the Chat with that model chosen; for a model only other networks serve, it opens the best one's lobby so you can ask to join. Selecting a model lists every network that serves it.
 
-![The Models tab: each model with its networks, machines and best latency, and the networks serving the selected one.](../images/en/cloud-models.webp)
+![The Models tab: each model with its networks, machines and best latency, and the networks serving the selected one - here a model of a private network this machine visits.](../images/en/cloud-models.webp)
 
 ## Several networks at once
 

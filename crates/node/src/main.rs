@@ -452,8 +452,9 @@ struct Args {
     #[arg(long)]
     no_relay_transfers: bool,
 
-    /// Do not use n0's public relays: only the dedicated relays
-    /// (`relay_peers`) and the member relays of the cluster.
+    /// Do not use the default public relays (n0's and the project's,
+    /// `p2p::PROJECT_RELAYS`): only the dedicated relays (`relay_peers`) and
+    /// the member relays of the cluster.
     #[arg(long)]
     no_default_relays: bool,
 

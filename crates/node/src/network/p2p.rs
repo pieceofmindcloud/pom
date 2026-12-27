@@ -104,9 +104,29 @@ pub fn relay_hint(text: &str) -> Option<String> {
     }
 }
 
-/// Whether `url` is one of n0's default public relays.
+/// The project's own public relays, used beside n0's as default relays: its
+/// relay and directory machines, run with `--serve-relay --public-roles`
+/// (`docs/subsystems/build-and-run.md`, "Relay-only image"). Their pkarr keys
+/// are the built-in directory seeds (`network_lobby::DEFAULT_DIRECTORY_RELAYS`).
+/// They are public relays like n0's: off with `--no-default-relays` or a
+/// network that allows only its own relays, and never crossed by a file.
+pub const PROJECT_RELAYS: &[&str] = &["http://18.229.200.93:52777"];
+
+/// [`PROJECT_RELAYS`] as relay URLs; none in tests, which must not dial
+/// a real relay.
+pub fn project_relays() -> Vec<RelayUrl> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    PROJECT_RELAYS.iter().filter_map(|text| relay_url(text)).collect()
+}
+
+/// Whether `url` is one of the default public relays: n0's or the
+/// project's.
 pub fn is_default_relay(url: &str) -> bool {
-    relay_url(url).is_some_and(|url| iroh::RelayMode::Default.relay_map().contains(&url))
+    relay_url(url).is_some_and(|url| {
+        iroh::RelayMode::Default.relay_map().contains(&url) || project_relays().contains(&url)
+    })
 }
 
 fn usable_ip(addr: &SocketAddr) -> bool {
@@ -560,6 +580,17 @@ impl P2p {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every built-in project relay parses as a relay URL, or it would be
+    /// dropped without a word; tests themselves dial none of them.
+    #[test]
+    fn the_project_relays_are_relay_urls() {
+        assert!(!PROJECT_RELAYS.is_empty());
+        for text in PROJECT_RELAYS {
+            assert!(relay_url(text).is_some(), "{text} is not a relay URL");
+        }
+        assert!(project_relays().is_empty());
+    }
 
     #[test]
     fn the_endpoint_id_is_the_node_public_key() {

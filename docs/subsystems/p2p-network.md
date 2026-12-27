@@ -742,8 +742,12 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   (`p2p::endpoint_addr`, `p2p::addr_texts`). `Discovery` learns addresses from
   announces, pkarr and the operator, and feeds them to the endpoint through a
   `MemoryLookup`; iroh tries all of them at once and keeps what answers.
-- **Relays.** The endpoint's relay map holds n0's public relays (iroh's
-  default, off with `--no-default-relays`), the **dedicated** relays of
+- **Relays.** The endpoint's relay map holds the default public relays -
+  n0's (iroh's default) and the project's own (`p2p::PROJECT_RELAYS`, its
+  relay and directory machines run with `--serve-relay --public-roles`,
+  whose keys are the built-in directory seeds) - off together with
+  `--no-default-relays` and classified alike (`is_default_relay`: `public`
+  on the screens, never crossed by a file), the **dedicated** relays of
   `relay_peers` (relay URLs; `--relay-peers` adds to them, and a joining node
   copies the card's `relay_hints` in), and up to two
   **member** relays (`MEMBER_RELAYS`): other nodes of the cluster whose

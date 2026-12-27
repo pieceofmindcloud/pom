@@ -782,7 +782,10 @@ and run it with `docker-compose.relay.yml` (set `POM_RELAY_PUBLIC_IP`, and
   The flag lifts both for this machine. The project's own relay machines are
   built in as directory seeds (`DEFAULT_DIRECTORY_RELAYS` in
   `network/network_lobby.rs`, by pkarr key: the key in the node's
-  `Pkarr address` startup line).
+  `Pkarr address` startup line) and as default relays (`PROJECT_RELAYS` in
+  `network/p2p.rs`, by relay URL, `http://<public IP>:52777`): a new
+  official relay is added to both, and changing its address or its node key
+  needs a release.
 
 ## No Python runtime
 

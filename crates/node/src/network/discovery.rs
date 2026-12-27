@@ -451,12 +451,20 @@ impl Discovery {
         }
         let public_relays: Vec<(RelayUrl, Arc<iroh::RelayConfig>)> =
             if use_default_relays && !direct_only {
+                // n0's relays and the project's own (`p2p::PROJECT_RELAYS`).
                 let defaults = iroh::RelayMode::Default.relay_map();
-                defaults
+                let mut relays: Vec<(RelayUrl, Arc<iroh::RelayConfig>)> = defaults
                     .urls::<Vec<RelayUrl>>()
                     .into_iter()
                     .filter_map(|url| Some((url.clone(), defaults.get(&url)?)))
-                    .collect()
+                    .collect();
+                for url in p2p::project_relays() {
+                    if !relays.iter().any(|(known, _)| *known == url) {
+                        let config = relay_config(&url);
+                        relays.push((url, config));
+                    }
+                }
+                relays
             } else {
                 Vec::new()
             };

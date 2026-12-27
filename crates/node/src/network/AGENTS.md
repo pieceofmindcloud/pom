@@ -37,7 +37,9 @@ dedicated or member, with iroh's hole punching), are in
   the outbound side (one connection per peer and ALPN, the `MemoryLookup`
   address book, `DialBackoff`: 250 ms doubling to 10 s after a failed dial);
   `LinkPath`/`selected_path`/`link_path`, the path a connection uses now, for
-  the screens and the file rule; `is_default_relay` (n0's relays); and
+  the screens and the file rule; `PROJECT_RELAYS` / `project_relays` (the
+  project's own relays, none in tests) and `is_default_relay` (n0's and the
+  project's: the default public relays); and
   `TUNNEL_CAPABILITY` and `P2P_PORT_OFFSET` (10000).
 - `infer_tunnel.rs` - the request/response protocol that carries a call through the p2p
   endpoint as the preferred transport, with the pinned direct client as fallback when it fails on
@@ -137,7 +139,7 @@ dedicated or member, with iroh's hole punching), are in
   the effective source.
 - `discovery.rs` - how the network's machines connect (`apply_connections`,
   called by every policy round, and the first relay map in `Discovery::new`)
-  keeps n0's public relays and the dedicated ones in the endpoint's map only
+  keeps the default public relays (n0's and `p2p::PROJECT_RELAYS`) and the dedicated ones in the endpoint's map only
   while `RelayGate::policy` (a `config::Connections`) allows them; member
   relays and the anonymous relay tunnels follow the same setting. See
   `p2p-network.md`, "How the network's machines connect".

@@ -123,6 +123,14 @@ runtime is Rust (`crates/node/src/inference/infer_server/`,
   `exec` of the `pom` and exports `POM_PLUGIN_HOST`; on activation, the `pom`
   starts the host as a child with the downloaded plugin and IPC over
   stdin/stdout, with no socket or IPC volume.
+- `build-docker-relay.sh` - builds the relay-only image (`Dockerfile.relay`,
+  `linux/arm64`, CPU only, no CUDA) as `pom-relay:arm64` (`POM_RELAY_IMAGE`):
+  reads the commit and release on the host like `build-docker.sh`, copies the
+  fork (`./llama.cpp` or `POM_LLAMA_CPP_SOURCE_DIR`) into the `llama-fork`
+  named context and passes extra arguments to `docker buildx build`. Run it
+  with `docker-compose.relay.yml` (root, `network_mode: host`,
+  `POM_RELAY_PUBLIC_IP` required). Details: `build-and-run.md`, "Relay-only
+  image".
 - `docker-entrypoint.sh` - validates that `pom` and `pom-plugin-host` are
   executable, pins the host path, and preserves the container's arguments. It
   does not start an empty host at boot because the host needs the Enterprise

@@ -724,6 +724,59 @@ UI port to the internet. What the image has to work around:
   driver's libcuda (`NVIDIA_DRIVER_CAPABILITIES=compute,utility`) and the node
   uses CUDA; without it the node runs on the CPU or Vulkan.
 
+### Relay-only image (arm64, no GPU)
+
+`Dockerfile.relay` builds a third image: `linux/arm64`, CPU only, with no
+CUDA, Vulkan or GPU engine, for a small machine that only relays, hosts the
+public directory and runs the pkarr relay for a network (an AWS Graviton
+instance with half a gigabyte of RAM runs it at about 40 MB). It loads no
+model. Build it with `scripts/build-docker-relay.sh` (image
+`pom-relay:arm64`, `POM_RELAY_IMAGE` renames it; extra arguments go to
+`docker buildx build`), ship it with
+`docker save pom-relay:arm64 | gzip -1 | ssh <host> 'gunzip | docker load'`
+and run it with `docker-compose.relay.yml` (set `POM_RELAY_PUBLIC_IP`, and
+`POM_RELAY_GATEWAY_PORT` / `POM_RELAY_DATA_DIR` if not the defaults, in a
+`.env` beside it). How it is built:
+
+- **No emulation.** Every stage that compiles or installs runs on
+  `linux/amd64`: `pom` and `pom-plugin-host` are cross-compiled to
+  `aarch64-unknown-linux-gnu` with the cross gcc (the workspace's clang +
+  mold linker stays for the host build scripts; bindgen gets the cross
+  headers through `BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu`), and
+  the arm64 runtime packages the base image lacks (`tini`, `iproute2`,
+  `libgomp1`, `libssl3t64` and their dependencies) are downloaded with
+  multiarch apt and unpacked with `dpkg -x`. Their maintainer scripts never
+  run, so the CA bundle is copied from the build stage, and a package's real
+  `/bin` or `/lib` is folded into `/usr` (Ubuntu 24.04 has them as links;
+  the `COPY` fails otherwise). A cold build takes minutes, not the hours an
+  emulated arm64 compile does.
+- **The fork from source.** The published llama.cpp packages are x64 only,
+  so the fork is compiled for aarch64 (`GGML_NATIVE` off). The script copies
+  `./llama.cpp` (or `POM_LLAMA_CPP_SOURCE_DIR`) into the `llama-fork` named
+  context the same way `build-docker.sh` does; it has to be the fork's
+  revision the pinned `pom-plugin-llama.cpp` builds against.
+- **Thin LTO.** `CARGO_PROFILE_RELEASE_LTO=thin` and 16 codegen units keep
+  the cross build short; a relay's hot path is the network, not the sampler.
+- **The panel** is built in its own stage from the same inputs as the main
+  Dockerfile's `frontend` stage. The image sets `POM_HOME=/data` (mount the
+  node's state there) and `POM_UI_DIST`.
+- **Host networking** in the compose file: the relay is reached on the
+  host's own ports, and the node's outbound DNS and HTTPS leave as the
+  host's. On a machine shared with other services a bridged container is
+  subject to the host's NAT rules; a `PREROUTING` DNAT of ports 53 or 443 to
+  another service, seen on a real host, left a bridged node with no DNS and
+  its HTTPS calls redirected.
+- **Ports to open:** the gateway port (TCP; it serves the panel, the
+  directory routes and the pkarr relay) and `p2p_port + 10000` = 52777 (TCP
+  for the relay server, UDP for the iroh endpoint); 6881/udp optionally, so
+  the node answers the Mainline DHT. The node also binds 42777/udp and
+  44777/udp, which need not be open.
+- **After the first start** the panel password is the first access default
+  (`admin`) on a port the internet reaches: change it at once
+  (`POST /api/ui/access/password` over loopback, or the panel). The node
+  hosts the directory only while it is an admin of a public network the
+  internet reaches (`directory_hosts.rs`); its own first network is private.
+
 ## No Python runtime
 
 The supported runtime is **Rust** (`crates/node/src/inference/infer_server/`

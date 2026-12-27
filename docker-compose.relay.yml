@@ -1,0 +1,34 @@
+# A relay / directory / pkarr host from the relay-only image
+# (Dockerfile.relay, scripts/build-docker-relay.sh). Copy it to the machine,
+# set POM_RELAY_PUBLIC_IP (and POM_RELAY_DATA_DIR, POM_RELAY_GATEWAY_PORT if
+# not the defaults) in a `.env` beside it, then `docker compose -f
+# docker-compose.relay.yml up -d`. Open to the internet: the gateway port
+# (TCP) and 52777 (TCP for the relay server, UDP for the iroh endpoint);
+# 6881/udp optionally, for the Mainline DHT. See
+# docs/subsystems/build-and-run.md, section "Relay-only image".
+services:
+  pom-relay:
+    image: ${POM_RELAY_IMAGE:-pom-relay:arm64}
+    container_name: pom-relay
+    restart: unless-stopped
+    # Host networking: the relay is reached on the host's own ports, and the
+    # node's outbound DNS/HTTPS are the host's (a bridged container is subject
+    # to the host's NAT rules, which on a shared machine may redirect them).
+    network_mode: host
+    environment:
+      POM_GATEWAY_PORT: ${POM_RELAY_GATEWAY_PORT:-8080}
+      # UDP p2p port; the iroh endpoint and the relay server are on +10000.
+      POM_PORT: "42777"
+      # The machine's public IPv4 (a cloud instance only sees its private one).
+      POM_PUBLIC_ADDR: ${POM_RELAY_PUBLIC_IP:?set POM_RELAY_PUBLIC_IP}:42777
+      # Relay for any node, not only this node's own network's members.
+      POM_SERVE_RELAY: "1"
+      POM_DIRECTORY_HOST: "on"
+      RUST_LOG: info
+    volumes:
+      - ${POM_RELAY_DATA_DIR:-./pom-relay-data}:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

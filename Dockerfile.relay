@@ -1,0 +1,131 @@
+# syntax=docker/dockerfile:1
+# check=skip=FromPlatformFlagConstDisallowed
+#
+# Relay-only POM image: linux/arm64, CPU only, no CUDA, no Vulkan, no GPU
+# engine. For a small machine that only relays, hosts the public directory
+# and the pkarr relay for a network (an AWS Graviton instance, for example):
+# it loads no model. Build it with `scripts/build-docker-relay.sh`, which
+# prepares the `llama-fork` named context; the how and why are in
+# `docs/subsystems/build-and-run.md`, section "Relay-only image".
+#
+# Every stage that compiles or installs runs on linux/amd64: the Rust code
+# is cross-compiled to aarch64 and the arm64 runtime packages are unpacked
+# with `dpkg -x`, so the build needs no QEMU and nothing runs arm64 code.
+# On an arm64 build host those stages run under the host's amd64 emulation.
+
+ARG UBUNTU=ubuntu:24.04
+
+# ── arm64 runtime packages, unpacked without running arm64 code ──────────────
+# Only the packages the base image lacks are unpacked; their maintainer
+# scripts never run, so the CA bundle is copied from this stage.
+FROM --platform=linux/amd64 ${UBUNTU} AS pkgs
+ENV DEBIAN_FRONTEND=noninteractive
+RUN dpkg-query -W -f '${Package}\n' | sort -u > /base.txt && \
+    sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources && \
+    printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+      > /etc/apt/sources.list.d/arm64.sources && \
+    dpkg --add-architecture arm64 && apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    mkdir -p /debs /rootfs && cd /debs && \
+    want="tini iproute2 libgomp1 libssl3t64 libstdc++6" && \
+    apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
+        --no-breaks --no-replaces --no-enhances $want \
+      | grep -v '^[ <]' | sed 's/:.*//' | sort -u > /wanted.txt && \
+    comm -23 /wanted.txt /base.txt > /extra.txt && \
+    for p in $(cat /extra.txt); do apt-get download "$p:arm64" 2>/dev/null || apt-get download "$p"; done && \
+    for d in /debs/*.deb; do dpkg -x "$d" /rootfs; done && \
+    # Ubuntu 24.04 has /bin, /sbin and /lib as links into /usr; a package that
+    # ships a real /bin would make the COPY below fail.
+    for d in bin sbin lib lib64; do \
+      if [ -d "/rootfs/$d" ] && [ ! -L "/rootfs/$d" ]; then \
+        mkdir -p "/rootfs/usr/$d" && cp -a "/rootfs/$d/." "/rootfs/usr/$d/" && rm -rf "/rootfs/$d"; \
+      fi; \
+    done && \
+    mkdir -p /rootfs/etc/ssl/certs && \
+    cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
+
+# ── Cross build of pom and pom-plugin-host for aarch64 ───────────────────────
+FROM --platform=linux/amd64 ${UBUNTU} AS builder
+ENV DEBIAN_FRONTEND=noninteractive
+RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources && \
+    printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
+      > /etc/apt/sources.list.d/arm64.sources && \
+    dpkg --add-architecture arm64 && apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake clang libclang-dev ca-certificates curl pkg-config git mold \
+      gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross \
+      libssl-dev libssl-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+ENV CARGO_HOME=/root/.cargo RUSTUP_HOME=/root/.rustup PATH=/root/.cargo/bin:$PATH
+ARG RUST_TOOLCHAIN=stable
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+      | sh -s -- -y --profile minimal --default-toolchain ${RUST_TOOLCHAIN} --no-modify-path && \
+    rustup target add aarch64-unknown-linux-gnu
+WORKDIR /build
+# The fork, from the `llama-fork` named context (scripts/build-docker-relay.sh).
+COPY --from=llama-fork . /build/llama.cpp/
+COPY Cargo.toml Cargo.lock brand.json ./
+COPY .cargo/ .cargo/
+COPY assets/ assets/
+COPY crates/ crates/
+# The aarch64 target uses the cross gcc as linker and compilers (the
+# workspace's clang + mold linker setting stays for the host build scripts);
+# bindgen gets the cross headers. GGML_NATIVE stays off: no target-cpu=native.
+# Thin LTO keeps the cross build in minutes; the relay's hot path is network.
+ENV LLAMA_SOURCE=/build/llama.cpp \
+    CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+    CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++ \
+    AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
+    PKG_CONFIG_ALLOW_CROSS=1 \
+    PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=/usr/lib/aarch64-linux-gnu/pkgconfig \
+    PKG_CONFIG_SYSROOT_DIR_aarch64_unknown_linux_gnu=/ \
+    BINDGEN_EXTRA_CLANG_ARGS_aarch64_unknown_linux_gnu="--target=aarch64-linux-gnu -isystem /usr/lib/gcc-cross/aarch64-linux-gnu/13/include -isystem /usr/aarch64-linux-gnu/include -isystem /usr/include" \
+    RUSTFLAGS="-C strip=symbols" \
+    CARGO_PROFILE_RELEASE_LTO=thin \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/root/.cargo/git \
+    --mount=type=cache,target=/build/target,id=pom-relay-arm64-target \
+    cargo build --release --target aarch64-unknown-linux-gnu -p node && \
+    cargo build --release --target aarch64-unknown-linux-gnu -p pom-plugin-host && \
+    cp target/aarch64-unknown-linux-gnu/release/pom /build/pom && \
+    cp target/aarch64-unknown-linux-gnu/release/pom-plugin-host /build/pom-plugin-host
+
+# ── The panel (architecture independent) ────────────────────────────────────
+# Same inputs as the `frontend` stage of the main Dockerfile.
+FROM --platform=linux/amd64 ${UBUNTU} AS frontend
+ENV DEBIAN_FRONTEND=noninteractive OPENUI_TELEMETRY_DISABLED=1
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+COPY apps/frontend/package.json apps/frontend/package-lock.json apps/frontend/
+RUN --mount=type=cache,target=/root/.npm \
+    cd apps/frontend && npm ci --no-audit --no-fund \
+      --fetch-retries=5 --fetch-retry-mintimeout=20000 --fetch-retry-maxtimeout=120000
+COPY AGENTS.md README.md brand.json ./
+COPY assets/ assets/
+COPY --parents ./crates/**/AGENTS.md ./
+COPY docs/ docs/
+COPY scripts/AGENTS.md scripts/
+COPY apps/frontend/ apps/frontend/
+RUN cd apps/frontend && npm run build
+
+# ── Runtime (arm64) ──────────────────────────────────────────────────────────
+FROM --platform=linux/arm64 ${UBUNTU} AS runtime
+COPY --from=pkgs /rootfs/ /
+COPY --from=builder /build/pom /usr/local/bin/pom
+COPY --from=builder /build/pom-plugin-host /usr/local/bin/pom-plugin-host
+COPY LICENSE THIRD-PARTY-NOTICES.txt /usr/share/doc/pom/
+COPY --chmod=0755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+COPY --from=frontend /build/apps/frontend/dist /app/apps/frontend/dist
+ARG POM_BUILD_COMMIT=""
+ENV POM_BUILD_COMMIT=${POM_BUILD_COMMIT}
+ARG POM_RELEASE_VERSION=""
+ENV POM_RELEASE_VERSION=${POM_RELEASE_VERSION}
+# The node's state (pom.json, keys, pom.db) lives in /data: mount it.
+ENV POM_HOME=/data \
+    POM_UI_DIST=/app/apps/frontend/dist \
+    POM_PLUGIN_HOST=/usr/local/bin/pom-plugin-host
+WORKDIR /data
+EXPOSE 8080/tcp 52777/tcp 52777/udp
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]

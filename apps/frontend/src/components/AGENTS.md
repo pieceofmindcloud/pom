@@ -352,7 +352,9 @@ Per-file list:
   button that opens its settings page through `useOpenScreen`
   (`/config/network`, or `/config/networks/<id>`), a Timeline
   button on each row (own network too) opening `NetworkJournalDialog`
-  outside the popover, and Leave with a confirmation. Chat and Credit per membership are not in it yet. Tests in
+  outside the popover, and Leave with a confirmation. The rows sit in one
+  shrinkable grid column (`grid-cols-1`): an auto column grew to the longest
+  name and pushed Leave outside the popover. Chat and Credit per membership are not in it yet. Tests in
   `pieces/NetworksMenu.test.tsx`. When this machine works for another network
   (a remote `worker` membership, delegated or not) the icon carries a server
   mark and its title names that network (need-to-know workers spec, 12.6).

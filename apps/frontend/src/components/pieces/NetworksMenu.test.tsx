@@ -73,6 +73,16 @@ describe("NetworksMenu", () => {
     expect(screen.getByTestId("network-far").getAttribute("data-state")).toBe("unreachable");
   });
 
+  it("keeps a long name inside the popover, with Leave beside it", () => {
+    view = { own, remote: [{ ...remote("lab", "connected"), label: "a-network-name-far-longer-than-the-popover-is-wide" }], worker_network_id: null };
+    mount();
+    fireEvent.click(screen.getByTestId("topbar-networks"));
+    // An auto grid column grows to the longest name and pushes the row's
+    // buttons out; one shrinkable column holds the row to the popover.
+    expect(screen.getByTestId("network-lab").parentElement?.className).toMatch(/\bgrid-cols-1\b/);
+    expect(screen.getByTestId("network-leave-lab").className).toMatch(/\bshrink-0\b/);
+  });
+
   it("opens the timeline of the own network and of each membership", async () => {
     view = { own, remote: [remote("lab", "connected")], worker_network_id: null };
     mount();

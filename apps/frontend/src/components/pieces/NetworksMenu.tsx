@@ -86,7 +86,7 @@ export function NetworksMenu() {
         setOpen(false);
         setTimeline({ id: networkId, name });
       }}
-      className="rounded-md p-1 text-muted hover:bg-fg/10 hover:text-fg"
+      className="shrink-0 rounded-md p-1 text-muted hover:bg-fg/10 hover:text-fg"
     >
       <History className="h-3.5 w-3.5" />
     </button>
@@ -148,7 +148,10 @@ export function NetworksMenu() {
             className="absolute right-0 top-8 z-50 w-72 rounded-2xl border border-line bg-surface/95 p-2 shadow-xl backdrop-blur"
           >
             <p className="px-2 pb-1 text-[0.72rem] font-semibold uppercase tracking-wide text-muted">{t("memberships.title")}</p>
-            <ul className="grid gap-0.5">
+            {/* One column the popover's width: an auto column grows to the
+                longest name, the truncation never applies and the row's
+                buttons fall outside the popover. */}
+            <ul className="grid grid-cols-1 gap-0.5">
               {row(
                 data.own.name || t("memberships.ownNetwork"),
                 data.own.role,
@@ -175,7 +178,7 @@ export function NetworksMenu() {
                       title={t("memberships.leave")}
                       aria-label={t("memberships.leave")}
                       onClick={() => setLeaving(m)}
-                      className="rounded-md p-1 text-muted hover:bg-fg/10 hover:text-rose"
+                      className="shrink-0 rounded-md p-1 text-muted hover:bg-fg/10 hover:text-rose"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                     </button>

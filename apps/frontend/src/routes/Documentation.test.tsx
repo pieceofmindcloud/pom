@@ -12,6 +12,7 @@
  */
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MotionGlobalConfig } from "framer-motion";
 import { MemoryRouter } from "react-router-dom";
 import { LocaleProvider } from "../i18n/provider";
 import { api } from "../lib/api";
@@ -64,8 +65,15 @@ function openReference() {
 describe("Documentation", () => {
   beforeEach(() => {
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    // A section's exit animation runs on jsdom's timer frames, which slip past
+    // waitFor's second when the full suite loads the machine: skip it, so a
+    // collapsed leaf leaves on the next frame.
+    MotionGlobalConfig.skipAnimations = true;
   });
 
+  afterEach(() => {
+    MotionGlobalConfig.skipAnimations = false;
+  });
   afterEach(cleanup);
   afterEach(() => vi.restoreAllMocks());
   afterEach(() => setPluginUi([]));
@@ -116,7 +124,7 @@ describe("Documentation", () => {
     fireEvent.click(collapse);
 
     // The old defect: the section holding the selection opened again on its own.
-    // The exit is animated, so the leaf disappears at the end of the animation, not on the click.
+    // The exit is animated (skipped here), so the leaf leaves a frame after the click.
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Open Inference path" })).toBeNull(),
     );

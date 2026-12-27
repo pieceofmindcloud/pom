@@ -50,6 +50,7 @@ import { admissionsApi, useAdmissions } from "../lib/admissions";
 import { useToast } from "../lib/toast";
 import type { AdminNode, ClusterView, EnrollmentRole, IncompatiblePeer, NetworkInfoView, NetworkSettings as NetworkSettingsData, PeerRoute, TraversalView, WindowsFirewallStatus } from "../lib/types";
 import { useI18n } from "../i18n/provider";
+import { nodeLabel } from "../lib/peerName";
 
 
 /** Whether the draft holds the saved settings. The pairing window's end is
@@ -383,7 +384,7 @@ function IncompatiblePeersPanel({ peers, t }: { peers: IncompatiblePeer[]; t: (k
       <ul className="divide-y divide-line">
         {peers.map((peer) => (
           <li key={peer.node_id} className="px-5 py-2.5 text-xs text-muted">
-            {t("participants.incompatibleRow", { name: peer.hostname || peer.node_id.slice(0, 12), version: peer.pom_version || "?", protocol: peer.protocol })}
+            {t("participants.incompatibleRow", { name: nodeLabel(peer.node_id, peer.hostname), version: peer.pom_version || "?", protocol: peer.protocol })}
           </li>
         ))}
       </ul>
@@ -500,7 +501,7 @@ function ParticipantsPanel({ nodes, cluster, isAdmin, devMode, setPending, setBl
   // Visitors are not part of the cluster: they get a list of their own.
   const members = (nodes.data ?? []).filter((n) => n.profile !== "visitor");
   const visitorNodes = (nodes.data ?? []).filter((n) => n.profile === "visitor");
-  const nodeRow = (n: AdminNode) => <div key={n.node_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5"><MachineIcon system={systemOf(n.node_id)} size="sm" /><div className="min-w-[12rem] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="font-medium text-fg">{n.hostname || n.short_id}</span>{n.is_self && <Badge tone="neutral" className="px-1.5 py-0 text-[0.62rem]">{t("network.here")}</Badge>}{n.blocked && <Badge tone="rose">{t("network.blockedLabel")}</Badge>}{n.verified && <Badge tone="aqua">{t("network.verified")}</Badge>}<PomVersionBadge node={n} ownVersion={ownPomVersion} devMode={devMode} t={t} />{!n.is_self && <RouteBadge route={n.route} t={t} />}</div><p className="mt-0.5 font-mono text-[0.7rem] text-faint" title={n.addr ? t("network.routeAdvertised", { addr: n.addr }) : undefined}>{n.short_id} · {n.is_self ? n.addr || t("network.noAddress") : routeAddress(n.route, t)}{n.trust_version ? <span className={n.trust_version !== ownVersion ? "text-amber" : undefined} title={t(n.trust_version !== ownVersion ? "network.clusterVersionDiffers" : "network.clusterVersionSame")}> · {t("network.clusterVersionShort", { version: formatClusterVersion(n.trust_version) })}</span> : null}</p></div>{n.total_layers ? <Mono className="shrink-0 text-iris">{layerRange(n.start_layer ?? 0, n.end_layer ?? 0)}</Mono> : null}<span className="flex shrink-0 items-center gap-1.5 text-[0.78rem] text-muted"><Dot tone={n.connected ? "aqua" : "neutral"} />{n.connected ? t("network.connected") : t("network.away")}</span>{isAdmin && !n.is_self && <Button size="sm" variant={n.blocked ? "outline" : "danger"} icon={n.blocked ? <Undo2 className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />} onClick={() => n.blocked ? void setBlocked(n.node_id, false) : setPending({ id: n.node_id, hostname: n.hostname || n.short_id })}>{n.blocked ? t("network.unblock") : t("network.block")}</Button>}</div>;
+  const nodeRow = (n: AdminNode) => <div key={n.node_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5"><MachineIcon system={systemOf(n.node_id)} size="sm" /><div className="min-w-[12rem] flex-1"><div className="flex flex-wrap items-center gap-2"><span className="font-medium text-fg">{nodeLabel(n.node_id, n.hostname)}</span>{n.is_self && <Badge tone="neutral" className="px-1.5 py-0 text-[0.62rem]">{t("network.here")}</Badge>}{n.blocked && <Badge tone="rose">{t("network.blockedLabel")}</Badge>}{n.verified && <Badge tone="aqua">{t("network.verified")}</Badge>}<PomVersionBadge node={n} ownVersion={ownPomVersion} devMode={devMode} t={t} />{!n.is_self && <RouteBadge route={n.route} t={t} />}</div><p className="mt-0.5 font-mono text-[0.7rem] text-faint" title={n.addr ? t("network.routeAdvertised", { addr: n.addr }) : undefined}>{n.short_id} · {n.is_self ? n.addr || t("network.noAddress") : routeAddress(n.route, t)}{n.trust_version ? <span className={n.trust_version !== ownVersion ? "text-amber" : undefined} title={t(n.trust_version !== ownVersion ? "network.clusterVersionDiffers" : "network.clusterVersionSame")}> · {t("network.clusterVersionShort", { version: formatClusterVersion(n.trust_version) })}</span> : null}</p></div>{n.total_layers ? <Mono className="shrink-0 text-iris">{layerRange(n.start_layer ?? 0, n.end_layer ?? 0)}</Mono> : null}<span className="flex shrink-0 items-center gap-1.5 text-[0.78rem] text-muted"><Dot tone={n.connected ? "aqua" : "neutral"} />{n.connected ? t("network.connected") : t("network.away")}</span>{isAdmin && !n.is_self && <Button size="sm" variant={n.blocked ? "outline" : "danger"} icon={n.blocked ? <Undo2 className="h-3.5 w-3.5" /> : <Ban className="h-3.5 w-3.5" />} onClick={() => n.blocked ? void setBlocked(n.node_id, false) : setPending({ id: n.node_id, hostname: nodeLabel(n.node_id, n.hostname) })}>{n.blocked ? t("network.unblock") : t("network.block")}</Button>}</div>;
   const systemOf = (id: string) => cluster?.peers.find((peer) => peer.node_id === id)?.node?.system ?? null;
   return (
     <>
@@ -658,7 +659,7 @@ export function AdmittedMachines({ t }: { t: (key: string, values?: Record<strin
       <PanelHeader eyebrow={t("network.networkInfoEyebrow")} title={t("network.admittedTitle")} subtitle={t("network.admittedSubtitle")} />
       <ul className="divide-y divide-line" data-testid="admitted-machines">
         {admitted.map((record) => {
-          const name = record.card.hostname || record.node_id.slice(0, 12);
+          const name = nodeLabel(record.node_id, record.card.hostname);
           return (
             <li key={record.node_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
               <div className="min-w-0">

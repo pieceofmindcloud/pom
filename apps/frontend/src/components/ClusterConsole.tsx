@@ -7,11 +7,12 @@
 import type { ReactNode } from "react";
 import type { ClusterLogEntry } from "../lib/types";
 import { Terminal, type TerminalLine } from "./Terminal";
+import { nodeLabel } from "../lib/peerName";
 
 export function clusterLines(entries: ClusterLogEntry[]): TerminalLine[] {
   return entries.map((entry) => ({
     key: entry.received_seq,
-    source: entry.node_name || entry.node_id,
+    source: nodeLabel(entry.node_id, entry.node_name),
     time: entry.origin_at,
     level: entry.level,
     text: entry.message,

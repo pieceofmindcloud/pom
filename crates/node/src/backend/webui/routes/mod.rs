@@ -346,6 +346,12 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // The names this machine has seen: what its own screens show.
+    RouteRule {
+        prefix: "/api/ui/node-names",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // Charging visitors: the accounts and grants are the principal's; a
     // machine's own balance on the network it visits is its operator's.
     RouteRule {
@@ -1271,6 +1277,7 @@ mod policy_tests {
         assert_eq!(scope_of("/api/ui/chat/history/abc"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/chat-key"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/connection"), RouteScope::LocalOnly);
+        assert_eq!(scope_of("/api/ui/node-names"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/quota/reset"), RouteScope::LocalOnly);
         assert_eq!(
             scope_of("/api/internal/api-keys/validate"),

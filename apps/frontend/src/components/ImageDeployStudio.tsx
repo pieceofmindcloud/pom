@@ -29,6 +29,7 @@ import { useToast } from "../lib/toast";
 import type { ImageFileIdentity, ImageModelFile, ImagePlan, ImageStageName } from "../lib/types";
 import { DeployProgressModal } from "./DeployProgressModal";
 import { Button, Input, Select } from "./ui";
+import { nodeLabel } from "../lib/peerName";
 
 /** A file as the network has it: one name and size, on one or more machines. */
 export interface NetworkImageFile {
@@ -244,7 +245,7 @@ export function ImageDeployStudio({ modeBar }: { modeBar: React.ReactNode }) {
 
   const files = useMemo(() => networkImageFiles(catalog.data?.peers ?? []), [catalog.data]);
   const machines = useMemo(
-    () => (cluster.data?.peers ?? []).map((peer) => ({ node_id: peer.node_id, label: peer.node?.hostname || peer.short_id || peer.node_id.slice(0, 12) })),
+    () => (cluster.data?.peers ?? []).map((peer) => ({ node_id: peer.node_id, label: nodeLabel(peer.node_id, peer.node?.hostname) })),
     [cluster.data],
   );
   const labelOf = (nodeId: string) => machines.find((m) => m.node_id === nodeId)?.label ?? nodeId.slice(0, 12);

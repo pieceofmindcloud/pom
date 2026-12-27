@@ -9,6 +9,7 @@
  * next slice.
  */
 import type { ClusterView, PeerView } from "./types";
+import { nodeLabel } from "./peerName";
 
 /** Peers serving the model this node is on, in execution order. */
 export function pipelinePeers(cluster: ClusterView): PeerView[] {
@@ -40,7 +41,7 @@ export function networkPeers(cluster: ClusterView): {
 } {
   const pipeline = pipelinePeers(cluster);
   const inPipeline = new Set(pipeline.map((p) => p.node_id));
-  const label = (p: PeerView) => p.node?.hostname || p.short_id;
+  const label = (p: PeerView) => nodeLabel(p.node_id, p.node?.hostname);
   const others = cluster.peers
     .filter((p) => !inPipeline.has(p.node_id))
     .slice()

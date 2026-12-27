@@ -442,7 +442,12 @@ last):
   `connected` (an admin's feed told this node it is a member); `since` is when the phase started (unix seconds) and `last_error`
   the last refused membership request; `peers` counts the
   other live peers it sees now and `admin_in_sight` says whether an admin of
-  the network is among them. `GET /api/ui/node`
+  the network is among them. `GET /api/ui/node-names` (local operator only,
+  `backend/node_names.rs`) answers `{names: {node_id: name}}`: the last name
+  each machine announced in any network this node is in, kept in `pom.db`
+  after it leaves, so the screens name a machine out of sight instead of
+  showing its id; `/admin/nodes` fills a blocked, disconnected node's
+  `hostname` from it. `GET /api/ui/node`
   carries `own_network` (this node is the principal of the network it is in)
   and `standby_network`, always `null` since standby was retired (kept for
   older interfaces). `POST /api/cluster/member-left` (`{node_id}`) is node-to-node:

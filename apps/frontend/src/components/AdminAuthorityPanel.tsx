@@ -20,6 +20,7 @@ import {
   PanelHeader,
   Select,
 } from "./ui";
+import { nodeLabel } from "../lib/peerName";
 
 export type AdminAuthorityAction = "promote" | `demote:${string}` | null;
 
@@ -33,7 +34,7 @@ export interface AdminAuthorityPanelProps {
 }
 
 function memberLabel(member: AdminAuthorityMember): string {
-  return member.hostname || member.short_id;
+  return nodeLabel(member.node_id, member.hostname);
 }
 
 function MemberStatus({ active }: { active: boolean }) {

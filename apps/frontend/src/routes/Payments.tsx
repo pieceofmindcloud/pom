@@ -18,6 +18,7 @@ import { api } from "../lib/api";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
 import type { NetworkInfoView } from "../lib/types";
+import { nodeLabel } from "../lib/peerName";
 
 type Price = { in_micro_per_1k: number; out_micro_per_1k: number };
 type Overview = {
@@ -230,7 +231,7 @@ export function Payments() {
                 {data.accounts.map((a) => (
                   <tr key={a.account} className="border-t border-line">
                     <td className="py-1.5 font-mono text-xs" title={a.account}>{short(a.account)}</td>
-                    <td className="text-xs">{a.visitors.map((v) => v.name || v.node_id.slice(0, 12)).join(", ") || "-"}</td>
+                    <td className="text-xs">{a.visitors.map((v) => nodeLabel(v.node_id, v.name)).join(", ") || "-"}</td>
                     <td className={a.balance_micro < 0 ? "text-rose" : undefined}>{credits(a.balance_micro)}</td>
                     <td>{credits(a.reserved_micro)}</td>
                     <td><Button size="sm" variant="ghost" onClick={() => setGrantAccount(a.account)}>{t("payments.grantTo")}</Button></td>

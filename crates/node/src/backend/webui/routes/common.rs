@@ -7,6 +7,7 @@ pub(super) fn routes() -> Router<GatewayState> {
     Router::new()
         .route("/api/ui/node", get(node_info))
         .route("/api/ui/connection", get(connection_status))
+        .route("/api/ui/node-names", get(crate::node_names::node_names))
         .route("/api/ui/plugins", get(crate::plugins::list_plugins))
         .route("/api/ui/quota", get(crate::quota::my_quota))
         .route(

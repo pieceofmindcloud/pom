@@ -51,6 +51,7 @@ import { ImageDeploymentsTable } from "../components/ImageDeploymentsTable";
 import { AudioDeploymentsTable, useAudioDeployments } from "../components/AudioDeployStudio";
 import { useI18n } from "../i18n/provider";
 import { isDemoUser } from "../lib/session";
+import { nodeLabel } from "../lib/peerName";
 
 /** Which version of which deployment is open in the inspector on the right. */
 type Inspected = { deployId: string; version: DeploymentVersion };
@@ -709,7 +710,7 @@ export function Deployments() {
                 {shownMachine && (
                   <p className="truncate text-[0.65rem] text-iris">
                     {t("deployments.machineProperties", {
-                      host: shownMachine.hostname || shownMachine.node_id.slice(0, 12),
+                      host: nodeLabel(shownMachine.node_id, shownMachine.hostname),
                     })}
                     {" · "}
                     {t("deployments.machineEngine", {

@@ -10,6 +10,7 @@ import { api } from "../lib/api";
 import type { NodeOverrides, RuntimeParams } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 import { Button } from "./ui";
+import { nodeLabel } from "../lib/peerName";
 
 type OffloadChoice = "inherit" | "gpu" | "cpu";
 
@@ -103,7 +104,7 @@ export function NodeOverridesPanel({
 
   return (
     <div className="grid gap-3 p-2 text-xs">
-      <p className="text-muted">{t("deployments.nodeOverridesHint", { machine: hostname || nodeId.slice(0, 12) })}</p>
+      <p className="text-muted">{t("deployments.nodeOverridesHint", { machine: nodeLabel(nodeId, hostname) })}</p>
       {rows.map((row) => (
         <label key={row.key} className="grid gap-1">
           <span className="flex items-center justify-between gap-2 text-muted">

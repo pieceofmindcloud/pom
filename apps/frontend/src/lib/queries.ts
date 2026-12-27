@@ -8,6 +8,7 @@
  * node nobody is watching.
  */
 import { useNetworkScope } from "./networkScope";
+import { nodeLabel, setKnownNodeNames } from "./peerName";
 import type { ActivePluginUi } from "./pluginUi";
 import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
@@ -87,6 +88,7 @@ async function optional<T>(promise: Promise<T>, fallback: T): Promise<T> {
 export const keys = {
   node: ["node"] as const,
   connection: ["connection"] as const,
+  nodeNames: ["node-names"] as const,
   localCa: ["tls", "ca"] as const,
   adminAccess: ["admin-access"] as const,
   adminSurface: ["admin-surface"] as const,
@@ -383,6 +385,23 @@ export function useConnection() {
     queryFn: () => api.get<ConnectionStatus>("/api/ui/connection"),
     refetchInterval: (query) => (isConnecting(query.state.data) ? 2_000 : 15_000),
   });
+}
+
+/**
+ * The node's book of machine names (`GET /api/ui/node-names`), handed to
+ * `lib/peerName.ts` so every screen names a machine that left by its last
+ * name. Mounted once in the shell.
+ */
+export function useNodeNames(enabled = true) {
+  const query = useQuery({
+    queryKey: keys.nodeNames,
+    enabled: enabled && !isUserSession(),
+    queryFn: () => api.get<{ names: Record<string, string> }>("/api/ui/node-names"),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+  setKnownNodeNames(query.data?.names);
+  return query;
 }
 
 export function useNode(enabled = true) {
@@ -934,7 +953,7 @@ export function useServingMachines() {
   const cluster = useCluster();
   const machines = (cluster.data?.peers ?? [])
     .filter((peer) => !peer.is_self && peer.node?.profile !== "visitor")
-    .map((peer) => ({ nodeId: peer.node_id, name: peer.node?.hostname || peer.short_id }));
+    .map((peer) => ({ nodeId: peer.node_id, name: nodeLabel(peer.node_id, peer.node?.hostname) }));
   const seen = new Set<string>();
   return machines.filter((machine) => !seen.has(machine.nodeId) && seen.add(machine.nodeId));
 }

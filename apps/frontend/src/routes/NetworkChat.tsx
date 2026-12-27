@@ -20,6 +20,7 @@ import type {
   NetworkChatRequest,
   NetworkChatRoom,
 } from "../lib/types";
+import { knownNodeName, nodeLabel } from "../lib/peerName";
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 
@@ -285,7 +286,7 @@ export function NetworkChat() {
   const nodeName = useMemo(() => {
     const names = new Map<string, string>();
     for (const peer of cluster.data?.peers ?? []) {
-      names.set(peer.node_id, peer.node?.hostname || peer.short_id);
+      names.set(peer.node_id, nodeLabel(peer.node_id, peer.node?.hostname));
     }
     if (localNodeId && node.data?.hostname) names.set(localNodeId, node.data.hostname);
     for (const participant of snapshot?.participants ?? []) {
@@ -297,7 +298,7 @@ export function NetworkChat() {
     for (const guest of snapshot?.lobbyGuests ?? []) {
       if (guest.card.hostname && !names.has(guest.nodeId)) names.set(guest.nodeId, guest.card.hostname);
     }
-    return (id: string) => names.get(id) || shortNodeId(id);
+    return (id: string) => names.get(id) || knownNodeName(id) || shortNodeId(id);
   }, [cluster.data?.peers, localNodeId, node.data?.hostname, snapshot?.lobbyGuests, snapshot?.participants]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);

@@ -38,6 +38,7 @@ import { useProfile } from "../lib/profile";
 import type { PeerView, RuntimeParams } from "../lib/types";
 import { machineParamsOf } from "../lib/machineParams";
 import { useI18n } from "../i18n/provider";
+import { nodeLabel } from "../lib/peerName";
 
 type View = "minima" | "estendida";
 
@@ -325,7 +326,7 @@ function DashboardView({ remote, administers = false, network, picker }: { remot
   const undeployTargets = groupPeers
     .map((p) => ({
       node_id: p.node_id,
-      hostname: p.node?.hostname || p.short_id,
+      hostname: nodeLabel(p.node_id, p.node?.hostname),
       start_layer: p.start_layer,
       end_layer: p.end_layer,
     }));
@@ -531,7 +532,7 @@ function DashboardView({ remote, administers = false, network, picker }: { remot
         {isAdmin && <DeploymentLogDock />}
       </div>
 
-      {activeVersion && showProperties && <aside className="hidden min-h-0 w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface/80 lg:block" aria-label={t("dashboard.versionProperties")}><div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface px-3 py-2"><div className="min-w-0"><p className="eyebrow">{t("dashboard.versionProperties")}</p><p className="truncate font-mono text-[0.68rem] text-muted">v{activeVersion.version} · {activeDeployment?.deploy_id.slice(0, 8)}</p></div><button type="button" aria-label={t("dashboard.hideProperties")} onClick={() => setShowProperties(false)} className="rounded p-1 text-muted hover:text-fg"><PanelRightClose className="h-3.5 w-3.5" /></button></div>{propertiesMachine && propertiesNode && <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-[0.68rem] text-iris"><span className="min-w-0 truncate">{t("dashboard.machineProperties", { host: propertiesNode.hostname || propertiesNode.node_id.slice(0, 12) })} · {t("deployments.machineEngine", { engine: propertiesEngine?.name ?? t("deploy.inferenceServiceLlama") })}</span><button type="button" onClick={() => setPropertiesMachine(null)} className="shrink-0 underline">{t("deployments.backToVersion")}</button></div>}<DeploymentInspector value={propertiesParams} readOnly pomDevMode={node.data?.pom_dev_mode === true} showHiddenStateDtype={propertiesParams.hidden_state_dtype != null} inferenceService={propertiesEngine ?? undefined} /></aside>}
+      {activeVersion && showProperties && <aside className="hidden min-h-0 w-[21rem] shrink-0 overflow-y-auto border-l border-line bg-surface/80 lg:block" aria-label={t("dashboard.versionProperties")}><div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface px-3 py-2"><div className="min-w-0"><p className="eyebrow">{t("dashboard.versionProperties")}</p><p className="truncate font-mono text-[0.68rem] text-muted">v{activeVersion.version} · {activeDeployment?.deploy_id.slice(0, 8)}</p></div><button type="button" aria-label={t("dashboard.hideProperties")} onClick={() => setShowProperties(false)} className="rounded p-1 text-muted hover:text-fg"><PanelRightClose className="h-3.5 w-3.5" /></button></div>{propertiesMachine && propertiesNode && <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-1.5 text-[0.68rem] text-iris"><span className="min-w-0 truncate">{t("dashboard.machineProperties", { host: nodeLabel(propertiesNode.node_id, propertiesNode.hostname) })} · {t("deployments.machineEngine", { engine: propertiesEngine?.name ?? t("deploy.inferenceServiceLlama") })}</span><button type="button" onClick={() => setPropertiesMachine(null)} className="shrink-0 underline">{t("deployments.backToVersion")}</button></div>}<DeploymentInspector value={propertiesParams} readOnly pomDevMode={node.data?.pom_dev_mode === true} showHiddenStateDtype={propertiesParams.hidden_state_dtype != null} inferenceService={propertiesEngine ?? undefined} /></aside>}
     </div>
 
     {isAdmin && (
@@ -541,7 +542,7 @@ function DashboardView({ remote, administers = false, network, picker }: { remot
         deployId={activeDeployId}
         // An inference node holds and serves no model, so it is not a machine
         // to add; the node refuses the request as well.
-        peers={c.peers.filter((p) => p.node?.profile !== "visitor").map((p) => ({ node_id: p.node_id, short_id: p.short_id, hostname: p.node?.hostname ?? p.short_id }))}
+        peers={c.peers.filter((p) => p.node?.profile !== "visitor").map((p) => ({ node_id: p.node_id, short_id: p.short_id, hostname: nodeLabel(p.node_id, p.node?.hostname) }))}
         slices={[]}
         services={inferenceServicesOf(c.peers)}
         existingRanges={groupPeers.map((p) => [p.start_layer, p.end_layer] as [number, number])}

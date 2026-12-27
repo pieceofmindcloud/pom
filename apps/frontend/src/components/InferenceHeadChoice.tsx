@@ -2,6 +2,7 @@ import { Boxes, ChevronDown, Loader2, TriangleAlert } from "lucide-react";
 import { useI18n } from "../i18n/provider";
 import { duration, ms, num } from "../lib/format";
 import type { InferenceHeadCandidate, InferenceHeadsResponse } from "../lib/types";
+import { nodeLabel } from "../lib/peerName";
 
 const AUTO = "__head-auto";
 
@@ -125,7 +126,7 @@ function candidateLabel(
   selected: boolean,
   t: ReturnType<typeof useI18n>["t"],
 ) {
-  const name = candidate.hostname || candidate.short_id;
+  const name = nodeLabel(candidate.node_id, candidate.hostname);
   const rtt = candidate.rtt_state === "fresh"
     ? t("chat.headRttFresh", { value: ms(candidate.rtt_ms) })
     : candidate.rtt_state === "stale"

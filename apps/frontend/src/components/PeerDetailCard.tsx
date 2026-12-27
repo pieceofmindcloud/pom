@@ -43,6 +43,7 @@ import { usePeerRuntime } from "../lib/queries";
 import type { ChatTelemetryPeerPerf, DiskStat, GpuStat, PeerLoadParams, PeerRuntimeHealth, PeerView, ThermalPolicy } from "../lib/types";
 import { temperatureBand } from "../lib/thermal";
 import { useI18n } from "../i18n/provider";
+import { nodeLabel } from "../lib/peerName";
 
 /**
  * A block that opens. `<details>` because the semantics already exist in the browser:
@@ -844,7 +845,7 @@ export function PeerDetailDialog({
       titleHidden
       title={
         peer
-          ? t("dashboard.machineDetails", { hostname: peer.node?.hostname || peer.short_id })
+          ? t("dashboard.machineDetails", { hostname: nodeLabel(peer.node_id, peer.node?.hostname) })
           : ""
       }
       onClose={onClose}

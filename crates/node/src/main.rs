@@ -99,6 +99,8 @@ mod deploy;
 mod deployment;
 #[path = "backend/directory_hosts.rs"]
 mod directory_hosts;
+#[path = "backend/node_names.rs"]
+mod node_names;
 #[path = "backend/pkarr_relays.rs"]
 mod pkarr_relays;
 #[path = "backend/devupdate.rs"]
@@ -1846,6 +1848,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::gateway::spawn_directory_board_publisher(gw_state.clone());
     crate::gateway::spawn_directory_publisher(gw_state.clone());
     crate::directory_hosts::spawn_directory_hosts(gw_state.clone());
+    crate::node_names::spawn_node_names(gw_state.clone());
     crate::pkarr_relays::spawn_pkarr_relay_keeper(gw_state.clone());
     crate::webui::spawn_admission_poller(gw_state.clone());
     crate::webui::spawn_lan_address_keeper(gw_state.clone());

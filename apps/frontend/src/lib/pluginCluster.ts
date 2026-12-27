@@ -13,6 +13,7 @@ import { withPluginTarget } from "./pluginTarget";
 import type { GithubRepository, PeerView, PluginStatus } from "./types";
 import { compatibleReleases } from "./pluginReleases";
 import { withholdsManagement } from "./adminDelegation";
+import { nodeLabel } from "./peerName";
 
 
 /** A machine of the cluster, as the dialog lists it. */
@@ -31,7 +32,7 @@ export interface ClusterMachine {
  */
 export function clusterMachines(peers: PeerView[] | null | undefined, selfName: string): ClusterMachine[] {
   const others = (peers ?? []).filter((peer) => !peer.is_self && peer.node?.profile === "worker");
-  const name = (peer: PeerView) => peer.node?.hostname || peer.short_id;
+  const name = (peer: PeerView) => nodeLabel(peer.node_id, peer.node?.hostname);
   return [
     { nodeId: null, name: selfName, withheld: false },
     ...others.filter((peer) => !withholdsManagement(peer)).map((peer) => ({ nodeId: peer.node_id, name: name(peer), withheld: false })),

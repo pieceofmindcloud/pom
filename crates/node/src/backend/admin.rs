@@ -637,7 +637,7 @@ async fn list_nodes(
         nodes.push(json!({
             "node_id": id,
             "short_id": &id[..id.len().min(12)],
-            "hostname": "",
+            "hostname": crate::node_names::name_of(id).unwrap_or_default(),
             "addr": "",
             "is_self": false,
             "connected": false,

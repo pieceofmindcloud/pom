@@ -15,8 +15,31 @@ export interface NamedPeer {
   hostname?: string | null;
 }
 
+/**
+ * The last name each machine announced, from the node's book
+ * (`GET /api/ui/node-names`, `useNodeNames`): a machine out of sight keeps
+ * its name on screen instead of turning into its id.
+ */
+let knownNames: Record<string, string> = {};
+
+export function setKnownNodeNames(names: Record<string, string> | undefined) {
+  if (names) knownNames = names;
+}
+
+export function knownNodeName(nodeId: string): string | undefined {
+  return knownNames[nodeId]?.trim() || undefined;
+}
+
+/**
+ * What to call `nodeId`: the name it announces now, else the last one the
+ * node saw from it, else the first `short` characters of the id.
+ */
+export function nodeLabel(nodeId: string, hostname?: string | null, short = 12): string {
+  return hostname?.trim() || knownNodeName(nodeId) || nodeId.slice(0, short);
+}
+
 export function peerDisplayName(peer: NamedPeer): string {
-  return peer.hostname?.trim() || peer.node_id.slice(0, 12);
+  return nodeLabel(peer.node_id, peer.hostname);
 }
 
 /**

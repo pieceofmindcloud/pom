@@ -13,6 +13,7 @@ import type {
 } from "../lib/types";
 import { Modal } from "./Confirm";
 import { Button, Select } from "./ui";
+import { nodeLabel } from "../lib/peerName";
 
 /** What the picker holds: a mode, or "link" to leave the model's saved link in charge. */
 export type SidecarPick = { mode: SidecarMode | "link"; file?: SidecarFile | null };
@@ -46,7 +47,7 @@ export function sidecarOptions(
       if (kind === "mtp" && (!model?.architecture || draftFor !== model.architecture)) continue;
       const holder = {
         node_id: peer.node_id,
-        hostname: peer.hostname || peer.node_id.slice(0, 8),
+        hostname: nodeLabel(peer.node_id, peer.hostname, 8),
         path: sidecar.path,
       };
       const existing = out.find(

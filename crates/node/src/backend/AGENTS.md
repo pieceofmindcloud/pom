@@ -907,6 +907,12 @@ boundary.
   `/:id`, `/:id/refresh`, all `LocalOnly` + `ConnectionAuth`): the remote MCP
   servers of `crate::mcp_servers`, saved only after they answer, header
   values never returned. Contract: `docs/subsystems/mcp-servers.md`.
+- `node_names.rs` - the last name each machine announced, kept after it
+  leaves: `spawn_node_names` (a gateway companion) reads the own network's
+  and every membership's live peers into the book every 30 s and saves it in
+  `local_settings` `node_names` (capped, oldest out); `name_of` fills a gap
+  in an answer (`admin.rs` blocked nodes), `GET /api/ui/node-names` serves
+  it to the panel. A name is only what the machine said about itself.
 - `trace.rs` - the event trace (`event_trace` in `pom.db`, schema in
   `SCHEMA`, created by `db.rs`): `record` queues an entry for one writer
   thread (`install`, started with the gateway companions) and never waits;

@@ -46,6 +46,7 @@ import type { ChatTelemetryPeerPerf, ChatTelemetryRtt, ClusterView, PluginServic
 import { RouteRttLabel } from "./RouteRttLabel";
 import { PipelineGatewayNode, type PipelineCycleCost, type PipelineRouteCost } from "./PipelineGatewayNode";
 import { PluginServiceTether, SERVICE_TETHER_HEIGHT, servicesInUse } from "./PluginServices";
+import { nodeLabel } from "../lib/peerName";
 
 export type EdgeState = "principal" | "paralela" | "inativa";
 
@@ -212,7 +213,7 @@ function NetworkNode({ range, position, dragging, perf, speed = UNRATED, compact
   const vramTotal = vram ? vram.total / 1024 : null;
   const ramUsed = system ? system.ram.used_mb / 1024 : null;
   const ramTotal = system ? system.ram.total_mb / 1024 : null;
-  const hostname = range.node?.hostname || range.short_id;
+  const hostname = nodeLabel(range.node_id, range.node?.hostname);
   const serving = isServing(range.node?.status.state);
   const unreachable = Boolean(range.unreachable);
   const rediscovering = Boolean(range.rediscovering);
@@ -488,7 +489,7 @@ export function ModelNetworkCanvas({
   });
   const nameOf = (nodeId: string) => {
     const peer = cluster.peers.find((candidate) => candidate.node_id === nodeId);
-    return peer?.node?.hostname || peer?.short_id || nodeId.slice(0, 8);
+    return nodeLabel(nodeId, peer?.node?.hostname);
   };
 
   /**

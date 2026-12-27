@@ -14,7 +14,7 @@ import {
 } from "./lib/api";
 import { useProfile } from "./lib/profile";
 import { ChatSessionProvider } from "./lib/chatStore";
-import { useAdminSurface, useNode, usePluginUi, useViewRevisionRefresh } from "./lib/queries";
+import { useAdminSurface, useNode, useNodeNames, usePluginUi, useViewRevisionRefresh } from "./lib/queries";
 import { pluginUiSnapshot, resolvePluginRoute, setPluginUi } from "./lib/pluginUi";
 import { PluginScreen } from "./components/PluginScreen";
 import { LogsTabs } from "./components/LogsTabs";
@@ -706,6 +706,8 @@ export default function App() {
   const { location, isChat, isFullBleed, isEmbeddedChat } = useRouteFrame();
   const adminSurface = useAdminSurface();
   const [adminReady, setAdminReady] = useState(false);
+  // Every machine's last name, so one that left is not shown as its id.
+  useNodeNames(adminSurface.data === "available" || adminReady);
   // A machine on its first run names itself and its network before the panel
   // opens. Asked only past the gate, where the guide route answers.
   const wizard = useFirstRunWizard(

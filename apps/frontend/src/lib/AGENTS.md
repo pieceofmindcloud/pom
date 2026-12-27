@@ -322,7 +322,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `modelSearchRoute()`, that route while the Hugging Face plugin serves it or
   `null`; the Chat's download step and the first run guide use it, falling back
   to `/plugins`.
-- `peerName.ts` - how a **machine** names itself on screen: `peerDisplayName` (announced name, short id only as a last resort) and `uniquePeerName` (tie-break by id when two nodes share a hostname). Used by `routes/Shards.tsx`.
+- `peerName.ts` - how a **machine** names itself on screen: `nodeLabel(nodeId, hostname, short)` (the announced name, else the last name the node's book holds, `knownNodeName`, else the short id), `peerDisplayName` over it, and `uniquePeerName` (tie-break by id when two nodes share a hostname). The book comes from `GET /api/ui/node-names` through `queries.ts` `useNodeNames` (mounted once in `App.tsx`, `setKnownNodeNames`), so a machine that left keeps its name on every screen; a screen that names a machine by id uses `nodeLabel`, never `hostname || short_id`.
 - `types.ts` - all API shapes served by the node, one authoritative source,
   including `ClusterLogEntry` and the authority state of the logs switch.
   `PathsResponse` also includes `workspace_root` and `default_workspace_root`,

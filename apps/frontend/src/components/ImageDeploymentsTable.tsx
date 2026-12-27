@@ -11,6 +11,7 @@ import { useToast } from "../lib/toast";
 import type { ImageDeployment } from "../lib/types";
 import { ImageUndeploy } from "./ImagePipelineMap";
 import { Badge, Button } from "./ui";
+import { nodeLabel } from "../lib/peerName";
 
 export function ImageDeploymentsTable({ deployments }: { deployments: ImageDeployment[] }) {
   const { t } = useI18n();
@@ -63,7 +64,7 @@ export function ImageDeploymentsTable({ deployments }: { deployments: ImageDeplo
                           <span className="font-mono">v{version.version}</span>
                           {version.version === deployment.active_version && <Badge tone="aqua">{t("imageTable.active")}</Badge>}
                           <span className="min-w-0 flex-1 truncate text-muted">
-                            {version.stages.map((s) => `${t(`imageDeploy.component.${s.component}`)} ${s.replicas.map((r) => r.hostname || r.node_id.slice(0, 8)).join("+")}`).join(" · ")}
+                            {version.stages.map((s) => `${t(`imageDeploy.component.${s.component}`)} ${s.replicas.map((r) => nodeLabel(r.node_id, r.hostname, 8)).join("+")}`).join(" · ")}
                           </span>
                           {version.version !== deployment.active_version && (
                             <Button size="sm" variant="outline" onClick={() => redeploy(deployment, version.version)}>{t("imageTable.redeploy")}</Button>

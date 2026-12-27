@@ -71,6 +71,7 @@ import {
 import { pluginDisplayName } from "../lib/pluginUi";
 import { modelSearchRoute } from "../lib/modelSearch";
 import { useI18n } from "../i18n/provider";
+import { nodeLabel } from "../lib/peerName";
 
 /** What an admin needs to decide on a candidate, in one line. */
 function admissionDetail(record: AdmissionRecord, t: (key: string, values?: Record<string, string | number>) => string): string {
@@ -464,7 +465,7 @@ export function Notifications({ variant = "popover", open: centerOpen = false, o
                 <div key={record.node_id} data-testid={`admission-${record.node_id}`}>
                   <Row
                     icon={<UserPlus className="h-3.5 w-3.5 text-aqua" />}
-                    title={t("notifications.admissionTitle", { name: record.card.hostname || record.node_id.slice(0, 12) })}
+                    title={t("notifications.admissionTitle", { name: nodeLabel(record.node_id, record.card.hostname) })}
                     aside={record.node_id.slice(0, 12)}
                     detail={admissionDetail(record, t)}
                     footer={

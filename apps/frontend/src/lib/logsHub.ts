@@ -16,6 +16,7 @@
 import type { Profile } from "./profile";
 import type { NodeInfo, PeerView } from "./types";
 import { pluginRouteProfiles } from "./pluginUi";
+import { nodeLabel } from "./peerName";
 
 export const LLAMA_CPP_SOURCE = "llama.cpp";
 export const CONSOLE_ROUTE = "/logs/console";
@@ -49,7 +50,7 @@ export function logSources(nodes: { nodeId: string; node: NodeInfo | null | unde
   };
   for (const { nodeId, node } of nodes) {
     if (!node || node.profile === "visitor") continue;
-    const machine = node.hostname || nodeId.slice(0, 8);
+    const machine = nodeLabel(nodeId, node.hostname, 8);
     add(LLAMA_CPP_SOURCE, "llama.cpp", nodeId, machine);
     for (const service of node.plugin_services ?? []) {
       if (service.kind !== "inference" && !service.logs) continue;

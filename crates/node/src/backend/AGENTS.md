@@ -803,7 +803,9 @@ boundary.
   (`HostEntry::sanitized`, `is_dialable`), the record POST has a budget per
   source and per /24 or /48 (`admit_record_post`), one digest round takes at
   most `NEW_PUBLISHERS_PER_SYNC` unknown publishers, and the host proves
-  publishers by their lobby (`probe_publisher`, `trust_of`, 8 a round) so a
+  publishers by their lobby (`probe_publisher`, `trust_of`, 8 a round;
+  the proofs saved in `local_settings` `directory_publisher_proofs` and
+  restored at the loop's start, `restore_proofs`/`save_proofs`) so a
   full cache keeps live networks over made-up keys
   (`public_directory::Standing`; `gateway::merge_into_directory_cache` and
   the POST pass `trust_of`, the POST probes before answering 507

@@ -35,6 +35,15 @@ if (pathname !== BASENAME && !pathname.startsWith(`${BASENAME}/`)) {
 }
 
 /*
+ * The document never scrolls (`index.css`): the panes do. A focus that reaches
+ * for an element out of view scrolls it anyway, `overflow: hidden` or not, and
+ * a dock window was left showing only the wallpaper with no way back. Put it back.
+ */
+window.addEventListener("scroll", () => {
+  if (window.scrollX !== 0 || window.scrollY !== 0) window.scrollTo(0, 0);
+});
+
+/*
  * The operator's branding (Business Pack, `lib/brand.ts`) is applied before the
  * first render: from this browser's last copy at once, else after the node
  * answers (bounded wait). A branding that changed since redraws the app.

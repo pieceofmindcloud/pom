@@ -1197,7 +1197,10 @@ any hosts, sign records with keys made up for the purpose and post them:
   proves the key belongs to a running node, since the lobby is reached by
   that key's endpoint id), 8 held ones per sync round, those never proven
   first, and a POST that finds the cache full probes its own publisher
-  before refusing with 507 `directory_full`.
+  before refusing with 507 `directory_full`. A proof counts for 24 h and
+  outlives a restart: the fresh ones are kept in `pom.db`
+  (`local_settings` `directory_publisher_proofs`, written within a minute
+  of a new one) and taken back when the host loop starts.
 - No host can forge or alter a record (every one is verified against its
   publisher's signature); a host that answers can still withhold records,
   which the other hosts and the seeds make up for.

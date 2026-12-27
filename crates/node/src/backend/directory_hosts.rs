@@ -351,10 +351,72 @@ const PROOF_TTL_SECS: i64 = 24 * 60 * 60;
 const PROBES_PER_ROUND: usize = 8;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The `local_settings` key the proofs are kept under, so a restart does
+/// not drop every live network back to unproven for a day of probing.
+const PROOFS_KEY: &str = "directory_publisher_proofs";
+
 /// When each publisher's lobby last answered this machine, by hex key.
 fn proofs() -> &'static Mutex<HashMap<String, i64>> {
     static PROOFS: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
     PROOFS.get_or_init(Default::default)
+}
+
+/// A proof was taken since the last save.
+static PROOFS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn record_proof(publisher: &str) {
+    let now = now_secs();
+    let mut proofs = proofs().lock().expect("proofs lock");
+    if proofs.len() >= crate::public_directory::PUBLIC_DIRECTORY_MAX_RECORDS * 2 {
+        proofs.retain(|_, at| now.saturating_sub(*at) < PROOF_TTL_SECS);
+    }
+    proofs.insert(publisher.to_string(), now);
+    PROOFS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Takes back the proofs saved before a restart that are still fresh,
+/// keeping the newer time where this run already has one.
+fn restore_proofs(state: &GatewayState) {
+    let saved: HashMap<String, i64> = state
+        .database
+        .local_setting_json(PROOFS_KEY)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    let now = now_secs();
+    let mut proofs = proofs().lock().expect("proofs lock");
+    for (publisher, at) in saved {
+        if now.saturating_sub(at) < PROOF_TTL_SECS && at <= now {
+            let held = proofs.entry(publisher).or_insert(at);
+            *held = (*held).max(at);
+        }
+    }
+}
+
+/// Saves the fresh proofs when one was taken since the last save.
+fn save_proofs(state: &GatewayState) {
+    if PROOFS_DIRTY.swap(false, std::sync::atomic::Ordering::Relaxed) && !save_proofs_now(state) {
+        PROOFS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+fn save_proofs_now(state: &GatewayState) -> bool {
+    let now = now_secs();
+    let fresh: HashMap<String, i64> = proofs()
+        .lock()
+        .expect("proofs lock")
+        .iter()
+        .filter(|(_, at)| now.saturating_sub(**at) < PROOF_TTL_SECS)
+        .map(|(publisher, at)| (publisher.clone(), *at))
+        .collect();
+    match state.database.save_local_setting(PROOFS_KEY, &fresh) {
+        Ok(()) => true,
+        Err(error) => {
+            debug!("publisher proofs not saved: {error:#}");
+            false
+        }
+    }
 }
 
 /// What this machine knows of a record's publisher (`public_directory::Trust`):
@@ -398,12 +460,7 @@ pub(crate) async fn probe_publisher(publisher: &str) -> bool {
         Ok(Ok(_))
     );
     if answered {
-        let mut proofs = proofs().lock().expect("proofs lock");
-        if proofs.len() >= crate::public_directory::PUBLIC_DIRECTORY_MAX_RECORDS * 2 {
-            let now = now_secs();
-            proofs.retain(|_, at| now.saturating_sub(*at) < PROOF_TTL_SECS);
-        }
-        proofs.insert(publisher.to_string(), now_secs());
+        record_proof(publisher);
     }
     answered
 }
@@ -929,6 +986,7 @@ fn looks_public(ip: &std::net::IpAddr) -> bool {
 /// records or the host list. Nothing while the machine serves neither.
 pub(crate) fn spawn_directory_hosts(state: GatewayState) {
     tokio::spawn(async move {
+        restore_proofs(&state);
         let mut last_announce: Option<Instant> = None;
         let mut last_sync: Option<Instant> = None;
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
@@ -958,6 +1016,8 @@ pub(crate) fn spawn_directory_hosts(state: GatewayState) {
             } else {
                 last_sync = None;
             }
+            // A round's probes and a POST's probe alike are kept within a minute.
+            save_proofs(&state);
         }
     });
 }
@@ -1032,11 +1092,12 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
     let (effective, saved, fixed) = mode_of(state).await;
     let hosting = hosting(state).await;
     let services = services_of(state).await;
+    let public_role = public_admin(state).await;
     let words = if hosting {
         "hosting"
     } else if effective != DirectoryHostMode::Off && !services.any() {
         "nothing_served"
-    } else if effective == DirectoryHostMode::On && !public_admin(state).await {
+    } else if effective == DirectoryHostMode::On && !public_role {
         "needs_public_admin"
     } else if effective != DirectoryHostMode::Off && !reachable(state) {
         "unreachable"
@@ -1051,6 +1112,8 @@ async fn status_view(state: &GatewayState) -> serde_json::Value {
         "state": words,
         "announces": announces(state).await,
         "hosts_known": known_count(),
+        // `on` is saved only here (the save route's 403 otherwise).
+        "public_role": public_role,
     })
 }
 
@@ -1333,6 +1396,24 @@ mod tests {
             assert!(!hosting(&state).await);
             let view = testkit::body_of(get_directory_host(crate::auth::ConnectionAuth, State(state.clone())).await).await;
             assert_eq!(view["state"], "needs_public_admin");
+            assert_eq!(view["public_role"], false);
+        }
+
+        /// A proof outlives a restart: saved in `pom.db`, taken back while
+        /// fresh, and an expired one stays out.
+        #[tokio::test]
+        async fn publisher_proofs_survive_a_restart() {
+            let state = testkit::state_with("host", vec![]).await;
+            let live = "5a".repeat(32);
+            let stale = "5b".repeat(32);
+            record_proof(&live);
+            proofs().lock().unwrap().insert(stale.clone(), now_secs() - PROOF_TTL_SECS - 1);
+            assert!(save_proofs_now(&state));
+            proofs().lock().unwrap().retain(|publisher, _| *publisher != live && *publisher != stale);
+            assert_eq!(trust_of("", &live), crate::public_directory::Trust::Unproven);
+            restore_proofs(&state);
+            assert_eq!(trust_of("", &live), crate::public_directory::Trust::Proven);
+            assert!(!proofs().lock().unwrap().contains_key(&stale));
         }
 
         #[tokio::test]

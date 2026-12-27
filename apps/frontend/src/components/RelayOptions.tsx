@@ -126,7 +126,9 @@ export function RelayChoices({ value, status, onChange, disabled = false, anonym
         // relay of any kind, whatever the saved choices say (spec 2026-11-15).
         const locked = disabled || row.fixed || row.off || status.direct_only;
         return (
-          <label key={row.option} className={`flex items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${row.option === "transfers" ? "sm:ml-8" : ""} ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${locked ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
+          // `relative` holds the hidden input inside its card: placed higher up
+          // the page, focusing it on a click scrolled the window off its content.
+          <label key={row.option} className={`relative flex items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${row.option === "transfers" ? "sm:ml-8" : ""} ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${locked ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
             <input type="checkbox" className="sr-only" data-testid={`relay-${row.option}`} checked={checked} disabled={locked} onChange={(event) => onChange(row.option, event.target.checked)} />
             <span className={`mt-0.5 shrink-0 ${checked ? "text-iris" : "text-faint"}`}>{row.icon}</span>
             <span className="min-w-0 flex-1">
@@ -170,6 +172,9 @@ export interface DirectoryHostStatus {
   /** Listed on the DHT rendezvous, where other machines find hosts. */
   announces: boolean;
   hosts_known: number;
+  /** An admin of a public network: the only machine `on` is saved for
+   * (network privacy spec, 6.2). Absent from an older node: read as allowed. */
+  public_role?: boolean;
 }
 
 const DIRECTORY_MODES: DirectoryHostMode[] = ["auto", "on", "off"];
@@ -217,6 +222,9 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
 
   const shown = status.fixed ? status.effective : status.mode;
   const locked = saving || status.fixed;
+  // `on` is a public role: the node refuses it elsewhere, so it is not offered.
+  // One already saved stays drawn so it can be left.
+  const onRefused = status.public_role === false && shown !== "on";
   return (
     <div className="space-y-2 rounded-lg border border-line px-3 py-3" data-testid="directory-host">
       <div className="flex items-start gap-3">
@@ -234,9 +242,10 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
             role="radio"
             aria-checked={shown === mode}
             data-testid={`directory-host-${mode}`}
-            disabled={locked}
+            disabled={locked || (mode === "on" && onRefused)}
+            title={mode === "on" && onRefused ? t("network.directoryHostOnNeedsPublic") : undefined}
             onClick={() => mode !== status.mode && void save({ mode })}
-            className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked ? "opacity-60" : "hover:border-line-strong"}`}
+            className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${shown === mode ? "border-iris/50 bg-iris/[0.08] text-fg" : "border-line text-muted"} ${locked || (mode === "on" && onRefused) ? "opacity-60" : "hover:border-line-strong"}`}
           >
             {t(`network.directoryHostMode.${mode}`)}
           </button>
@@ -248,7 +257,7 @@ export function DirectoryHostChoice({ status, onSaved }: { status: DirectoryHost
           // Off hosts nothing, so there is nothing to pick.
           const off = saving || shown === "off";
           return (
-            <label key={service} className={`flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${off ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
+            <label key={service} className={`relative flex items-start gap-3 rounded-lg border px-3 py-2 transition-colors ${checked ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${off ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}>
               <input
                 type="checkbox"
                 className="sr-only"

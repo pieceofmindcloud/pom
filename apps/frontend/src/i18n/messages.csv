@@ -2478,6 +2478,7 @@ network.description,Description,Descrição
 network.detached,Disconnected from network,Fora da rede
 network.directoryHost,Help other machines find public networks,Ajudar outras máquinas a encontrar redes públicas
 network.directoryHostHint,"Only an admin of a public network hosts; Automatic hosts while this machine is the principal of a public network the internet reaches. Below, what it serves while it hosts; serving the records or the list, it announces itself on the DHT so new machines find it.","Só um administrador de uma rede pública hospeda; Automático hospeda enquanto esta máquina é a principal de uma rede pública que a internet alcança. Abaixo, o que ela serve enquanto hospeda; servindo os registros ou a lista, ela se anuncia na DHT para que máquinas novas a encontrem."
+network.directoryHostOnNeedsPublic,"Only an admin of a public network hosts with On: make this network public first, or leave it on Automatic.","Só um administrador de uma rede pública hospeda com Ligado: torne esta rede pública antes, ou deixe em Automático."
 network.directoryHostMode.auto,Automatic,Automático
 network.directoryHostMode.off,Off,Desligado
 network.directoryHostMode.on,On,Ligado

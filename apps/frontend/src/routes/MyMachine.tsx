@@ -364,7 +364,7 @@ export function MyMachine() {
                   node answers back, never a draft saved by a button. */}
               <label
                 data-testid="transport-direct-only"
-                className={`flex items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${transport.no_iroh ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${transportSaving ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}
+                className={`relative flex items-start gap-3 rounded-lg border px-3 py-3 transition-colors ${transport.no_iroh ? "border-iris/50 bg-iris/[0.08]" : "border-line"} ${transportSaving ? "opacity-60" : "cursor-pointer hover:border-line-strong"}`}
               >
                 <input
                   type="checkbox"

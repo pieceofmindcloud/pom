@@ -173,6 +173,33 @@ describe("RelayOptions", () => {
     await waitFor(() => expect(screen.getByTestId("directory-host-state").textContent).toBe("Hosting the public directory"));
   });
 
+  it("does not offer On off an admin of a public network, but lets a saved On be left", async () => {
+    answer(base, { ...directory, public_role: false });
+    mount();
+    const on = (await screen.findByTestId("directory-host-on")) as HTMLButtonElement;
+    expect(on.disabled).toBe(true);
+    expect(on.title).toContain("public network");
+    expect((screen.getByTestId("directory-host-off") as HTMLButtonElement).disabled).toBe(false);
+
+    cleanup();
+    answer(base, { ...directory, mode: "on", effective: "on", state: "needs_public_admin", public_role: false });
+    mount();
+    const saved = (await screen.findByTestId("directory-host-on")) as HTMLButtonElement;
+    expect(saved.getAttribute("aria-checked")).toBe("true");
+    expect(saved.disabled).toBe(false);
+  });
+
+  it("keeps each hidden checkbox inside its card, so focusing it scrolls nothing", async () => {
+    // Placed higher up the page, a click's focus scrolled a dock window's
+    // document off its content and left the window blank.
+    answer(base, directory);
+    mount();
+    await screen.findByTestId("directory-service-records");
+    const hidden = [...document.querySelectorAll("input.sr-only")];
+    expect(hidden.length).toBeGreaterThan(3);
+    for (const input of hidden) expect(input.closest("label")?.className).toMatch(/(^|\s)relative(\s|$)/);
+  });
+
   it("switches one part of hosting off and keeps the others", async () => {
     answer(base, { ...directory, mode: "on", effective: "on", state: "hosting" });
     vi.mocked(api.post).mockResolvedValue({ ...directory, mode: "on", effective: "on", state: "hosting", services: { records: true, hosts: true, pkarr_relay: false } });

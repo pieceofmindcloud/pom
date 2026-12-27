@@ -1072,10 +1072,11 @@ Per-file list:
   Tested through `../routes/PublicNetworks.test.tsx`.
 - `LanWindowControl.tsx` - "Pairing window", a card of its own under the
   three listing choices of Network settings: "Show on this LAN for N
-  minutes" (`LAN_WINDOW_MINUTES`), posted at once to
-  `POST /api/ui/network/lan-window` (principal only, 0 closes it), with the
-  time it closes and "Close now" while open (`lanWindowLeft`). It acts on the
-  saved `listing`: off a private network it is locked with the reason
+  minutes" (`LAN_WINDOW_MINUTES`) and "Close now" while open
+  (`lanWindowLeft`). Controlled: they only set the form's `pending` change
+  (minutes, 0 closing it, shown with a Cancel), which the form's Save posts
+  to `POST /api/ui/network/lan-window` (principal only). It follows the
+  draft's listing: off a private network it is locked with the reason
   (`lan-window-hint`), since a hidden or public one is always listed on the
   LAN and the node refuses it there. Tested through `../routes/NetworkSettings.test.tsx`.
 - `LanNetworks.tsx` - the Networks screen's "On this LAN": the networks

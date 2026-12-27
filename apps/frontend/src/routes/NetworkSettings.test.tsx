@@ -295,11 +295,12 @@ describe("NetworkSettings", () => {
     expect(screen.getByTestId("connections-direct-warning").textContent).toContain("o relay anônimo dos visitantes para");
   });
 
-  it("offers a pairing window on a private network saved as private", async () => {
+  it("holds the pairing window of a private network for the Save bar", async () => {
     queryMocks.node.data.profile = "admin";
     queryMocks.node.data.authority_level = "primary";
     queryMocks.networkInfo.data.can_edit = true;
     queryMocks.networkInfo.data.network.listing = "private";
+    vi.mocked(api.post).mockReset();
     vi.mocked(api.post).mockResolvedValue({ lan_window_until: 1 } as never);
     render(
       <LocaleProvider initialLocale="pt-BR">
@@ -311,8 +312,19 @@ describe("NetworkSettings", () => {
     expect(screen.getByRole("radiogroup", { name: "Quem a vê" }).contains(window)).toBe(false);
     expect(screen.getByTestId("listing-public").compareDocumentPosition(window) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(false);
+    // Show only brings the Save bar; Cancel drops the change.
     fireEvent.click(screen.getByTestId("lan-window-open-button"));
+    expect(vi.mocked(api.post)).not.toHaveBeenCalled();
+    expect(screen.getByTestId("lan-window-pending").textContent).toContain("10 minutos quando você salvar");
+    expect(screen.getByTestId("save-bar")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("lan-window-undo"));
+    expect(screen.queryByTestId("save-bar")).toBeNull();
+    // Save sends the window alone: the settings did not change.
+    fireEvent.click(screen.getByTestId("lan-window-open-button"));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: "Salvar detalhes da rede" }));
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
+    expect(vi.mocked(api.post).mock.calls.map(([path]) => path)).toEqual(["/api/ui/network/lan-window"]);
+    await waitFor(() => expect(screen.queryByTestId("save-bar")).toBeNull());
     queryMocks.networkInfo.data.network.listing = "hidden";
   });
 

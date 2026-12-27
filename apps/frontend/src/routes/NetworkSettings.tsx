@@ -51,6 +51,14 @@ import { useToast } from "../lib/toast";
 import type { AdminNode, ClusterView, EnrollmentRole, IncompatiblePeer, NetworkInfoView, NetworkSettings as NetworkSettingsData, PeerRoute, TraversalView, WindowsFirewallStatus } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 
+
+/** Whether the draft holds the saved settings. The pairing window's end is
+ * left out: it is no draft field (its own route sets it, the settings save
+ * keeps the stored one) and it moves under a form held open. */
+function sameNetwork(a: NetworkSettingsData, b: NetworkSettingsData): boolean {
+  return JSON.stringify({ ...a, lan_window_until: null }) === JSON.stringify({ ...b, lan_window_until: null });
+}
+
 export function NetworkSettings({ participantsOnly = false }: { participantsOnly?: boolean }) {
   const { t } = useI18n();
   const node = useNode();
@@ -82,6 +90,9 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
   // This machine's relay and directory choices, the form's last question:
   // a draft saved by the same Save as the network's settings.
   const machine = useMachineNetwork(networkEditable);
+  // The pairing window's unsaved change (minutes, 0 closing it), sent by
+  // the same Save after the network's settings.
+  const [lanWindow, setLanWindow] = useState<number | null>(null);
   const [firewallBusy, setFirewallBusy] = useState(false);
 
   useEffect(() => {
@@ -95,7 +106,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
     if (!networkDraft) return;
     setNetworkSaving(true);
     try {
-      const networkChanged = networkInfo.data == null || JSON.stringify(networkDraft) !== JSON.stringify(networkInfo.data.network);
+      const networkChanged = networkInfo.data == null || !sameNetwork(networkDraft, networkInfo.data.network);
       let networkSaved = false;
       if (networkChanged) {
         try {
@@ -108,8 +119,23 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
           return;
         }
       }
+      // After the settings, so a network made private here opens its window.
+      let windowSaved = false;
+      if (lanWindow !== null && networkDraft.listing === "private") {
+        try {
+          await api.post("/api/ui/network/lan-window", { minutes: lanWindow });
+          windowSaved = true;
+          setLanWindow(null);
+          invalidate();
+        } catch (e) {
+          toast.fromError(t("network.lanWindowFailed"), e);
+        }
+      } else if (lanWindow !== null) {
+        setLanWindow(null);
+      }
       const machineSaved = machine.dirty ? await machine.save() : false;
       if (networkSaved) toast.success(t("network.infoSaved"), t("network.infoSavedDetail"));
+      else if (windowSaved) toast.success(t(lanWindow! > 0 ? "network.lanWindowOpened" : "network.lanWindowClosed"));
       else if (machineSaved) toast.success(t("network.relaySaved"), t("network.relaySavedDetail"));
     } finally {
       setNetworkSaving(false);
@@ -207,6 +233,8 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
             forgetting={forgettingNetwork}
             onChange={setNetworkDraft}
             machine={machine}
+            lanWindow={lanWindow}
+            onLanWindow={setLanWindow}
             onSave={() => void saveNetworkInfo()}
             // A machine's own network is inherent to it and cannot be left;
             // leaving is for a network it joined, and returns to its own.
@@ -499,11 +527,15 @@ function NetworkInfoPanel({
   forgetting,
   onChange,
   machine,
+  lanWindow,
+  onLanWindow,
   onSave,
   onForgetNetwork,
   t,
 }: {
   machine: MachineNetwork;
+  lanWindow: number | null;
+  onLanWindow: (minutes: number | null) => void;
   info: NetworkInfoView | undefined;
   draft: NetworkSettingsData;
   editable: boolean;
@@ -519,7 +551,7 @@ function NetworkInfoPanel({
   const admitting = draft.admission !== "closed";
   // The form is long (five or six questions): its only Save is the
   // `SaveBar`, which follows the screen's bottom while something changed.
-  const dirty = editable && ((info != null && JSON.stringify(draft) !== JSON.stringify(info.network)) || machine.dirty);
+  const dirty = editable && ((info != null && !sameNetwork(draft, info.network)) || machine.dirty || (lanWindow !== null && draft.listing === "private"));
   return (
     <Panel>
       <PanelHeader
@@ -548,7 +580,7 @@ function NetworkInfoPanel({
            setup of the Networks screen: one identity for both. A question a
            discovery choice makes meaningless is not drawn. */
         <div className="min-w-0 space-y-7 px-5 py-5">
-          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} listing={info?.network.listing} t={t} />} /></SetupSection>
+          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} privateListing={draft.listing === "private"} pending={lanWindow} onChange={onLanWindow} disabled={saving} t={t} />} /></SetupSection>
           <SetupSection step="info" number={2} t={t}><InfoFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="connections" number={4} t={t}><ConnectionsChoices draft={draft} update={update} t={t} /></SetupSection>
@@ -587,6 +619,7 @@ function NetworkInfoPanel({
         onDiscard={info ? () => {
           onChange(info.network);
           machine.discard();
+          onLanWindow(null);
         } : undefined}
       />
     </Panel>

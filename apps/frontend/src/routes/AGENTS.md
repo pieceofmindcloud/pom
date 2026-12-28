@@ -146,7 +146,7 @@ Per-file list:
   `MissingPiece` (the fourth piece hovering) and has an X that hides it for
   good in this browser (`pom.networks.discovery-off-card.dismissed` in
   `localStorage`); the quick setup stays in the tab row.
-  The principal of a network whose discovery is off or hidden gets "Quick
+  The principal of a network whose network is private gets "Quick
   setup" (`../components/NetworkQuickSetup.tsx`) in the header, on its row
   and in the panel.
   The action column depends on membership: the network this node is in never
@@ -175,8 +175,7 @@ Per-file list:
   settings), with the
   components `../components/NetworkQuickSetup.tsx` exports (`SetupSection`,
   `DiscoveryChoices`, `InfoFields`, `AccessFields`, `ConnectionsChoices`,
-  then `LocationEditor`): who sees it (private, hidden - listed on the LAN -,
-  public; under the three, as an option of its own, `components/LanWindowControl.tsx`
+  then `LocationEditor`): who sees it (private, public; under the two, as an option of its own, `components/LanWindowControl.tsx`
   "Show on this LAN for N minutes", the pairing window: a draft like the
   rest (`lanWindow`, minutes or 0 to close), posted by the same Save to
   `/api/ui/network/lan-window` after the settings, and locked with the

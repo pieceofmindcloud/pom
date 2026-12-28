@@ -151,7 +151,7 @@ describe("MyMachine", () => {
       if (path === "/api/ui/lan-discovery") {
         return {
           networks: [
-            { network_id: "a", name: "Laboratório", own: true, listing: "hidden", lan_window_until: null, listed: true, admin: true, advertising: true, listed_here: true, listening: false },
+            { network_id: "a", name: "Laboratório", own: true, listing: "public", lan_window_until: null, listed: true, admin: true, advertising: true, listed_here: true, listening: false },
             { network_id: "b", name: "Vizinhos", own: false, listing: "private", lan_window_until: null, listed: false, admin: false, advertising: false, listed_here: false, listening: true },
             { network_id: "c", name: "Casa", own: false, listing: "private", lan_window_until: null, listed: false, admin: true, advertising: true, listed_here: false, listening: false },
           ],

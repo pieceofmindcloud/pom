@@ -2525,7 +2525,7 @@ network.infoSaved,Network details saved,Detalhes da rede salvos
 network.infoSavedDetail,Peers will receive the new information and public discovery will be refreshed.,Os peers receberão as novas informações e a descoberta pública será atualizada.
 network.knownCount,"{count}{count, plural, =1 { known node} other { known nodes}}","{count}{count, plural, =1 { nó conhecido} other { nós conhecidos}}"
 network.knownDetail,Blocking a node applies to this process. It is no longer accepted in the handshake.,Bloquear um nó vale para este processo: ele deixa de ser aceito no handshake.
-network.lanWindowAlreadyListed,"Only for a private network: a hidden or public one is always listed on this LAN, so there is nothing to open.","Só para uma rede privada: uma oculta ou pública já é sempre listada nesta rede local, então não há o que abrir."
+network.lanWindowAlreadyListed,"Only for a private network: a public one is always listed on this LAN, so there is nothing to open.","Só para uma rede privada: uma pública já é sempre listada nesta rede local, então não há o que abrir."
 network.lanWindowClose,Close now,Fechar agora
 network.lanWindowClosed,The network is no longer shown on this LAN,A rede não é mais mostrada nesta rede local
 network.lanWindowFailed,Could not change the pairing window,Não foi possível mudar a janela de pareamento
@@ -3469,10 +3469,8 @@ quickSetup.lead.info,This is what others read in the directory before asking to 
 quickSetup.lead.location,"The directory sorts networks by distance. Only an approximate point is published, never the exact one unless you choose it.","O diretório ordena as redes pela distância. Só um ponto aproximado é publicado, nunca o exato, a não ser que você escolha."
 quickSetup.lead.relay,"A setting of this machine, not of the network. Machines behind a router reach each other through relays: every machine that relays for any network makes the distributed network stronger for everyone.","Uma configuração desta máquina, não da rede. Máquinas atrás de um roteador se alcançam por relés: cada máquina que serve de relé para qualquer rede deixa a rede distribuída mais forte para todos."
 quickSetup.lead.review,Check the choices below. You can change any of them later in Network settings.,Confira as escolhas abaixo. Você pode mudar qualquer uma depois nas configurações da rede.
-quickSetup.listing.hidden,Hidden - listed on this LAN,Oculta - listada nesta rede local
-quickSetup.listing.hiddenDetail,"Machines on the same local network see it in their Networks screen and connect straight to its admins. Nothing goes to the internet. For a lab, an office or a home.","As máquinas da mesma rede local a veem na tela Redes e se conectam direto aos administradores dela. Nada vai para a internet. Para um laboratório, um escritório ou uma casa."
 quickSetup.listing.private,Private,Privada
-quickSetup.listing.privateDetail,"Listed nowhere. New machines come in with an invite or the network's card. For a team or company cluster, or a machine alone.","Não aparece em lugar nenhum. Máquinas novas entram com um convite ou o cartão da rede. Para o cluster de uma equipe ou empresa, ou uma máquina sozinha."
+quickSetup.listing.privateDetail,"Listed nowhere. New machines come in with the network's card, or find it on this LAN while you open a pairing window. For a team, a home, a company cluster or a machine alone.","Não aparece em lugar nenhum. Máquinas novas entram com o cartão da rede, ou a encontram nesta rede local enquanto você abre uma janela de pareamento. Para uma equipe, uma casa, o cluster de uma empresa ou uma máquina sozinha."
 quickSetup.listing.public,Public,Pública
 quickSetup.listing.publicDetail,Listed on this LAN and in the public directory: any POM machine finds it and asks to join. For an open community network.,Listada nesta rede local e no diretório público: qualquer máquina POM a encontra e pede para entrar. Para uma rede aberta à comunidade.
 quickSetup.nameRequired,Give the network a public name to continue,Dê um nome público à rede para continuar

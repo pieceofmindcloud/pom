@@ -7,12 +7,12 @@ order: 70
 ---
 
 :::lead
-On the same local network a network's admins announce themselves to its members, and a hidden or public network is listed for every machine there. Across the internet the machines need a starting point and an address the other side can dial.
+On the same local network a network's admins announce themselves to its members, and a public network (or a private one with a pairing window open) is listed for every machine there. Across the internet the machines need a starting point and an address the other side can dial.
 :::
 
 :::cards
 ### Local network
-mDNS: each network's admins announce their LAN addresses under a name of that network's own, and a hidden or public network (or a private one with a pairing window open) is also listed in the Networks screen of every machine on the LAN. It works with no infrastructure at all and with no internet.
+mDNS: each network's admins announce their LAN addresses under a name of that network's own, and a public network (or a private one with a pairing window open) is also listed in the Networks screen of every machine on the LAN. It works with no infrastructure at all and with no internet.
 ### Internet
 An iroh endpoint over QUIC (UDP), with relays to cross NAT and hole punching. Addresses are also published in a DHT.
 :::

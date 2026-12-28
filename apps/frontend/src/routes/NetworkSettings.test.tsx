@@ -45,7 +45,7 @@ const queryMocks = vi.hoisted(() => ({
         country_name: "Brasil",
         city: "Curitiba",
         geo_label: "com.br.curitiba.node",
-        listing: "hidden",
+        listing: "private",
         admission: "ask",
         connections: "own_relays",
         accepted_enrollments: ["worker", "visitor"],
@@ -267,16 +267,19 @@ describe("NetworkSettings", () => {
     );
 
     const sections = () => screen.getAllByTestId(/^network-section-/).map((section) => section.getAttribute("data-testid"));
-    // Hidden: no place, since only the public directory places a network.
+    // Private: no place, since only the public directory places a network.
     // This machine's relay closes the form once the node answered.
     await screen.findByTestId("network-section-relay");
     expect(sections()).toEqual(["network-section-discovery", "network-section-info", "network-section-access", "network-section-connections", "network-section-relay"]);
-    expect(screen.getByTestId("listing-hidden").getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByTestId("listing-private").getAttribute("aria-checked")).toBe("true");
+    expect(screen.queryByTestId("listing-hidden")).toBeNull();
     expect(screen.getByTestId("admission-ask").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByTestId("connections-own_relays").getAttribute("aria-checked")).toBe("true");
     expect(screen.getByText("Aceitando novos membros")).toBeTruthy();
-    // The pairing window is an option of its own, locked off a private
-    // network, which is always listed on the LAN.
+    // The pairing window is how a private network shows on the LAN.
+    expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(false);
+    // A public network is always listed there: the window is locked.
+    fireEvent.click(screen.getByTestId("listing-public"));
     expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("lan-window-hint").textContent).toContain("Só para uma rede privada");
     // Automatic admission carries its warning in the choice itself.
@@ -325,7 +328,7 @@ describe("NetworkSettings", () => {
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
     expect(vi.mocked(api.post).mock.calls.map(([path]) => path)).toEqual(["/api/ui/network/lan-window"]);
     await waitFor(() => expect(screen.queryByTestId("save-bar")).toBeNull());
-    queryMocks.networkInfo.data.network.listing = "hidden";
+    queryMocks.networkInfo.data.network.listing = "private";
   });
 
   it("asks nothing about relaying behind a NAT", async () => {

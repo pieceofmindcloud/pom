@@ -12,7 +12,7 @@ fn fields(name: &str) -> CardFields {
     CardFields {
         name: name.into(),
         organization: "Lab".into(),
-        listing: NetworkListing::Hidden,
+        listing: NetworkListing::Public,
         admission: Admission::Ask,
         connections: Connections::OwnRelays,
         relay_hints: Vec::new(),
@@ -164,12 +164,68 @@ fn the_authority_survives_a_reload() {
     let reloaded = NetworkAuthority::load_or_empty(&path);
     assert_eq!(reloaded.document(), authority.document());
 
-    // A tampered file is not taken.
-    let mut stored: serde_json::Value =
+    // A tampered card costs only the card: the roster still verifies.
+    let saved: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut stored = saved.clone();
     stored["card"]["name"] = "forged".into();
     std::fs::write(&path, stored.to_string()).unwrap();
+    let reloaded = NetworkAuthority::load_or_empty(&path);
+    assert!(reloaded.is_anchored());
+    assert!(reloaded.card().is_none(), "the forged card is dropped");
+    assert_eq!(reloaded.document().roster, authority.document().roster);
+
+    // A tampered roster is not taken at all.
+    let mut stored = saved;
+    stored["roster"]["seq"] = 9.into();
+    std::fs::write(&path, stored.to_string()).unwrap();
     assert!(!NetworkAuthority::load_or_empty(&path).is_anchored());
+}
+
+#[test]
+fn a_card_signed_as_hidden_is_dropped_and_signed_again() {
+    // `hidden` (listed on the LAN all the time) was merged into `private`:
+    // it reads as private, so a card signed with it no longer verifies.
+    let owner = key(1);
+    let path = temp_path("authority.json");
+    let authority = NetworkAuthority::empty_at(Some(path.clone()));
+    authority.found(&owner).unwrap();
+    authority.change_roster(&owner, |admins| admins.push(principal_of(&key(2)))).unwrap();
+    // The card as a build with `hidden` signed it.
+    let mut card = sign_card(&owner, 1, fields("Lab"), 10).unwrap();
+    let hidden_message = labelled(
+        CARD_LABEL,
+        &(
+            &card.key,
+            card.seq,
+            card.issued_at,
+            &card.name,
+            &card.organization,
+            "hidden",
+            card.admission,
+            card.connections,
+            &card.relay_hints,
+        ),
+    );
+    card.signature = sign_bytes(&owner, &hidden_message);
+    let mut written = serde_json::to_value(&card).unwrap();
+    written["listing"] = "hidden".into();
+    let mut stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    stored["card"] = written;
+    std::fs::write(&path, stored.to_string()).unwrap();
+
+    let reloaded = NetworkAuthority::load_or_empty(&path);
+    assert!(reloaded.card().is_none());
+    assert_eq!(
+        reloaded.document().roster.admins.len(),
+        1,
+        "the roster survives"
+    );
+    let mut settings = NetworkSettings::default();
+    settings.public_name = "Lab".into();
+    assert!(ensure_own_network(&reloaded, &owner, &settings, &[], "machine").unwrap());
+    assert_eq!(reloaded.card().unwrap().listing, NetworkListing::Private);
 }
 
 #[test]

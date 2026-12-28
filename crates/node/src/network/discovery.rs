@@ -2580,10 +2580,10 @@ mod tests {
         assert_eq!(context.principal, principal);
         assert_eq!(context.listing, crate::config::NetworkListing::Private);
         assert!(!context.admin, "this node is not the chain's principal");
-        auth.write().await.network.listing = crate::config::NetworkListing::Hidden;
+        auth.write().await.network.listing = crate::config::NetworkListing::Public;
         auth.write().await.network.public_name = "Lab".into();
         let context = crate::lan_discovery::context_of(&net, true).await.unwrap();
-        assert_eq!(context.listing, crate::config::NetworkListing::Hidden);
+        assert_eq!(context.listing, crate::config::NetworkListing::Public);
         assert_eq!(context.name, "Lab");
         assert!(context.principal_key.starts_with("pk:"));
         // A detached own network has nobody looking for it.

@@ -28,8 +28,9 @@ Nothing here talks to peers; everything is used by `main.rs` and
   memberships.
   `NetworkSettings` holds name, organization, description, rules, channels,
   the three questions of the network settings remodel (protocol 4,
-  2026-12-20): `listing` (`NetworkListing`: `private`, `hidden` - listed on
-  the LAN -, `public`), `admission` (`Admission`: `closed`, `ask`,
+  2026-12-20): `listing` (`NetworkListing`: `private` - on the LAN only
+  while a pairing window is open -, `public`; `hidden`, the earlier LAN-only
+  listing, is a serde alias of `private`), `admission` (`Admission`: `closed`, `ask`,
   `automatic`) and `connections` (`Connections`: `direct`, `own_relays`,
   `any_relay`, with `worker_relays`), the pairing window `lan_window_until`
   and geo location
@@ -225,8 +226,8 @@ protection.
 
 `config.rs` keeps `validate_network_settings` as the single validation of the
 network block. The wizard and the later editing both use it, and it requires a
-public name and a city (`city_id`) when the network is public; private and
-hidden networks may leave the location empty.
+public name and a city (`city_id`) when the network is public; a private
+network may leave the location empty.
 
 `geo.rs` is the offline database of countries, states and cities: the
 unmodified `assets/geo/csv-cities.csv.gz` (Countries States Cities Database,
@@ -262,8 +263,9 @@ without the fields reads them as on. Members still adopt the principal's
 value through the authenticated read.
 `NetworkSettings::stands_alone(has_members)` - a `private`, `closed` network
 with no members - announces nothing (the node runs detached and publishes no
-pkarr record); it is what a first launch creates. A `hidden` network is listed
-on the LAN only, a `public` one also in the public directory. Every
+pkarr record); it is what a first launch creates. A `private` network is listed
+on the LAN only while its pairing window is open, a `public` one always on
+the LAN and in the public directory. Every
 membership needs the connection key: the old open mode was deleted. `Config`
 denies unknown fields, so `parse_config` strips the retired keys first
 (`RETIRED_KEYS`: `local_auto_discovery`); an old field inside the `network`

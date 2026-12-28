@@ -34,8 +34,8 @@ import { reloadPanel } from "../lib/windowFrame";
 import { useCluster, useInvalidate, useLanNetworks, useMemberships, useNetworkInfo, useNode, useServableModels } from "../lib/queries";
 import { useToast } from "../lib/toast";
 import { useI18n } from "../i18n/provider";
-import { ENROLLMENT_ROLES } from "../lib/types";
-import type { EnrollmentRole } from "../lib/types";
+import { ENROLLMENT_ROLES, readListing } from "../lib/types";
+import type { EnrollmentRole, NetworkListing } from "../lib/types";
 
 interface PublicNetwork {
   cluster_id: string;
@@ -94,7 +94,7 @@ interface KnownNetworksPage {
   cities: string[];
 }
 
-type Visibility = "private" | "hidden" | "public";
+type Visibility = NetworkListing;
 
 /** A network the node keeps at the top of the list, with how it is announced. */
 interface PinnedNetwork {
@@ -445,8 +445,8 @@ export function PublicNetworks() {
   const lanNetworks = joinableLanNetworks(lanListing.data);
   const lanKeys = new Set(lanNetworks.map((network) => network.key));
   const allRows: Row[] = [
-    ...(ownShown ? [{ network: ownShown, kind: "own" as const, visibility: pinned?.own?.listing ?? "public" as const }] : []),
-    ...customNetworks.map((entry) => ({ network: entry.network, kind: "custom" as const, visibility: entry.listing })),
+    ...(ownShown ? [{ network: ownShown, kind: "own" as const, visibility: pinned?.own?.listing ? readListing(pinned.own.listing) : "public" as const }] : []),
+    ...customNetworks.map((entry) => ({ network: entry.network, kind: "custom" as const, visibility: readListing(entry.listing) })),
     ...orderedPage.filter((entry) => !lanKeys.has(entry.network.publisher_key)).map((entry) => ({ network: entry.network, kind: "public" as const, visibility: "public" as const, lastSeenAt: entry.last_seen_at })),
   ];
   const ourProtocol = node.data?.network_protocol;
@@ -1215,7 +1215,7 @@ function ReachabilityIndicator({ id, status, t }: { id: string; status: PublicLo
 function VisibilityIcon({ visibility, t }: { visibility: Visibility; t: T }) {
   const Icon = LISTING_ICONS[visibility];
   const label = `${t("network.listing")}: ${t(LISTING_LABELS[visibility])}`;
-  const tone = visibility === "public" ? "text-aqua" : visibility === "hidden" ? "text-sky" : "text-amber";
+  const tone = visibility === "public" ? "text-aqua" : "text-amber";
   return <Icon className={`mr-1.5 inline-block h-3.5 w-3.5 -translate-y-px align-middle ${tone}`} aria-label={label} data-testid="network-visibility-icon" data-visibility={visibility}><title>{label}</title></Icon>;
 }
 

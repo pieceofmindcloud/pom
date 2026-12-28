@@ -524,8 +524,7 @@ local-only notice. Routes:
   behind a "+"; on a phone the table becomes a list of cards. The search box, the
   country, city and distance filters and the order (distance, name) go to the
   node; latency is measured in the browser and reorders the page. Each name
-  is preceded by its listing icon (public globe, hidden - listed on the LAN -
-  wifi, private eye-off), the same Network settings and the quick setup
+  is preceded by its listing icon (public globe, private eye-off), the same Network settings and the quick setup
   draw. Above the rows, "On this LAN" (`components/LanNetworks.tsx`) lists
   the networks whose admins advertise on this local network
   (`GET /api/ui/lan-networks`, polled every 10 s only while the screen is

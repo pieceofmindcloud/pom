@@ -1,6 +1,6 @@
 //! The network's card, as the interface sees it: the public settings the
 //! principal signs (`network_authority::NetworkCard`), re-signed when a
-//! saved setting it carries changes, and handed out for a hidden network to
+//! saved setting it carries changes, and handed out for a private network to
 //! be imported elsewhere (`webui/networks.rs`).
 
 use super::*;
@@ -12,7 +12,7 @@ pub struct NetworkCardView {
     pub filename: String,
     pub card: crate::network_authority::NetworkCard,
     /// The connection key, only to the principal and only for a network that
-    /// is not public: whoever imports the card of a hidden network still asks
+    /// is not public: whoever imports the card of a private network still asks
     /// admission, but an operator handing a machine both is a choice of theirs.
     pub connection_key: Option<String>,
     pub listing: crate::config::NetworkListing,

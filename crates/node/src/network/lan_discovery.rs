@@ -7,8 +7,8 @@
 //!   listen, so a member finds its admins on a LAN without internet. Only a
 //!   machine that holds the network's key can compute it.
 //! - **The listing name** ([`listing_service_name`]), shared by every POM
-//!   machine: the admins of a Hidden or Public network, or of a Private one
-//!   with an open pairing window, advertise there with a tag naming the
+//!   machine: the admins of a Public network, or of a Private one while
+//!   its principal keeps a pairing window open, advertise there with a tag naming the
 //!   network ([`listing_tag`]); a machine whose Networks screen is open
 //!   browses it ([`note_browse`], [`lan_networks`]).
 //!
@@ -127,7 +127,7 @@ impl LanContext {
     fn listed(&self, now: i64) -> bool {
         !self.join
             && match self.listing {
-                NetworkListing::Hidden | NetworkListing::Public => true,
+                NetworkListing::Public => true,
                 NetworkListing::Private => window_open(self.until, now),
             }
     }
@@ -729,7 +729,7 @@ mod tests {
     fn every_network_runs_its_own_name_and_only_admins_advertise() {
         let contexts = vec![
             ctx("own", NetworkListing::Private, None, true),
-            ctx("worker", NetworkListing::Hidden, None, false),
+            ctx("worker", NetworkListing::Public, None, false),
         ];
         let wanted = wanted(&contexts, 1_000, false);
         assert_eq!(wanted.len(), 2, "no listing for a private network: {wanted:?}");
@@ -742,11 +742,11 @@ mod tests {
     fn the_listing_runs_for_a_listed_network_an_open_window_or_a_browse() {
         let now = 1_000;
         for (context, listed) in [
-            (ctx("a", NetworkListing::Hidden, None, true), true),
             (ctx("a", NetworkListing::Public, None, true), true),
+            (ctx("a", NetworkListing::Private, None, true), false),
             (ctx("a", NetworkListing::Private, Some(now + 60), true), true),
             (ctx("a", NetworkListing::Private, Some(now - 600), true), false),
-            (ctx("a", NetworkListing::Hidden, None, false), false),
+            (ctx("a", NetworkListing::Public, None, false), false),
         ] {
             let wanted = wanted(&[context.clone()], now, false);
             let listing = wanted.get(&listing_service_name());

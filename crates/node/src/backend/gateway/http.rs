@@ -2074,12 +2074,9 @@ mod public_directory_isolation_tests {
     use super::allow_public_p2p_discovery;
 
     #[test]
-    fn private_and_hidden_nodes_never_use_their_p2p_swarm_as_public_directory() {
+    fn private_nodes_never_use_their_p2p_swarm_as_public_directory() {
         assert!(!allow_public_p2p_discovery(
             crate::config::NetworkListing::Private
-        ));
-        assert!(!allow_public_p2p_discovery(
-            crate::config::NetworkListing::Hidden
         ));
         assert!(allow_public_p2p_discovery(
             crate::config::NetworkListing::Public

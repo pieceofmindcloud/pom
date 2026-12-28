@@ -771,11 +771,35 @@ impl NetworkAuthority {
                 roster: stored.roster,
                 card: stored.card,
             })
-            .filter(|document| match document.validate() {
-                Ok(()) => true,
+            .and_then(|document| match document.validate() {
+                Ok(()) => Some(document),
+                // A card that no longer verifies costs only the card: the
+                // roster stays, and the principal signs a new card from its
+                // settings at startup (`ensure_own_network`). A card written
+                // with a value this build reads differently (the LAN-only
+                // `hidden` listing, read as `private`) is such a card.
+                Err(error) if document.card.is_some() => {
+                    let without_card = AuthorityDocument {
+                        card: None,
+                        ..document
+                    };
+                    match without_card.validate() {
+                        Ok(()) => {
+                            tracing::warn!(
+                                "the network card at {} no longer verifies, dropped: {error:#}",
+                                path.display()
+                            );
+                            Some(without_card)
+                        }
+                        Err(error) => {
+                            tracing::warn!("network authority at {} refused: {error:#}", path.display());
+                            None
+                        }
+                    }
+                }
                 Err(error) => {
                     tracing::warn!("network authority at {} refused: {error:#}", path.display());
-                    false
+                    None
                 }
             });
         Self::with(document, Some(path))

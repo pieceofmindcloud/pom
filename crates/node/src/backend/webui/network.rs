@@ -190,8 +190,7 @@ const LAN_WINDOW_MAX_MINUTES: i64 = crate::lan_discovery::MAX_WINDOW_SECS / 60;
 /// `POST /api/ui/network/lan-window`: the principal lists a Private network
 /// on the LAN for 1 to 60 minutes, or closes the window with 0 (network
 /// settings remodel spec, 3.2). The window travels in `NetworkSettings` to
-/// the members; it means nothing on a Hidden or Public network, which is
-/// listed anyway.
+/// the members; it means nothing on a Public network, which is listed anyway.
 pub(crate) async fn save_lan_window(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
@@ -209,7 +208,7 @@ pub(crate) async fn save_lan_window(
         return network_error(
             StatusCode::CONFLICT,
             "lan_window_not_private",
-            "a hidden or public network is already listed on the LAN",
+            "a public network is already listed on the LAN",
         );
     }
     if !(0..=LAN_WINDOW_MAX_MINUTES).contains(&request.minutes) {
@@ -304,7 +303,6 @@ pub(crate) fn settings_changes(before: &NetworkSettings, after: &NetworkSettings
         out.push(
             match after.listing {
                 NetworkListing::Private => "now private: listed nowhere",
-                NetworkListing::Hidden => "now hidden: listed on the local network",
                 NetworkListing::Public => "now public: listed on the LAN and in the directory",
             }
             .to_string(),
@@ -1442,8 +1440,12 @@ mod tests {
         assert_eq!(closed.status(), StatusCode::OK);
         assert_eq!(state.auth.read().await.network.lan_window_until, None);
 
-        // A hidden network is listed anyway: no window to open.
-        state.auth.write().await.network.listing = NetworkListing::Hidden;
+        // A public network is listed anyway: no window to open.
+        {
+            let mut auth = state.auth.write().await;
+            auth.network.listing = NetworkListing::Public;
+            auth.network.public_name = "Lab".into();
+        }
         let listed = save_lan_window(ConnectionAuth, State(state.clone()), window(10)).await;
         assert_eq!(listed.status(), StatusCode::CONFLICT);
     }
@@ -1533,7 +1535,7 @@ mod tests {
             NetworkSettings {
                 public_name: "Lab cluster".into(),
                 organization: "Lab".into(),
-                listing: NetworkListing::Hidden,
+                listing: NetworkListing::Private,
                 ..NetworkSettings::default()
             },
             false,
@@ -1545,7 +1547,7 @@ mod tests {
         let card = state.admin_trust.card().expect("a signed card");
         assert_eq!(card.name, "Lab cluster", "re-signed on save");
         assert_eq!(card.organization, "Lab");
-        assert_eq!(card.listing, NetworkListing::Hidden);
+        assert_eq!(card.listing, NetworkListing::Private);
         assert_eq!(exported_name(state.clone()).await, "Lab cluster");
         let _ = std::fs::remove_file(&config_path);
     }
@@ -1637,14 +1639,14 @@ mod settings_changes_tests {
     fn the_three_questions_are_named_in_the_timeline() {
         let before = NetworkSettings::default();
         let mut after = before.clone();
-        after.listing = crate::config::NetworkListing::Hidden;
+        after.listing = crate::config::NetworkListing::Public;
         after.admission = crate::config::Admission::Automatic;
         after.connections = crate::config::Connections::Direct;
         after.lan_window_until = Some(1);
         assert_eq!(
             settings_changes(&before, &after),
             vec![
-                "now hidden: listed on the local network".to_string(),
+                "now public: listed on the LAN and in the directory".to_string(),
                 "who can join: anyone, without approval".to_string(),
                 "connections: direct only".to_string(),
                 "a LAN pairing window opened".to_string(),

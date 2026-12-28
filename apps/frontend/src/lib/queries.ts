@@ -1120,7 +1120,7 @@ export interface JoinedNetworkInfo {
   description: string;
   rules: string;
   channels: string;
-  listing: "private" | "hidden" | "public";
+  listing: "private" | "public";
   admission: "closed" | "ask" | "automatic";
   connections: "direct" | "own_relays" | "any_relay";
   city: string;

@@ -171,7 +171,7 @@ last):
 - **Pinned networks**: `GET /api/ui/networks/pinned` (every profile, behind
   the operator session) answers `{own, custom}`: the network this node is in
   whatever its listing, and the networks imported on this machine. Each
-  entry is `{network, listing}` (`private`, `hidden` or `public`), `network` in the shape of
+  entry is `{network, listing}` (`private` or `public`), `network` in the shape of
   `/api/public/networks` with `discovered_via: "custom"` for an imported one.
   `POST /api/ui/networks/custom` takes `{card}` (a network's signed card,
   the file Share downloads), verifies it and stores it in `pom.db`; a
@@ -2244,8 +2244,9 @@ the rank that will run the call.
 **The three questions of Network settings** (spec
 `2026-12-20-network-settings-remodel-design.md`, protocol 4) are fields of
 the `NetworkSettings` document `POST /api/ui/network/settings` saves and `GET
-/api/ui/network/info` reads: `listing` (`private`, `hidden` - listed on the
-LAN -, `public`), `admission` (`closed`, `ask`, `automatic`) and
+/api/ui/network/info` reads: `listing` (`private` - on the LAN only while a
+pairing window is open -, `public`; the earlier `hidden`, listed on the LAN
+all the time, is read as `private` from a saved file or an older node), `admission` (`closed`, `ask`, `automatic`) and
 `connections` (`direct`, `own_relays`, `any_relay`, with `worker_relays`:
 whether workers relay for the members too; `p2p-network.md`, "How the
 network's machines connect"). The old `relay-policy`, `lan-discovery` and
@@ -2261,7 +2262,7 @@ three questions again.
 `PrincipalOnly`: the pairing window of a `private` network, which lists it on
 the LAN until it closes by itself (`p2p-network.md`, "mDNS"); `0` closes it.
 403 `admin_authority_required` off the principal, 409
-`lan_window_not_private` on a hidden or public network (already listed), 400
+`lan_window_not_private` on a public network (already listed), 400
 `lan_window_invalid` outside the range. It saves `lan_window_until` in the
 principal's `NetworkSettings`, sends the document to the members and
 reconciles this node's services at once; the answer is `{ lan_window_until,

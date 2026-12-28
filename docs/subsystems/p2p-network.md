@@ -36,7 +36,7 @@ address, and an IP written into a document goes stale. Therefore:
 
 | Mechanism | Used for | Not used for |
 |---|---|---|
-| UDP + mDNS | the operator's `--bootstrap` nodes and mDNS addresses for the endpoint (each network's admins advertise to its members; a hidden or public network, or a private one with a pairing window open, is also listed on the LAN) | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
+| UDP + mDNS | the operator's `--bootstrap` nodes and mDNS addresses for the endpoint (each network's admins advertise to its members; a public network, or a private one with a pairing window open, is also listed on the LAN) | announcing to peers or broadcasting on the LAN (network privacy spec, phase 3) |
 | pkarr (Mainline DHT) | resolving a key into "where to dial now", cold: the network's admins by their keys, `--pkarr-peers`, the directory publisher | steady-state routing; identity; private addresses (never go to the DHT) |
 | iroh endpoint (QUIC, relays, hole punching, request/response ALPNs) | announcements across sites, NAT traversal, control and inference tunnel when there is no direct route | - |
 | Direct HTTP/QUIC | data plane when `route_plan` measures a direct route that answers | - |
@@ -908,7 +908,7 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
     network's name for 10 minutes.
   - **The shared listing name** (`listing_service_name()`, `<brand>-lan`).
     An admin advertises on it while its network is listed on the LAN
-    (`NetworkSettings.listing` `hidden` or `public`, or `private` with the
+    (`NetworkSettings.listing` `public`, or `private` with the
     pairing window `lan_window_until` open; at most 60 minutes, set only by
     the principal through `POST /api/ui/network/lan-window`, closing by
     itself), with a user_data tag naming the networks it lists:
@@ -920,7 +920,7 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
     `{networks: [{key, name, admins: {pk: [addrs]}, member}], browsing}`.
   The lobby client dials a LAN-heard principal first
   (`network_lobby::dial_address` tries `lan_discovery::heard_addrs` before
-  pkarr), so a hidden network is joined over the LAN with no internet; where
+  pkarr), so a network heard there is joined over the LAN with no internet; where
   mDNS does not reach, the candidate types the principal's LAN address
   (`POST /api/ui/network-chat/lobby/lan-address`). Each member remembers its
   admins' LAN addresses (`local_settings` `lan_admin_addrs:<network>`) and
@@ -1964,9 +1964,9 @@ arrival (`NetworkChat::auto_approves`, applied in the lobby handler of
 blocked machine is still refused, and a machine an admin rejected still waits
 out its retry time. The candidate then collects the grant like any approved
 one. Under `closed` the lobby is off (`NetworkChat::lobby_enabled`) and every
-request is refused with `lobby_disabled`. A `private` or `hidden` network is
+request is refused with `lobby_disabled`. A `private` network is
 listed by no directory host: a candidate reaches its lobby by the principal's
-key, heard on the LAN listing (a hidden network) or taken from the trust
+key, heard on the LAN listing (while a pairing window is open) or taken from the trust
 document its admin exported and the candidate imported on the Networks screen
 (`webui/networks.rs`).
 

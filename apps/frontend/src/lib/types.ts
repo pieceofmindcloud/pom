@@ -538,9 +538,13 @@ export interface NodeInfo {
   thermal: ThermalPolicy;
 }
 
-/** Who can see the network: listed nowhere, on this LAN, or on the LAN and in the public directory. */
-export type NetworkListing = "private" | "hidden" | "public";
-export const NETWORK_LISTINGS: readonly NetworkListing[] = ["private", "hidden", "public"];
+/** Who can see the network: listed nowhere (on this LAN only while a pairing window is open), or on the LAN and in the public directory. */
+export type NetworkListing = "private" | "public";
+export const NETWORK_LISTINGS: readonly NetworkListing[] = ["private", "public"];
+/** A listing as another machine wrote it: an older node's `hidden` (LAN only) is private now. */
+export function readListing(value: string | null | undefined): NetworkListing {
+  return value === "public" ? "public" : "private";
+}
 /** Who can join: nobody new, an admin decides each request, or every request is approved. */
 export type Admission = "closed" | "ask" | "automatic";
 export const ADMISSIONS: readonly Admission[] = ["closed", "ask", "automatic"];

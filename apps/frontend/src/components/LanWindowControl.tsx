@@ -1,14 +1,13 @@
 /**
  * The pairing window of a private network: "Show on this LAN for N minutes"
- * lists the network on the local network like a hidden one until the window
- * closes by itself (`POST /api/ui/network/lan-window`, the principal's).
+ * lists the network on the local network until the window closes by itself (`POST /api/ui/network/lan-window`, the principal's).
  * An option of its own under the three listing choices of Network settings
  * (`DiscoveryChoices` `extra`). Controlled: Show and Close now only put a
  * change in the form's draft (`pending`, minutes, 0 closing it), which the
  * form's Save sends after the network's settings. It follows the draft's
- * listing: a hidden or public network is always listed on the LAN (the node
- * answers 409 `lan_window_not_private`), so there it is drawn locked with
- * that reason.
+ * listing: a public network is always listed on the LAN (the node answers
+ * 409 `lan_window_not_private`), so there it is drawn locked with that
+ * reason.
  */
 import { Timer } from "lucide-react";
 import { useEffect, useState } from "react";

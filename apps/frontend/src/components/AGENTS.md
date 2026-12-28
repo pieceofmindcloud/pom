@@ -1049,8 +1049,7 @@ Per-file list:
   step-by-step window that publishes this
   machine's own network from the Networks screen, asking the three
   questions of the network settings remodel: who sees it (`listing`:
-  private, hidden - listed on the LAN -, public; a private network starts
-  on public, the suggestion), name/organization/description/rules/channels,
+  private, public; a private network starts on public, the suggestion), name/organization/description/rules/channels,
   who can join (`admission`: closed, ask, automatic; a closed network starts
   on ask) with the accepted roles, how machines connect (`connections`:
   direct, own relays with `worker_relays`, any relay), the location
@@ -1063,25 +1062,25 @@ Per-file list:
   machine (`canRelay`); the
   relay is posted after the network and only if it changed, and a failure
   there is reported apart (`onSaved(saved, relayFailed)`). Its steps are exported (`SetupSection`,
-  `DiscoveryChoices` - with an `extra` slot drawn under the three choices,
+  `DiscoveryChoices` - with an `extra` slot drawn under the two choices,
   outside their radio group, where Network settings puts the pairing
   window -, `InfoFields`, `AccessFields`,
   `ConnectionsChoices`) and Network settings draws its edit form with them,
   so both ask the same questions the same way. Also exports
   `ENROLLMENT_ICONS` (icon of each enrollment role: `Server` for a network
   node, `MessagesSquare` for an inference node), `LISTING_ICONS`/
-  `LISTING_LABELS` (eye-off, wifi, globe), which the Networks screen draws
+  `LISTING_LABELS` (eye-off, globe), which the Networks screen draws
   before each network's name, and `ADMISSION_LABELS`/`CONNECTIONS_LABELS`.
   Tested through `../routes/PublicNetworks.test.tsx`.
 - `LanWindowControl.tsx` - "Pairing window", a card of its own under the
-  three listing choices of Network settings: "Show on this LAN for N
+  two listing choices of Network settings: "Show on this LAN for N
   minutes" (`LAN_WINDOW_MINUTES`) and "Close now" while open
   (`lanWindowLeft`). Controlled: they only set the form's `pending` change
   (minutes, 0 closing it, shown with a Cancel), which the form's Save posts
   to `POST /api/ui/network/lan-window` (principal only). It follows the
   draft's listing: off a private network it is locked with the reason
-  (`lan-window-hint`), since a hidden or public one is always listed on the
-  LAN and the node refuses it there. Tested through `../routes/NetworkSettings.test.tsx`.
+  (`lan-window-hint`), since a public one is always listed on the LAN and
+  the node refuses it there. Tested through `../routes/NetworkSettings.test.tsx`.
 - `LanNetworks.tsx` - the Networks screen's "On this LAN": the networks
   listed on this local network that this machine is not a member of (name,
   admin count, first LAN address) with "Talk", which opens that network's

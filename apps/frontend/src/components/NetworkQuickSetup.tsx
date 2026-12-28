@@ -12,7 +12,7 @@
  * (`/api/ui/network/relay`), asked here to encourage relaying for any
  * network; it is saved after the network, and only when it changed.
  */
-import { Ban, Cable, Check, ChevronLeft, ChevronRight, EyeOff, Globe2, MapPin, MessagesSquare, RadioTower, Rocket, Route, Server, ShieldAlert, TriangleAlert, Users, Wifi } from "lucide-react";
+import { Ban, Cable, Check, ChevronLeft, ChevronRight, EyeOff, Globe2, MapPin, MessagesSquare, RadioTower, Rocket, Route, Server, ShieldAlert, TriangleAlert, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Modal } from "./Confirm";
@@ -31,14 +31,12 @@ type Update = (patch: Partial<NetworkSettings>) => void;
 /** The icon of each listing, the same on the Networks screen and in Network settings. */
 export const LISTING_ICONS: Record<NetworkListing, typeof Globe2> = {
   private: EyeOff,
-  hidden: Wifi,
   public: Globe2,
 };
 
 /** The short name of each listing. */
 export const LISTING_LABELS: Record<NetworkListing, string> = {
   private: "quickSetup.listing.private",
-  hidden: "quickSetup.listing.hidden",
   public: "quickSetup.listing.public",
 };
 
@@ -239,7 +237,6 @@ export function DiscoveryChoices({ draft, update, t, extra }: { draft: NetworkSe
     <div className="grid gap-2">
       <div className="grid gap-2" role="radiogroup" aria-label={t("network.listing")}>
         <Choice testId="listing-private" selected={draft.listing === "private"} onSelect={() => update({ listing: "private" })} icon={<EyeOff className="h-5 w-5" />} title={t("quickSetup.listing.private")} detail={t("quickSetup.listing.privateDetail")} />
-        <Choice testId="listing-hidden" selected={draft.listing === "hidden"} onSelect={() => update({ listing: "hidden" })} icon={<Wifi className="h-5 w-5" />} title={t("quickSetup.listing.hidden")} detail={t("quickSetup.listing.hiddenDetail")} />
         <Choice testId="listing-public" selected={draft.listing === "public"} onSelect={() => update({ listing: "public" })} icon={<Globe2 className="h-5 w-5" />} title={t("quickSetup.listing.public")} detail={t("quickSetup.listing.publicDetail")} badge={t("quickSetup.recommended")} />
       </div>
       {extra}

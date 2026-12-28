@@ -529,8 +529,10 @@ describe("PublicNetworks", () => {
     const wizard = await screen.findByTestId("network-quick-setup");
     // Publishing is the suggestion.
     expect(within(wizard).getByTestId("listing-public").getAttribute("aria-checked")).toBe("true");
-    // Hidden needs neither the place nor the stats.
-    fireEvent.click(within(wizard).getByTestId("listing-hidden"));
+    // Private needs neither the place nor the stats, and there is no
+    // LAN-only choice any more: the LAN is the pairing window's.
+    expect(within(wizard).queryByTestId("listing-hidden")).toBeNull();
+    fireEvent.click(within(wizard).getByTestId("listing-private"));
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     fireEvent.change(within(wizard).getByLabelText(/^Descrição/), { target: { value: "Rede da casa" } });
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
@@ -540,11 +542,11 @@ describe("PublicNetworks", () => {
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     expect(within(wizard).getByTestId("connections-own_relays").getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
-    expect(within(wizard).getByTestId("quick-setup-review").textContent).toContain("Oculta");
+    expect(within(wizard).getByTestId("quick-setup-review").textContent).toContain("Privada");
     fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
 
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/network/settings", expect.objectContaining({
-      listing: "hidden",
+      listing: "private",
       admission: "ask",
       connections: "own_relays",
       accepted_enrollments: ["worker", "visitor"],
@@ -623,20 +625,19 @@ describe("PublicNetworks", () => {
     mocks.node.data = { authority_level: "primary" };
     mocks.networkInfo.data = {
       can_edit: true,
-      network: { public_name: "", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "hidden", admission: "ask", connections: "own_relays", accepted_enrollments: ["worker"], public_stats: false, location: null },
+      network: { public_name: "", organization: "", description: "", rules: "", channels: "", country_code: "", country_name: "", city: "", geo_label: "", listing: "private", admission: "ask", connections: "own_relays", accepted_enrollments: ["worker"], public_stats: false, location: null },
     } as never;
     mocks.get.mockImplementation((path: string) => {
       if (path === "/api/public/networks") return Promise.resolve([]);
-      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "hidden" }, custom: [] });
+      if (path === "/api/ui/networks/pinned") return Promise.resolve({ own: { network: own, listing: "private" }, custom: [] });
       return Promise.reject(new Error("no local network"));
     });
     render(<LocaleProvider initialLocale="pt-BR"><PublicNetworks /></LocaleProvider>);
 
     fireEvent.click(await screen.findByRole("button", { name: "Configuração rápida", hidden: false }));
     const wizard = await screen.findByTestId("network-quick-setup");
-    // A hidden network keeps its choice; going public is one click.
-    expect(within(wizard).getByTestId("listing-hidden").getAttribute("aria-checked")).toBe("true");
-    fireEvent.click(within(wizard).getByTestId("listing-public"));
+    // A private network starts on public, the suggestion.
+    expect(within(wizard).getByTestId("listing-public").getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
     const next = screen.getByRole("button", { name: "Próxima" }) as HTMLButtonElement;
     expect(next.disabled).toBe(true);

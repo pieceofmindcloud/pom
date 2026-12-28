@@ -1216,8 +1216,8 @@ impl LobbyClient {
         if let Some(address) = dev_dial_override(key) {
             return Some(address);
         }
-        // Heard on the LAN listing (a hidden or public network, or an open
-        // pairing window): the LAN address, with no internet lookup and no
+        // Heard on the LAN listing (a public network, or a private one with an
+        // open pairing window): the LAN address, with no internet lookup and no
         // relay. The key is still what the connection checks.
         let heard = crate::lan_discovery::heard_addrs(key);
         if !heard.is_empty() {

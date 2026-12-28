@@ -71,14 +71,13 @@ impl AdminExposure {
 #[serde(rename_all = "snake_case")]
 pub enum NetworkListing {
     /// Listed nowhere. Members find their admins on the LAN under the
-    /// network's own mDNS name; new machines come with an invite or the
-    /// trust document. A pairing window (`lan_window_until`) lists it on the
-    /// LAN for a few minutes.
+    /// network's own mDNS name; new machines come with the network's card,
+    /// or find it on the LAN while the principal keeps a pairing window
+    /// (`lan_window_until`) open. `hidden`, the old LAN-only listing, is read
+    /// as this one: a saved setting and an earlier node's settings alike.
     #[default]
+    #[serde(alias = "hidden")]
     Private,
-    /// Listed on the local network only: every POM machine on the LAN sees
-    /// it and connects to its admins' LAN addresses directly.
-    Hidden,
     /// Listed on the LAN and in the public directory.
     Public,
 }
@@ -88,15 +87,13 @@ impl NetworkListing {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Private => "private",
-            Self::Hidden => "hidden",
             Self::Public => "public",
         }
     }
 
-    /// Reads a written value; anything else is the default.
+    /// Reads a written value; anything else (`hidden` included) is the default.
     pub fn parse(value: &str) -> Self {
         match value {
-            "hidden" => Self::Hidden,
             "public" => Self::Public,
             _ => Self::Private,
         }
@@ -1678,9 +1675,12 @@ mod tests {
         assert!(!fresh.worker_relays);
         assert!(fresh.stands_alone(false));
         assert!(!fresh.stands_alone(true), "a member keeps it on the network");
-        let mut hidden = fresh.clone();
-        hidden.listing = NetworkListing::Hidden;
-        assert!(!hidden.stands_alone(false));
+        let mut public = fresh.clone();
+        public.listing = NetworkListing::Public;
+        assert!(!public.stands_alone(false));
+        let mut asking = fresh.clone();
+        asking.admission = Admission::Ask;
+        assert!(!asking.stands_alone(false), "a private network that takes requests");
     }
 
     #[test]
@@ -1719,9 +1719,15 @@ mod tests {
     #[test]
     fn listing_and_admission_read_their_written_form() {
         use super::{Admission, NetworkListing};
-        for value in [NetworkListing::Private, NetworkListing::Hidden, NetworkListing::Public] {
+        for value in [NetworkListing::Private, NetworkListing::Public] {
             assert_eq!(NetworkListing::parse(value.as_str()), value);
         }
+        // The old LAN-only listing is private now, written and in JSON.
+        assert_eq!(NetworkListing::parse("hidden"), NetworkListing::Private);
+        let settings: NetworkSettings =
+            serde_json::from_value(serde_json::json!({ "listing": "hidden" })).unwrap();
+        assert_eq!(settings.listing, NetworkListing::Private);
+        assert_eq!(serde_json::to_value(settings.listing).unwrap(), "private");
         for value in [Admission::Closed, Admission::Ask, Admission::Automatic] {
             assert_eq!(Admission::parse(value.as_str()), value);
         }

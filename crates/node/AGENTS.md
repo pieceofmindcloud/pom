@@ -392,7 +392,9 @@ its key alone, a roster admin by its whole entry), the v2 `ControlEnvelope`
 membership's is `networks/<id>/authority.json`. At startup
 `retire_old_trust_files` removes the old chain and its ledgers, and
 `ensure_own_network` founds the own network on the node key and signs its
-card from the saved settings. It also keeps the local replay ledger
+card from the saved settings. A saved card that no longer verifies is
+dropped on load (`load_or_empty`) and the roster kept, so that signing
+replaces it; a roster that does not verify refuses the whole file. It also keeps the local replay ledger
 beside the file (`<file>.replay.json`) and writes through `persist_json`
 (temporary file and rename). The revocation and vouch ledgers were deleted
 with the network key identity: a ban is a status of the admission row in

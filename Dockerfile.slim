@@ -1,26 +1,31 @@
 # syntax=docker/dockerfile:1
 # check=skip=FromPlatformFlagConstDisallowed
 #
-# Relay-only POM image: linux/arm64, CPU only, no CUDA, no Vulkan, no GPU
-# engine. For a small machine that only relays, hosts the public directory
-# and the pkarr relay for a network (an AWS Graviton instance, for example):
-# it loads no model. Build it with `scripts/build-docker-relay.sh`, which
-# prepares the `llama-fork` named context; the how and why are in
-# `docs/subsystems/build-and-run.md`, section "Relay-only image".
+# Slim POM image: CPU only, no CUDA, no Vulkan, no GPU engine, for
+# linux/amd64 or linux/arm64. It is for a machine that serves no model: a
+# relay that also hosts the public directory and the pkarr relay (an AWS
+# Graviton instance, for example), or a visitor that only uses a network's
+# models through the panel and the API. Build it with
+# `scripts/build-docker-slim.sh <amd64|arm64>`, which prepares the
+# `llama-fork` named context and passes `--platform`; the how and why are in
+# `docs/subsystems/build-and-run.md`, section "Slim image".
 #
-# Every stage that compiles or installs runs on linux/amd64: the Rust code
-# is cross-compiled to aarch64 and the arm64 runtime packages are unpacked
-# with `dpkg -x`, so the build needs no QEMU and nothing runs arm64 code.
-# On an arm64 build host those stages run under the host's amd64 emulation.
+# Every stage that compiles or installs runs on linux/amd64: for arm64 the
+# Rust code is cross-compiled to aarch64, and the runtime packages of either
+# architecture are unpacked with `dpkg -x`, so the build needs no QEMU and
+# nothing runs target code. On an arm64 build host those stages run under
+# the host's amd64 emulation.
 
 ARG UBUNTU=ubuntu:24.04
 
-# ── arm64 runtime packages, unpacked without running arm64 code ──────────────
+# ── Runtime packages, unpacked without running target code ──────────────────
 # Only the packages the base image lacks are unpacked; their maintainer
 # scripts never run, so the CA bundle is copied from this stage.
 FROM --platform=linux/amd64 ${UBUNTU} AS pkgs
+ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
-RUN dpkg-query -W -f '${Package}\n' | sort -u > /base.txt && \
+RUN case "$TARGETARCH" in amd64|arm64) ;; *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1;; esac && \
+    dpkg-query -W -f '${Package}\n' | sort -u > /base.txt && \
     sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources && \
     printf 'Types: deb\nURIs: http://ports.ubuntu.com/ubuntu-ports\nSuites: noble noble-updates noble-security\nComponents: main universe\nArchitectures: arm64\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' \
       > /etc/apt/sources.list.d/arm64.sources && \
@@ -32,7 +37,7 @@ RUN dpkg-query -W -f '${Package}\n' | sort -u > /base.txt && \
         --no-breaks --no-replaces --no-enhances $want \
       | grep -v '^[ <]' | sed 's/:.*//' | sort -u > /wanted.txt && \
     comm -23 /wanted.txt /base.txt > /extra.txt && \
-    for p in $(cat /extra.txt); do apt-get download "$p:arm64" 2>/dev/null || apt-get download "$p"; done && \
+    for p in $(cat /extra.txt); do apt-get download "$p:$TARGETARCH" 2>/dev/null || apt-get download "$p"; done && \
     for d in /debs/*.deb; do dpkg -x "$d" /rootfs; done && \
     # Ubuntu 24.04 has /bin, /sbin and /lib as links into /usr; a package that
     # ships a real /bin would make the COPY below fail.
@@ -44,7 +49,7 @@ RUN dpkg-query -W -f '${Package}\n' | sort -u > /base.txt && \
     mkdir -p /rootfs/etc/ssl/certs && \
     cp /etc/ssl/certs/ca-certificates.crt /rootfs/etc/ssl/certs/
 
-# ── Cross build of pom and pom-plugin-host for aarch64 ───────────────────────
+# ── Build of pom and pom-plugin-host (native for amd64, cross for arm64) ─────
 FROM --platform=linux/amd64 ${UBUNTU} AS builder
 ENV DEBIAN_FRONTEND=noninteractive
 RUN sed -i 's/^Types: deb$/Types: deb\nArchitectures: amd64/' /etc/apt/sources.list.d/ubuntu.sources && \
@@ -61,16 +66,18 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --profile minimal --default-toolchain ${RUST_TOOLCHAIN} --no-modify-path && \
     rustup target add aarch64-unknown-linux-gnu
 WORKDIR /build
-# The fork, from the `llama-fork` named context (scripts/build-docker-relay.sh).
+# The fork, from the `llama-fork` named context (scripts/build-docker-slim.sh).
 COPY --from=llama-fork . /build/llama.cpp/
 COPY Cargo.toml Cargo.lock brand.json ./
 COPY .cargo/ .cargo/
 COPY assets/ assets/
 COPY crates/ crates/
 # The aarch64 target uses the cross gcc as linker and compilers (the
-# workspace's clang + mold linker setting stays for the host build scripts);
-# bindgen gets the cross headers. GGML_NATIVE stays off: no target-cpu=native.
-# Thin LTO keeps the cross build in minutes; the relay's hot path is network.
+# workspace's clang + mold linker setting stays for the host build scripts and
+# for the amd64 target); bindgen gets the cross headers. GGML_NATIVE stays
+# off: no target-cpu=native, so the binary runs on any CPU of its
+# architecture. Thin LTO keeps the build in minutes; a machine that serves no
+# model spends its time on the network, not in the sampler.
 ENV LLAMA_SOURCE=/build/llama.cpp \
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
@@ -83,13 +90,19 @@ ENV LLAMA_SOURCE=/build/llama.cpp \
     RUSTFLAGS="-C strip=symbols" \
     CARGO_PROFILE_RELEASE_LTO=thin \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+ARG TARGETARCH
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cargo/git \
-    --mount=type=cache,target=/build/target,id=pom-relay-arm64-target \
-    cargo build --release --target aarch64-unknown-linux-gnu -p node && \
-    cargo build --release --target aarch64-unknown-linux-gnu -p pom-plugin-host && \
-    cp target/aarch64-unknown-linux-gnu/release/pom /build/pom && \
-    cp target/aarch64-unknown-linux-gnu/release/pom-plugin-host /build/pom-plugin-host
+    --mount=type=cache,target=/build/target,id=pom-slim-${TARGETARCH}-target \
+    case "$TARGETARCH" in \
+      amd64) triple=x86_64-unknown-linux-gnu ;; \
+      arm64) triple=aarch64-unknown-linux-gnu ;; \
+      *) echo "unsupported TARGETARCH=$TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    cargo build --release --target "$triple" -p node && \
+    cargo build --release --target "$triple" -p pom-plugin-host && \
+    cp "target/$triple/release/pom" /build/pom && \
+    cp "target/$triple/release/pom-plugin-host" /build/pom-plugin-host
 
 # ── The panel (architecture independent) ────────────────────────────────────
 # Same inputs as the `frontend` stage of the main Dockerfile.
@@ -110,8 +123,8 @@ COPY scripts/AGENTS.md scripts/
 COPY apps/frontend/ apps/frontend/
 RUN cd apps/frontend && npm run build
 
-# ── Runtime (arm64) ──────────────────────────────────────────────────────────
-FROM --platform=linux/arm64 ${UBUNTU} AS runtime
+# ── Runtime (the target architecture) ────────────────────────────────────────
+FROM ${UBUNTU} AS runtime
 COPY --from=pkgs /rootfs/ /
 COPY --from=builder /build/pom /usr/local/bin/pom
 COPY --from=builder /build/pom-plugin-host /usr/local/bin/pom-plugin-host

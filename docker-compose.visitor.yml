@@ -1,0 +1,28 @@
+# A visitor from the slim image (Dockerfile.slim,
+# scripts/build-docker-slim.sh <amd64|arm64>): a machine that serves no model
+# and uses a network's models through the panel and the API. Set
+# POM_SLIM_IMAGE if the machine is not amd64 (and POM_VISITOR_DATA_DIR,
+# POM_VISITOR_GATEWAY_PORT if not the defaults) in a `.env` beside it, then
+# `docker compose -f docker-compose.visitor.yml up -d`, open
+# https://<machine>:<gateway port>/ and ask to join a network from the
+# Networks screen. Nothing needs to be open to the internet: the node dials
+# out, and iroh punches the NAT or goes through a relay. See
+# docs/subsystems/build-and-run.md, section "Slim image".
+services:
+  pom-visitor:
+    image: ${POM_SLIM_IMAGE:-pom-slim:amd64}
+    container_name: pom-visitor
+    restart: unless-stopped
+    # Host networking: the node sees the machine's own addresses and the LAN
+    # (mDNS), as a node outside a container does.
+    network_mode: host
+    environment:
+      POM_GATEWAY_PORT: ${POM_VISITOR_GATEWAY_PORT:-8080}
+      RUST_LOG: info
+    volumes:
+      - ${POM_VISITOR_DATA_DIR:-./pom-visitor-data}:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

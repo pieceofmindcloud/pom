@@ -9,6 +9,8 @@
 # ── Image ────────────────────────────────────────────────────────────────────
 # Build it from the repository root with scripts/build-docker.sh, which tags
 # `pom:latest`. The relay needs no GPU; the same image runs on a CPU-only host.
+# The slim image (scripts/build-docker-slim.sh <amd64|arm64>, no CUDA or
+# Vulkan) is much smaller; docker-compose.relay.yml at the root runs it.
 #
 # ── First start ──────────────────────────────────────────────────────────────
 # With no pom.json in ./data the node starts on a local network of its own. Open http://<relay-public-ip>:8080/ once and create a standalone

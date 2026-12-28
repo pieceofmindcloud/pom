@@ -1,14 +1,15 @@
-# A relay / directory / pkarr host from the relay-only image
-# (Dockerfile.relay, scripts/build-docker-relay.sh). Copy it to the machine,
-# set POM_RELAY_PUBLIC_IP (and POM_RELAY_DATA_DIR, POM_RELAY_GATEWAY_PORT if
-# not the defaults) in a `.env` beside it, then `docker compose -f
+# A relay / directory / pkarr host from the slim image (Dockerfile.slim,
+# scripts/build-docker-slim.sh <amd64|arm64>). Copy it to the machine, set
+# POM_RELAY_PUBLIC_IP (and POM_SLIM_IMAGE if the machine is not arm64,
+# POM_RELAY_DATA_DIR, POM_RELAY_GATEWAY_PORT if not the defaults) in a
+# `.env` beside it, then `docker compose -f
 # docker-compose.relay.yml up -d`. Open to the internet: the gateway port
 # (TCP) and 52777 (TCP for the relay server, UDP for the iroh endpoint);
 # 6881/udp optionally, for the Mainline DHT. See
-# docs/subsystems/build-and-run.md, section "Relay-only image".
+# docs/subsystems/build-and-run.md, section "Slim image".
 services:
   pom-relay:
-    image: ${POM_RELAY_IMAGE:-pom-relay:arm64}
+    image: ${POM_SLIM_IMAGE:-pom-slim:arm64}
     container_name: pom-relay
     restart: unless-stopped
     # Host networking: the relay is reached on the host's own ports, and the

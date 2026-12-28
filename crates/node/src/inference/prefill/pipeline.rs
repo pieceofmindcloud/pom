@@ -299,6 +299,8 @@ pub async fn run_with_options(
         let mut head_failure: Option<anyhow::Error> = None;
         let mut prompt_tokens: u32 = 0;
         let mut cached_tokens: u32 = resume_cached_tokens;
+        // Starts at the first chunk this drain carries (a resume starts past 0).
+        let mut order: Option<std::sync::Arc<HubChunkOrder>> = None;
         loop {
             check_cancelled(cancellation)?;
             tokio::select! {
@@ -325,6 +327,11 @@ pub async fn run_with_options(
                     let ci = hc.chunk_index;
                     let is_final = hc.is_final;
                     let chunk_start_pos = hc.start_pos;
+                    let order = order
+                        .get_or_insert_with(|| {
+                            std::sync::Arc::new(HubChunkOrder::new(plan.steps.len(), ci))
+                        })
+                        .clone();
                     inflight.push_back(async move {
                         // Holds the slot and the bytes of this chunk until its forward
                         // finishes - it is what frees the next entry.
@@ -332,6 +339,7 @@ pub async fn run_with_options(
                         let _byte_permit = hc._byte_permit;
                         let r = forward_hub_chunk(
                             plan,
+                            &order,
                             session_id,
                             ci,
                             chunk_size,
@@ -431,8 +439,58 @@ pub async fn run_with_options(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// The order of the chunks at each hop after the head in a hub prefill.
+/// Several chunks are in flight at once and each walks the hops on its own, so
+/// a later chunk could reach a hop before an earlier one - a chunk held up on
+/// the way, by the scheduler or the network - and the hop refuses it ("chunk
+/// out of order"), which cost the request a cold rebuild and then the request
+/// itself. A hop takes a chunk only once the one before it has been answered
+/// there; different hops still work on different chunks at the same time.
+pub(super) struct HubChunkOrder {
+    /// Per step of the plan: the next chunk that hop may take.
+    next: Vec<tokio::sync::watch::Sender<u32>>,
+}
+
+impl HubChunkOrder {
+    pub(super) fn new(steps: usize, first_chunk: u32) -> Self {
+        Self {
+            next: (0..steps)
+                .map(|_| tokio::sync::watch::Sender::new(first_chunk))
+                .collect(),
+        }
+    }
+
+    async fn wait_turn(&self, step: usize, chunk: u32) {
+        let mut turn = self.next[step].subscribe();
+        // The sender lives as long as `self`, so the wait ends only on the turn.
+        let _ = turn.wait_for(|next| *next >= chunk).await;
+    }
+
+    /// The chunk is done at `steps`: the next one may go there.
+    fn release(&self, steps: std::ops::Range<usize>, chunk: u32) {
+        for step in steps {
+            self.next[step].send_modify(|next| *next = (*next).max(chunk + 1));
+        }
+    }
+}
+
+/// Frees, when dropped, the hops from `from` on that a chunk will not reach.
+struct Unreached<'a> {
+    order: &'a HubChunkOrder,
+    chunk: u32,
+    from: usize,
+}
+
+impl Drop for Unreached<'_> {
+    fn drop(&mut self) {
+        let steps = self.order.next.len();
+        self.order.release(self.from.min(steps)..steps, self.chunk);
+    }
+}
+
 pub(super) async fn forward_hub_chunk(
     plan: &PipelinePlan,
+    order: &HubChunkOrder,
     session_id: &str,
     chunk_index: u32,
     chunk_size: u32,
@@ -457,6 +515,13 @@ pub(super) async fn forward_hub_chunk(
         .and_then(|value| value.as_str())
         .map(|id| RequestTrace::from_plan_with_trace_id(id, "prefill", plan))
         .unwrap_or_else(|| RequestTrace::from_plan("prefill", plan));
+    // Whatever way this chunk leaves - an error, a cancellation - the hops it
+    // did not reach are freed for the next chunk.
+    let mut unreached = Unreached {
+        order,
+        chunk: chunk_index,
+        from: 1,
+    };
     for (i, step) in plan.steps.iter().enumerate().skip(1) {
         check_cancelled(cancellation)?;
         let is_last = i == plan.steps.len() - 1;
@@ -490,7 +555,8 @@ pub(super) async fn forward_hub_chunk(
         if let Some(trace_id) = meta.get("trace_id") {
             body_meta["trace_id"] = trace_id.clone();
         }
-        let (next_meta, next_tensor) = send_chunk(
+        order.wait_turn(i, chunk_index).await;
+        let sent = send_chunk(
             http,
             routes,
             step,
@@ -505,7 +571,11 @@ pub(super) async fn forward_hub_chunk(
             Phase::Prefill,
             cancellation,
         )
-        .await?;
+        .await;
+        // On an error the guard frees this hop and the ones after it.
+        let (next_meta, next_tensor) = sent?;
+        order.release(i..i + 1, chunk_index);
+        unreached.from = i + 1;
         meta = next_meta;
         tensor = next_tensor;
     }

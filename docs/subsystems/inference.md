@@ -1344,7 +1344,11 @@ one is a network leg + the head's decode - and the **downstream pump** carries
 each hidden state through the remaining hops, keeping up to `W` chunks in flight
 at the same time and collecting the results in send order (`FuturesOrdered`).
 That is what keeps every link and every GPU busy in parallel, instead of a
-single stage.
+single stage. In the hub each chunk in flight walks the hops on its own, and a
+hop takes chunks only in order ("chunk out of order" otherwise), so the gateway
+sends a chunk to a hop only once the one before it was answered there
+(`HubChunkOrder`): different hops work on different chunks at once, but no
+chunk held up on the way is overtaken at the next hop.
 
 `PrefillOverlapWindow` enforces two limits: the **count** of chunks in flight
 (the deployment's `prefill_max_inflight_chunks`, effective between 1 and 8,
@@ -3519,7 +3523,10 @@ with the ledger is the crate `crates/metering-core`; the node side is
 - **Lab watchdogs under load** (2026-11-15): `prefix_reuse_lab::unknown_session_recovery_is_bounded`
   and `mid_prefill_transport_failure_does_not_corrupt_recurrent_session` failed in full parallel
   runs on the 5 s timeout. They watch for a hang; the properties - the cold attempt limit and
-  the absence of partial removals - are in the assertions, so the watchdogs are now 30 s. The
+  the absence of partial removals - are in the assertions, so the watchdogs are now 30 s.
+  They still failed (2026-12-27) because the clock started before the conversation took
+  `peer_client::GLOBAL_POLICY`, which every lab test and many others hold: the wait in that
+  queue was timed. `bounded_conversation` takes the lock first, then starts the clock. The
   QUIC client timeout in `serve::integration::quic_starts_without_a_tcp_tls_configuration` got
   the same slack (15 s). `direct_lab::the_cost_per_token_does_not_depend_on_where_the_entry_point_is`
   keeps its 1-leg tolerance because the tolerance is the measured law: it reads the real clock,

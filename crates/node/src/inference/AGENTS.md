@@ -390,8 +390,14 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   through the `/v1/chat/completions` path, on the three transports (hub, ring,
   direct). It asserts that from turn 2 onwards `cached_tokens > 0`, that the work per
   turn stops growing as the conversation grows, it records the time to the first word
-  and checks the drop through the `prefill_ms` declared by the hop, not through the
-  wall clock subject to the process's scheduling. It also checks that no hop received
+  and checks the drop through the tokens each turn ingested, not through the
+  wall clock subject to the process's scheduling (`prefill_ms` is only printed).
+  The bounded recoveries (`bounded_conversation`) start their clock after taking
+  `peer_client::GLOBAL_POLICY`, which every lab test holds: timing the wait
+  behind them made those tests fail under a loaded full run.
+  `a_chunk_held_up_on_the_way_is_not_overtaken_at_the_next_hop` holds one
+  chunk's answer at a hop (`FaultKind::SlowReply`) and checks the hub keeps the
+  chunks in order at the next one. It also checks that no hop received
   a request for partial KV removal. The position contract repeats ring and direct
   reply with N=3 and N=5 hops; the `openai.rs` SSE test reproduces the session at 42
   without `next_pos` and blocks the sending of chunk 1 at 512. The fake hops imitate
@@ -946,7 +952,10 @@ inference service runs a whole model instead through `plugin_engine.rs`.
 - hub and `run_direct` - a pipeline in order, not locked pairs: `head_pump`
   (a serial dispatch to the head, reading `next_pos` from the ACK) and a `drain` with
   `FuturesOrdered` that carries each hidden state through the remaining hops, up to `W` in
-  flight. `run_direct` dispatches each chunk **once** to the head with
+  flight. In the hub each chunk walks the hops on its own, so `HubChunkOrder` gives
+  every hop after the head its turn: a chunk is sent to a hop only once the one before
+  it was answered there (a chunk it will not reach frees the hop, `Unreached`); without
+  it a chunk held up on the way was overtaken and the hop refused it out of order. `run_direct` dispatches each chunk **once** to the head with
   `reply_to`; the tail delivers the result straight to the gateway
   (`await_result_with_ack` on the ticket). `is_last` is always `false` at the head (the
   direct mode demands >= 2 hops).
@@ -1329,11 +1338,6 @@ row, the KV-cell versus logical-position split and the cause of a failed prefill
 `docs/subsystems/inference.md`, "Multimodal input".
 ## Defects noted
 
-- Two `prefix_reuse_lab` tests are timing-sensitive under load:
-  `mid_prefill_transport_failure_does_not_corrupt_recurrent_session` (panic at
-  `prefix_reuse_lab.rs:1390`) and `unknown_session_recovery_is_bounded` (at
-  1346) each failed once in a full `cargo test -p node` run (2026-11-29) and
-  passed three runs alone. Not yet traced.
 - `/health` can read a freed llama.cpp context during an unload: a node
   crashed with SIGSEGV at address 0x8 in `LlmEngine::n_ctx` called from
   `infer_server/server.rs` `health_body` right after "model memory returned",

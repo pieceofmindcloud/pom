@@ -109,12 +109,17 @@ struct Engine {
     /// after the head accepts a chunk, but before the next hop accepts it.
     transport_failure_at_chunk: Option<u32>,
     transport_failures_remaining: usize,
+    /// Holds the answer to one chunk, `(chunk, ms)`, after the peer ingested it:
+    /// the next chunk can then leave this peer first.
+    slow_reply_at_chunk: Option<(u32, u64)>,
 }
 
 #[derive(Clone, Copy)]
 enum FaultKind {
     UnknownSession,
     Transport,
+    /// The fault's third field is the delay in ms, not a count.
+    SlowReply,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -505,6 +510,16 @@ async fn fake_prefill(State(hop): State<Hop>, body: Bytes) -> Response {
     ))
     .await;
     local["processing_ms"] = json!(n_tokens as u64 * FAKE_PREFILL_MS_PER_TOKEN);
+    let held = hop
+        .engine
+        .lock()
+        .unwrap()
+        .slow_reply_at_chunk
+        .filter(|(chunk, _)| *chunk == chunk_index)
+        .map(|(_, ms)| ms);
+    if let Some(ms) = held {
+        tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    }
 
     let residual = vec![0.0f32; n_tokens * HIDDEN_DIM];
     let shape = vec![n_tokens, HIDDEN_DIM];
@@ -883,24 +898,6 @@ async fn conversation_with_hops_fault(
     .await
 }
 
-async fn conversation_with_hops_transport_fault(
-    transport: Transport,
-    turns: usize,
-    wait_for_end: bool,
-    hop_count: usize,
-    fault: Option<(usize, u32, usize)>,
-) -> Measurement {
-    conversation_with_hops_fault_kind(
-        transport,
-        turns,
-        wait_for_end,
-        hop_count,
-        fault,
-        FaultKind::Transport,
-    )
-    .await
-}
-
 async fn conversation_with_hops_fault_kind(
     transport: Transport,
     turns: usize,
@@ -912,6 +909,36 @@ async fn conversation_with_hops_fault_kind(
     // The fake peers only serve HTTP; `PeerInfo::inference_candidates` reads the
     // global TLS policy, which other tests toggle in parallel.
     let _scheme_lock = crate::peer_client::GLOBAL_POLICY.lock();
+    run_conversation(transport, turns, wait_for_end, hop_count, fault, fault_kind).await
+}
+
+/// A conversation that must end within `limit` (a recovery that could loop).
+/// The policy lock is taken before the clock starts: every lab test and many
+/// others hold it, and under a loaded full run the wait behind them alone
+/// outlasted the bound, failing a recovery that never looped.
+async fn bounded_conversation(
+    limit: std::time::Duration,
+    transport: Transport,
+    fault: (usize, u32, usize),
+    fault_kind: FaultKind,
+) -> Result<Measurement, tokio::time::error::Elapsed> {
+    let _scheme_lock = crate::peer_client::GLOBAL_POLICY.lock();
+    tokio::time::timeout(
+        limit,
+        run_conversation(transport, 1, true, 2, Some(fault), fault_kind),
+    )
+    .await
+}
+
+/// The conversation itself. The caller holds `peer_client::GLOBAL_POLICY`.
+async fn run_conversation(
+    transport: Transport,
+    turns: usize,
+    wait_for_end: bool,
+    hop_count: usize,
+    fault: Option<(usize, u32, usize)>,
+    fault_kind: FaultKind,
+) -> Measurement {
     crate::peer_client::set_tls_enabled(false);
 
     assert!(hop_count >= 1);
@@ -942,6 +969,9 @@ async fn conversation_with_hops_fault_kind(
             FaultKind::Transport => {
                 engine.transport_failure_at_chunk = Some(chunk_index);
                 engine.transport_failures_remaining = failures;
+            }
+            FaultKind::SlowReply => {
+                engine.slow_reply_at_chunk = Some((chunk_index, failures as u64));
             }
         }
     }
@@ -1194,12 +1224,13 @@ async fn from_the_second_turn_on_the_prompt_is_not_reprocessed() {
             work[1..].windows(2).all(|w| w[1] <= w[0] + 2),
             "[{context}] the cost per turn grows with the conversation: {work:?}"
         );
+        // The prefill drops after the first turn. Asserted on the work the head
+        // ingested, not on `prefill_ms`: the fake engine's cost is 2 ms a token,
+        // a gap of a few tens of ms that the scheduler's delay under a loaded
+        // full run swamped (the wall clock is still printed above).
         assert!(
-            turns[1..]
-                .iter()
-                .all(|t| t.prefill_ms < turns[0].prefill_ms),
-            "[{context}] the measured prefill did not drop after the first turn: {:?}",
-            turns.iter().map(|t| t.prefill_ms).collect::<Vec<_>>()
+            work[1..].iter().all(|w| *w < work[0]),
+            "[{context}] the prefill did not drop after the first turn: {work:?}"
         );
         // Fewer tokens to ingest are fewer chunks crossing the pipeline,
         // which is the number the production log shows.
@@ -1290,6 +1321,38 @@ async fn a_multi_chunk_prefill_fills_the_pipeline() {
     );
 }
 
+/// In a hub prefill several chunks are in flight and each walks the hops on
+/// its own. A chunk held up after a peer answered it must not be overtaken by
+/// the next one at the peer after: that peer refuses a chunk out of order, and
+/// under a loaded run it cost the request a cold rebuild and then the request.
+#[tokio::test]
+async fn a_chunk_held_up_on_the_way_is_not_overtaken_at_the_next_hop() {
+    // Hop 1 answers chunk 1 only after 300 ms; chunk 2 is through hop 1 long
+    // before that, and without the order it reached hop 2 first.
+    let measurement = conversation_with_hops_fault_kind(
+        Transport::Hub,
+        1,
+        true,
+        3,
+        Some((1, 1, 300)),
+        FaultKind::SlowReply,
+    )
+    .await;
+    let turn = &measurement.turns[0];
+    assert!(turn.failed.is_none(), "the turn failed: {:?}", turn.failed);
+    assert!(
+        turn.pipeline_depth >= 2,
+        "the chunks were not in flight together, so nothing could overtake: depth {}",
+        turn.pipeline_depth
+    );
+    let last = measurement.hops[2].lock().unwrap();
+    let order: Vec<u32> = last.frames.iter().map(|frame| frame.chunk_index).collect();
+    assert!(
+        order.windows(2).all(|w| w[1] == w[0] + 1),
+        "the last hop took the chunks out of order: {order:?}"
+    );
+}
+
 /// A peer can lose its state between two chunks of a cold prefill. The
 /// caller has the whole prompt and has to rebuild all the hops from
 /// chunk 0; repeating only the current hidden state would leave the peer without context.
@@ -1339,9 +1402,11 @@ async fn unknown_session_recovery_is_bounded() {
     for transport in Transport::all() {
         // A loop never ends; a generous bound keeps a debug build under a
         // loaded parallel run (five seconds for three transports was not) from failing.
-        let measurement = tokio::time::timeout(
+        let measurement = bounded_conversation(
             std::time::Duration::from_secs(30),
-            conversation_with_hops_fault(transport, 1, true, 2, Some((1, 1, usize::MAX))),
+            transport,
+            (1, 1, usize::MAX),
+            FaultKind::UnknownSession,
         )
         .await
         .expect("the unknown session recovery cannot loop");
@@ -1383,9 +1448,11 @@ async fn mid_prefill_transport_failure_does_not_corrupt_recurrent_session() {
     for transport in Transport::all() {
         // A loop never ends; a generous bound keeps a debug build under a
         // loaded parallel run (five seconds for three transports was not) from failing.
-        let measurement = tokio::time::timeout(
+        let measurement = bounded_conversation(
             std::time::Duration::from_secs(30),
-            conversation_with_hops_transport_fault(transport, 1, true, 2, Some((1, 1, 2))),
+            transport,
+            (1, 1, 2),
+            FaultKind::Transport,
         )
         .await
         .expect("the transport failure cannot leave the session hanging");

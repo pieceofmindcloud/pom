@@ -94,9 +94,8 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
   // Whether this machine has an address on the LAN at all: the pairing
   // window says so when it has none.
   const lanDiscovery = useLanDiscovery(networkEditable);
-  // The pairing window's unsaved change (minutes, 0 closing it), sent by
-  // the same Save after the network's settings.
-  const [lanWindow, setLanWindow] = useState<number | null>(null);
+  // The pairing window takes effect at once, outside the form's draft.
+  const [lanWindowBusy, setLanWindowBusy] = useState(false);
   const [firewallBusy, setFirewallBusy] = useState(false);
 
   useEffect(() => {
@@ -123,26 +122,25 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
           return;
         }
       }
-      // After the settings, so a network made private here opens its window.
-      let windowSaved = false;
-      if (lanWindow !== null && networkDraft.listing === "private") {
-        try {
-          await api.post("/api/ui/network/lan-window", { minutes: lanWindow });
-          windowSaved = true;
-          setLanWindow(null);
-          invalidate();
-        } catch (e) {
-          toast.fromError(t("network.lanWindowFailed"), e);
-        }
-      } else if (lanWindow !== null) {
-        setLanWindow(null);
-      }
       const machineSaved = machine.dirty ? await machine.save() : false;
       if (networkSaved) toast.success(t("network.infoSaved"), t("network.infoSavedDetail"));
-      else if (windowSaved) toast.success(t(lanWindow! > 0 ? "network.lanWindowOpened" : "network.lanWindowClosed"));
       else if (machineSaved) toast.success(t("network.relaySaved"), t("network.relaySavedDetail"));
     } finally {
       setNetworkSaving(false);
+    }
+  }
+
+  /** Opens the pairing window for `minutes`, or closes it with 0, now. */
+  async function setLanWindow(minutes: number) {
+    setLanWindowBusy(true);
+    try {
+      await api.post("/api/ui/network/lan-window", { minutes });
+      invalidate();
+      toast.success(t(minutes > 0 ? "network.lanWindowOpened" : "network.lanWindowClosed"));
+    } catch (e) {
+      toast.fromError(t("network.lanWindowFailed"), e);
+    } finally {
+      setLanWindowBusy(false);
     }
   }
 
@@ -237,8 +235,8 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
             forgetting={forgettingNetwork}
             onChange={setNetworkDraft}
             machine={machine}
-            lanWindow={lanWindow}
-            onLanWindow={setLanWindow}
+            lanWindowBusy={lanWindowBusy}
+            onLanWindow={(minutes) => void setLanWindow(minutes)}
             noLanAddress={lanDiscovery.data?.lan_address === false}
             onSave={() => void saveNetworkInfo()}
             // A machine's own network is inherent to it and cannot be left;
@@ -532,7 +530,7 @@ function NetworkInfoPanel({
   forgetting,
   onChange,
   machine,
-  lanWindow,
+  lanWindowBusy,
   onLanWindow,
   noLanAddress,
   onSave,
@@ -540,8 +538,8 @@ function NetworkInfoPanel({
   t,
 }: {
   machine: MachineNetwork;
-  lanWindow: number | null;
-  onLanWindow: (minutes: number | null) => void;
+  lanWindowBusy: boolean;
+  onLanWindow: (minutes: number) => void;
   /** This machine has no address on the LAN to advertise. */
   noLanAddress: boolean;
   info: NetworkInfoView | undefined;
@@ -559,7 +557,7 @@ function NetworkInfoPanel({
   const admitting = draft.admission !== "closed";
   // The form is long (five or six questions): its only Save is the
   // `SaveBar`, which follows the screen's bottom while something changed.
-  const dirty = editable && ((info != null && !sameNetwork(draft, info.network)) || machine.dirty || (lanWindow !== null && draft.listing === "private"));
+  const dirty = editable && ((info != null && !sameNetwork(draft, info.network)) || machine.dirty);
   return (
     <Panel>
       <PanelHeader
@@ -588,7 +586,7 @@ function NetworkInfoPanel({
            setup of the Networks screen: one identity for both. A question a
            discovery choice makes meaningless is not drawn. */
         <div className="min-w-0 space-y-7 px-5 py-5">
-          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} privateListing={draft.listing === "private"} pending={lanWindow} onChange={onLanWindow} disabled={saving} noLanAddress={noLanAddress} t={t} />} /></SetupSection>
+          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} privateListing={draft.listing === "private"} savedPrivate={info?.network.listing === "private"} onSet={onLanWindow} busy={lanWindowBusy} disabled={saving} noLanAddress={noLanAddress} t={t} />} /></SetupSection>
           <SetupSection step="info" number={2} t={t}><InfoFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="connections" number={4} t={t}><ConnectionsChoices draft={draft} update={update} t={t} /></SetupSection>
@@ -627,7 +625,6 @@ function NetworkInfoPanel({
         onDiscard={info ? () => {
           onChange(info.network);
           machine.discard();
-          onLanWindow(null);
         } : undefined}
       />
     </Panel>

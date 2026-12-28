@@ -576,8 +576,8 @@ local-only notice. Routes:
   conversation, only the hardware card and the request panel. Network
   settings asks the quick setup's questions in its order and drawing
   (who sees it, with "Show on this LAN for N minutes" under the three
-  choices as an option of its own, held in the draft and sent by the Save
-  after the settings, locked unless the draft's listing is private - the pairing window, `components/LanWindowControl.tsx`,
+  choices as an option of its own, taking effect at once outside the draft,
+  locked unless the listing is private both saved and drafted - the pairing window, `components/LanWindowControl.tsx`,
   `POST /api/ui/network/lan-window` -, information, who can join, how
   machines connect, location, then this machine's relay and directory
   hosting, held in the same draft and sent by the same Save),

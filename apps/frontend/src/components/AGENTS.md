@@ -1075,12 +1075,13 @@ Per-file list:
 - `LanWindowControl.tsx` - "Pairing window", a card of its own under the
   two listing choices of Network settings: "Show on this LAN for N
   minutes" (`LAN_WINDOW_MINUTES`) and "Close now" while open
-  (`lanWindowLeft`). Controlled: they only set the form's `pending` change
-  (minutes, 0 closing it, shown with a Cancel), which the form's Save posts
-  to `POST /api/ui/network/lan-window` (principal only). It follows the
-  draft's listing: off a private network it is locked with the reason
-  (`lan-window-hint`), since a public one is always listed on the LAN and
-  the node refuses it there. `noLanAddress` (the machine's endpoint has no
+  (`lanWindowLeft`). Both take effect at once (`onSet`, minutes or 0
+  closing it; the screen posts `POST /api/ui/network/lan-window`, principal
+  only): they are not part of the form's draft and bring no Save bar. Off a
+  private draft listing it is locked with the reason (`lan-window-hint`),
+  since a public one is always listed on the LAN and the node refuses it
+  there; a listing made private but not saved yet (`savedPrivate` false) is
+  locked until the Save (`network.lanWindowSaveFirst`). `noLanAddress` (the machine's endpoint has no
   address on the LAN, `lan_address: false` of `GET /api/ui/lan-discovery`)
   adds an amber line (`lan-window-no-address`): a window would list nothing
   reachable. Tested through `../routes/NetworkSettings.test.tsx`.

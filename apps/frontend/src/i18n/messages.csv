@@ -2593,8 +2593,7 @@ network.lanWindowMinutes,{count} minutes,{count} minutos
 network.lanWindowOpen,Show,Mostrar
 network.lanWindowOpenUntil,Open until {time} ({count} min left),Aberta até {time} (faltam {count} min)
 network.lanWindowOpened,The network is shown on this LAN,A rede está sendo mostrada nesta rede local
-network.lanWindowPendingClose,Closes once you save,Fecha quando você salvar
-network.lanWindowPendingOpen,Shown on this LAN for {count} minutes once you save,Mostrada nesta rede local por {count} minutos quando você salvar
+network.lanWindowSaveFirst,"Save the network as private first; the window opens on what is saved.","Salve a rede como privada primeiro; a janela abre sobre o que está salvo."
 network.lanWindowShow,Show on this LAN for,Mostrar nesta rede local por
 network.lanWindowTitle,Pairing window,Janela de pareamento
 network.leave,Leave network,Sair da rede

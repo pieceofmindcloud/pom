@@ -176,10 +176,10 @@ Per-file list:
   components `../components/NetworkQuickSetup.tsx` exports (`SetupSection`,
   `DiscoveryChoices`, `InfoFields`, `AccessFields`, `ConnectionsChoices`,
   then `LocationEditor`): who sees it (private, public; under the two, as an option of its own, `components/LanWindowControl.tsx`
-  "Show on this LAN for N minutes", the pairing window: a draft like the
-  rest (`lanWindow`, minutes or 0 to close), posted by the same Save to
-  `/api/ui/network/lan-window` after the settings, and locked with the
-  reason unless the draft's listing is private; `sameNetwork` leaves
+  "Show on this LAN for N minutes", the pairing window: outside the draft,
+  posted at once to `/api/ui/network/lan-window` (`setLanWindow`, minutes or
+  0 to close, `lanWindowBusy` while it goes), and locked with the reason
+  unless the listing is private both saved and drafted; `sameNetwork` leaves
   `lan_window_until` out of the dirty comparison), information, who can join (closed, ask an
   admin, automatic - its warning is the choice's own text), how machines
   connect (direct only with its NAT warning, this network's relays with

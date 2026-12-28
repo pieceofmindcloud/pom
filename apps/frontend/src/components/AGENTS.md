@@ -1081,6 +1081,12 @@ Per-file list:
   draft's listing: off a private network it is locked with the reason
   (`lan-window-hint`), since a public one is always listed on the LAN and
   the node refuses it there. Tested through `../routes/NetworkSettings.test.tsx`.
+- `DiscoveryCard.tsx` - My Machine's Discovery card (admins and workers):
+  pkarr, relays and directory hosts from `useDiscovery`
+  (`GET /api/ui/discovery`, every 5 s), each outcome as "worked" or "failing
+  since" with the host or relay named (`outcomeText`); an admin picks another
+  machine (`?node_id=`, forwarded by the node) and the footnote links the
+  Logs Discovery source on the same machine. Tests in `DiscoveryCard.test.tsx`.
 - `LanNetworks.tsx` - the Networks screen's "On this LAN": the networks
   listed on this local network that this machine is not a member of (name,
   admin count, first LAN address) with "Talk", which opens that network's

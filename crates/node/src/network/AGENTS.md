@@ -364,6 +364,17 @@ dedicated or member, with iroh's hole punching), are in
   cached one, so it does not erase a connection created concurrently - and handshakes once more
   inside the same budget. A peer in `tunnel_first` has its direct path probed in the background every
   `DIRECT_REPROBE_INTERVAL` (`relay::spawn_direct_reprobe`); a success erases the mark.
+- `discovery_log.rs` - what pkarr, the relays and the directory hosts did, in
+  memory: an event ring (`event`, `lines`, 500 kept, repeats folded within 10
+  min), a status (`snapshot`: publish outcome and route, DHT reachability,
+  lookups, pkarr relays with their source, relay connections and since when
+  none, per-host sync/push outcomes, a host's served counters) and the alerts
+  (`lasting_failures`, `spawn_discovery_alerts` writing `discovery.*` into the
+  own network's timeline once per episode). Fed by `pkarr_node.rs`,
+  `discovery.rs::apply_policy` (`set_relays`), `backend/pkarr_relays.rs`,
+  `backend/directory_hosts.rs` and the record POST. Read by
+  `GET /api/ui/discovery` and the Logs `discovery` source. Contract:
+  `p2p-network.md`, "Seeing discovery at work".
 - `pkarr_node.rs` - key -> address resolver on the pkarr DHT: a signed `_pom`
   TXT with the endpoint's public direct addresses and its relay URLs;
   `publish`/`resolve`/`resolve_dial_addr` (one `EndpointAddr` with both), and

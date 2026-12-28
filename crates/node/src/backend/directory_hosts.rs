@@ -206,6 +206,17 @@ impl Default for HostEntry {
 }
 
 impl HostEntry {
+    /// Where the host answers, for the screen: its first public address.
+    fn address(&self) -> Option<String> {
+        self.addrs.first().map(|addr| {
+            if addr.contains(':') {
+                format!("[{addr}]:{}", self.gateway_port)
+            } else {
+                format!("{addr}:{}", self.gateway_port)
+            }
+        })
+    }
+
     fn id(&self) -> String {
         if !self.pkarr_key.is_empty() {
             return self.pkarr_key.clone();
@@ -571,9 +582,18 @@ async fn announce_on_rendezvous(port: u16) {
     )
     .await
     {
-        Ok(Ok(_)) => info!("directory: announced on the rendezvous (port {port})"),
-        Ok(Err(error)) => debug!("directory: rendezvous announce failed: {error}"),
-        Err(_) => debug!("directory: rendezvous announce timed out"),
+        Ok(Ok(_)) => {
+            info!("directory: announced on the rendezvous (port {port})");
+            crate::discovery_log::directory_announced(None);
+        }
+        Ok(Err(error)) => {
+            debug!("directory: rendezvous announce failed: {error}");
+            crate::discovery_log::directory_announced(Some(&error.to_string()));
+        }
+        Err(_) => {
+            debug!("directory: rendezvous announce timed out");
+            crate::discovery_log::directory_announced(Some("timed out"));
+        }
     }
 }
 
@@ -846,11 +866,12 @@ pub(crate) fn newer_on_their_side(ours: &[SignedPublicDirectoryRecord], theirs: 
 /// Compares digests with `host`, takes what it holds newer, and learns the
 /// hosts it lists. `true` when it answered either: a host may serve the
 /// records or the host list alone.
-async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
+async fn sync_with(state: &GatewayState, host: &HostEntry) -> (bool, usize) {
     let Some((client, bases)) = dial(state, host).await else {
-        return false;
+        return (false, 0);
     };
     let mut answered = false;
+    let mut taken = 0usize;
     let mut bases = bases;
     if host.records {
         if let Some((base, digest)) =
@@ -873,6 +894,7 @@ async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
                             if !learned.is_empty() {
                                 debug!("directory: {} record(s) from a host", learned.len());
                             }
+                            taken = learned.len();
                         }
                     }
                 }
@@ -886,7 +908,7 @@ async fn sync_with(state: &GatewayState, host: &HostEntry) -> bool {
             learn(HostEntry { seen_at: 0, ..entry });
         }
     }
-    answered
+    (answered, taken)
 }
 
 /// Syncs with up to `count` hosts. Asks the rendezvous first when fewer than
@@ -900,8 +922,9 @@ pub(crate) async fn sync_round(state: &GatewayState, count: usize) {
     }
     let mut round = Reach::default();
     for host in candidates(count) {
-        let ok = sync_with(state, &host).await;
+        let (ok, taken) = sync_with(state, &host).await;
         mark(&host.id(), ok);
+        crate::discovery_log::directory_synced(&host.id(), host.address(), ok, taken);
         round.asked += 1;
         round.answered += usize::from(ok);
     }
@@ -963,6 +986,11 @@ pub(crate) async fn note_listing(state: &GatewayState, relays: Reach) -> Listing
     reach
 }
 
+/// What the last listing reached, `None` before the first.
+pub(crate) fn last_reach() -> Option<ListingReach> {
+    *listing_reach().lock().expect("reach lock")
+}
+
 /// `GET /api/ui/networks/directory-reach` - `{reach}`, `null` before the
 /// first listing.
 pub(crate) async fn directory_reach(_auth: crate::auth::ConnectionAuth) -> Response {
@@ -992,6 +1020,7 @@ pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRec
     forget_self(state);
     learn_seeds(own_key(state).as_deref());
     let mut sent = 0usize;
+    let mut took = Vec::new();
     for host in candidates(HOSTS_MAX) {
         if sent >= PUSH_HOSTS {
             break;
@@ -1000,6 +1029,7 @@ pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRec
             continue;
         }
         let Some((client, bases)) = dial(state, &host).await else {
+            crate::discovery_log::directory_pushed(&host.id(), host.address(), false);
             continue;
         };
         let mut delivered = false;
@@ -1013,10 +1043,13 @@ pub(crate) async fn push(state: &GatewayState, record: &SignedPublicDirectoryRec
             }
         }
         mark(&host.id(), delivered);
+        crate::discovery_log::directory_pushed(&host.id(), host.address(), delivered);
         if delivered {
             sent += 1;
+            took.push(host.id());
         }
     }
+    crate::discovery_log::directory_push_done(took);
     debug!("directory: the record went to {sent} host(s)");
 }
 

@@ -187,8 +187,16 @@ pub(crate) fn note_in(
 
 /// The kinds the bell shows as well (`GET /api/ui/memberships/notices`):
 /// what a network's admins changed about this machine's standing there, which
-/// a member would otherwise only notice by its effects.
-pub(crate) const NOTICE_KINDS: &[&str] = &["settings.changed", "access.deployments", "standing.consume"];
+/// a member would otherwise only notice by its effects, and a discovery
+/// failure that lasts or its recovery (`discovery_log::spawn_discovery_alerts`).
+pub(crate) const NOTICE_KINDS: &[&str] = &[
+    "settings.changed",
+    "access.deployments",
+    "standing.consume",
+    "discovery.pkarr",
+    "discovery.relay",
+    "discovery.directory",
+];
 /// How far back the notices go.
 pub(crate) const NOTICE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 

@@ -105,13 +105,50 @@ pub(crate) async fn refresh(state: &GatewayState, operator: &[PkarrRelay]) {
         .cloned()
         .collect();
     let hosts = crate::directory_hosts::known_pkarr_relays();
-    let (all, learned) = compose(admins, hosts, saved(state), operator.to_vec());
+    let saved_list = saved(state);
+    let labels = source_labels(&admins, &hosts, &saved_list);
+    let (all, learned) = compose(admins, hosts, saved_list, operator.to_vec());
+    crate::discovery_log::set_pkarr_relays(
+        all.iter()
+            .map(|relay| {
+                let (source, node_id) = labels
+                    .iter()
+                    .find(|(url, _, _)| *url == relay.url)
+                    .map(|(_, source, node_id)| (*source, node_id.clone()))
+                    .unwrap_or(("operator", None));
+                (relay.url.clone(), source, node_id)
+            })
+            .collect(),
+    );
     if learned != saved(state) {
         if let Err(error) = state.database.save_local_setting(LEARNED_KEY, &learned) {
             tracing::debug!("pkarr relays not saved: {error:#}");
         }
     }
     publisher.node().set_relays(all);
+}
+
+/// Where each relay came from, first source winning as in [`compose`]:
+/// `(url, "admin" | "host" | "saved", the admin's node id)`. An URL in none
+/// of them is the operator's.
+fn source_labels(
+    admins: &[PkarrRelay],
+    hosts: &[PkarrRelay],
+    saved: &[PkarrRelay],
+) -> Vec<(String, &'static str, Option<String>)> {
+    let mut labels: Vec<(String, &'static str, Option<String>)> = Vec::new();
+    let sources = admins
+        .iter()
+        .map(|relay| (relay, "admin"))
+        .chain(hosts.iter().map(|relay| (relay, "host")))
+        .chain(saved.iter().map(|relay| (relay, "saved")));
+    for (relay, source) in sources {
+        if !labels.iter().any(|(url, _, _)| *url == relay.url) {
+            let node_id = (source == "admin").then(|| relay.node_id.clone()).flatten();
+            labels.push((relay.url.clone(), source, node_id));
+        }
+    }
+    labels
 }
 
 /// The operator's list from the command line (`--pkarr-relays`), set once
@@ -267,23 +304,31 @@ pub(crate) async fn relay_put(
         return answer(StatusCode::NOT_FOUND, "not_hosting");
     }
     let now = std::time::Instant::now();
+    use crate::discovery_log::{served_pkarr, RelayAnswer};
     if !relay().lock().expect("pkarr relay").admit(source_ip(peer.as_ref()), now) {
+        served_pkarr(RelayAnswer::RateLimited);
         return answer(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     }
     let Ok(public_key) = pkarr::PublicKey::try_from(key.as_str()) else {
+        served_pkarr(RelayAnswer::Refused);
         return answer(StatusCode::BAD_REQUEST, "invalid_key");
     };
     let held = relay().lock().expect("pkarr relay").cached(&key, now);
     let packet = match check_put(&public_key, &body, held.as_ref()) {
         Ok(packet) => packet,
-        Err((status, reason)) => return answer(status, reason),
+        Err((status, reason)) => {
+            served_pkarr(RelayAnswer::Refused);
+            return answer(status, reason);
+        }
     };
     let Some(publisher) = state.pkarr_publisher.as_ref() else {
         return answer(StatusCode::NOT_FOUND, "not_hosting");
     };
     if publisher.node().relay_publish(&packet).await.is_err() {
+        served_pkarr(RelayAnswer::Refused);
         return answer(StatusCode::BAD_GATEWAY, "dht_unreachable");
     }
+    served_pkarr(RelayAnswer::Put);
     relay().lock().expect("pkarr relay").store(key, packet, now);
     axum::response::IntoResponse::into_response(StatusCode::NO_CONTENT)
 }
@@ -300,10 +345,13 @@ pub(crate) async fn relay_get(
         return answer(StatusCode::NOT_FOUND, "not_hosting");
     }
     let now = std::time::Instant::now();
+    use crate::discovery_log::{served_pkarr, RelayAnswer};
     if !relay().lock().expect("pkarr relay").admit(source_ip(peer.as_ref()), now) {
+        served_pkarr(RelayAnswer::RateLimited);
         return answer(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
     }
     let Ok(public_key) = pkarr::PublicKey::try_from(key.as_str()) else {
+        served_pkarr(RelayAnswer::Refused);
         return answer(StatusCode::BAD_REQUEST, "invalid_key");
     };
     let held = relay().lock().expect("pkarr relay").cached(&key, now);
@@ -318,10 +366,14 @@ pub(crate) async fn relay_get(
                     relay().lock().expect("pkarr relay").store(key, packet.clone(), now);
                     packet
                 }
-                None => return answer(StatusCode::NOT_FOUND, "not_found"),
+                None => {
+                    served_pkarr(RelayAnswer::NotFound);
+                    return answer(StatusCode::NOT_FOUND, "not_found");
+                }
             }
         }
     };
+    served_pkarr(RelayAnswer::Get);
     (
         [(axum::http::header::CONTENT_TYPE, "application/pkarr.org/relays#payload")],
         packet.to_relay_payload().to_vec(),

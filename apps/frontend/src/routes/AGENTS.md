@@ -347,6 +347,8 @@ Per-file list:
   works for another network, `components/DeployTabs.tsx` shows a notice in
   place of the Deploy Studio (`DeployTabs.test.tsx`), and `LobbyChat` asks a
   second confirmation before a worker join unloads the own slice.
+- `MyMachine.tsx` mounts `components/DiscoveryCard.tsx` last (admins and
+  workers).
 - `MyMachine.tsx` LAN panel (`lan-discovery`): reads
   `GET /api/ui/lan-discovery` every 30 s and says, per network, whether this
   machine advertises to the members, is also listed on the LAN (and until

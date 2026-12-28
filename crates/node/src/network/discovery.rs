@@ -357,6 +357,12 @@ fn link_tracker(network: Arc<Network>) -> Arc<dyn Fn(&Connection) + Send + Sync>
                             peer.fmt_short()
                         );
                         network.remember_hole_punch(Ok(()));
+                        crate::discovery_log::event(
+                            crate::discovery_log::Part::Relay,
+                            crate::discovery_log::Level::Info,
+                            "hole punch succeeded: a direct path replaced the relay",
+                            Some(&peer.fmt_short().to_string()),
+                        );
                     }
                     _ => {}
                 }
@@ -1243,15 +1249,22 @@ async fn apply_policy(
         endpoint.remove_relay(&url).await;
         policy.member_relays.remove(&url);
     }
-    network.set_relays_in_use(
-        endpoint
-            .home_relay_status()
-            .get()
-            .iter()
-            .filter(|status| status.is_connected())
-            .map(|status| status.url().to_string())
-            .collect(),
-    );
+    let connected: Vec<String> = endpoint
+        .home_relay_status()
+        .get()
+        .iter()
+        .filter(|status| status.is_connected())
+        .map(|status| status.url().to_string())
+        .collect();
+    // The endpoint should hold a relay when one is configured for it: a
+    // dedicated one, a member's, or the public ones the network allows.
+    let relay_expected = !direct_only
+        && !network.is_detached()
+        && (!dedicated.is_empty()
+            || !wanted.is_empty()
+            || (connections.allows_public() && !public.is_empty()));
+    crate::discovery_log::set_relays(connected.clone(), relay_expected);
+    network.set_relays_in_use(connected);
 
     // Every admitted peer's dial addresses, which is how this node's own
     // calls and announces reach it.

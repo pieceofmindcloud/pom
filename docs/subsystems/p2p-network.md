@@ -1251,6 +1251,48 @@ cache, the local principal and live peers) and caches
 each answer for 30 s; without that limit it would become a DHT resolver for
 anyone.
 
+### Seeing discovery at work (`discovery_log.rs`)
+
+pkarr, the relays and the directory hosts fail quietly: a machine that cannot
+publish or reach a host still works locally, so the operator learns only by
+its effects. `network/discovery_log.rs` records what they do, in memory, lost
+on restart, read three ways:
+
+- **Status**, `GET /api/ui/discovery` (`webui/discovery.rs`), drawn by My
+  Machine's Discovery card. pkarr: the record and its key, the last publish
+  (worked or failing since when, with the error), whether it went over the DHT
+  or through which pkarr relay, whether the DHT answers, the last 20 lookups
+  (key, found, via, ms) and the fallback list of pkarr relays with where each
+  came from (`admin` with its node id, `host`, `saved`, `operator`) and its
+  last outcome. Relays: the relays the endpoint holds a connection to,
+  whether it should hold one (a dedicated relay, a member's, or public relays
+  the network allows; never while detached or direct-only) and since when it
+  holds none, the NAT state, how each peer is reached (`peer_route` kinds),
+  the relayed peers, the hole punches that worked and this machine's own relay
+  server. Directory: whether it hosts, the hosts known, each host it dealt
+  with (key, first public address, sync and push outcomes, records taken),
+  the last push and, on a host, counters of what it served (records taken or
+  refused, pkarr relay puts, gets and refusals - counters only, never who
+  published which key).
+- **Events**, the Logs screen's Discovery source
+  (`GET /api/ui/logs/read?source=discovery`): the newest 500 events, each
+  tagged `pkarr`, `relay` or `directory` with the host, relay URL or key it
+  involved; a repeat of the newest within 10 minutes is folded into it
+  (`(xN)`).
+- **Alerts**, `spawn_discovery_alerts` (a gateway companion, every minute):
+  pkarr publishing failing for 10 minutes, no relay connection for 10 minutes
+  while one is expected, or no directory host answering for an hour after a
+  failure, go into the own network's timeline once as a warning
+  (`discovery.pkarr`, `discovery.relay`, `discovery.directory`), and their
+  recovery once as info; the three kinds are in `NOTICE_KINDS`, so the bell
+  shows them.
+
+The status and the events name hosts, relay URLs and public keys, never a
+member's private address. Both are for the machine's own operator and its
+network's admins: the route is `ServingMember`, a `node_id` naming another
+machine is forwarded signed from an admin only, and that machine takes it as
+`AnyAdmin`.
+
 ### NAT traversal: what works and what is still missing
 
 Under libp2p, two nodes behind NAT or CGNAT long could not reach each other:

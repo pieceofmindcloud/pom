@@ -47,6 +47,7 @@ vi.mock("../lib/queries", () => ({
   useInvalidate: () => vi.fn(),
 }));
 vi.mock("../components/MembershipsPanel", () => ({ MembershipsPanel: () => null }));
+vi.mock("../components/DiscoveryCard", () => ({ DiscoveryCard: () => null }));
 
 function mount() {
   return render(

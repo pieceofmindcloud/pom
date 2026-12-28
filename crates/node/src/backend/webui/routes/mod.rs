@@ -195,6 +195,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: Some(Method::GET),
         scope: RouteScope::ServingMember,
     },
+    // How this machine is found and finds others (pkarr, relays, directory
+    // hosts), for My Machine's Discovery card: the same readers as its logs.
+    RouteRule {
+        prefix: "/api/ui/discovery",
+        method: Some(Method::GET),
+        scope: RouteScope::ServingMember,
+    },
     // The public plugin store, read by the node so the browser never leaves
     // its own origin (`crate::plugins::plugin_catalog`).
     RouteRule {
@@ -905,7 +912,8 @@ pub(crate) fn node_to_node_scope(
     let admin_only = download
         || is_under(path, "/api/ui/models/rescan")
         || (method == Method::POST && is_under(path, "/api/ui/instances"))
-        || is_under(path, "/api/ui/logs/read");
+        || is_under(path, "/api/ui/logs/read")
+        || is_under(path, "/api/ui/discovery");
     if admin_only && scope == RouteScope::ServingMember {
         RouteScope::AnyAdmin
     } else {
@@ -1206,6 +1214,7 @@ mod policy_tests {
             RouteScope::LocalOnly
         );
         assert_eq!(scope_of("/api/ui/network/relay"), RouteScope::LocalOnly);
+        assert_eq!(scope_of("/api/ui/discovery"), RouteScope::ServingMember);
         assert_eq!(scope_of("/api/ui/network/directory-host"), RouteScope::LocalOnly);
         assert_eq!(scope_of("/api/ui/network/transport"), RouteScope::LocalOnly);
         assert_eq!(

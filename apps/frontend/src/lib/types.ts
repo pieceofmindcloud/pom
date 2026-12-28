@@ -2809,3 +2809,78 @@ export interface ChatAgent {
 }
 
 export const chatAgentKey = (agent: Pick<ChatAgent, "plugin_code" | "id">) => `${agent.plugin_code}/${agent.id}`;
+
+/** When a discovery part last worked and failed (`GET /api/ui/discovery`); times in unix ms. */
+export interface DiscoveryOutcome {
+  last_ok_ms: number | null;
+  last_error_ms: number | null;
+  last_error: string | null;
+  /** Since when it fails without working once; `null` while it works. */
+  failing_since_ms: number | null;
+}
+
+/** A pkarr relay of the fallback list, with where it came from. */
+export interface DiscoveryPkarrRelay extends DiscoveryOutcome {
+  url: string;
+  source: "admin" | "host" | "saved" | "operator" | string;
+  node_id?: string;
+}
+
+export interface DiscoveryLookup {
+  at_ms: number;
+  key: string;
+  found: boolean;
+  /** `dht`, or the pkarr relay asked. */
+  via: string;
+  ms: number;
+}
+
+export interface DiscoveryHost {
+  address?: string;
+  sync: DiscoveryOutcome;
+  push: DiscoveryOutcome;
+  records_taken: number;
+}
+
+/** How a machine is found and finds others: pkarr, relays, directory hosts. */
+export interface DiscoveryView {
+  node_id: string;
+  detached: boolean;
+  direct_only: boolean;
+  pkarr: {
+    enabled: boolean;
+    key: string | null;
+    publish: DiscoveryOutcome;
+    /** `dht`, or the pkarr relay the last record went through. */
+    published_via: string | null;
+    record: { a?: string[]; r?: string[]; h?: number; i?: number; rl?: boolean; [field: string]: unknown } | null;
+    retired_at_ms: number | null;
+    dht_reachable: boolean | null;
+    lookups: DiscoveryLookup[];
+    relays: DiscoveryPkarrRelay[];
+  };
+  relay: {
+    connected: string[];
+    expected: boolean;
+    no_relay_since_ms: number | null;
+    nat: string;
+    hole_punch_ok: number;
+    /** Peers by how this machine reaches them: `http`, `p2p_direct`, `relayed`, `none`. */
+    routes: Record<string, number>;
+    relayed_peers: { node_id: string; hostname: string; relay_kind: string | null }[];
+    server: { serving: boolean; everyone: boolean; url: string | null };
+  };
+  directory: {
+    hosting: boolean;
+    hosts_known: number;
+    hosts: Record<string, DiscoveryHost>;
+    no_host_since_ms: number | null;
+    last_push_ms: number | null;
+    last_push_hosts: string[];
+    reach: { checked_at: number; reached: boolean; hosting: boolean } | null;
+    served: {
+      records: { taken: number; rate_limited: number; full: number; refused: number };
+      pkarr_relay: { puts: number; gets: number; not_found: number; rate_limited: number; refused: number };
+    };
+  };
+}

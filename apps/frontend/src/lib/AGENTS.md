@@ -877,8 +877,9 @@ The mechanism lives in `docs/subsystems/plugins-ui.md`; these are the files that
   (host version 10): a store keyed by app (`plugin:<code>`), offered by the top window to the
   dock windows' frames (`__pomSetWindowActions`); `WindowActionButtons` in
   `components/pieces/windows.tsx` draws them, also in the top bar (`TopbarWindowControls`).
-- `logsHub.ts` - the Logs screen's tabs and routes: `logSources` (llama.cpp on every machine that
-  may hold a model, plus each plugin service with `logs` or of kind `inference`), `logNodes` (this
+- `logsHub.ts` - the Logs screen's tabs and routes: `logSources` (llama.cpp and Discovery,
+  `DISCOVERY_SOURCE`, on every machine that may hold a model, plus each plugin service with `logs`
+  or of kind `inference`), `logNodes` (this
   machine, or every peer for an admin), `logsTabs`, `logsHome` (where `/logs` lands without the
   plugin) and `isLogsHubPath` (the hub's routes are not the advertising fallback).
 - `pluginReady.ts` - the "finished rendering" signal of a plugin screen: `usePluginReady` arms the

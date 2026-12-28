@@ -1353,8 +1353,9 @@ logs plugin (`lib/logsHub.ts`, `components/LogsTabs.tsx`). Its tabs:
 Request logs (`/logs`, only when a plugin serves that route), Cluster console
 (`/logs/console`, admins: the network's process lines, the core's live tail,
 `routes/LogsConsole.tsx`), one tab per log source (`/logs/source/<code>`,
-`routes/LogSource.tsx`: llama.cpp and every plugin service that publishes a
-log, `plugins-ui.md`). A worker sees its own machine's sources; an
+`routes/LogSource.tsx`: llama.cpp, Discovery - the machine's pkarr, relay
+and directory events, `p2p-network.md` "Seeing discovery at work" - and every
+plugin service that publishes a log, `plugins-ui.md`). A worker sees its own machine's sources; an
 admin sees every machine's and picks the machine in the tab (`?node=`), read
 through `GET /api/ui/logs/read`. An inference engine's tab shows its facts
 above the log (model, context, requests in flight, runtime). Without a plugin serving `/logs`, the entry

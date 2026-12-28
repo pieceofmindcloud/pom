@@ -6,6 +6,7 @@
 import { MembershipsPanel } from "../components/MembershipsPanel";
 import { SettingsScope } from "../components/SettingsScope";
 import { MachineBackupPanel } from "../components/MachineBackup";
+import { DiscoveryCard } from "../components/DiscoveryCard";
 import { Check, LogIn, LogOut, Radio, Save, Wifi } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, PanelHeader } from "../components/ui";
@@ -405,6 +406,7 @@ export function MyMachine() {
           </Panel>
         )}
 
+        <DiscoveryCard />
       </div>
     </>
   );

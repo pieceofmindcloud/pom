@@ -424,7 +424,8 @@ pub(super) struct LogsReadQuery {
 const PLUGIN_LOG_LINES: usize = 500;
 
 /// `GET /api/ui/logs/read`: one log source of one machine, for the Logs
-/// screen's tabs. `llama.cpp` is the in-process engine (`engine_log`: the
+/// screen's tabs. `discovery` is this machine's pkarr, relay and directory
+/// events (`discovery_log::lines`). `llama.cpp` is the in-process engine (`engine_log`: the
 /// current load attempt, or what the previous process left on disk after a
 /// crash); any other source is a plugin's, read through its `rpc.logs`
 /// (`{ service }` -> `{ lines }`), else the `log` its `status` returns (the
@@ -469,6 +470,16 @@ pub(super) async fn logs_read(
             None,
         )
         .await;
+    }
+    // How this machine is found and finds others: pkarr, relays and
+    // directory hosts (`discovery_log`), always running.
+    if source == crate::discovery_log::LOG_SOURCE {
+        return Json(json!({
+            "source": source,
+            "running": true,
+            "lines": crate::discovery_log::lines(),
+        }))
+        .into_response();
     }
     if source == "llama.cpp" {
         let config = state.runtime.config().await;

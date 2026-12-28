@@ -331,11 +331,13 @@ impl PkarrNode {
             if self.fallback.via_relays.swap(false, Ordering::Relaxed) {
                 info!("pkarr: the DHT answers again, back to the DHT");
             }
+            crate::discovery_log::pkarr_dht(true);
             return;
         }
         if self.relays().is_empty() {
             return;
         }
+        crate::discovery_log::pkarr_dht(false);
         if !self.fallback.via_relays.swap(true, Ordering::Relaxed) {
             warn!(
                 "pkarr: the DHT does not answer (no IPv4, or UDP blocked); publishing and resolving through {} pkarr relay(s)",
@@ -397,8 +399,8 @@ impl PkarrNode {
         http(relay.node_id.as_deref())
     }
 
-    /// Publishes `packet` to the first relay that takes it.
-    async fn publish_through_relays(&self, packet: &SignedPacket) -> Result<()> {
+    /// Publishes `packet` to the first relay that takes it, and names it.
+    async fn publish_through_relays(&self, packet: &SignedPacket) -> Result<String> {
         let key = packet.public_key().to_z32();
         let mut last_error = anyhow::anyhow!("no pkarr relay to publish to");
         for relay in self.relays() {
@@ -415,20 +417,30 @@ impl PkarrNode {
                 .send()
                 .await
             {
-                Ok(response) if response.status().is_success() => return Ok(()),
-                Ok(response) => {
-                    last_error = anyhow::anyhow!("relay {} answered {}", relay.url, response.status())
+                Ok(response) if response.status().is_success() => {
+                    crate::discovery_log::pkarr_relay_outcome(&relay.url, None);
+                    return Ok(relay.url.clone());
                 }
-                Err(error) => last_error = anyhow::anyhow!("relay {}: {error}", relay.url),
+                Ok(response) => {
+                    let status = response.status();
+                    let error = format!("answered {status}");
+                    crate::discovery_log::pkarr_relay_outcome(&relay.url, Some(&error));
+                    last_error = anyhow::anyhow!("relay {} answered {status}", relay.url)
+                }
+                Err(error) => {
+                    crate::discovery_log::pkarr_relay_outcome(&relay.url, Some(&error.to_string()));
+                    last_error = anyhow::anyhow!("relay {}: {error}", relay.url)
+                }
             }
         }
         Err(last_error)
     }
 
-    /// The newest valid record any relay holds for `key`.
-    async fn resolve_through_relays(&self, key: &pkarr::PublicKey) -> Option<SignedPacket> {
+    /// The newest valid record any relay holds for `key`, with the relay
+    /// that held it.
+    async fn resolve_through_relays(&self, key: &pkarr::PublicKey) -> Option<(SignedPacket, String)> {
         let z32 = key.to_z32();
-        let mut newest: Option<SignedPacket> = None;
+        let mut newest: Option<(SignedPacket, String)> = None;
         for relay in self.relays() {
             let Some(client) = self.relay_client(&relay) else {
                 continue;
@@ -436,40 +448,53 @@ impl PkarrNode {
             let Some(url) = relay_key_url(&relay.url, &z32) else {
                 continue;
             };
-            let Ok(response) = client.get(url).timeout(RELAY_TIMEOUT).send().await else {
-                continue;
+            let response = match client.get(url).timeout(RELAY_TIMEOUT).send().await {
+                Ok(response) => response,
+                Err(error) => {
+                    crate::discovery_log::pkarr_relay_outcome(&relay.url, Some(&error.to_string()));
+                    continue;
+                }
             };
-            if !response.status().is_success() {
+            // A relay that holds nothing for the key answered all the same.
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                crate::discovery_log::pkarr_relay_outcome(&relay.url, None);
                 continue;
             }
+            if !response.status().is_success() {
+                let error = format!("answered {}", response.status());
+                crate::discovery_log::pkarr_relay_outcome(&relay.url, Some(&error));
+                continue;
+            }
+            crate::discovery_log::pkarr_relay_outcome(&relay.url, None);
             let Ok(bytes) = response.bytes().await else {
                 continue;
             };
             let Ok(packet) = SignedPacket::from_relay_payload(key, &bytes) else {
                 continue;
             };
-            if newest.as_ref().is_none_or(|old| packet.more_recent_than(old)) {
-                newest = Some(packet);
+            if newest.as_ref().is_none_or(|(old, _)| packet.more_recent_than(old)) {
+                newest = Some((packet, relay.url.clone()));
             }
         }
         newest
     }
 
     /// Publishes over the DHT, or the relays while the DHT is unreachable
-    /// (trying the DHT again once per `DHT_PROBE_INTERVAL`).
-    async fn publish_packet(&self, packet: &SignedPacket) -> Result<()> {
+    /// (trying the DHT again once per `DHT_PROBE_INTERVAL`). Answers the
+    /// relay it went through, `None` for the DHT.
+    async fn publish_packet(&self, packet: &SignedPacket) -> Result<Option<String>> {
         if self.via_relays() && !self.probe_due() {
-            return self.publish_through_relays(packet).await;
+            return self.publish_through_relays(packet).await.map(Some);
         }
         match self.client.publish(packet).await {
             Ok(_) => {
                 self.note_dht_reachable(true);
-                Ok(())
+                Ok(None)
             }
             Err(error) => {
                 self.note_dht_failure();
                 if self.via_relays() {
-                    return self.publish_through_relays(packet).await;
+                    return self.publish_through_relays(packet).await.map(Some);
                 }
                 Err(error.into())
             }
@@ -477,14 +502,20 @@ impl PkarrNode {
     }
 
     /// Resolves over the DHT, or the relays while the DHT is unreachable.
-    async fn resolve_packet(&self, key: &pkarr::PublicKey) -> Option<SignedPacket> {
+    /// Answers the packet and the relay that held it (`None`: the DHT), or
+    /// `Err` with the relay asked (`None`: the DHT) when nothing was found.
+    async fn resolve_packet(&self, key: &pkarr::PublicKey) -> Result<(SignedPacket, Option<String>), Option<String>> {
         if self.via_relays() {
-            return self.resolve_through_relays(key).await;
+            return match self.resolve_through_relays(key).await {
+                Some((packet, relay)) => Ok((packet, Some(relay))),
+                None => Err(Some(format!("{} pkarr relay(s)", self.relays().len()))),
+            };
         }
         self.client
             .resolve(key, pkarr::ResolvePolicy::CacheFirst)
             .await
-            .ok()
+            .map(|packet| (packet, None))
+            .map_err(|_| None)
     }
 
     /// Writes another machine's signed packet to the DHT, as a pkarr relay
@@ -532,11 +563,21 @@ impl PkarrNode {
                 300,
             )
             .sign(&self.keypair)?;
-        self.publish_packet(&sp).await?;
+        let via = match self.publish_packet(&sp).await {
+            Ok(via) => via,
+            Err(error) => {
+                crate::discovery_log::pkarr_publish_failed(&format!("{error:#}"));
+                return Err(error);
+            }
+        };
         info!(
             "pkarr: record published{}: {json}",
-            if self.via_relays() { " through relays" } else { "" }
+            match &via {
+                Some(relay) => format!(" through {relay}"),
+                None => String::new(),
+            }
         );
+        crate::discovery_log::pkarr_published(&json, via.as_deref());
         Ok(())
     }
 
@@ -554,6 +595,7 @@ impl PkarrNode {
             )
             .sign(&self.keypair)?;
         self.publish_packet(&sp).await?;
+        crate::discovery_log::pkarr_retired();
         Ok(())
     }
 
@@ -567,8 +609,19 @@ impl PkarrNode {
             }
         };
         let endpoint_id = endpoint_id_from_uri(key)?;
-        let packet = self.resolve_packet(&pk).await?;
-        let record = parse_signed_packet(&packet)?;
+        let started = Instant::now();
+        let elapsed = || started.elapsed().as_millis() as u64;
+        let shown = pk.to_uri_string();
+        let (packet, via) = match self.resolve_packet(&pk).await {
+            Ok(found) => found,
+            Err(via) => {
+                crate::discovery_log::pkarr_lookup(&shown, false, via.as_deref(), elapsed());
+                return None;
+            }
+        };
+        let record = parse_signed_packet(&packet);
+        crate::discovery_log::pkarr_lookup(&shown, record.is_some(), via.as_deref(), elapsed());
+        let record = record?;
         debug!("pkarr: {key} resolved: {record:?}");
         Some(ResolvedPeer {
             endpoint_id,

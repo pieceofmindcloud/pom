@@ -37,7 +37,7 @@ describe("LogsTabs", () => {
   it("gives the admin the console, every machine's log sources and the plugin's Request logs", () => {
     renderAt("/logs/console");
     // The deployment logs joined the console: no tab of their own.
-    expect(tabNames()).toEqual(["nav.requestLogs", "logs.console", "llama.cpp", "vLLM", "Qdrant"]);
+    expect(tabNames()).toEqual(["nav.requestLogs", "logs.console", "llama.cpp", "logs.discovery", "vLLM", "Qdrant"]);
     expect(screen.getByRole("tab", { name: "logs.console" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByText("content")).toBeTruthy();
   });
@@ -45,13 +45,13 @@ describe("LogsTabs", () => {
   it("keeps the POM's tabs without the logs plugin", () => {
     state.served = false;
     renderAt("/logs/console");
-    expect(tabNames()).toEqual(["logs.console", "llama.cpp", "vLLM", "Qdrant"]);
+    expect(tabNames()).toEqual(["logs.console", "llama.cpp", "logs.discovery", "vLLM", "Qdrant"]);
   });
 
   it("shows a worker its own machine's sources, no console and no Request logs it cannot open", () => {
     state.profile = "worker";
     renderAt("/logs/source/llama.cpp");
-    expect(tabNames()).toEqual(["llama.cpp", "vLLM", "Qdrant"]);
+    expect(tabNames()).toEqual(["llama.cpp", "logs.discovery", "vLLM", "Qdrant"]);
   });
 
   it("draws no tabs for a demonstration visitor", () => {

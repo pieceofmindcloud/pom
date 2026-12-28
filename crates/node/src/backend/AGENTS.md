@@ -774,6 +774,11 @@ boundary.
   because the scheduler and the socket's grouping are not part of the SSE contract.
 - `tool_call.rs` (725) - tool-call text rendering + `TagScanner` output scan.
 - `devupdate.rs` (647) - env-gated remote `git pull` + rebuild + self-restart.
+- `webui/discovery.rs` - `GET /api/ui/discovery` (`ServingMember`, `AnyAdmin`
+  node to node like `logs/read`, `?node_id=` forwarded by an admin only):
+  `network/discovery_log.rs`'s status plus the pkarr key, NAT, peer routes,
+  relay server and directory hosting. `logs_read` (`webui/catalog.rs`) serves
+  the same module's events as `source=discovery`.
 - `pkarr_relays.rs` - the pkarr relays a machine falls back on where the DHT
   does not answer it (network privacy spec, 4.2): the admins' (from the
   membership feed's `pkarr_relays` frames, each pinned to the admin that sent

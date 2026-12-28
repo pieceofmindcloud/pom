@@ -1155,7 +1155,9 @@ by the node; nothing in the journal leaves the machine.
 
 `GET /api/ui/memberships/notices` (LocalOnly) answers `{notices}`: the
 entries of the kinds in `network_journal::NOTICE_KINDS`
-(`settings.changed`, `access.deployments`, `standing.consume`) of every
+(`settings.changed`, `access.deployments`, `standing.consume`, and the
+discovery alerts `discovery.pkarr`, `discovery.relay`,
+`discovery.directory`, `p2p-network.md` "Seeing discovery at work") of every
 network in the last 7 days, newest first (at most 100), each with
 `network_id` and `network_name`. The bell lists them; which it showed and
 which the operator dismissed stay in the browser.
@@ -2317,8 +2319,18 @@ machine, over its manifest (`null` follows the manifest again). Answers
 `{code, on_demand, running, lifecycle_override}`; turning it always on starts
 the process. See `plugins-ui.md`.
 
+**`GET /api/ui/discovery?node_id=<id>`** - how a machine is found and finds
+others: `{node_id, detached, direct_only, pkarr, relay, directory}`, the
+status of `network/discovery_log.rs` plus what the gateway knows (pkarr key,
+NAT, peer routes, relay server, hosting, hosts known, last listing reach).
+Same scope and forwarding as `logs/read` below. Fields:
+`p2p-network.md`, "Seeing discovery at work".
+
 **`GET /api/ui/logs/read?source=<code>&node_id=<id>`** - one log source of one
 machine, for the Logs screen: `{ source, name?, running, previous_run, lines }`.
+`source=discovery` is this machine's pkarr, relay and directory events,
+always `running`, its `lines` records `{source: pkarr|relay|directory, time,
+level, text}`.
 `source=llama.cpp` is the in-process engine (`engine_log`: the current load
 attempt, or the previous process's file after a crash, `previous_run: true`);
 any other source is a plugin service with `logs` (read through `rpc.logs`) or

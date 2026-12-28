@@ -1491,6 +1491,62 @@ desktopMode.fullHint,"Each app opens as the whole page, with the dock below.","C
 desktopMode.label,Desktop mode,Modo da área de trabalho
 desktopMode.tiled,Windows,Janelas
 desktopMode.tiledHint,"Apps open in windows that share the screen, arranged by themselves.","Os apps abrem em janelas que dividem a tela e se arrumam sozinhas."
+discovery.addresses,Published addresses,Endereços publicados
+discovery.connectedTo,Connected to,Conectado a
+discovery.dht,Mainline DHT,DHT Mainline
+discovery.dhtReachable,Answers,Responde
+discovery.dhtUnreachable,Does not answer: using the pkarr relays,Não responde: usando os relays pkarr
+discovery.directory,Directory hosts,Hosts do diretório
+discovery.failingSince,Failing since {when}: {error},Falhando desde {when}: {error}
+discovery.found,found,encontrado
+discovery.holePunches,Hole punches that worked,Hole punches que funcionaram
+discovery.hosting,This machine,Esta máquina
+discovery.hostingNo,Does not host the directory,Não hospeda o diretório
+discovery.hostingYes,Hosts the directory for public networks,Hospeda o diretório de redes públicas
+discovery.hostsKnown,Hosts known,Hosts conhecidos
+discovery.key,Key,Chave
+discovery.lastPush,Network record,Registro da rede
+discovery.loading,Reading what this machine did...,Lendo o que esta máquina fez...
+discovery.logHint,"Every attempt, with the host or relay it went to, is in the Discovery log.","Cada tentativa, com o host ou relay usado, está no log de Descoberta."
+discovery.lookups,Last lookups ({count}),Últimas buscas ({count})
+discovery.nat,NAT,NAT
+discovery.noHostSince,No directory host has answered since {when}.,Nenhum host do diretório responde desde {when}.
+discovery.noRelayNeeded,None (no relay is configured for this machine),Nenhum (nenhum relay configurado para esta máquina)
+discovery.noRelaySince,None since {when},Nenhum desde {when}
+discovery.notFound,nothing found,nada encontrado
+discovery.notYet,Not tried yet,Ainda não tentado
+discovery.offDetached,Off: this machine is off the network.,Desligado: esta máquina está fora da rede.
+discovery.offDirectOnly,"Off: iroh is off on this machine, it is reached on its announced addresses only.","Desligado: o iroh está desligado nesta máquina, ela só é alcançada nos endereços anunciados."
+discovery.openLog,Open the log,Abrir o log
+discovery.peers,Peers reached,Pares alcançados
+discovery.pkarrOff,Off: this machine publishes no pkarr record.,Desligado: esta máquina não publica registro pkarr.
+discovery.push,push,envio
+discovery.pushedTo,Sent to {count} host(s) {when},Enviado a {count} host(s) {when}
+discovery.record,Record,Registro
+discovery.relayServer,Relay server,Servidor de relay
+discovery.relayedPeers,Through a relay,Por um relay
+discovery.relays,Relays,Relays
+discovery.route.http,{count} direct HTTP,{count} HTTP direto
+discovery.route.none,{count} without a path,{count} sem caminho
+discovery.route.p2p_direct,{count} direct P2P,{count} P2P direto
+discovery.route.relayed,{count} relayed,{count} por relay
+discovery.served,Served to others,Servido a outros
+discovery.servedPkarr,"pkarr relay: {puts} published, {gets} answered, {refused} refused","relay pkarr: {puts} publicados, {gets} respondidos, {refused} recusados"
+discovery.servedRecords,"records: {taken} taken, {refused} refused","registros: {taken} aceitos, {refused} recusados"
+discovery.serverEveryone,Relays for any network,Faz relay para qualquer rede
+discovery.serverNetwork,Relays for this network,Faz relay para esta rede
+discovery.serverOff,Not relaying,Não faz relay
+discovery.source.admin,from an admin,de um admin
+discovery.source.host,from a directory host,de um host do diretório
+discovery.source.operator,from the command line,da linha de comando
+discovery.source.saved,saved,salvo
+discovery.source.unknown,unknown source,origem desconhecida
+discovery.subtitle,"How this machine is found and finds others: its pkarr record, the relays and the directory hosts","Como esta máquina é encontrada e encontra as outras: o registro pkarr, os relays e os hosts do diretório"
+discovery.sync,sync,sincronia
+discovery.through,through {via},por {via}
+discovery.title,Discovery,Descoberta
+discovery.viaDht,the DHT,a DHT
+discovery.workedAt,Worked {when},Funcionou {when}
 "dock.hide","Hide the dock","Ocultar o dock"
 "dock.show","Show the dock","Mostrar o dock"
 docs.back,Back,Voltar
@@ -2117,6 +2173,7 @@ location.useBrowser,Use my browser's location,Usar a localização do meu navega
 "logs.consoleEmptyHint","Every machine of the network sends its process and engine lines here while collection is on.","Cada máquina da rede manda para cá as linhas de processo e dos motores enquanto a coleta estiver ligada."
 "logs.consoleHistorySubtitle","Every machine's process lines, filterable by deployment, from the history the Logs plugin keeps.","As linhas de processo de cada máquina, filtráveis por implantação, do histórico que o plugin de Logs guarda."
 "logs.consoleSubtitle","The network's deployment log: every machine's process lines, live. No plugin needed.","O log de implantação da rede: as linhas de processo de cada máquina, ao vivo. Não precisa de plugin."
+logs.discovery,Discovery,Descoberta
 "logs.emptyHint","The engine or service has not written anything yet, or is not running on this machine.","O motor ou serviço ainda não escreveu nada, ou não está rodando nesta máquina."
 "logs.emptyTitle","No {name} log yet","Nenhum log de {name} ainda"
 "logs.factContext","Context","Contexto"

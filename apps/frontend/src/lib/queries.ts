@@ -66,6 +66,7 @@ import type {
   DevelopmentPluginSources,
   PomCoreUpdateStatus,
   LanNetwork,
+  DiscoveryView,
 } from "./types";
 import { formatMessage, getActiveLocale } from "../i18n/locales";
 
@@ -767,7 +768,8 @@ export interface LogSourceRead {
   previous_run?: boolean;
   /** An on-demand engine whose process is stopped. */
   stopped?: boolean;
-  lines: string[];
+  /** Plain lines, or records (`discovery`: `{source, time, level, text}`). */
+  lines: (string | { source?: string; time?: string; level?: string; text: string })[];
   /** An inference engine's facts, from its own status; `null` when it serves nothing. */
   engine?: {
     state?: string | null;
@@ -776,6 +778,20 @@ export interface LogSourceRead {
     in_flight?: number | null;
     runtime?: string | null;
   } | null;
+}
+
+/**
+ * How a machine is found and finds others (`GET /api/ui/discovery`): this
+ * one's, or another's (`nodeId`) read through this node, admins only.
+ */
+export function useDiscovery(nodeId: string | undefined, enabled = true) {
+  const query = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : "";
+  return useQuery<DiscoveryView>({
+    queryKey: ["discovery", nodeId ?? "self"],
+    queryFn: () => api.get<DiscoveryView>(`/api/ui/discovery${query}`),
+    enabled,
+    refetchInterval: enabled ? 5000 : false,
+  });
 }
 
 /**

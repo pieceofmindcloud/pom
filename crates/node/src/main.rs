@@ -270,6 +270,8 @@ mod mcp_servers;
 mod web_tools;
 mod workspace_view;
 mod rag;
+#[path = "network/discovery_log.rs"]
+mod discovery_log;
 #[path = "network/lan_discovery.rs"]
 mod lan_discovery;
 #[path = "network/registry.rs"]
@@ -1877,6 +1879,7 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::webui::spawn_visitor_expiry(gw_state.clone());
     crate::webui::spawn_key_reclaimer(gw_state.clone());
     crate::webui::spawn_network_watch(gw_state.clone());
+    crate::discovery_log::spawn_discovery_alerts(gw_state.clone());
     crate::webui::spawn_membership_feeds(gw_state.clone());
     crate::webui::spawn_departure_worker(gw_state.clone());
     crate::gateway::spawn_admission_warmup(gw_state.clone());

@@ -6,7 +6,8 @@
  * - Cluster console (`/logs/console`) - admins: every node's process lines,
  *   filterable by deployment: the logs plugin's history when it is active,
  *   the core's live tail otherwise (`/deployments/logs` redirects here);
- * - one tab per log source (`/logs/source/<code>`): llama.cpp, and each
+ * - one tab per log source (`/logs/source/<code>`): llama.cpp, Discovery
+ *   (how the machine is found: pkarr, relays, directory hosts), and each
  *   plugin service that publishes a log (`PluginService.logs`, or any
  *   inference service). A worker sees its own machine's; an admin sees the
  *   sources of every machine and picks the machine inside the tab;
@@ -19,6 +20,8 @@ import { pluginRouteProfiles } from "./pluginUi";
 import { nodeLabel } from "./peerName";
 
 export const LLAMA_CPP_SOURCE = "llama.cpp";
+/** The node's pkarr, relay and directory events (`discovery_log` on the node). */
+export const DISCOVERY_SOURCE = "discovery";
 export const CONSOLE_ROUTE = "/logs/console";
 export const SOURCE_ROUTE_PREFIX = "/logs/source/";
 
@@ -39,7 +42,8 @@ export function sourceOfPath(path: string): string | null {
 
 /**
  * The log sources of these machines: llama.cpp on every machine that may
- * hold a model, and each plugin service that publishes a log.
+ * hold a model, Discovery on each, and each plugin service that publishes a
+ * log.
  */
 export function logSources(nodes: { nodeId: string; node: NodeInfo | null | undefined }[]): LogSource[] {
   const byCode = new Map<string, LogSource>();
@@ -52,6 +56,7 @@ export function logSources(nodes: { nodeId: string; node: NodeInfo | null | unde
     if (!node || node.profile === "visitor") continue;
     const machine = nodeLabel(nodeId, node.hostname, 8);
     add(LLAMA_CPP_SOURCE, "llama.cpp", nodeId, machine);
+    add(DISCOVERY_SOURCE, "Discovery", nodeId, machine);
     for (const service of node.plugin_services ?? []) {
       if (service.kind !== "inference" && !service.logs) continue;
       add(service.plugin_code, service.name || service.plugin_code, nodeId, machine);
@@ -77,7 +82,9 @@ export function logsTabs(profile: Profile, sources: LogSource[], t: (key: string
   if (plugin) tabs.push({ value: "/logs", label: t("nav.requestLogs") });
   if (!hasLogsHub(profile)) return tabs;
   if (profile === "admin") tabs.push({ value: CONSOLE_ROUTE, label: t("logs.console") });
-  for (const source of sources) tabs.push({ value: sourceRoute(source.code), label: source.name });
+  for (const source of sources) {
+    tabs.push({ value: sourceRoute(source.code), label: source.code === DISCOVERY_SOURCE ? t("logs.discovery") : source.name });
+  }
   return tabs;
 }
 

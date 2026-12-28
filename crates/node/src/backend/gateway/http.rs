@@ -1178,6 +1178,7 @@ pub(super) async fn accept_public_directory_record(
             .into_response();
     }
     if !crate::directory_hosts::admit_record_post(crate::pkarr_relays::source_ip(peer.as_ref())) {
+        crate::discovery_log::served_record(crate::discovery_log::RecordAnswer::RateLimited);
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Json(serde_json::json!({ "error": "too many records from this source", "reason": "rate_limited" })),
@@ -1185,6 +1186,7 @@ pub(super) async fn accept_public_directory_record(
             .into_response();
     }
     if let Err(error) = validate_public_directory_semantics(&record) {
+        crate::discovery_log::served_record(crate::discovery_log::RecordAnswer::Refused);
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": error.to_string() })),
@@ -1206,6 +1208,11 @@ pub(super) async fn accept_public_directory_record(
     {
         merged = crate::public_directory::merge_record(&mut records, record, now, &trust);
     }
+    crate::discovery_log::served_record(match &merged {
+        Ok(crate::public_directory::MergeOutcome::Full) => crate::discovery_log::RecordAnswer::Full,
+        Ok(_) => crate::discovery_log::RecordAnswer::Taken,
+        Err(_) => crate::discovery_log::RecordAnswer::Refused,
+    });
     match merged {
         Ok(crate::public_directory::MergeOutcome::Full) => (
             StatusCode::INSUFFICIENT_STORAGE,

@@ -352,7 +352,11 @@ Per-file list:
 - `MyMachine.tsx` LAN panel (`lan-discovery`): reads
   `GET /api/ui/lan-discovery` every 30 s and says, per network, whether this
   machine advertises to the members, is also listed on the LAN (and until
-  when, for a pairing window) or listens. `components/LobbyChat.tsx` offers
+  when, for a pairing window) or listens; with `lan_address: false` while it
+  advertises, an amber line (`lan-no-address`) says the machine has no
+  address on the LAN and how to give it one. `NetworkSettings.tsx` reads the
+  same route (`useLanDiscovery`) and passes `noLanAddress` to the pairing
+  window. `components/LobbyChat.tsx` offers
   the principal's LAN address (`lobby-lan-address`) when the lobby cannot
   reach the network. The Networks screen's "On this LAN" section is
   `components/LanNetworks.tsx` (`useLanNetworks`, `lib/lanNetworks.ts`).

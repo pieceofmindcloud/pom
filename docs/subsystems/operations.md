@@ -229,7 +229,8 @@ bridge, or all on the host network. A host-network node beside bridge nodes
 reaches them by every interface of the host at the same RTT, and iroh keeps
 switching paths (`p2p-network.md`, "endpoint_addrs"). If they must mix, pin the
 host-network node's `advertise_addr` to one of its interfaces and turn on
-`advertise_only`.
+`advertise_only`. The node then still binds its physical LAN address beside
+the pin (`p2p-network.md`, "endpoint_addrs"), so LAN discovery keeps working.
 
 To try the UI next to a live cluster without joining it, start the node with
 `--no-discovery`: no announce, no LAN broadcast, no bootstrap.

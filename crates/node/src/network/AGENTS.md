@@ -624,6 +624,11 @@ dedicated or member, with iroh's hole punching), are in
 
 `lan_discovery.rs` (specs `2026-12-20-lan-discovery-design.md` and
 `2026-12-20-network-settings-remodel-design.md`):
+- `LanLookup::lan_address` - whether what the endpoint last published has an
+  address on the LAN (`None` before it published); `reconcile` warns when it
+  builds an advertising service without one. A held endpoint gets its LAN
+  address from `discovery::lan_bind_addrs` (`addrs::lan_ipv4`), bound beside
+  the pin.
 - `context_of` - a network's `LanContext` from its settings: `listing`, the
   public name, the principal's node id and `pk:` key, the pairing window
   `lan_window_until` and whether this node is an admin or joining;
@@ -891,6 +896,16 @@ deployment and its own machine's nodes (`needs_to_know`); a node that is not
 an admin (`self_is_admin`) lists nobody, answers only its admins'
 `PeerRequest`, announces only to admins (`discovery::announce_targets`);
 no node broadcasts on the LAN.
+
+## Defects noted
+
+- **A node started with `--no-pkarr` drops every dial hint.**
+  `registry::install_dialer` runs only when a pkarr node exists
+  (`main.rs`, "Cold dial by key"), so `registry::dial_hint` has no channel
+  and the admins' LAN addresses a member saved
+  (`webui::lan_discovery::offer_remembered`) are never offered: such a
+  member cannot reach its admins over a LAN without internet. Seen in the
+  run of `docs/reports/2026-12-28-held-endpoint-lan-bind.md`.
 
 ## Maintaining this file
 

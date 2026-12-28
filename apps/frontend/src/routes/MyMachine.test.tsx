@@ -164,5 +164,23 @@ describe("MyMachine", () => {
     await screen.findByTestId("lan-discovery");
     const lines = screen.getAllByTestId("lan-discovery-line").map((line) => line.textContent);
     expect(lines).toEqual(["Anunciando, e listada nesta rede local", "Escutando nesta rede local", "Anunciando para os membros nesta rede local"]);
+    expect(screen.queryByTestId("lan-no-address")).toBeNull();
+  });
+
+  it("warns when this machine advertises with no address on the LAN", async () => {
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path === "/api/ui/lan-discovery") {
+        return {
+          networks: [
+            { network_id: "a", name: "Laboratório", own: true, listing: "public", lan_window_until: null, listed: true, admin: true, advertising: true, listed_here: true, listening: false },
+          ],
+          services: 2,
+          lan_address: false,
+        };
+      }
+      throw new Error("not in this test");
+    });
+    mount();
+    expect((await screen.findByTestId("lan-no-address")).textContent).toContain("Anunciar somente este endereço");
   });
 });

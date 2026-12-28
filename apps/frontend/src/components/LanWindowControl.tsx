@@ -7,7 +7,8 @@
  * form's Save sends after the network's settings. It follows the draft's
  * listing: a public network is always listed on the LAN (the node answers
  * 409 `lan_window_not_private`), so there it is drawn locked with that
- * reason.
+ * reason. A machine with no address on the LAN (`noLanAddress`) is told so:
+ * what it advertises carries no address and no machine lists it.
  */
 import { Timer } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -22,7 +23,7 @@ export function lanWindowLeft(until: number | null | undefined, now: number): { 
   return { time, minutes: Math.max(1, Math.ceil((until * 1000 - now) / 60000)) };
 }
 
-export function LanWindowControl({ until, privateListing, pending, onChange, disabled = false, t }: {
+export function LanWindowControl({ until, privateListing, pending, onChange, disabled = false, noLanAddress = false, t }: {
   /** The saved window's end (unix seconds). */
   until: number | null | undefined;
   /** Whether the draft's listing is private, the only one with a window. */
@@ -31,6 +32,9 @@ export function LanWindowControl({ until, privateListing, pending, onChange, dis
   pending: number | null;
   onChange: (minutes: number | null) => void;
   disabled?: boolean;
+  /** This machine has no address on the LAN (`lan_address: false` of
+   * `GET /api/ui/lan-discovery`): a window would list nothing reachable. */
+  noLanAddress?: boolean;
   t: Translate;
 }) {
   const [minutes, setMinutes] = useState(10);
@@ -90,6 +94,9 @@ export function LanWindowControl({ until, privateListing, pending, onChange, dis
           )}
         </div>
         <span className="mt-1.5 block text-xs leading-relaxed text-muted" data-testid="lan-window-hint">{t(privateListing ? "network.lanWindowHint" : "network.lanWindowAlreadyListed")}</span>
+        {noLanAddress && (
+          <span className="mt-1.5 block text-xs leading-relaxed text-amber" data-testid="lan-window-no-address">{t("network.lanNoAddress")}</span>
+        )}
       </div>
     </div>
   );

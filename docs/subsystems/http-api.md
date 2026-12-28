@@ -2271,8 +2271,10 @@ reconciles this node's services at once; the answer is `{ lan_window_until,
 synced_peers }`. `POST /api/ui/network/settings` keeps the saved window.
 **`GET /api/ui/lan-discovery`** (`LocalOnly`) answers `{ networks: [{
 network_id, name, own, listing, lan_window_until, listed, admin, advertising,
-listed_here, listening }], services }`: what this machine does on the LAN for
-each network. **`GET /api/ui/lan-networks`** (`LocalOnly`) answers `{
+listed_here, listening }], services, lan_address }`: what this machine does on
+the LAN for each network, and whether its endpoint has an address on the LAN
+to advertise (`null` before the endpoint published; `false` for an endpoint
+held off the LAN, whose records no machine can list). **`GET /api/ui/lan-networks`** (`LocalOnly`) answers `{
 networks: [{ key, name, admins: { <pk>: [addrs] }, member }], browsing }`:
 the networks listed on this LAN; each read keeps this machine listening for
 60 s, so it is polled only while a screen shows the list.

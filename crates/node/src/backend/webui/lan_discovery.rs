@@ -52,7 +52,8 @@ async fn network_line(
 /// `GET /api/ui/lan-discovery`: for the own network and each membership,
 /// how its principal lists it and what this machine does on the LAN for it:
 /// advertise (an admin, also on the LAN listing while the network is
-/// listed), listen (a member), or nothing.
+/// listed), listen (a member), or nothing; and `lan_address`, whether the
+/// endpoint has an address on the LAN to advertise at all.
 pub(crate) async fn lan_discovery_status(
     _auth: ConnectionAuth,
     State(state): State<GatewayState>,
@@ -84,9 +85,14 @@ pub(crate) async fn lan_discovery_status(
             networks.push(line);
         }
     }
+    // Whether this machine has an address on the LAN to advertise (`null`
+    // before the endpoint published): `false` names why nothing it
+    // advertises is listed anywhere.
+    let lan_address = lan::lookup().and_then(|lookup| lookup.lan_address());
     Json(json!({
         "networks": networks,
         "services": running.len(),
+        "lan_address": lan_address,
     }))
     .into_response()
 }

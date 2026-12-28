@@ -34,6 +34,7 @@ import { jobsPollInterval, offersPollInterval } from "./polling";
 import { isConnecting } from "./connection";
 import { isDemoUser, isUserSession } from "./session";
 import type {
+  LanDiscoveryView,
   ConnectionStatus,
   LocalCaStatus,
   SidecarLink,
@@ -890,6 +891,17 @@ export function useWindowsFirewall(enabled = true) {
     queryFn: () => api.get<WindowsFirewallStatus>("/api/ui/network/firewall"),
     enabled,
     refetchInterval: 5000,
+  });
+}
+
+/** What this machine does on the LAN (`GET /api/ui/lan-discovery`), read
+ * every 30 s: a pairing window opens and closes while a screen is open. */
+export function useLanDiscovery(enabled = true) {
+  return useQuery({
+    queryKey: ["lan-discovery"],
+    queryFn: () => api.get<LanDiscoveryView>("/api/ui/lan-discovery"),
+    enabled,
+    refetchInterval: 30000,
   });
 }
 

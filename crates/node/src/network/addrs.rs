@@ -103,6 +103,46 @@ pub fn is_private_or_local(ip: &str) -> bool {
     false
 }
 
+/// An overlay network's interface (Tailscale, WireGuard, ZeroTier, a tunnel):
+/// its addresses are reached over the overlay, not on the LAN.
+fn is_overlay_interface(interface: Option<&str>) -> bool {
+    let Some(interface) = interface else {
+        return false;
+    };
+    ["tailscale", "wg", "zt", "tun", "tap", "utun", "ts"]
+        .iter()
+        .any(|prefix| interface.starts_with(prefix))
+}
+
+/// This machine's IPv4 addresses on the LAN, each with the prefix of its
+/// RFC 1918 range (10/8, 172.16/12, 192.168/16): what a held endpoint binds
+/// beside its pin so mDNS and LAN peers have an address on the LAN
+/// (`discovery::lan_bind_addrs`). Container bridges and overlay interfaces
+/// are left out, and so is a deprecated address. Sorted, without repeats.
+pub fn lan_ipv4(locals: &[LocalAddr]) -> Vec<(std::net::Ipv4Addr, u8)> {
+    let mut out: Vec<(std::net::Ipv4Addr, u8)> = locals
+        .iter()
+        .filter(|a| {
+            !a.deprecated
+                && !is_virtual_interface(a.interface.as_deref())
+                && !is_overlay_interface(a.interface.as_deref())
+        })
+        .filter_map(|a| a.ip.parse::<std::net::Ipv4Addr>().ok())
+        .filter_map(|ip| {
+            let [a, b, ..] = ip.octets();
+            match (a, b) {
+                (10, _) => Some((ip, 8)),
+                (172, 16..=31) => Some((ip, 12)),
+                (192, 168) => Some((ip, 16)),
+                _ => None,
+            }
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Applies the spec's rules: drops what is useless, prefers the stable one, and
 /// limits how many candidates each family contributes.
 pub fn filter_candidates(raw: Vec<LocalAddr>, pinned: Option<&str>) -> Vec<String> {

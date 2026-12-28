@@ -332,10 +332,33 @@ impl LanLookup {
                 "mDNS: {} on the LAN",
                 if service.advertise { "advertising" } else { "listening" }
             );
+            if service.advertise
+                && last
+                    .as_ref()
+                    .is_some_and(|data| data.ip_addrs().next().is_none())
+            {
+                tracing::warn!(
+                    service = %name,
+                    "mDNS: the endpoint has no address on the LAN, so no machine on it can list or reach this one"
+                );
+            }
             services.insert(name.clone(), (service.clone(), built.lookup));
             changed = true;
         }
         changed
+    }
+
+    /// Whether the endpoint has an address on the LAN to advertise: `None`
+    /// before it published anything. `false` is a machine whose endpoint is
+    /// bound off the LAN (held to an overlay or public pin with no LAN
+    /// address beside it, `discovery::lan_bind_addrs`): what it advertises
+    /// carries no address and every listener drops it.
+    pub(crate) fn lan_address(&self) -> Option<bool> {
+        self.last
+            .read()
+            .expect("lan data lock")
+            .as_ref()
+            .map(|data| data.ip_addrs().next().is_some())
     }
 
     /// The running services: name -> advertising.
@@ -853,6 +876,24 @@ mod tests {
         assert!(lookup.reconcile(&BTreeMap::new()));
         assert!(lookup.state().is_empty());
         assert!(lookup.resolve(iroh::SecretKey::generate().public()).is_none());
+    }
+
+    /// An endpoint held off the LAN publishes only public or overlay
+    /// addresses, which `lan_only` drops: the lookup says it has no LAN
+    /// address, the reason nothing it advertises is listed anywhere.
+    #[test]
+    fn the_lookup_says_whether_it_has_a_lan_address() {
+        let lookup = LanLookup::new(Box::new(|_: &str, _: &Service| None));
+        assert_eq!(lookup.lan_address(), None, "nothing published yet");
+        let data = |addrs: &[&str]| {
+            let mut data = EndpointData::new(Vec::new());
+            data.add_ip_addrs(addrs.iter().map(|text| text.parse().unwrap()).collect());
+            data
+        };
+        lookup.publish(&data(&["100.85.81.27:42778", "[2804:f30::1]:36554"]));
+        assert_eq!(lookup.lan_address(), Some(false));
+        lookup.publish(&data(&["100.85.81.27:42778", "192.168.0.37:42778"]));
+        assert_eq!(lookup.lan_address(), Some(true));
     }
 
     #[test]

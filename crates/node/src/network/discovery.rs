@@ -235,6 +235,51 @@ fn is_local_interface(ip: std::net::IpAddr, locals: &[crate::addrs::LocalAddr]) 
         .any(|local| local.ip.parse::<std::net::IpAddr>().ok() == Some(ip))
 }
 
+/// The LAN addresses a held endpoint binds beside the pinned one, each with
+/// the prefix of its private range: the machine's RFC 1918 IPv4 addresses on
+/// a physical interface (`addrs::lan_ipv4`). `advertise_only` keeps the
+/// announces, pkarr and the HTTP/QUIC candidates to the pin; the bind still
+/// needs the LAN so mDNS has an address to advertise and a LAN peer one to
+/// reach. The pin itself is not repeated. Only for an IPv4 pin: an IPv6 pin
+/// leaves iroh's own IPv4 socket on every interface, the LAN included.
+/// The sockets of an endpoint held to its advertised address `ip`: one on
+/// it, the default route, so iroh offers no Docker bridge or overlay
+/// interface as a NAT traversal candidate; and one on each LAN address,
+/// routed only to its private range and optional, so mDNS has an address to
+/// advertise and a LAN peer one to reach. iroh refuses any socket of a
+/// family added after that family's default, so the LAN ones go first.
+fn held_bind(
+    builder: iroh::endpoint::Builder,
+    ip: std::net::IpAddr,
+    port: u16,
+    lan: &[(Ipv4Addr, u8)],
+) -> Result<iroh::endpoint::Builder, iroh::endpoint::InvalidSocketAddr> {
+    let mut held = builder;
+    for (lan_ip, prefix) in lan {
+        held = held.bind_addr_with_opts(
+            SocketAddr::new(std::net::IpAddr::V4(*lan_ip), port),
+            iroh::endpoint::BindOpts::default()
+                .set_prefix_len(*prefix)
+                .set_is_default_route(false)
+                .set_is_required(false),
+        )?;
+    }
+    held.bind_addr(SocketAddr::new(ip, port))
+}
+
+pub(crate) fn lan_bind_addrs(
+    pinned: std::net::IpAddr,
+    locals: &[crate::addrs::LocalAddr],
+) -> Vec<(Ipv4Addr, u8)> {
+    if pinned.is_ipv6() {
+        return Vec::new();
+    }
+    crate::addrs::lan_ipv4(locals)
+        .into_iter()
+        .filter(|(ip, _)| std::net::IpAddr::V4(*ip) != pinned)
+        .collect()
+}
+
 fn publishable_addrs(addr: &EndpointAddr) -> Vec<String> {
     p2p::addr_texts(addr)
         .into_iter()
@@ -372,6 +417,13 @@ fn link_tracker(network: Arc<Network>) -> Arc<dyn Fn(&Connection) + Send + Sync>
                 selected = loop {
                     match events.next().await {
                         Some(iroh::endpoint::PathEvent::Selected { remote_addr, .. }) => {
+                            // One line per switch: a count that keeps
+                            // growing is the path flapping `advertise_only`
+                            // exists to stop (p2p-network.md, "endpoint_addrs").
+                            debug!(
+                                "p2p: path to {} selected: {remote_addr:?}",
+                                peer.fmt_short()
+                            );
                             break p2p::link_path(&remote_addr);
                         }
                         // Events were lost: read the selection from the
@@ -497,10 +549,22 @@ impl Discovery {
         let book = iroh::address_lookup::MemoryLookup::new();
         let only_ip = held_bind_ip(&network);
         network.set_bind_held(only_ip.is_some());
+        let lan = only_ip
+            .map(|ip| lan_bind_addrs(ip, &crate::addrs::local_addrs()))
+            .unwrap_or_default();
         if let Some(ip) = only_ip {
-            info!("p2p: binding the endpoint to the advertised address {ip} only");
+            if lan.is_empty() {
+                info!("p2p: binding the endpoint to the advertised address {ip} only");
+            } else {
+                let lan_text: Vec<String> =
+                    lan.iter().map(|(ip, len)| format!("{ip}/{len}")).collect();
+                info!(
+                    "p2p: binding the endpoint to the advertised address {ip}, and on the LAN to {}",
+                    lan_text.join(", ")
+                );
+            }
         }
-        let endpoint = Self::bind(port, only_ip, &secret, &relay_map, &book).await?;
+        let endpoint = Self::bind(port, only_ip, &lan, &secret, &relay_map, &book).await?;
         if let Some(pinned) = network.advertised_host() {
             let host = pinned.trim_start_matches('[').trim_end_matches(']');
             if let Ok(ip) = host.parse::<std::net::IpAddr>() {
@@ -625,6 +689,7 @@ impl Discovery {
     async fn bind(
         port: u16,
         only_ip: Option<std::net::IpAddr>,
+        lan: &[(Ipv4Addr, u8)],
         secret: &SecretKey,
         relay_map: &iroh::RelayMap,
         book: &iroh::address_lookup::MemoryLookup,
@@ -635,11 +700,8 @@ impl Discovery {
                 .relay_mode(iroh::RelayMode::Custom(relay_map.clone()))
                 .address_lookup(book.clone())
         };
-        // Held to the advertised address: one socket on it, so iroh offers
-        // no other interface as a NAT traversal candidate.
         if let Some(ip) = only_ip {
-            return builder()
-                .bind_addr(SocketAddr::new(ip, port))?
+            return held_bind(builder(), ip, port, lan)?
                 .bind()
                 .await
                 .with_context(|| format!("binding the endpoint on {ip} UDP {port}"));
@@ -2974,6 +3036,44 @@ mod tests {
             &locals
         ));
         assert!(!is_local_interface("203.0.113.9".parse().unwrap(), &locals));
+    }
+
+    /// A held endpoint also binds the LAN, so mDNS has an address to
+    /// advertise: the physical interface's private IPv4 with its range's
+    /// prefix, never a Docker bridge or an overlay one, never the pin again,
+    /// and nothing beside an IPv6 pin (iroh keeps its own IPv4 socket then).
+    #[test]
+    fn a_held_endpoint_binds_the_lan_beside_its_pin() {
+        let on = |ip: &str, interface: &str| crate::addrs::LocalAddr {
+            ip: ip.into(),
+            interface: Some(interface.into()),
+            deprecated: false,
+            temporary: false,
+        };
+        let locals = vec![
+            on("100.85.81.27", "tailscale0"),
+            on("192.168.0.37", "enp7s0"),
+            on("172.18.0.1", "br-3f2a"),
+            on("172.17.0.1", "docker0"),
+            on("10.8.0.2", "wg0"),
+            on("2804:f30::1", "enp7s0"),
+        ];
+        let pin: std::net::IpAddr = "100.85.81.27".parse().unwrap();
+        assert_eq!(
+            lan_bind_addrs(pin, &locals),
+            vec![("192.168.0.37".parse().unwrap(), 16)]
+        );
+        let lan_pin: std::net::IpAddr = "192.168.0.37".parse().unwrap();
+        assert!(
+            lan_bind_addrs(lan_pin, &locals).is_empty(),
+            "the pin is not bound twice"
+        );
+        let v6_pin: std::net::IpAddr = "2804:f30::1".parse().unwrap();
+        assert!(lan_bind_addrs(v6_pin, &locals).is_empty());
+        // iroh takes the pin and the LAN sockets together; bound the other
+        // way round it refused the LAN one and the endpoint never came up.
+        let builder = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal);
+        assert!(held_bind(builder, pin, 0, &lan_bind_addrs(pin, &locals)).is_ok());
     }
 
     #[test]

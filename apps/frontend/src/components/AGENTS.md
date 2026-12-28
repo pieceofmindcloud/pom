@@ -1080,7 +1080,10 @@ Per-file list:
   to `POST /api/ui/network/lan-window` (principal only). It follows the
   draft's listing: off a private network it is locked with the reason
   (`lan-window-hint`), since a public one is always listed on the LAN and
-  the node refuses it there. Tested through `../routes/NetworkSettings.test.tsx`.
+  the node refuses it there. `noLanAddress` (the machine's endpoint has no
+  address on the LAN, `lan_address: false` of `GET /api/ui/lan-discovery`)
+  adds an amber line (`lan-window-no-address`): a window would list nothing
+  reachable. Tested through `../routes/NetworkSettings.test.tsx`.
 - `DiscoveryCard.tsx` - My Machine's Discovery card (admins and workers):
   pkarr, relays and directory hosts from `useDiscovery`
   (`GET /api/ui/discovery`, every 5 s), each outcome as "worked" or "failing

@@ -556,7 +556,8 @@ boundary.
   `2026-12-20-network-settings-remodel-design.md`): the principal's pairing
   window of a private network is `webui/network.rs::save_lan_window`
   (`POST /api/ui/network/lan-window`); `webui/lan_discovery.rs` serves
-  `GET /api/ui/lan-discovery` (what this machine does per network),
+  `GET /api/ui/lan-discovery` (what this machine does per network, and
+  `lan_address`: whether the endpoint has an address on the LAN),
   `GET /api/ui/lan-networks` (`lan_networks`: the networks heard on the LAN
   listing, each read keeping the browse on for a minute, `member` read from
   the own and the registry's network authorities) and `spawn_lan_address_keeper`

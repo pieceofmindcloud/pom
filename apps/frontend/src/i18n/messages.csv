@@ -2377,6 +2377,7 @@ myMachine.lanHint,"Each network's principal decides how it is listed, in Network
 myMachine.lanListed,"Advertising, and listed on this LAN","Anunciando, e listada nesta rede local"
 myMachine.lanListedUntil,"Advertising, and listed on this LAN until {time}","Anunciando, e listada nesta rede local até {time}"
 myMachine.lanListening,Listening on this LAN,Escutando nesta rede local
+myMachine.lanNoAddress,"This machine has no address on the LAN: its endpoint is held to the announced address only, so what it advertises carries no address and no machine here can list or reach it. Announce a LAN address, or turn off ""Announce only this address"".","Esta máquina não tem endereço na rede local: seu endpoint está preso só ao endereço anunciado, então o que ela anuncia não leva endereço e nenhuma máquina daqui consegue listá-la nem alcançá-la. Anuncie um endereço da rede local, ou desligue ""Anunciar somente este endereço""."
 myMachine.lanNotStarted,mDNS could not start on this machine,O mDNS não pôde iniciar nesta máquina
 myMachine.lanOwnNetwork,This machine's network,Rede desta máquina
 myMachine.lanSubtitle,What this machine does on the LAN for each network.,O que esta máquina faz na rede local para cada rede.
@@ -2582,6 +2583,7 @@ network.infoSaved,Network details saved,Detalhes da rede salvos
 network.infoSavedDetail,Peers will receive the new information and public discovery will be refreshed.,Os peers receberão as novas informações e a descoberta pública será atualizada.
 network.knownCount,"{count}{count, plural, =1 { known node} other { known nodes}}","{count}{count, plural, =1 { nó conhecido} other { nós conhecidos}}"
 network.knownDetail,Blocking a node applies to this process. It is no longer accepted in the handshake.,Bloquear um nó vale para este processo: ele deixa de ser aceito no handshake.
+network.lanNoAddress,"This machine has no address on the LAN, so a pairing window would list nothing reachable. See My Machine.","Esta máquina não tem endereço na rede local, então uma janela de pareamento não listaria nada alcançável. Veja Minha máquina."
 network.lanWindowAlreadyListed,"Only for a private network: a public one is always listed on this LAN, so there is nothing to open.","Só para uma rede privada: uma pública já é sempre listada nesta rede local, então não há o que abrir."
 network.lanWindowClose,Close now,Fechar agora
 network.lanWindowClosed,The network is no longer shown on this LAN,A rede não é mais mostrada nesta rede local

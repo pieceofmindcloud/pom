@@ -339,14 +339,33 @@ or LAN address of the same machine). The announce is not
 the only source of direct paths: iroh hands every local interface address of
 its socket to the other side as a NAT traversal candidate, inside QUIC, and
 `addr_filter` does not touch those. So `advertise_only` also binds the endpoint
-to the pinned IP alone when that IP is one of this machine's interfaces
+to the pinned IP when that IP is one of this machine's interfaces
 (`discovery::held_bind_ip`, read at startup; `NodeInfo.advertise_only_restart`
-says a saved change waits for the next start). Without it, a node on the host
-network beside nodes in a Docker bridge of the same machine offers about ten
-equal-RTT candidates; iroh 1.4 flips its selected path between them without
-end (path ids in the hundreds within minutes, `could not close last open path`,
-`missed a PathEvent, RemoteStateActor lagging`, gossip `send loop terminated`)
-and both processes burn several cores.
+says a saved change waits for the next start), as the default route. Without
+it, a node on the host network beside nodes in a Docker bridge of the same
+machine offers about ten equal-RTT candidates; iroh 1.4 flips its selected path
+between them without end (path ids in the hundreds within minutes, `could not
+close last open path`, `missed a PathEvent, RemoteStateActor lagging`, gossip
+`send loop terminated`) and both processes burn several cores.
+
+What is announced and what is bound are two things: beside an IPv4 pin the
+held endpoint also binds each RFC 1918 IPv4 address of a physical interface
+(`discovery::lan_bind_addrs` over `addrs::lan_ipv4`: no Docker bridge, no
+Tailscale, WireGuard, ZeroTier or tunnel interface, never the pin again), each
+routed only to its private range (`BindOpts` prefix 8, 12 or 16, not a default
+route, not required). They are added before the pin (`discovery::held_bind`):
+iroh 1.4 refuses any socket of a family added after that family's default,
+and the endpoint then came up in UDP-only mode. The announces, pkarr and the HTTP/QUIC candidates still
+carry the pin alone; the LAN socket is what mDNS advertises and what a LAN
+peer reaches (section 3, "mDNS"). Without it a machine pinned to an overlay
+address had no address on the LAN: its mDNS records carried none and every
+listener dropped them. An IPv6 pin binds nothing more, because iroh keeps its
+own IPv4 socket on every interface then. The pin and the LAN socket are two
+candidates a bridge peer reaches at about the same RTT, against the ten of
+the original defect; on a bench of two nodes
+(`docs/reports/2026-12-28-held-endpoint-lan-bind.md`) the connection
+switched twice at its start and then held, against eleven switches without
+the pin, under light traffic only.
 
 An instance (`crate::instances`) announces `instance`, the host's signed
 certificate (optional, ignored by older nodes). Every node knows its machine
@@ -928,7 +947,10 @@ and `discovery.rs` builds the endpoint and everything that rides on it.
   keeps its members. An endpoint mDNS finds is never an announce target. The
   service set is reconciled on the discovery policy tick (5 s);
   `GET /api/ui/lan-discovery` says, per network, whether this machine
-  advertises, is listed or listens.
+  advertises, is listed or listens, and `lan_address` whether its endpoint
+  has an address on the LAN at all (`LanLookup::lan_address`); an
+  advertising service built without one logs a warning, since what it
+  advertises carries no address and no listener keeps it.
 - **Request/response protocols.** One ALPN per protocol, served by an
   `iroh::protocol::Router`: the inference tunnel (`/pom/infer-tunnel/1.0.0`),
   its streamed twin for gateway calls (`/pom/infer-tunnel-stream/1.0.0`),

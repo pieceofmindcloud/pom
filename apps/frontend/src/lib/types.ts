@@ -2782,6 +2782,16 @@ export interface LanDiscoveryLine {
   listening: boolean;
 }
 
+/** `GET /api/ui/lan-discovery`. */
+export interface LanDiscoveryView {
+  networks: LanDiscoveryLine[];
+  services: number;
+  /** Whether the endpoint has an address on the LAN to advertise; `null`
+   * before it published. `false`: nothing this machine advertises can be
+   * listed or reached (an endpoint held to an address off the LAN). */
+  lan_address: boolean | null;
+}
+
 /** One network listed on this LAN (`GET /api/ui/lan-networks`). */
 export interface LanNetwork {
   /** The principal's `pk:` key: what the lobby dials. */

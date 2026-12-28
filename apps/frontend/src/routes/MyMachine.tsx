@@ -13,7 +13,7 @@ import { Button, Field, Footnote, Input, KeyValue, Mono, PageHeader, Panel, Pane
 import { api } from "../lib/api";
 import { useInvalidate, useMemberships, useNode } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import type { LanDiscoveryLine, NodeInfo } from "../lib/types";
+import type { LanDiscoveryLine, LanDiscoveryView, NodeInfo } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 
 /** What `GET /api/ui/network/transport` answers: the saved switch, what this
@@ -65,6 +65,8 @@ export function MyMachine() {
   // What this machine does on the LAN for each network (LAN discovery spec,
   // 3.7). `null` while unknown: the panel stays out.
   const [lan, setLan] = useState<LanDiscoveryLine[] | null>(null);
+  // Whether the endpoint has an address on the LAN to advertise at all.
+  const [lanAddress, setLanAddress] = useState<boolean | null>(null);
 
   // Load once: re-syncing on every poll would fight the operator's typing.
   useEffect(() => {
@@ -97,9 +99,11 @@ export function MyMachine() {
     let cancelled = false;
     const load = () =>
       void api
-        .get<{ networks: LanDiscoveryLine[] }>("/api/ui/lan-discovery")
+        .get<LanDiscoveryView>("/api/ui/lan-discovery")
         .then((loaded) => {
-          if (!cancelled) setLan(loaded.networks ?? []);
+          if (cancelled) return;
+          setLan(loaded.networks ?? []);
+          setLanAddress(loaded.lan_address ?? null);
         })
         .catch(() => undefined);
     load();
@@ -401,6 +405,9 @@ export function MyMachine() {
                   <span data-testid="lan-discovery-line">{lanLineText(line, t)}</span>
                 </KeyValue>
               ))}
+              {lanAddress === false && lan.some((line) => line.advertising) && (
+                <p className="text-xs leading-relaxed text-amber" data-testid="lan-no-address">{t("myMachine.lanNoAddress")}</p>
+              )}
               <Footnote icon={<Wifi className="h-3.5 w-3.5" />}>{t("myMachine.lanHint")}</Footnote>
             </div>
           </Panel>

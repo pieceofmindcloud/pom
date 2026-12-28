@@ -24,7 +24,9 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   prompt blocks (`agentPrompt`) and the permission dialog hook
   (`setPermissionAsker`). `chatMcp.ts` `refresh` re-reads the `@` list and
   reconnects an MCP session that failed at mount.
-  `queries.ts` `useChatAgents` reads `GET /api/ui/chat/agents`.
+  `queries.ts` `useChatAgents` reads `GET /api/ui/chat/agents`;
+  `useLanDiscovery` reads `GET /api/ui/lan-discovery` every 30 s (Network
+  settings' pairing window).
 
 - `chatAudio.ts` - the Chat's attached audio: `isAudioFile` (WAV, MP3, FLAC, Ogg),
   `audioModels` and `transcribe` over `/api/ui/chat/audio-models` and

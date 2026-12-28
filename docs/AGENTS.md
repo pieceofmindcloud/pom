@@ -89,6 +89,10 @@ separately). Layout:
   run on five sealed local nodes: card, promote and demote, the principal
   away, a ban mid-generation, re-join, backup and restore, and the eight
   defects it found.
+- `2026-12-28-held-endpoint-lan-bind.md` - a held endpoint also binding the
+  LAN, run on two local nodes (host network and a Docker bridge): path
+  switches with and without the pin, the iroh bind order it found, and the
+  dial hints a `--no-pkarr` node drops.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.

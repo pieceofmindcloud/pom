@@ -41,7 +41,7 @@ import {
 } from "../components/ui";
 import { api } from "../lib/api";
 import { layerRange } from "../lib/format";
-import { useAdminNodes, useCluster, useInvalidate, useNetworkInfo, useNode, useWindowsFirewall } from "../lib/queries";
+import { useAdminNodes, useCluster, useInvalidate, useLanDiscovery, useNetworkInfo, useNode, useWindowsFirewall } from "../lib/queries";
 import { LocationEditor } from "../components/LocationEditor";
 import { NETWORK_GEO, placeLabel } from "../lib/geo";
 import { networkStats } from "../lib/networkStats";
@@ -91,6 +91,9 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
   // This machine's relay and directory choices, the form's last question:
   // a draft saved by the same Save as the network's settings.
   const machine = useMachineNetwork(networkEditable);
+  // Whether this machine has an address on the LAN at all: the pairing
+  // window says so when it has none.
+  const lanDiscovery = useLanDiscovery(networkEditable);
   // The pairing window's unsaved change (minutes, 0 closing it), sent by
   // the same Save after the network's settings.
   const [lanWindow, setLanWindow] = useState<number | null>(null);
@@ -236,6 +239,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
             machine={machine}
             lanWindow={lanWindow}
             onLanWindow={setLanWindow}
+            noLanAddress={lanDiscovery.data?.lan_address === false}
             onSave={() => void saveNetworkInfo()}
             // A machine's own network is inherent to it and cannot be left;
             // leaving is for a network it joined, and returns to its own.
@@ -530,6 +534,7 @@ function NetworkInfoPanel({
   machine,
   lanWindow,
   onLanWindow,
+  noLanAddress,
   onSave,
   onForgetNetwork,
   t,
@@ -537,6 +542,8 @@ function NetworkInfoPanel({
   machine: MachineNetwork;
   lanWindow: number | null;
   onLanWindow: (minutes: number | null) => void;
+  /** This machine has no address on the LAN to advertise. */
+  noLanAddress: boolean;
   info: NetworkInfoView | undefined;
   draft: NetworkSettingsData;
   editable: boolean;
@@ -581,7 +588,7 @@ function NetworkInfoPanel({
            setup of the Networks screen: one identity for both. A question a
            discovery choice makes meaningless is not drawn. */
         <div className="min-w-0 space-y-7 px-5 py-5">
-          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} privateListing={draft.listing === "private"} pending={lanWindow} onChange={onLanWindow} disabled={saving} t={t} />} /></SetupSection>
+          <SetupSection step="discovery" number={1} t={t}><DiscoveryChoices draft={draft} update={update} t={t} extra={<LanWindowControl until={info?.network.lan_window_until} privateListing={draft.listing === "private"} pending={lanWindow} onChange={onLanWindow} disabled={saving} noLanAddress={noLanAddress} t={t} />} /></SetupSection>
           <SetupSection step="info" number={2} t={t}><InfoFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="access" number={3} t={t}><AccessFields draft={draft} update={update} t={t} /></SetupSection>
           <SetupSection step="connections" number={4} t={t}><ConnectionsChoices draft={draft} update={update} t={t} /></SetupSection>

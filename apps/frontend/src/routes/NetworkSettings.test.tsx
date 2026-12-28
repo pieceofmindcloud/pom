@@ -15,6 +15,7 @@ import { NetworkParticipants, NetworkSettings } from "./NetworkSettings";
 import { api } from "../lib/api";
 
 const queryMocks = vi.hoisted(() => ({
+  lanAddress: null as boolean | null,
   node: {
     data: {
       hostname: "infer-box",
@@ -93,6 +94,7 @@ vi.mock("../lib/queries", () => ({
   usePlugins: () => ({ data: [] }),
   useNetworkInfo: () => queryMocks.networkInfo,
   useWindowsFirewall: () => queryMocks.firewall,
+  useLanDiscovery: () => ({ data: { networks: [], services: 0, lan_address: queryMocks.lanAddress } }),
   useAdminNodes: (enabled = true) => (enabled ? queryMocks.nodes : { data: undefined }),
   useInvalidate: () => vi.fn(),
 }));
@@ -256,6 +258,23 @@ describe("NetworkSettings", () => {
     expect(vi.mocked(api.post)).not.toHaveBeenCalledWith("/api/ui/network/settings", expect.anything());
   });
 
+  it("says under the pairing window when this machine has no address on the LAN", async () => {
+    queryMocks.node.data.profile = "admin";
+    queryMocks.node.data.authority_level = "primary";
+    queryMocks.networkInfo.data.can_edit = true;
+    queryMocks.lanAddress = false;
+    try {
+      render(
+        <LocaleProvider initialLocale="pt-BR">
+          <NetworkSettings />
+        </LocaleProvider>,
+      );
+      expect((await screen.findByTestId("lan-window-no-address")).textContent).toContain("não tem endereço na rede local");
+    } finally {
+      queryMocks.lanAddress = null;
+    }
+  });
+
   it("asks the quick setup's questions in its order, and only those that apply to the discovery", async () => {
     queryMocks.node.data.profile = "admin";
     queryMocks.node.data.authority_level = "primary";
@@ -282,6 +301,7 @@ describe("NetworkSettings", () => {
     fireEvent.click(screen.getByTestId("listing-public"));
     expect((screen.getByTestId("lan-window-open-button") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("lan-window-hint").textContent).toContain("Só para uma rede privada");
+    expect(screen.queryByTestId("lan-window-no-address")).toBeNull();
     // Automatic admission carries its warning in the choice itself.
     fireEvent.click(screen.getByTestId("admission-automatic"));
     expect(screen.getByTestId("admission-automatic").textContent).toContain("sem um administrador olhar");

@@ -54,9 +54,11 @@ applied, would have produced.
 - A failed check is a **dispute**: the principal re-runs it and records the
   outcome. **There is no automatic refund**: the principal decides any refund
   by hand on the Payments screen.
-- **Nothing about attestations goes to the public directory**: no flag on the
-  network card, no dispute record. A member learns whether its network offers
-  them from the joined network's view.
+- **The admin opts in, and visitors see it before and after joining.** It is
+  off until the principal turns it on. Once on, the network's signed card
+  says so, so a visitor sees it on the Networks screen, in the network's side
+  panel and in its lobby before joining, and on the joined network's page
+  after. **No dispute record** goes on the card or to the directory.
 - llama.cpp only, as long as plugin engines are not re-executed
   (`metering.verify_plugin_engines` off).
 
@@ -98,12 +100,25 @@ applied, would have produced.
 
 ### 1. Who takes part
 
-- A network offers it when its principal turns on
-  `NetworkSettings.metering.visitor_attestations` (default off; it does not
-  need metering itself, it sits in that block because it shares its
-  retention). The joined network's view
-  (`GET /api/ui/memberships/{id}/network`) tells a member it is on. Nothing
-  goes on the network card or to the directory.
+- **Opt-in by the admin.** A network offers it only once its principal turns
+  on `NetworkSettings.metering.visitor_attestations` (default off; it does
+  not need metering itself, it sits in that block because it shares its
+  retention). The switch is in Network settings, in the metering panel, with
+  what it commits the network to: a stamp on every answer, the material kept
+  for the retention, one hour to produce it when asked, and disputes to
+  answer. Turning it off stops new stamps; answers already stamped stay
+  answerable until they leave the retention.
+- **Visible to visitors.** The network's signed card carries
+  `attestations: true` (an optional field, re-signed by `refresh_card` when
+  the setting changes like any other card field), so whoever reads the card
+  sees it:
+  - before joining: the Networks screen marks the network (in its row and in
+    its side panel, beside the listing and admission marks), and its lobby
+    says it in the request panel;
+  - after joining: the joined network's page
+    (`GET /api/ui/memberships/{id}/network`) and the Credit page say it,
+    beside this machine's own checks of that network.
+  The card carries the flag only: no count of checks or disputes.
 - An entry node that can stamp answers announces `gateway/attestation-v1`.
 - A visitor node that supports the feature asks for a stamp on **every**
   delegated request to a network that offers them, whether or not it holds
@@ -284,8 +299,9 @@ tokens.
 
 ## Compatibility
 
-Additive only: an optional setting in `NetworkSettings.metering`, a
-capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, new
+Additive only: an optional setting in `NetworkSettings.metering`, an
+optional `attestations` field on the network card (an earlier node reads
+the card without it), a capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, new
 routes and new tables on both sides. An entry node that does not stamp answers
 as today; a visitor that does not ask ignores the field. Closing the catalog
 routes to other nodes on a visitor (7) changes what an admin's cluster catalog
@@ -295,7 +311,10 @@ already leaves visitors out).
 ## Phases
 
 1. **Privacy of the visitor's models** (7), with route tests.
-2. **Stamps:** the setting, the capability, the signed stamp on every answer,
+2. **Stamps:** the setting and its switch in the metering panel, the card's
+   `attestations` flag and its marks on the Networks screen, the side panel,
+   the lobby, the joined network's page and the Credit page, the capability,
+   the signed stamp on every answer,
    the material kept by entry nodes and in the shared database, the
    attestation route, storage on the visitor.
 3. **Calibration** of the token test (8), CUDA and CPU first.
@@ -311,6 +330,8 @@ already leaves visitors out).
 - An answer with hidden reasoning is stamped and checked as `cannot` (5).
 - An entry node has one hour to produce the material before the check is
   `missing` (3).
+- The admin opts in, and visitors see it before and after joining through
+  the network's signed card; no dispute record is shown (1).
 
 ## Open questions
 
@@ -318,6 +339,6 @@ None at the moment.
 
 ## Out of scope
 
-A public reputation of networks, arbitration outside the network, checks by a
+A public record of disputes and a reputation of networks, arbitration outside the network, checks by a
 third party, automatic refunds, plugin engines, tensor-parallel deployments,
 prompt privacy from workers and paying anyone for checks.

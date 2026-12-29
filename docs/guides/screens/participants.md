@@ -28,6 +28,10 @@ How this machine reaches it right now: **Direct**, **Direct (P2P)**, **Direct (h
 Refuses that machine in the handshake from now on. It is an administrator's action; the button only shows for one.
 :::
 
+:::note Visitors' reports
+On a network that stamps its answers, the principal also sees **Visitors' reports**: answers whose check failed on a visitor's machine, with the model, what the visitor found and, for an answer this machine stamped, the machines that ran it and their layers. **Run again here** runs the same check on this machine: **Confirmed here** means it fails here too, **Passes here** that it does not. Nothing is refunded or removed by itself; when a report is confirmed, blocking the machine to blame is the Block button above.
+:::
+
 :::note Identity, not address
 A machine is its key. The same machine may change its IP and stays the same row; deleting its key makes a new one.
 :::

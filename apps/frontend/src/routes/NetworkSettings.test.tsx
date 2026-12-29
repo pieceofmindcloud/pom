@@ -79,6 +79,9 @@ vi.mock("../lib/api", () => ({
 vi.mock("../lib/toast", () => ({
   useToast: () => ({ success: vi.fn(), fromError: vi.fn() }),
 }));
+// Tested on its own (`components/AnswerReportsPanel.test.tsx`); it reads its
+// own query, which this file's mocked hooks do not provide.
+vi.mock("../components/AnswerReportsPanel", () => ({ AnswerReportsPanel: () => null }));
 const admissionMocks = vi.hoisted(() => ({
   admissions: { data: [] as unknown[], refetch: vi.fn() },
   decide: vi.fn(),

@@ -201,6 +201,53 @@ when the card has `attestations`; changed live on the network's page through
   /api/ui/memberships/verification-work`: `{queued, running,
   checks_last_day, rerun_ms_last_day}`, the card on My Machine.
 
+## Reporting a failed check
+
+There is no dispute and no refund: a failed check is reported to the
+network's principal, which runs it again by hand before blocking a machine
+(spec 6, `attestation::reports`).
+
+- **The visitor** (`visitor_job::report_failures`, on the same 30 s tick):
+  every `fail`, `tampered` or `missing` outcome, a sampled fail included, not
+  yet reported. `visitor::set_outcome` keeps the material of a fail or a
+  tampered answer for it. The report is `POST /v1/gateway/answer-report
+  {stamp, outcome, detail, received, material?}`, signed, to the principal
+  only (the own network's, or the membership's roster principal among its
+  live peers), every 300 s while it is out of sight, within the stamps' 30
+  days. A `2xx` sets `answer_stamps.reported_at`; a `4xx` sets it with the
+  refusal's `reason` in `report_note` and the report is not sent again;
+  either way the material goes. The check rows of
+  `/api/ui/memberships/{id}/verification` carry `reported_at` and
+  `report_note`.
+- **The principal** (`reports::report_route`, `403 not_the_principal`
+  elsewhere) keeps a report (`answer_reports` in `pom.db`) only when the stamp
+  opens (`400 bad_stamp`), names the caller (`403 not_your_answer`), is of
+  this network (`404 other_network`), was signed by a key the roster names
+  as an admin (`403 not_an_admin_stamp`, so a visitor cannot forge one) and
+  is a reported outcome (`400 unknown_outcome`). The material is kept only
+  when it matches the stamp; the received text is capped at
+  `stamp::RECEIVED_CAP`. One report per answer (`{kept: false}` for a repeat);
+  a new one writes the timeline kind `answer_reported` (a bell notice).
+  Reports are pruned after 30 days.
+- **Which machines ran it.** The entry node keeps the plan's steps (node id
+  and layers, `stamp::RouteStep`) beside the material it stamps
+  (`answer_material.route`), never handed to the visitor.
+- `GET /api/ui/answer-reports` (LocalOnly): `{principal, attestations,
+  reports}`, newest first, at most 200, each with the visitor and the
+  stamping entry node (ids and the names `node_names` knows), the model, the
+  visitor's outcome and detail, `can_rerun` (the report or this node holds
+  the material), `running`, `route` (null when another admin stamped it) and
+  `rerun {outcome, detail, at}`. Off the principal: `principal: false` and
+  no reports.
+- `POST /api/ui/answer-reports/:rid/rerun` (LocalOnly, principal): `202`,
+  the check (`visitor_job::verify`, the visitor's own code) runs in the
+  background in this machine's one check slot (`409 check_running` while
+  another runs, `409 no_material`, `404 unknown_report`); the outcome is
+  `confirmed` (a fail or tampered here too), `not_confirmed` (passes here) or
+  `cannot`. The Participants screen lists the reports
+  (`components/AnswerReportsPanel.tsx`); blocking a machine stays its own
+  action.
+
 ## Routes
 
 - `GET /api/ui/payments` (principal): switch, prices, accounts with their

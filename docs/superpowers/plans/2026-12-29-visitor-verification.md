@@ -98,13 +98,20 @@ wrong. Each is recorded in the spec's "Implementation notes".
   The status shows on each membership row instead of the Credit page, which
   covers the own network's visited network only (development mode).
 
-## Phase 5 - disputes
+## Phase 5 - reports (revised 2026-12-29: reports in place of disputes)
 
-- [ ] 5.1 The dispute token `<slug>-answer-dispute/v1`, `POST
-  /v1/gateway/dispute` to the principal.
-- [ ] 5.2 The principal's re-run, the record (upheld, refuted), the answer
-  sent back over the membership feed.
-- [ ] 5.3 Payments screen: the dispute list and a manual refund.
+- [x] 5.1 The visitor reports a failed, tampered or missing answer to the
+  principal (`POST /v1/gateway/answer-report`, signed peer call): the
+  stamp, outcome, detail, text received and material; retried while the
+  principal is out of sight, a refusal kept (`answer_stamps.reported_at`,
+  `report_note`).
+- [x] 5.2 The principal keeps a report for an admin's stamp for the caller of
+  this network (`attestation::reports::accept`, `answer_reports`), rings the
+  bell (`answer_reported`), and keeps which machines ran each answer it
+  stamped (`answer_material.route`).
+- [x] 5.3 Participants screen: the reports, the machines that ran each, and
+  "Run again here" (`GET /api/ui/answer-reports`,
+  `POST /api/ui/answer-reports/:rid/rerun`). No dispute token, no refund.
 
 ## Phase 6 - more backends
 

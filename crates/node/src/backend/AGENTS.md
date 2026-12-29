@@ -561,11 +561,20 @@ boundary.
   the reasoning budget rebuilt) and the `#[ignore]` calibration tests;
   `visitor_job.rs` the visitor's side: the asker (exponential gaps, uniform
   pick, decoys, an hour of retries), the checker (idle only, model by
-  identity, binding, re-run), the status and the routes
-  `/api/ui/memberships/{id}/verification` and `/verification-work`.
+  identity, binding, re-run, `verify` shared with the principal), the
+  status, the routes `/api/ui/memberships/{id}/verification` and
+  `/verification-work`, and the delivery of failed checks' reports to the
+  principal (`report_failures`); `reports.rs` the principal's side:
+  `POST /v1/gateway/answer-report` (`accept`: an admin's stamp for the
+  caller, of this network), the `answer_reports` table, the bell kind
+  `answer_reported`, and `GET /api/ui/answer-reports` with
+  `POST /api/ui/answer-reports/:rid/rerun` (no dispute, no refund). The
+  entry node keeps the machines that ran each stamped answer
+  (`answer_material.route`).
   `memberships_ui.rs` takes `verify_answers`/`asks_per_day` on the `PUT` and
   `lobby.rs` the opt-in of a visitor's admission request (kept here, never
-  sent). Contract: `payments.md`, "Answer stamps" and "Checking answers".
+  sent). Contract: `payments.md`, "Answer stamps", "Checking answers" and
+  "Reporting a failed check".
 - A visitor's models are its own (visitor verification spec, 7):
   `gateway/state.rs` answers `403 visitor_private` to another node on the
   `webui::VISITOR_PRIVATE` routes (catalog, model metadata, downloads, jobs,

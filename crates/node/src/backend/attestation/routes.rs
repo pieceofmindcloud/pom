@@ -80,7 +80,7 @@ mod tests {
             model: stamp::ModelClaim::default(),
             engine: "llama.cpp".into(),
         };
-        stamp::store_material(&db, "visitor-a", 1, &material).unwrap();
+        stamp::store_material(&db, "visitor-a", 1, &material, &[]).unwrap();
         assert_eq!(answer(&db, "visitor-a", "r1").unwrap(), material);
         assert_eq!(
             answer(&db, "visitor-b", "r1").unwrap_err().1,

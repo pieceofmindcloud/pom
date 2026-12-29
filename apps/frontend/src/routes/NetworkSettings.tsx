@@ -24,6 +24,7 @@ import { ADMISSION_LABELS, AccessFields, CONNECTIONS_LABELS, ConnectionsChoices,
 import { LanWindowControl } from "../components/LanWindowControl";
 import { MachineNetworkChoices, RelayOptions, useMachineNetwork, type MachineNetwork } from "../components/RelayOptions";
 import { MeteringPanel } from "../components/MeteringPanel";
+import { AnswerReportsPanel } from "../components/AnswerReportsPanel";
 import {
   Badge,
   Button,
@@ -171,6 +172,7 @@ export function NetworkSettings({ participantsOnly = false }: { participantsOnly
         <SettingsScope kind="own" />
         <ParticipantsPanel nodes={nodes} cluster={cluster.data} isAdmin={isAdmin} devMode={node.data?.pom_dev_mode === true} setPending={setPending} setBlocked={setBlocked} t={t} />
         {(cluster.data?.incompatible_peers?.length ?? 0) > 0 && <IncompatiblePeersPanel peers={cluster.data!.incompatible_peers!} t={t} />}
+        <AnswerReportsPanel shown={isAdmin} />
         <Confirm
           open={pending !== null}
           title={t("network.blockTitle", { hostname: pending?.hostname ?? "" })}

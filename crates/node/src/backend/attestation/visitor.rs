@@ -29,6 +29,10 @@ pub(crate) struct KeptStamp {
     pub(crate) detail: Option<String>,
     pub(crate) checked_at: Option<i64>,
     pub(crate) decoy: bool,
+    /// When the principal took this answer's report, if it failed.
+    pub(crate) reported_at: Option<i64>,
+    /// Why the principal refused the report, when it did.
+    pub(crate) report_note: Option<String>,
 }
 
 /// Keeps a stamp the answer carried, once its signature holds, with the
@@ -80,10 +84,12 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<KeptStamp> {
         detail: r.get(9)?,
         checked_at: r.get(10)?,
         decoy: r.get::<_, i64>(11)? != 0,
+        reported_at: r.get(12)?,
+        report_note: r.get(13)?,
     })
 }
 
-const COLUMNS: &str = "rid, network_id, entry, model, stamp, received, created_at, asked_at, outcome, detail, checked_at, decoy";
+const COLUMNS: &str = "rid, network_id, entry, model, stamp, received, created_at, asked_at, outcome, detail, checked_at, decoy, reported_at, report_note";
 
 /// The stamps of `network_id` received at or after `since`, newest first.
 pub(crate) fn stamps_of(
@@ -112,7 +118,11 @@ pub(crate) fn stamp_by_rid(db: &crate::db::PomDb, rid: &str) -> Result<Option<Ke
     })
 }
 
-/// Records what happened to a stamp: asked, then its outcome.
+/// Outcomes the principal is told of (visitor verification spec, 6).
+pub(crate) const REPORTED_OUTCOMES: [&str; 3] = ["fail", "tampered", "missing"];
+
+/// Records what happened to a stamp: asked, then its outcome. The material
+/// stays for a failure, which the report carries to the principal.
 pub(crate) fn set_outcome(
     db: &crate::db::PomDb,
     rid: &str,
@@ -124,7 +134,9 @@ pub(crate) fn set_outcome(
     db.with_write("answer check", |c| {
         c.execute(
             "UPDATE answer_stamps SET outcome = ?2, detail = ?3, decoy = ?4, checked_at = ?5,
-             asked_at = COALESCE(asked_at, ?5), material = NULL WHERE rid = ?1",
+             asked_at = COALESCE(asked_at, ?5),
+             material = CASE WHEN ?2 IN ('fail', 'tampered') THEN material ELSE NULL END
+             WHERE rid = ?1",
             params![rid, outcome, detail, decoy as i64, at],
         )?;
         Ok(())
@@ -188,8 +200,44 @@ pub(crate) fn next_queued(db: &crate::db::PomDb) -> Result<Option<(KeptStamp, St
             "SELECT {COLUMNS}, material FROM answer_stamps WHERE outcome = 'queued' AND material IS NOT NULL
              ORDER BY asked_at LIMIT 1"
         ))?;
-        let mut rows = stmt.query_map([], |r| Ok((row(r)?, r.get::<_, String>(12)?)))?;
+        let mut rows = stmt.query_map([], |r| Ok((row(r)?, r.get::<_, String>(14)?)))?;
         Ok(rows.next().transpose()?)
+    })
+}
+
+/// The failed answers kept since `since` whose report the principal has not
+/// taken yet, each with its material when it came.
+pub(crate) fn unreported(
+    db: &crate::db::PomDb,
+    since: i64,
+) -> Result<Vec<(KeptStamp, Option<String>)>> {
+    db.with_read("answer reports pending", |c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS}, material FROM answer_stamps
+             WHERE outcome IN ('fail', 'tampered', 'missing') AND reported_at IS NULL AND created_at >= ?1
+             ORDER BY checked_at"
+        ))?;
+        let rows = stmt
+            .query_map(params![since], |r| Ok((row(r)?, r.get::<_, Option<String>>(14)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
+/// The principal took the report (`note` empty) or refused it (`note` its
+/// reason); either way it is not sent again and the material goes.
+pub(crate) fn mark_reported(
+    db: &crate::db::PomDb,
+    rid: &str,
+    at: i64,
+    note: Option<&str>,
+) -> Result<()> {
+    db.with_write("answer reported", |c| {
+        c.execute(
+            "UPDATE answer_stamps SET reported_at = ?2, report_note = ?3, material = NULL WHERE rid = ?1",
+            params![rid, at, note],
+        )?;
+        Ok(())
     })
 }
 
@@ -267,6 +315,28 @@ mod tests {
         let kept = stamp_by_rid(&db, "r1").unwrap().unwrap();
         assert_eq!(kept.outcome.as_deref(), Some("pass"));
         assert_eq!(kept.asked_at, Some(2000));
+        assert!(unreported(&db, 0).unwrap().is_empty());
         assert_eq!(prune(&db, 1001).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_failed_answer_waits_for_its_report_with_its_material() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::db::PomDb::open(dir.path().join("pom.db")).unwrap();
+        keep(&db, "net", "me", &token_for("me", "r1"), b"hello").unwrap();
+        keep(&db, "net", "me", &token_for("me", "r2"), b"hello").unwrap();
+        queue(&db, "r1", "{\"m\":1}").unwrap();
+        queue(&db, "r2", "{\"m\":2}").unwrap();
+        set_outcome(&db, "r1", "fail", "{}", false, 2000).unwrap();
+        set_outcome(&db, "r2", "pass", "{}", false, 2000).unwrap();
+        let pending = unreported(&db, 0).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].0.rid, "r1");
+        assert_eq!(pending[0].1.as_deref(), Some("{\"m\":1}"));
+        mark_reported(&db, "r1", 2100, None).unwrap();
+        assert!(unreported(&db, 0).unwrap().is_empty());
+        let kept = stamp_by_rid(&db, "r1").unwrap().unwrap();
+        assert_eq!(kept.reported_at, Some(2100));
+        assert_eq!(kept.report_note, None);
     }
 }

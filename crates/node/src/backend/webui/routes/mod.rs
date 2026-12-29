@@ -517,6 +517,13 @@ const ROUTE_RULES: &[RouteRule] = &[
         method: None,
         scope: RouteScope::LocalOnly,
     },
+    // The visitors' reports of failed checks are kept by the principal and
+    // read and re-run by its own operator only (visitor verification spec, 6).
+    RouteRule {
+        prefix: "/api/ui/answer-reports",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
     // Joining replaces the network this machine is in; like leaving, it is
     // the operator's own machine and no profile needs a licence for it.
     RouteRule {

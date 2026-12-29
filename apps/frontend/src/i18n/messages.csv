@@ -103,6 +103,24 @@ adminAuthority.secondary,secondary,secundário
 adminAuthority.secondaryReadOnly,Only the principal administers the administrator chain.,Somente o principal administra a cadeia de administradores.
 adminAuthority.subtitle,"See the principal, secondary administrators, and the verified promotion chain.","Veja o principal, os admins secundários e a cadeia de promoções verificadas."
 adminAuthority.title,Network administration,Administração da rede
+answerReports.confirmedHint,"This machine's run fails too: look at the machines that ran it, and block one from the list above if it is to blame.",A execução desta máquina também falha: veja as máquinas que a executaram e bloqueie uma na lista acima se for a culpada.
+answerReports.entry,Stamped by {name},Carimbada por {name}
+answerReports.noMaterial,"Neither the report nor this machine holds the answer's material, so it cannot be run again.","Nem o relato nem esta máquina guardam o material da resposta, então ela não pode ser executada de novo."
+answerReports.none,No visitor has reported a failed check.,Nenhum visitante relatou uma conferência que falhou.
+answerReports.outcome.fail,Failed the visitor's check,Falhou na conferência do visitante
+answerReports.outcome.missing,Not handed over,Não entregue
+answerReports.outcome.tampered,Tampered,Adulterada
+answerReports.rerun.cannot,Not checkable here,Não dá para conferir aqui
+answerReports.rerun.confirmed,Confirmed here,Confirmada aqui
+answerReports.rerun.not_confirmed,Passes here,Passa aqui
+answerReports.rerunFailed,The check could not start,A conferência não pôde começar
+answerReports.rerunHere,Run again here,Executar de novo aqui
+answerReports.route,Ran on {machines},Executada em {machines}
+answerReports.routeUnknown,Which machines ran it is known only to the admin that stamped it.,Quais máquinas a executaram só o admin que a carimbou sabe.
+answerReports.running,Running the check…,Executando a conferência…
+answerReports.subtitle,Answers whose check failed on a visitor's machine. Run one again here before blocking a machine: nothing is refunded or removed by itself.,Respostas cuja conferência falhou na máquina de um visitante. Execute uma de novo aqui antes de bloquear uma máquina: nada é reembolsado nem removido sozinho.
+answerReports.title,Visitors' reports,Relatos dos visitantes
+answerReports.visitor,Reported by {name},Relatada por {name}
 app.topbarFailed,The top bar failed. The rest of the interface is still available.,A barra superior falhou. O resto da interface continua.
 appearance.addImages,Add images,Adicionar imagens
 appearance.category.abstract,Abstract,Abstrato
@@ -4031,6 +4049,10 @@ verification.outcome.pass,Passed,Passou
 verification.outcome.queued,Waiting to run,Aguardando execução
 verification.outcome.tampered,Tampered,Adulterada
 verification.outcome.waiting,Waiting for the network,Aguardando a rede
+verification.report.pending,report waiting for the principal,relato aguardando o principal
+verification.report.refused,report refused,relato recusado
+verification.report.reported,reported to the principal,relatada ao principal
+verification.reportRefused,The principal refused the report: {reason},O principal recusou o relato: {reason}
 verification.saveFailed,Could not save the verification setting,Não foi possível salvar a configuração de conferência
 verification.status.cannot_check_here,Cannot check here,Não dá para conferir aqui
 verification.status.failing,Failing,Falhando

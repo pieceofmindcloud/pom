@@ -1167,7 +1167,8 @@ entries of the kinds in `network_journal::NOTICE_KINDS`
 discovery alerts `discovery.pkarr`, `discovery.relay`,
 `discovery.directory`, `p2p-network.md` "Seeing discovery at work", and a
 visitor's `verification_failed` / `verification_missing`, payments.md
-"Checking answers") of every
+"Checking answers", and a principal's `answer_reported`, payments.md
+"Reporting a failed check") of every
 network in the last 7 days, newest first (at most 100), each with
 `network_id` and `network_name`. The bell lists them; which it showed and
 which the operator dismissed stay in the browser.
@@ -1212,7 +1213,9 @@ anything but the worker membership is `409 not_the_worker_network`;
 `asks_per_day` is capped at `attestation::MAX_ASKS_PER_DAY`).
 `GET /api/ui/memberships/{id}/verification` and
 `GET /api/ui/memberships/verification-work` (LocalOnly) are the visitor's
-checks, in payments.md "Checking answers". `DELETE /api/ui/memberships/{id}` leaves it, as
+checks, in payments.md "Checking answers"; `GET /api/ui/answer-reports`
+and `POST /api/ui/answer-reports/:rid/rerun` (LocalOnly) the principal's
+reports of failed checks, in payments.md "Reporting a failed check". `DELETE /api/ui/memberships/{id}` leaves it, as
 `POST /api/ui/network/leave`; the own network's id gets `409 own_network`.
 `GET /api/ui/memberships/{id}/network` (`membership_network`) answers what a
 joined network's principal published and what its rules give this machine's
@@ -2595,7 +2598,9 @@ credit requests, the Payments screen routes and the internal payment routes
 are listed in `docs/subsystems/payments.md`, "Routes". `x_pom.payment` is
 added to the answers of a charged visitor request, and `x_pom.stamp` to a
 visitor's answers on a network that lets visitors check them
-(`POST /v1/gateway/attestation`, payments.md "Answer stamps").
+(`POST /v1/gateway/attestation`, payments.md "Answer stamps"); a visitor
+reports a failed check to the principal with `POST /v1/gateway/answer-report`
+(payments.md "Reporting a failed check").
 
 ## 3. Authentication (`auth.rs`)
 

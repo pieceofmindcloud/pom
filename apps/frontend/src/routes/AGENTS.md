@@ -985,7 +985,9 @@ other Chat test files mock `McpClient.connect` to fail at once.
 - `NetworkSettings.tsx` - This node's membership and network information
   screen. Its `NetworkParticipants` export reuses the known-node area at
   `/config/network/participants`; the route is allowed only to `admin` and
-  `worker`, and block/unblock mutations remain admin-only. Each peer row shows
+  `worker`, and block/unblock mutations remain admin-only. The principal also gets
+  `components/AnswerReportsPanel.tsx` there (visitors' reports of failed
+  checks, re-run by hand before blocking a machine). Each peer row shows
   the route actually in use (`AdminNode.route`: `RouteBadge` + `routeAddress`),
   never the advertised `addr`, which only goes into the row's `title`, and the
   POM release it announces (`PomVersionBadge`: amber when it is not this

@@ -28,6 +28,10 @@ Como esta máquina a alcança agora: **Direta**, **Direta (P2P)**, **Direta (hol
 Recusa aquela máquina no handshake daqui em diante. É uma ação de administrador; o botão só aparece para um.
 :::
 
+:::note Relatos dos visitantes
+Numa rede que carimba as respostas, o principal também vê **Relatos dos visitantes**: respostas cuja conferência falhou na máquina de um visitante, com o modelo, o que o visitante encontrou e, para uma resposta que esta máquina carimbou, as máquinas que a executaram e as camadas delas. **Executar de novo aqui** roda a mesma conferência nesta máquina: **Confirmada aqui** quer dizer que falha aqui também, **Passa aqui** que não. Nada é reembolsado nem removido sozinho; quando um relato é confirmado, bloquear a máquina culpada é o botão Bloquear acima.
+:::
+
 :::note Identidade, não endereço
 Uma máquina é a chave dela. A mesma máquina pode mudar de IP e continua a mesma linha; apagar a chave cria uma nova.
 :::

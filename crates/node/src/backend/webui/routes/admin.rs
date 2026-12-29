@@ -102,6 +102,14 @@ pub(super) fn routes() -> Router<GatewayState> {
             get(crate::attestation::visitor_job::work),
         )
         .route(
+            "/api/ui/answer-reports",
+            get(crate::attestation::reports::list),
+        )
+        .route(
+            "/api/ui/answer-reports/:rid/rerun",
+            post(crate::attestation::reports::rerun),
+        )
+        .route(
             "/api/ui/memberships/notices",
             get(crate::network_journal::notices),
         )

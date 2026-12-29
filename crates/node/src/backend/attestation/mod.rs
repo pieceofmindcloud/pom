@@ -19,6 +19,7 @@
 //! - `visitor_job.rs`: the visitor's asks, checks and verification view.
 
 pub(crate) mod check;
+pub(crate) mod reports;
 pub(crate) mod rerun;
 pub(crate) mod routes;
 pub(crate) mod stamp;
@@ -111,6 +112,9 @@ fn prune(
     }
     if let Err(error) = visitor::prune(&state.database, now - STAMP_KEEP_SECS) {
         tracing::warn!("attestation: pruning old stamps failed: {error:#}");
+    }
+    if let Err(error) = reports::prune(&state.database, now - STAMP_KEEP_SECS) {
+        tracing::warn!("attestation: pruning old reports failed: {error:#}");
     }
 }
 

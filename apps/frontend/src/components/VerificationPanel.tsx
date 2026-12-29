@@ -46,6 +46,20 @@ interface CheckRow {
     model_identity?: string;
     verdict?: { strength?: string; positions?: number; misses?: Miss[]; z?: number };
   } | null;
+  /** When the network's principal took this failure's report. */
+  reported_at?: number | null;
+  /** Why the principal refused the report, when it did. */
+  report_note?: string | null;
+}
+
+const REPORTED = new Set(["fail", "tampered", "missing"]);
+
+/** Where a failed check's report stands: taken by the principal, refused,
+ * or waiting for the principal to be in sight; null for any other check. */
+export function reportState(row: Pick<CheckRow, "outcome" | "decoy" | "reported_at" | "report_note">): "reported" | "refused" | "pending" | null {
+  if (!row.outcome || !REPORTED.has(row.outcome)) return null;
+  if (row.report_note) return "refused";
+  return row.reported_at ? "reported" : "pending";
 }
 
 export interface VerificationView {
@@ -93,12 +107,14 @@ function CheckLine({ row }: { row: CheckRow }) {
   const outcome = row.decoy && row.outcome === "asked" ? "decoy" : row.outcome ?? "waiting";
   const tone: Tone = outcome === "pass" ? "lime" : outcome === "fail" || outcome === "tampered" || outcome === "missing" ? "rose" : "neutral";
   const misses = row.detail?.verdict?.misses ?? [];
+  const report = reportState(row);
   return (
     <li className="py-2" data-testid="verification-check" data-outcome={outcome}>
       <button type="button" className="flex w-full items-center gap-3 text-left text-sm" onClick={() => setOpen(!open)}>
         <span className="w-40 shrink-0 text-xs text-muted">{when(row.checked_at ?? row.asked_at)}</span>
         <span className="min-w-0 flex-1 truncate text-fg">{row.model}</span>
         {row.detail?.verdict?.strength && <span className="text-xs text-faint">{t(`verification.strength.${row.detail.verdict.strength}`)}</span>}
+        {report && <span className="text-xs text-faint" data-testid="verification-report">{t(`verification.report.${report}`)}</span>}
         <Badge tone={tone}>{t(`verification.outcome.${outcome}`)}</Badge>
       </button>
       {open && (
@@ -108,6 +124,7 @@ function CheckLine({ row }: { row: CheckRow }) {
           {row.detail?.elapsed_ms != null && <span>{t("verification.detail.elapsed", { seconds: (row.detail.elapsed_ms / 1000).toFixed(1) })}</span>}
           {row.detail?.verdict?.z != null && <span>{t("verification.detail.z", { z: row.detail.verdict.z.toFixed(2) })}</span>}
           {row.detail?.reason && <span>{row.detail.reason}</span>}
+          {report === "refused" && <span>{t("verification.reportRefused", { reason: row.report_note ?? "" })}</span>}
           {misses.map((miss) => (
             <span key={miss.position} data-testid="verification-miss">
               {t("verification.detail.miss", { position: miss.position, sent: miss.emitted, best: miss.best, gap: miss.gap.toFixed(2) })}

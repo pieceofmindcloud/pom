@@ -47,6 +47,15 @@ fn now() -> i64 {
     chrono::Utc::now().timestamp()
 }
 
+/// Takes this machine's one check slot; `false` while a check runs.
+pub(crate) fn begin_check() -> bool {
+    !CHECKING.swap(true, Ordering::SeqCst)
+}
+
+pub(crate) fn end_check() {
+    CHECKING.store(false, Ordering::SeqCst);
+}
+
 /// Started with the gateway's companions.
 pub(crate) fn spawn(state: GatewayState) {
     tokio::spawn(async move {
@@ -150,17 +159,90 @@ async fn tick(state: &GatewayState) {
         }
     }
     let idle = state.loads.load(&state.network.node_id).await == 0;
-    if idle && !CHECKING.swap(true, Ordering::SeqCst) {
+    if idle && begin_check() {
         match visitor::next_queued(&db) {
             Ok(Some((kept, material))) => {
                 let state = state.clone();
                 tokio::spawn(async move {
                     let (outcome, detail) = check_one(&state, &kept, &material).await;
                     settle(&state, &kept, outcome, detail);
-                    CHECKING.store(false, Ordering::SeqCst);
+                    end_check();
                 });
             }
-            _ => CHECKING.store(false, Ordering::SeqCst),
+            _ => end_check(),
+        }
+    }
+    report_failures(state).await;
+}
+
+/// Sends each failed answer's report to the network's principal (spec 6),
+/// again every few minutes while it is not in sight. The principal's
+/// refusal is kept and the report not sent again.
+async fn report_failures(state: &GatewayState) {
+    let Ok(pending) = visitor::unreported(&state.database, now() - super::STAMP_KEEP_SECS) else {
+        return;
+    };
+    for (kept, material) in pending {
+        let key = format!("report:{}", kept.rid);
+        let due = {
+            let mut guard = LAST_TRY.lock().expect("ask retries");
+            let tries = guard.get_or_insert_with(HashMap::new);
+            let due = tries
+                .get(&key)
+                .is_none_or(|last| last + RETRY_SECS <= now());
+            if due {
+                tries.insert(key.clone(), now());
+            }
+            due
+        };
+        if !due {
+            continue;
+        }
+        let body = super::reports::report_body(&kept, material.as_deref());
+        let answer = match send(
+            state,
+            &kept.network_id,
+            Target::Principal,
+            super::reports::REPORT_PATH,
+            &body,
+        )
+        .await
+        {
+            Ok(answer) => answer,
+            Err(error) => {
+                tracing::debug!(
+                    "attestation: the report of {} not delivered: {error:#}",
+                    kept.rid
+                );
+                continue;
+            }
+        };
+        let status = answer.status();
+        let note = if status.is_success() {
+            None
+        } else if status.is_client_error() {
+            let value: Value = answer.json().await.unwrap_or_default();
+            Some(
+                value["reason"]
+                    .as_str()
+                    .unwrap_or(status.as_str())
+                    .to_string(),
+            )
+        } else {
+            continue;
+        };
+        if let Err(error) =
+            visitor::mark_reported(&state.database, &kept.rid, now(), note.as_deref())
+        {
+            tracing::warn!(
+                "attestation: the report of {} was not marked: {error:#}",
+                kept.rid
+            );
+        }
+        if let Ok(mut tries) = LAST_TRY.lock() {
+            if let Some(tries) = tries.as_mut() {
+                tries.remove(&key);
+            }
         }
     }
 }
@@ -176,7 +258,15 @@ async fn ask(state: &GatewayState, rid: &str) {
         return;
     };
     let body = json!({ "rid": rid });
-    let answer = match send(state, &kept.network_id, &kept.entry, &body).await {
+    let answer = match send(
+        state,
+        &kept.network_id,
+        Target::Entry(&kept.entry),
+        super::routes::ATTESTATION_PATH,
+        &body,
+    )
+    .await
+    {
         Ok(answer) => answer,
         Err(error) => {
             tracing::debug!("attestation: ask for {rid} not delivered: {error:#}");
@@ -257,22 +347,33 @@ fn received_material(state: &GatewayState, kept: &KeptStamp, material: Material)
     }
 }
 
-/// Sends a signed call to `entry` in the network `network_id` names.
+/// Whom a visitor's call goes to: the entry node that stamped an answer, or
+/// the network's principal.
+enum Target<'a> {
+    Entry(&'a str),
+    Principal,
+}
+
+/// Sends a signed call to `target` in the network `network_id` names.
 async fn send(
     state: &GatewayState,
     network_id: &str,
-    entry: &str,
+    target: Target<'_>,
+    path: &str,
     body: &Value,
 ) -> anyhow::Result<reqwest::Response> {
     let own = NetworkId::of_document(&state.admin_trust.document());
-    let path = super::routes::ATTESTATION_PATH;
     if own.as_str() == network_id {
+        let node = match target {
+            Target::Entry(entry) => entry.to_string(),
+            Target::Principal => state.admin_trust.document().principal().node_id,
+        };
         let peer = state
             .all_peers()
             .await
             .into_iter()
-            .find(|peer| peer.node_id == entry)
-            .ok_or_else(|| anyhow::anyhow!("the entry node is not in sight"))?;
+            .find(|peer| peer.node_id == node)
+            .ok_or_else(|| anyhow::anyhow!("that node is not in sight"))?;
         return state
             .control_post_json(&peer, path, body, ASK_TIMEOUT)
             .await;
@@ -281,11 +382,24 @@ async fn send(
     let context = crate::registry::get()
         .and_then(|registry| registry.get(&network))
         .ok_or_else(|| anyhow::anyhow!("the network is not connected"))?;
-    let peer = crate::delegation::membership_entry_nodes(&context)
-        .await
-        .into_iter()
-        .find(|peer| peer.node_id == entry)
-        .ok_or_else(|| anyhow::anyhow!("the entry node is not in sight"))?;
+    let peer = match target {
+        Target::Entry(entry) => crate::delegation::membership_entry_nodes(&context)
+            .await
+            .into_iter()
+            .find(|peer| peer.node_id == entry),
+        Target::Principal => {
+            let (_, trust) = context
+                .admission_parts()
+                .ok_or_else(|| anyhow::anyhow!("the network is not connected"))?;
+            let principal = trust.document().principal().node_id;
+            context
+                .alive_peers()
+                .await
+                .into_iter()
+                .find(|peer| peer.node_id == principal)
+        }
+    }
+    .ok_or_else(|| anyhow::anyhow!("that node is not in sight"))?;
     crate::admin::post_internal_json_in(state, &context, &network, &peer, path, body, ASK_TIMEOUT)
         .await
 }
@@ -427,10 +541,22 @@ async fn check_one(
     let Ok(material) = serde_json::from_str::<Material>(material) else {
         return cannot("the kept material is unreadable");
     };
-    let Ok(claims) = stamp::open(&kept.stamp) else {
+    verify(state, &kept.stamp, &kept.received, &material).await
+}
+
+/// The check of one stamped answer from its stamp, the text received and
+/// the material: what a visitor runs, and what a principal runs again on a
+/// visitor's report (`super::reports`). One at a time (`begin_check`).
+pub(crate) async fn verify(
+    state: &GatewayState,
+    stamp_token: &str,
+    received: &str,
+    material: &Material,
+) -> (&'static str, Value) {
+    let Ok(claims) = stamp::open(stamp_token) else {
         return cannot("the stamp no longer opens");
     };
-    let (prompt, output) = match stamp::matches(&claims, &material) {
+    let (prompt, output) = match stamp::matches(&claims, material) {
         Ok(split) => split,
         Err(error) => return ("tampered", json!({ "reason": format!("{error:#}") })),
     };
@@ -483,7 +609,7 @@ async fn check_one(
         Ok(Err(error)) => return cannot(format!("the re-run failed: {error:#}")),
         Err(_) => return cannot("the re-run stopped"),
     };
-    if let Err(reason) = bind(&kept.received, &run.output_text) {
+    if let Err(reason) = bind(received, &run.output_text) {
         return (
             "tampered",
             json!({ "reason": reason, "elapsed_ms": elapsed_ms }),
@@ -718,6 +844,8 @@ pub(crate) async fn verification(
                 "outcome": kept.outcome,
                 "decoy": kept.decoy,
                 "detail": kept.detail.as_deref().and_then(|d| serde_json::from_str::<Value>(d).ok()),
+                "reported_at": kept.reported_at,
+                "report_note": kept.report_note,
             })
         })
         .collect();
@@ -775,6 +903,8 @@ mod tests {
             detail: Some(detail.to_string()),
             checked_at: Some(2),
             decoy: false,
+            reported_at: None,
+            report_note: None,
         }
     }
 

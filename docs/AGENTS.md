@@ -238,11 +238,12 @@ Notable pairs:
   against the model's distribution under the sampling that ran (a hidden-state
   proof alone lets a cheap model's tokens pass); each answer carries a signed
   stamp from the admin entry node, the material is asked for at random later;
-  a failed check is a dispute the principal re-runs, with refunds decided by
-  hand; a visitor's models must stay private; the admin opts in and the
-  network's signed card shows it to visitors before and after joining.
-  Proposed in place of validators. Its plan:
-  `plans/2026-12-29-visitor-verification.md` (phases 1-2 under way).
+  a failed check is reported to the principal, which re-runs it by hand
+  before blocking a machine (no dispute, no refund); a visitor's models must
+  stay private; the admin opts in and the network's signed card shows it to
+  visitors before and after joining. Proposed in place of validators. Its
+  plan: `plans/2026-12-29-visitor-verification.md` (phases 1, 2, 4 and 5
+  done; the CUDA calibration and the Metal and ROCm backends open).
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

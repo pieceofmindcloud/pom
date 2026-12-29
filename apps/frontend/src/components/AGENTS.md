@@ -334,7 +334,17 @@ Per-file list:
   query mounted only while a membership checks; `stampsAnswers` reads a
   card's `attestations` (the Networks screen's shield, the lobby's
   `verify_answers` checkbox); `STATUS_TONE` colours the status on
-  `MembershipsPanel` rows. Tests in `VerificationPanel.test.tsx`.
+  `MembershipsPanel` rows; `reportState` says where a failed check's report
+  stands (reported, waiting for the principal, refused). Tests in
+  `VerificationPanel.test.tsx`.
+- `AnswerReportsPanel.tsx` - the principal's "Visitors' reports" on the
+  Participants screen (payments.md "Reporting a failed check"): each report
+  with the visitor, the model, the visitor's outcome, the machines that ran
+  the answer when this node stamped it, and "Run again here"
+  (`POST /api/ui/answer-reports/:rid/rerun`, polled every 3 s while one
+  runs) with its outcome. No ban or refund here: blocking stays the
+  Participants list's action. The query mounts only when `shown`. Tests in
+  `AnswerReportsPanel.test.tsx`.
 - `NetworkPicker.tsx` - the row of network buttons (own network, then the
   memberships offered, each with `membershipRole`) over the Dashboard and the
   deploy tabs, kept in `?network=`; `useAdministeredNetwork` is the deploy

@@ -51,14 +51,15 @@ applied, would have produced.
   sampling. The full material is **asked for at random, later**: the network
   learns which answers are checked only after the tokens are fixed, too late
   to change anything, and must answer for any answer within the retention.
-- A failed check is a **dispute**: the principal re-runs it and records the
-  outcome. **There is no automatic refund**: the principal decides any refund
-  by hand on the Payments screen.
+- A failed check is **reported** to the network's principal, which can run
+  the same check on its own machine before acting. **Nothing is refunded and
+  nobody is removed by itself**: banning a worker stays the principal's act,
+  and a visitor that does not trust the network leaves it.
 - **The admin opts in, and visitors see it before and after joining.** It is
   off until the principal turns it on. Once on, the network's signed card
   says so, so a visitor sees it on the Networks screen, in the network's side
   panel and in its lobby before joining, and on the joined network's page
-  after. **No dispute record** goes on the card or to the directory.
+  after. **No report** goes on the card or to the directory.
 - llama.cpp only, as long as plugin engines are not re-executed
   (`metering.verify_plugin_engines` off).
 
@@ -93,7 +94,7 @@ applied, would have produced.
 | Knowing in advance which visitors can check | the network | a visitor's model inventory reaches no other node (prerequisite, 7) |
 | Handing material that does not match what was answered | the network | the material must match the stamp's digests and decode to the text received (5) |
 | Refusing or losing the material | the network | a stamp without material within the retention is a failed check (3) |
-| Claiming a failure to get a refund | a visitor | the principal re-runs the dispute and keeps its own readings (6); refunds are the principal's decision |
+| Reporting a failure that did not happen, to get a worker banned | a visitor | a report needs a stamp an admin of the network signed for that visitor, and the principal runs the check itself before acting (6) |
 | Replaying a stamp into another network or request | anyone | network, entry node, visitor node and request id in the signed claims |
 
 ## Design
@@ -105,8 +106,8 @@ applied, would have produced.
   not need metering itself, it sits in that block because it shares its
   retention). The switch is in Network settings, in the metering panel, with
   what it commits the network to: a stamp on every answer, the material kept
-  for the retention, one hour to produce it when asked, and disputes to
-  answer. Turning it off stops new stamps; answers already stamped stay
+  for the retention, one hour to produce it when asked, and visitors'
+  reports of failed checks. Turning it off stops new stamps; answers already stamped stay
   answerable until they leave the retention.
 - **Visible to visitors.** The network's signed card carries
   `attestations: true` (an optional field, re-signed by `refresh_card` when
@@ -118,7 +119,7 @@ applied, would have produced.
   - after joining: the joined network's page
     (`GET /api/ui/memberships/{id}/network`) and the Credit page say it,
     beside this machine's own checks of that network.
-  The card carries the flag only: no count of checks or disputes.
+  The card carries the flag only: no count of checks or reports.
 - An entry node that can stamp answers announces `gateway/attestation-v1`.
 - A visitor node that supports the feature asks for a stamp on **every**
   delegated request to a network that offers them, whether or not it holds
@@ -168,8 +169,7 @@ text it received, and strips it from what reaches the client.
   check** (`missing`): the stamp proves the answer existed and what it
   claimed. The visitor's node retries through any entry node of the network
   during that hour; a network whose entry nodes are all away for longer gets
-  failed checks, which its principal can refute only by producing the
-  material in the dispute (6).
+  failed checks, which reach its principal as reports (6).
 - The visitor's node works from a **daily budget of asks per network**, set
   by its operator on the membership's page, plus any stamp the operator picks
   by hand. The load on both sides stays bounded whatever the request volume.
@@ -248,23 +248,36 @@ text it received, and strips it from what reaches the client.
   since one sampled failure can be noise. Each result carries its strength.
 - **Where it shows** and how a failure reaches the operator: section 11.
 
-### 6. Disputes
+### 6. Reports
 
-- A `fail`, `tampered` or `missing` creates a dispute: the stamp, the material
-  (when it came) and the visitor's per-position readings at the failing
-  positions, signed by the visitor node (header `<slug>-answer-dispute/v1`).
-  The visitor sends it to the principal through an entry node
-  (`/v1/gateway/dispute`) and keeps it.
-- The principal re-runs the same check on its own machine or its dedicated
-  verifier, which hold the model as metering already requires, and records:
-  - **upheld**: its run fails too. Shown on the Payments screen with the
-    request's charge; the principal decides whether to refund it (a `refund`
-    row in the payments ledger naming the dispute). With metering on, the
-    principal's re-run also points at the stage responsible, through the
-    receipts' link digests, for the metering ledger;
-  - **refuted**: its run passes. The principal answers with its own signed
-    readings; the visitor keeps both.
-- A dispute never blocks the visitor's requests.
+Revised on 2026-12-29: the operator chose reports over disputes. There is no
+dispute token, no upheld or refuted record and no refund flow; a web of trust
+that rates networks is left for later (Out of scope).
+
+- A `fail`, `tampered` or `missing` outcome (a sampled failure included) is
+  **reported** to the network's principal: the stamp, the visitor's outcome
+  and its detail, the text received and, when it came, the material
+  (`POST /v1/gateway/answer-report`, a signed peer call). The visitor's node
+  sends it once the principal is in sight, again every few minutes until
+  then, within the stamps' 30 days. The principal's refusal is kept and the
+  report is not sent again.
+- The principal keeps a report only for a stamp that opens, that an admin of
+  the network signed (the roster names its key), for the machine that calls
+  and of this network; the material is kept only when it matches the stamp.
+  So a visitor can report only answers it got, once each. Each new report
+  rings the principal's bell (`answer_reported`).
+- On the principal's **Participants** screen the reports are listed with the
+  visitor, the model, what the visitor's check found and, when the
+  principal's own node stamped the answer, **the machines that ran it** and
+  their layers (kept beside the material, never handed to the visitor). "Run
+  again here" runs the same check on the principal's machine, which holds the
+  model as for metering: **confirmed** (it fails here too), **passes here**
+  or **not checkable here**. A confirmed report is the operator's reason to
+  block a machine from the same screen; nothing does it by itself.
+- A report never blocks the visitor's requests, and the visitor is told only
+  that its report was taken or refused.
+- A `missing` report carries no material: the principal can run it only
+  when it stamped the answer and still keeps the material.
 
 ### 7. Prerequisite: a visitor's models stay private
 
@@ -341,7 +354,8 @@ Verification section:
 - the daily ask budget, editable, with the warning about turning it off
   (3);
 - the checks, newest first: time, model, outcome and strength, and the
-  dispute's state (sent, upheld, refuted, unanswered). Opening one shows the
+  report's state (reported to the principal, waiting for it, refused).
+  Opening one shows the
   model digest it ran, the output tokens checked, the time the re-run took
   and, for a failure, each failing position: the token the network sent,
   the token the model gives there and the sent token's probability. Decoy
@@ -356,7 +370,7 @@ the time spent re-running in the last day, so the operator sees what the work
 costs this machine.
 
 **How a misbehaving network is reported.** The node tells the operator and
-sends the dispute; it changes nothing else. Requests to that network keep
+sends the report to the principal (6); it changes nothing else. Requests to that network keep
 running, and leaving it or stopping using it stays the operator's decision.
 
 | Event | What the operator gets |
@@ -364,8 +378,7 @@ running, and leaving it or stopping using it stays the operator's decision.
 | A check turns the network `failing` | A bell notice naming the network and the model, with "Open the check"; an entry in the network's timeline (`network_journal`, kind `verification_failed`); the rose status on the network's page, its row on the Networks screen and the top bar's networks menu |
 | `missing`: the material did not come within an hour | The same, worded as "the network did not answer", apart from a wrong answer |
 | A check turns the network `suspicious` | The amber status and a timeline entry; no bell notice |
-| The principal upholds or refutes a dispute | A bell notice and a timeline entry with the outcome, and for an upheld one whether a refund was given |
-| A dispute stays unanswered for a day | An amber bell notice |
+| A visitor reports a failed check (on the principal) | A bell notice and a timeline entry (`answer_reported`), and the report on the Participants screen |
 | Checks pass | Nothing beyond the counts and the green status: the bell stays quiet |
 
 The notices are network notices (`GET /api/ui/memberships/notices`, new
@@ -398,7 +411,7 @@ budget on the joined network's Verification section save through
 membership's quotas and delegation, and apply at once.
 
 - Turning checking off stops new re-runs; checks already recorded and
-  disputes already sent stay.
+  reports already sent stay.
 - Turning it on starts checking the stamps still inside the retention, so
   recent answers are covered too.
 - A network that turns attestations on after the visitor joined brings a bell
@@ -433,9 +446,9 @@ already leaves visitors out).
    saved live), the Verification section of the joined network's page, the Credit page's
    lines, the My Machine card, the statuses on the Networks screen and the
    networks menu (11).
-5. **Disputes:** the dispute token and route, the principal's re-run, the
-   Payments screen's dispute list and manual refund, the bell notices and
-   timeline entries (11).
+5. **Reports:** the report route, the principal's list on the Participants
+   screen with the machines that ran each answer, its re-run, the bell
+   notice (6, 11).
 6. **More backends:** Metal and ROCm calibration.
 
 ## Decided after revision 2
@@ -448,13 +461,16 @@ already leaves visitors out).
   independent of the answers, and every visitor node asks by default,
   whether or not it can check (3).
 - The admin opts in, and visitors see it before and after joining through
-  the network's signed card; no dispute record is shown (1).
+  the network's signed card; no report is shown (1).
 - Checking is the visitor's opt-in, offered at join in the lobby, never sent
   to the network and changed at any time on the joined network's page
   without rejoining; asking for material stays on by default as cover (11).
 - Results live on each joined network's page, with a line per network on the
   Credit page and a card on My Machine; a misbehaving network is reported by
   notice, timeline and status only, and requests keep running (11).
+- A failed check is a report to the principal, not a dispute: the principal
+  runs it again by hand before banning a worker, nothing is refunded, and a
+  visitor that does not trust the network leaves (6). Decided 2026-12-29.
 
 ## Implementation notes
 
@@ -483,6 +499,11 @@ Decided while building it (plan `2026-12-29-visitor-verification.md`):
   else the sha256 of a file named like the label).
 - Outcomes live on the visitor's `answer_stamps` row; the queued material is
   cleared once an outcome is set.
+- Reports go to the principal only, which owns the network and its bans; the
+  visitor waits for the principal to be in sight rather than leave a report
+  with a secondary admin. The machines that ran an answer are kept on the
+  entry node that stamped it (`answer_material.route`), so the principal
+  names them only for the answers it stamped itself.
 
 ## Open questions
 
@@ -490,6 +511,8 @@ None at the moment.
 
 ## Out of scope
 
-A public record of disputes and a reputation of networks, arbitration outside the network, checks by a
-third party, automatic refunds, plugin engines, tensor-parallel deployments,
+Disputes (a signed claim the principal upholds or refutes), refunds of any
+kind, removing a machine on a report by itself, a public record of reports
+and a reputation of networks (a web of trust is planned apart), arbitration
+outside the network, checks by a third party, plugin engines, tensor-parallel deployments,
 prompt privacy from workers and paying anyone for checks.

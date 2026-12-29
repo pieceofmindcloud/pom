@@ -19,7 +19,8 @@ pub(crate) const SCHEMA: &str = r#"
         rid TEXT PRIMARY KEY,
         visitor TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        material TEXT NOT NULL
+        material TEXT NOT NULL,
+        route TEXT NOT NULL DEFAULT '[]'
     );
     CREATE INDEX IF NOT EXISTS answer_material_created_idx ON answer_material(created_at);
     CREATE TABLE IF NOT EXISTS answer_stamps (
@@ -35,9 +36,29 @@ pub(crate) const SCHEMA: &str = r#"
         detail TEXT,
         checked_at INTEGER,
         decoy INTEGER NOT NULL DEFAULT 0,
-        material TEXT
+        material TEXT,
+        reported_at INTEGER,
+        report_note TEXT
     );
     CREATE INDEX IF NOT EXISTS answer_stamps_network_idx ON answer_stamps(network_id, created_at);
+    CREATE TABLE IF NOT EXISTS answer_reports (
+        rid TEXT PRIMARY KEY,
+        network_id TEXT NOT NULL,
+        visitor TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        model TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        reported_at INTEGER NOT NULL,
+        outcome TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        stamp TEXT NOT NULL,
+        received TEXT NOT NULL,
+        material TEXT,
+        rerun_outcome TEXT,
+        rerun_detail TEXT,
+        rerun_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS answer_reports_network_idx ON answer_reports(network_id, reported_at);
 "#;
 
 /// Received text a visitor keeps per stamp, enough for the binding check.
@@ -85,6 +106,27 @@ pub(crate) struct StampClaims {
     /// the output tokens cannot be matched to what it received (spec 5).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) hidden_reasoning: bool,
+}
+
+/// One machine of the pipeline that ran an answer, kept on the entry node
+/// beside the material and never handed to the visitor (need to know): what
+/// a principal reads when a visitor reports the answer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RouteStep {
+    pub(crate) node_id: String,
+    pub(crate) start_layer: u32,
+    pub(crate) end_layer: u32,
+}
+
+pub(crate) fn route_of(plan: &crate::pipeline::PipelinePlan) -> Vec<RouteStep> {
+    plan.steps
+        .iter()
+        .map(|step| RouteStep {
+            node_id: step.node_id.clone(),
+            start_layer: step.start_layer,
+            end_layer: step.end_layer + 1,
+        })
+        .collect()
 }
 
 /// One boundary of the pipeline as it ran: where a stage ended and the
@@ -291,7 +333,8 @@ pub(crate) async fn mint(
         engine: claims.engine.clone(),
     };
     let token = sign(&claims, &state.authority_signing_key).ok()?;
-    if let Err(error) = store_material(&state.database, &ask.visitor, claims.t, &material) {
+    let route = route_of(plan);
+    if let Err(error) = store_material(&state.database, &ask.visitor, claims.t, &material, &route) {
         tracing::warn!(
             "attestation: the material of {} was not kept: {error:#}",
             claims.rid
@@ -306,14 +349,32 @@ pub(crate) fn store_material(
     visitor: &str,
     created_at: i64,
     material: &Material,
+    route: &[RouteStep],
 ) -> Result<()> {
     let text = serde_json::to_string(material)?;
+    let route = serde_json::to_string(route)?;
     db.with_write("answer material", |c| {
         c.execute(
-            "INSERT OR REPLACE INTO answer_material(rid, visitor, created_at, material) VALUES (?1, ?2, ?3, ?4)",
-            params![material.rid, visitor, created_at, text],
+            "INSERT OR REPLACE INTO answer_material(rid, visitor, created_at, material, route) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![material.rid, visitor, created_at, text, route],
         )?;
         Ok(())
+    })
+}
+
+/// The machines that ran `rid`, when this entry node stamped it and still
+/// keeps its material.
+pub(crate) fn read_route(db: &crate::db::PomDb, rid: &str) -> Result<Option<Vec<RouteStep>>> {
+    db.with_read("answer route read", |c| {
+        let mut stmt = c.prepare("SELECT route FROM answer_material WHERE rid = ?1")?;
+        let mut rows = stmt.query(params![rid])?;
+        match rows.next()? {
+            Some(row) => {
+                let text: String = row.get(0)?;
+                Ok(serde_json::from_str(&text).ok())
+            }
+            None => Ok(None),
+        }
     })
 }
 
@@ -438,7 +499,7 @@ mod tests {
     fn material_is_kept_and_pruned_by_age() {
         let dir = tempfile::tempdir().unwrap();
         let db = crate::db::PomDb::open(dir.path().join("pom.db")).unwrap();
-        store_material(&db, "visitor", 100, &material()).unwrap();
+        store_material(&db, "visitor", 100, &material(), &[]).unwrap();
         let (visitor, read) = read_material(&db, "r1").unwrap().unwrap();
         assert_eq!(visitor, "visitor");
         assert_eq!(read, material());

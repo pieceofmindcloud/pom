@@ -200,6 +200,8 @@ pub(crate) const NOTICE_KINDS: &[&str] = &[
     // that did not hand an answer's material over.
     "verification_failed",
     "verification_missing",
+    // On the principal: a visitor reported a failed check (spec 6).
+    "answer_reported",
 ];
 /// How far back the notices go.
 pub(crate) const NOTICE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;

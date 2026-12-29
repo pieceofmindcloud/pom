@@ -229,6 +229,12 @@ Notable pairs:
   plugin), meeting on the browser's `pom-voice` channel; Hermes profiles as
   assistants without the Jarvis. Supersedes decision 2 of
   `2026-12-07-voice-assistant-design.md`.
+- `2026-12-28-visitor-verification-design.md` - proposed: a visitor holding
+  the same model checks its own answers against the last stage's TOPLOC
+  proof, which the admin entry node attests with every answer (no node ids,
+  material sent always so checks stay invisible); the last stage also proves
+  the prompt pass and accepted speculative rows; a failed check is a dispute
+  the principal re-runs and refunds. Proposed in place of validators.
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

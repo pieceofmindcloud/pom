@@ -810,6 +810,7 @@ fn run(
             is_last,
             tokens,
             input.take(),
+            None,
         ) {
             Ok(out) => out,
             Err(e) => return void(format!("range {first}..{last}: {e}")),
@@ -845,11 +846,16 @@ pub(crate) fn roundtrip(values: &[f32], width: usize, dtype: &str) -> anyhow::Re
 /// its logits (vocabulary-wide), so the chunk stays small.
 const TAIL_CHUNK: usize = 64;
 
+/// The logits of each position of the last range, by absolute position
+/// (visitor verification's re-run, `attestation::rerun`).
+pub(crate) type LogitsSink<'a> = &'a mut dyn FnMut(usize, &[f32]);
+
 /// Cuts `[first, last)` of the model, loads it alone, runs the sequence and
 /// returns the range's output rows and width: the residual it hands on, or for
-/// the last range its post-norm rows.
+/// the last range its post-norm rows. With `logits`, the last range hands
+/// every position's logits to it instead and returns no rows.
 #[allow(clippy::too_many_arguments)]
-fn run_range(
+pub(crate) fn run_range(
     model_path: &str,
     first: u32,
     last: u32,
@@ -858,6 +864,7 @@ fn run_range(
     is_last: bool,
     tokens: &[i32],
     input: Option<(Vec<f32>, usize)>,
+    mut logits: Option<LogitsSink<'_>>,
 ) -> anyhow::Result<(Vec<f32>, usize)> {
     let dir = crate::plan::virtual_slice_dir().join("metering");
     std::fs::create_dir_all(&dir)?;
@@ -909,7 +916,10 @@ fn run_range(
         crate::llm::LlmEngine::load_with_cache(&node.model_path, &engine_cfg, &cache, false)?;
     let width = engine.n_embd;
     let mut batch = engine_cfg.n_batch.max(1) as usize;
-    if is_last {
+    let wants_logits = is_last && logits.is_some();
+    if wants_logits {
+        batch = batch.min(TAIL_CHUNK);
+    } else if is_last {
         if let Err(error) = engine.set_output_embeddings(true) {
             engine.unload();
             return Err(error);
@@ -917,20 +927,26 @@ fn run_range(
         // Every position outputs its logits too: small chunks keep that buffer small.
         batch = batch.min(TAIL_CHUNK);
     }
-    let rows_of = |engine: &crate::llm::LlmEngine, n: usize| -> anyhow::Result<Vec<f32>> {
-        if is_last {
-            engine.output_embeddings(&(0..n as i32).collect::<Vec<_>>())
-        } else {
-            Ok(engine.take_residual(n)?.values)
-        }
-    };
+    let mut rows_of =
+        |engine: &crate::llm::LlmEngine, start: usize, n: usize| -> anyhow::Result<Vec<f32>> {
+            if let Some(sink) = logits.as_mut().filter(|_| is_last) {
+                for j in 0..n {
+                    sink(start + j, engine.logits_ith(j as i32));
+                }
+                Ok(Vec::new())
+            } else if is_last {
+                engine.output_embeddings(&(0..n as i32).collect::<Vec<_>>())
+            } else {
+                Ok(engine.take_residual(n)?.values)
+            }
+        };
     let mut output = Vec::with_capacity(tokens.len() * width);
     let result = (|| -> anyhow::Result<()> {
         match &input {
             None => {
                 for (i, chunk) in tokens.chunks(batch).enumerate() {
                     engine.decode_tokens(chunk, (i * batch) as u32, 0, is_last)?;
-                    output.extend(rows_of(&engine, chunk.len())?);
+                    output.extend(rows_of(&engine, i * batch, chunk.len())?);
                 }
             }
             Some((hidden, in_width)) => {
@@ -950,7 +966,7 @@ fn run_range(
                         Some(ids),
                         None,
                     )?;
-                    output.extend(rows_of(&engine, n)?);
+                    output.extend(rows_of(&engine, start, n)?);
                 }
             }
         }

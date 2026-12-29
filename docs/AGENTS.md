@@ -93,6 +93,10 @@ separately). Layout:
   LAN, run on two local nodes (host network and a Docker bridge): path
   switches with and without the pin, the iroh bind order it found, and the
   dial hints a `--no-pkarr` node drops.
+- `2026-12-29-visitor-verification-calibration.md` - the token test's first
+  calibration (CPU, one small model): honest greedy gaps and sampled
+  z-scores whole, at an f16 and an i4 boundary, against answers drawn hotter
+  than claimed; the CPU tolerances and what was not measured.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.

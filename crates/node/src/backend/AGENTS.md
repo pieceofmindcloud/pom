@@ -553,7 +553,12 @@ boundary.
   scopes for a visitor and `MeterCollect` reads; `routes.rs`
   `POST /v1/gateway/attestation` (the material, only to the visitor the
   stamp names); `visitor.rs` the stamps a visitor keeps (`answer_stamps`,
-  from `delegation::tap_payment`). Contract: `payments.md`, "Answer stamps".
+  from `delegation::tap_payment`); `check.rs` the token test (the engine's
+  sampler chain mirrored, a logit margin and a likelihood z bound from
+  `CALIBRATED`, `cannot` without an entry); `rerun.rs` the teacher-forced
+  re-run through `metering_verify::run_range` (its `LogitsSink` hands the
+  last range's logits) and the `#[ignore]` calibration test. Contract:
+  `payments.md`, "Answer stamps".
 - A visitor's models are its own (visitor verification spec, 7):
   `gateway/state.rs` answers `403 visitor_private` to another node on the
   `webui::VISITOR_PRIVATE` routes (catalog, model metadata, downloads, jobs,

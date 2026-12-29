@@ -69,15 +69,18 @@ wrong. Each is recorded in the spec's "Implementation notes".
 
 ## Phase 3 - calibration
 
-- [ ] 3.1 `crate::attestation::check` - the token test as a pure function
+- [x] 3.1 `crate::attestation::check` - the token test as a pure function
   over logits rows (greedy margin, sampled set membership, log-likelihood
   bound) with the tolerances in `Tolerances`, per backend and mode.
-- [ ] 3.2 The re-run: whole model teacher-forced, logits per output
+- [x] 3.2 The re-run: whole model teacher-forced, logits per output
   position, the boundaries' lossy codecs applied when the plan crossed f8 or
   i4 (`metering_verify::run_range` reused).
-- [ ] 3.3 A calibration test (`#[ignore]`, model path from the environment):
+- [x] 3.3 A calibration test (`#[ignore]`, model path from the environment):
   honest re-runs and substituted answers, printing the margins; the measured
-  numbers become `Tolerances` for CPU and CUDA.
+  numbers become `Tolerances`. CPU done
+  (`docs/reports/2026-12-29-visitor-verification-calibration.md`).
+- [ ] 3.4 CUDA calibration, and a substitution by a second model of the same
+  vocabulary, on a GPU machine.
 
 ## Phase 4 - the visitor's check
 

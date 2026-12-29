@@ -12,9 +12,13 @@
 //! - this file: which networks stamp (`stamps_on`), kept current by the
 //!   metering refresher, and read by the inference server's meters;
 //! - `stamp.rs`: the stamp, the material and their storage;
+//! - `check.rs`: the token test over the visitor's re-run;
+//! - `rerun.rs`: the re-run of a stamped sequence through the local model;
 //! - `routes.rs`: the route that hands the material to its visitor;
 //! - `visitor.rs`: the stamps a visitor keeps and their outcomes.
 
+pub(crate) mod check;
+pub(crate) mod rerun;
 pub(crate) mod routes;
 pub(crate) mod stamp;
 pub(crate) mod visitor;

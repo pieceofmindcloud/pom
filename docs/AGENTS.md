@@ -230,11 +230,12 @@ Notable pairs:
   assistants without the Jarvis. Supersedes decision 2 of
   `2026-12-07-voice-assistant-design.md`.
 - `2026-12-28-visitor-verification-design.md` - proposed: a visitor holding
-  the same model checks its own answers against the last stage's TOPLOC
-  proof, which the admin entry node attests with every answer (no node ids,
-  material sent always so checks stay invisible); the last stage also proves
-  the prompt pass and accepted speculative rows; a failed check is a dispute
-  the principal re-runs and refunds. Proposed in place of validators.
+  the same model re-runs its own answers and checks every output token
+  against the model's distribution under the sampling that ran (a hidden-state
+  proof alone lets a cheap model's tokens pass); each answer carries a signed
+  stamp from the admin entry node, the material is asked for at random later;
+  a failed check is a dispute the principal re-runs, with refunds decided by
+  hand; a visitor's models must stay private. Proposed in place of validators.
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

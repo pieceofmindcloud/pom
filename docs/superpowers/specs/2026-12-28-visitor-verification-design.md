@@ -1,6 +1,8 @@
 # Visitors verify their own answers
 
-Date: 2026-12-28 - Status: draft for iteration
+Date: 2026-12-28 - Status: draft for iteration (revision 2: the check is of
+the tokens, the material is asked for at random, after the operator's
+answers on the open questions)
 
 ## Problem
 
@@ -17,89 +19,102 @@ admin admits them, they work for the admin and they check the workers. They
 also show visitors' prompts to more strangers.
 
 A visitor that holds the same model can check its own answers. It already
-runs POM, so it has the engine, the re-execution job
-(`backend/metering_verify.rs`) and the TOPLOC code (`metering-core`). What it
-lacks is the material: the exact token sequence the pipeline ran, the
-pipeline's boundaries and wire formats, and a proof of the model's output that
-the network stands behind.
+runs POM, so it has the engine and the re-execution code
+(`backend/metering_verify.rs`). What it lacks is the exact token sequence the
+network ran, the sampling the network applied and the pipeline's lossy
+boundaries, with the network bound to them.
+
+### Why a proof of hidden states is not enough
+
+The first revision checked the last stage's TOPLOC proof. A TOPLOC proof shows
+that hidden states belong to a model **for a given token sequence**; it does
+not show that the tokens came from that model. A network could generate the
+answer with a cheap model, then run one teacher-forced pass of the real model
+over those tokens and hand a proof that passes. That pass costs a prefill,
+far less than generating. The check must therefore be of the **tokens**: each
+output token must be what the real model, under the sampling the network
+applied, would have produced.
 
 ## Decisions taken
 
-- A visitor verifies **its own requests only**, on its own machine, with its
-  own copy of the model. No prompt goes anywhere it did not already go.
-- What it checks is the **last stage's TOPLOC proof** of the model's output
-  (post-norm rows, llama.cpp's embeddings output, `inference.md` 10.1). That
-  output depends on every layer before it, so one proof covers the whole
-  model end to end whatever the split across workers, which is the setting
-  the TOPLOC paper was written for.
-- The network's **admin entry node signs an attestation** of each answer.
-  The admin is the visitor's counterparty, so its signature is what makes a
-  failed check evidence; the workers stay unnamed (need to know).
-- Verification must be **undetectable**: a network cannot learn which
-  answers a visitor checks, nor whether a visitor is able to check at all.
-- A failed check becomes a **dispute** anyone holding the model can
-  re-run. The principal answers it with a refund or with its own readings.
+- A visitor checks **its own requests only**, on its own machine, with its own
+  copy of the model. Nothing it checks leaves its machine; a third party may
+  not check for it.
+- The check is **token consistency**: the visitor re-runs prompt and answer
+  through the model, teacher-forced, and checks every output token against
+  the distribution the model gives at that position, under the effective
+  sampling parameters. Greedy decoding is checked exactly (with a tolerance
+  for near ties); sampled decoding statistically.
+- **Every answer carries a small signed stamp** from the admin entry node,
+  binding the network at answer time to the model, the token sequence and the
+  sampling. The full material is **asked for at random, later**: the network
+  learns which answers are checked only after the tokens are fixed, too late
+  to change anything, and must answer for any answer within the retention.
+- A failed check is a **dispute**: the principal re-runs it and records the
+  outcome. **There is no automatic refund**: the principal decides any refund
+  by hand on the Payments screen.
+- **Nothing about attestations goes to the public directory**: no flag on the
+  network card, no dispute record. A member learns whether its network offers
+  them from the joined network's view.
 - llama.cpp only, as long as plugin engines are not re-executed
   (`metering.verify_plugin_engines` off).
 
 ## Goals
 
 - A network that substitutes the model, its quantization or its layers is
-  caught on any request a verifying visitor sent, and cannot tell which
-  ones to serve honestly.
-- An honest network is never reported: the check uses calibrated limits for
-  the visitor's own backend.
-- A failed check produces evidence a third party can confirm without trusting
-  the visitor.
-- No cost on the hot path beyond what metering already pays, and nothing at
-  all for a network or visitor that does not take part.
-- The record of passed and failed checks can later feed a network's public
-  reputation (the plan's phase 4), without this spec deciding how.
+  caught on any answer a visitor checks, and cannot tell in time which answers
+  those are.
+- An honest network is never reported: tolerances are calibrated per backend
+  and per sampling mode.
+- A failed check is evidence a re-run can confirm without trusting the
+  visitor.
+- Nothing on the hot path beyond a hash and a signature per answer, and
+  nothing at all for a network or visitor that does not take part.
 
 ## Non-goals
 
-- Checking work the visitor did not request.
-- Proving the sampling: the check proves the hidden states the model
-  computed for the tokens that came out, not that the tokens were drawn from
-  them with the requested temperature, top-p or seed.
-- Plugin engines (Strata), tensor-parallel deployments and models a visitor
+- Checking work the visitor did not request, or letting another party check
+  for it.
+- A public reputation of networks, and arbitration outside the network.
+- Plugin engines (Strata), tensor-parallel deployments and models the visitor
   does not hold whole.
 - Prompt privacy from the network's workers (validators phases B and C).
-- A public reputation system, and arbitration by a party outside the
-  network (later work; the formats here are meant to serve it).
 
 ## Threat model
 
 | Threat | Who | Covered by |
 |---|---|---|
-| Serving another model, a coarser quantization or skipped layers under the advertised name | the network | the visitor's re-execution against the last stage's proof (3, 5) |
-| Answering honestly only the requests that will be checked | the network | material sent with every answer, verification never visible (4) |
-| Handing the visitor a proof that is not the one the pipeline computed | the network | the proof is bound by the admin's signature; a proof of other work fails the re-execution |
-| Claiming a failure to get a refund | a visitor | a dispute carries everything needed to re-run it; the principal re-runs and answers with its readings (7) |
-| Replaying an attestation into another network or request | anyone | network, entry node, visitor node, request id and token digest in the signed claims |
-| Learning the network's topology from the attestation | a visitor | node ids are left out; only cut points and wire formats are given (2) |
+| Serving another model, a coarser quantization or skipped layers under the advertised name | the network | the token check against the visitor's own re-run (5) |
+| Generating with a cheap model and proving the real one on the same tokens | the network | the check is of the tokens, not of a proof (Problem) |
+| Answering honestly only the requests that will be checked | the network | the stamp fixes the claim at answer time; the material is asked for later and at random (3) |
+| Knowing in advance which visitors can check | the network | a visitor's model inventory reaches no other node (prerequisite, 7) |
+| Handing material that does not match what was answered | the network | the material must match the stamp's digests and decode to the text received (5) |
+| Refusing or losing the material | the network | a stamp without material within the retention is a failed check (3) |
+| Claiming a failure to get a refund | a visitor | the principal re-runs the dispute and keeps its own readings (6); refunds are the principal's decision |
+| Replaying a stamp into another network or request | anyone | network, entry node, visitor node and request id in the signed claims |
 
 ## Design
 
 ### 1. Who takes part
 
-- A network offers attestations when its principal turns on
-  `NetworkSettings.metering.visitor_attestations` (default off). It needs
-  metering on, since the last stage keeps proofs only for metered work, and
-  is announced on the network's card (`attestations: true`, optional) so the
-  directory and the Networks screen can show it.
-- An entry node that can sign attestations announces
-  `gateway/attestation-v1`.
-- A visitor node that supports the feature asks for an attestation on
-  **every** delegated request to a network that offers them, whether or not
-  it holds the model and whether or not it will verify that request. This is
-  what keeps verification invisible (4).
+- A network offers it when its principal turns on
+  `NetworkSettings.metering.visitor_attestations` (default off; it does not
+  need metering itself, it sits in that block because it shares its
+  retention). The joined network's view
+  (`GET /api/ui/memberships/{id}/network`) tells a member it is on. Nothing
+  goes on the network card or to the directory.
+- An entry node that can stamp answers announces `gateway/attestation-v1`.
+- A visitor node that supports the feature asks for a stamp on **every**
+  delegated request to a network that offers them, whether or not it holds
+  the model.
 
-### 2. The attestation
+### 2. The stamp
 
-A compact token signed with the entry node's key (`metering_core::token::sign`,
-header `<slug>-answer-attestation/v1`), so it cannot pass for a receipt, a
-bundle or a statement. Claims:
+A compact token signed with the entry node's key
+(`metering_core::token::sign`, header `<slug>-answer-stamp/v1`), so it cannot
+pass for a receipt, a bundle or a statement. It rides on `x_pom.stamp` of the
+answer's last event (blocking: the body's `x_pom`), a few hundred bytes.
+Claims:
 
 | Field | Meaning |
 |---|---|
@@ -108,178 +123,190 @@ bundle or a statement. Claims:
 | `visitor` | the visitor node the answer is for (its transport key) |
 | `rid` | request id, the one the audit and the payment use |
 | `t` | time the generation ended |
-| `model` | the model's label and the digest of the whole GGUF the pipeline's slices come from (`pom_id`, `webui::model_hash_cache`) |
-| `engine` | `llama.cpp` and the engine build the last stage reported |
-| `stages` | the ordered list of `{end_layer, wire_in, wire_out}`: the cut points and the hidden-state format of each boundary, with no node id |
-| `cached` | prompt positions reused from the prefix cache, not computed in this request |
-| `tokens` | SHA-256 of the full token sequence (prompt then output, `receipt::tokens_digest`) |
-| `proofs` | Merkle root over the last stage's chunk proofs for this request, the same tree as the receipt's `summ` |
-| `params` | the TOPLOC parameters' version (`toploc::Params` chunk, k) |
+| `model` | the model's label and the digest of the whole GGUF the pipeline's slices come from (`pom_id`) |
+| `engine` | `llama.cpp` and the build the head reported |
+| `tokens` | SHA-256 of the token ids, prompt then output (`receipt::tokens_digest`) |
+| `sampling` | SHA-256 of the effective sampling parameters (4) |
+| `stages` | SHA-256 of the pipeline description (4) |
 | `charged_micro` | what the request was charged, when the network charges |
 
-The **material** travels beside the token and is checked against it: the
-token ids (prompt and output) and the chunk proofs with their positions.
-About 4 bytes per token plus about 10 bytes per proved token.
+The visitor's node reads the stamp the way `delegation::tap_payment` reads the
+payment, keeps it in `pom.db` (`answer_stamps`, for the retention) with the
+text it received, and strips it from what reaches the client.
 
-### 3. What the last stage proves
+### 3. The material, asked for at random
 
-Today the last stage proves the post-norm rows of plain decode steps, in full
-32-position chunks only (`backend/metering.rs`): a short answer leaves its
-receipt unproved, speculative steps are not proved, and the prompt pass keeps
-no proof. For visitor verification it must also prove:
+- When the visitor decides to check an answer, its node asks an entry node of
+  that network for the material: `POST /v1/gateway/attestation {rid}`, a
+  signed peer call. It may ask at any time within the retention, so the
+  network cannot tie the question to the answer's moment.
+- The entry node keeps, for every stamped answer, the material for the
+  metering retention (`retain_cycles` closed cycles beside the current one;
+  with metering off, the same count of 7-day periods). A secondary entry node
+  that did not stamp the answer asks the admins' shared database, where every
+  entry node writes it.
+- The material: the token ids (prompt and output), the effective sampling
+  parameters, the pipeline description, the cached prefix length.
+- **An entry node that does not answer within a deadline, or answers that the
+  request is unknown, while the stamp is inside the retention, fails the
+  check** (`missing`): the stamp proves the answer existed and what it
+  claimed.
+- The visitor's node asks for a share of its stamps at random, the rate set
+  per membership, plus any stamp the operator picks. It also asks for some
+  answers it will not check (it does not hold the model, or chose not to):
+  those asks are what keep a network from learning that only certain visitors
+  ever ask.
 
-- **The prompt's computed positions.** The post-norm rows of the prefill
-  (positions after `cached`), in 32-position chunks. A request with a prompt
-  of 32 computed positions or more is then always checkable, even with a
-  one-token answer.
-- **The accepted rows of speculative steps.** An accepted position is part of
-  the final sequence and is reproducible by teacher forcing; only the
-  rejected rows are not. With MTP or lookup on, most decode positions come
-  from such steps, so leaving them out would leave most answers unproved.
-- **A trailing partial chunk**, under limits calibrated for short chunks (6).
-  The live run of 2026-11-14 saw honest one- and two-row chunks at a mean of
-  3.06-3.10, over the full-chunk limit of 3.0.
+### 4. What the material describes
 
-The same proofs serve the metering ledger, which gains coverage of the last
-stage's prompt pass and of speculative work it pays today on receipts alone.
-
-### 4. Getting the material without revealing interest
-
-- The entry node puts the attestation and its material in `x_pom.attestation`
-  of the answer's last event (blocking: the body's `x_pom`), beside
-  `x_pom.payment`.
-- The visitor's node reads it the way `delegation::tap_payment` reads the
-  payment, stores it in `pom.db` (`answer_attestations`, bounded by the
-  metering retention in cycles) and **strips it** from what reaches the
-  visitor's client.
-- When the material is over a size cap (256 KiB), the answer carries the
-  attestation alone and the visitor's node fetches the material from the
-  entry node (`/v1/gateway/attestation/:rid`). It does so for **every**
-  answer over the cap, verified or not, so the fetch reveals nothing.
-- The entry node keeps the material for the metering retention, for the
-  fetch and for disputes.
-- A visitor's announce and its answers to the network carry nothing about
-  the models it holds (open question 1).
+- **Sampling:** everything the sampler applied, as the head ran it:
+  temperature, top-k, top-p, min-p, repetition, presence and frequency
+  penalties, DRY, the seed, the grammar or tool-call constraint, the logit
+  bias. The deployment's defaults merged with the request's values, so the
+  visitor checks what ran, not what it asked; a value it did not ask for that
+  changes the distribution is shown to the operator.
+- **Pipeline:** the ordered `{end_layer, wire_in, wire_out}` of each
+  boundary, with no node id, so a lossy pipeline (f8, i4) can be reproduced
+  as it ran.
+- **Speculation:** whether draft tokens were verified (MTP, lookup). Accepted
+  draft tokens are the target model's own choices (exactly, under greedy), so
+  the check applies to them unchanged.
 
 ### 5. The visitor's check
 
-- **When:** the visitor picks a rate per membership (none, a share of
-  requests, every request), and can check any stored answer on demand. Checks
-  run as a background job when the machine is idle, never in the request's
-  path.
-- **What it needs:** the whole model with the attestation's digest in its
-  catalog. Without it the answer is kept as "cannot check here".
-- **How:** the existing re-execution job runs locally: a teacher-forced pass
-  of the token sequence through the attestation's stages in order, encoding
-  and decoding each boundary with its wire format (`wire::decode(wire::encode
-  ..)`), so a lossy pipeline is reproduced as it ran. It reads the post-norm
-  rows at the proved positions, checks each chunk's proof against the
-  attestation's Merkle root, then runs the TOPLOC check with the limits for
-  the visitor's own backend (6).
-- **Outcomes:** `pass`, `fail` (a chunk outside the limits, a proof that is
-  not under the signed root, material that does not match the token digest),
-  `unprovable` (nothing proved: no chunk met the conditions of 3), `cannot`
-  (the model is not here, or the backend has no calibrated limits).
+- **When:** as a background job while the machine is idle, never in the
+  request's path.
+- **What it needs:** the whole model with the stamp's digest in its catalog,
+  and calibrated tolerances for its backend and the answer's sampling mode.
+  Without them the answer is kept as `cannot`.
+- **Binding:** the material must match the stamp's three digests, the output
+  token ids must decode to exactly the text it received (content, reasoning
+  and tool calls as rendered), and the prompt token ids must equal its own
+  rendering of its request with the model's template (the same POM code). A
+  mismatch fails the check (`tampered`).
+- **Re-run:** one teacher-forced pass of the token sequence through the
+  pipeline's ranges in order, encoding and decoding each boundary with its
+  wire format (`wire::decode(wire::encode ..)`, as metering's re-execution
+  does), reading the logits at every output position.
+- **The token test:** at each output position, the sampler chain is rebuilt
+  from the effective parameters over the visitor's logits:
+  - greedy (temperature 0): the emitted token must be the top one, or within
+    a calibrated margin of it (near ties flip across hardware and lossy
+    links);
+  - sampled: the emitted token must lie in the set the sampler could draw
+    from (top-k, top-p, min-p, the grammar), with a calibrated margin; and
+    over the whole answer, the emitted tokens' log-likelihood under the
+    visitor's distribution must stay within calibrated bounds of what honest
+    sampling gives.
+- **Outcomes:** `pass`, `fail` (tokens outside the tolerances), `tampered`,
+  `missing` (3), `cannot`.
 - **Where it shows:** the membership's page and the Credit page: checks run,
   passed and failed per network, and each failure with its dispute.
 
-### 6. Limits per backend
+### 6. Disputes
 
-The limits in `toploc::Params::for_engine("llama.cpp")` were calibrated on
-CUDA and CPU (mean <= 3.0, median <= 2.5, exponent mismatches <= 12). A
-visitor's machine may be a Mac (Metal) or an AMD GPU (ROCm). Before such a
-backend may fail anyone:
+- A `fail`, `tampered` or `missing` creates a dispute: the stamp, the material
+  (when it came) and the visitor's per-position readings at the failing
+  positions, signed by the visitor node (header `<slug>-answer-dispute/v1`).
+  The visitor sends it to the principal through an entry node
+  (`/v1/gateway/dispute`) and keeps it.
+- The principal re-runs the same check on its own machine or its dedicated
+  verifier, which hold the model as metering already requires, and records:
+  - **upheld**: its run fails too. Shown on the Payments screen with the
+    request's charge; the principal decides whether to refund it (a `refund`
+    row in the payments ledger naming the dispute). With metering on, the
+    principal's re-run also points at the stage responsible, through the
+    receipts' link digests, for the metering ledger;
+  - **refuted**: its run passes. The principal answers with its own signed
+    readings; the visitor keeps both.
+- A dispute never blocks the visitor's requests.
 
-- a calibration run per backend (honest repeats against skipped layers, as
-  `rpc.calibrate` does), whose limits ship in `metering-core` keyed by engine
-  and backend;
-- a backend without calibrated limits gets `cannot` and never `fail`;
-- short-chunk limits (3) are calibrated in the same runs.
+### 7. Prerequisite: a visitor's models stay private
 
-### 7. Disputes and refunds
+A network that knows which visitors hold its models can answer them honestly
+and cheat the others. Today an admin's cluster catalog
+(`webui/cluster.rs`, `cluster_models`) asks every peer it sees for
+`/api/ui/models`, and a visitor does not refuse that route
+(`webui::VISITOR_REFUSES` covers loading and receiving models only). Before
+phase 2, a visitor answers no catalog, model metadata or download route to any
+other node, with a route test (`gateway::testkit`) per route; its announce
+already carries no inventory.
 
-- A `fail` creates a dispute: the attestation, its material and the
-  visitor's readings of the failing chunks, signed by the visitor node
-  (header `<slug>-answer-dispute/v1`). The visitor sends it to the network's
-  principal through an entry node (`/v1/gateway/dispute`) and keeps it.
-- The principal re-runs the same check from the dispute, on its own machine
-  or its dedicated verifier, which hold the model as metering already
-  requires:
-  - its run fails too: the dispute is **upheld**, the request's charge is
-    credited back to the visitor's account (`payments` ledger, a `refund`
-    row naming the dispute), and the failure feeds the metering ledger
-    against the stage that produced the last stage's input chain;
-  - its run passes: the dispute is **refuted** with the principal's
-    readings, signed; the visitor keeps both for whoever judges later.
-- Automatic refund on upheld disputes is the default; the principal may turn
-  it into a manual decision on the Payments screen.
-- A dispute never blocks the visitor: its requests keep running while the
-  principal answers.
+### 8. Calibration
 
-### 8. Costs
+The tolerances need their own runs, per engine, per backend (CUDA, CPU,
+Metal, ROCm) and per wire format:
 
-- **Hot path:** the last stage already computes post-norm rows and proofs
-  under metering; adding the prompt rows and the accepted speculative rows is
-  one TOPLOC chunk proof per 32 positions. The entry node hashes the token
-  sequence and signs one token per answer.
-- **Bandwidth:** about 14 bytes per token on the answer, inside the size cap.
-- **Visitor:** one teacher-forced pass of the conversation per checked answer,
-  off the request's path; a CPU is enough for the models the calibration
-  covered, slower but sufficient.
-- **Storage:** attestations and material for the metering retention, on the
-  entry node and on the visitor.
+- honest answers re-run on other hardware: how often greedy tokens fall
+  inside the margin of the top one, and the spread of sampled answers'
+  log-likelihood;
+- dishonest answers: the same prompts generated by a smaller model of the same
+  family, a coarser quantization, skipped layers, and the real model with
+  other sampling than claimed.
 
-### 9. What a check does not prove
+A backend or sampling mode without calibrated tolerances gets `cannot`, never
+`fail`. The run records which substitutions each mode catches: greedy is
+expected to catch all of them, sampled decoding only with enough output
+tokens.
 
-- The sampling (non-goals). A network could draw tokens with another
-  temperature than the one asked; the hidden states would still verify.
-- The cached prefix of this request: those positions were computed, and
-  attested, in an earlier request. The check covers them through that earlier
-  answer's attestation and through the later positions, which depend on them.
-- Which machines did the work: the visitor learns cut points and formats,
-  never node ids.
+### 9. Costs
+
+- **Hot path:** the entry node hashes the token ids, the sampling and the
+  pipeline and signs one token per answer. No new proof, no change on the
+  workers.
+- **Storage:** the material of every stamped answer for the retention, on the
+  entry nodes (about 4 bytes per token plus a few hundred bytes); the stamps
+  and received text on the visitor.
+- **Visitor:** one teacher-forced pass per checked answer, off the request's
+  path; a CPU is enough for the models the metering calibration covered.
+
+### 10. What a check does not prove
+
+- Which machines did the work, or how it was split: the visitor learns cut
+  points and formats, never node ids.
+- That a sampled answer used the claimed seed: sampled checks are
+  statistical, so a short sampled answer may pass with a substitute model. The
+  calibration says how many tokens a mode needs.
+- The cached prefix of this request: it was computed in an earlier request,
+  checked through that request's own stamp, and the later positions depend on
+  it.
 
 ## Compatibility
 
-Additive only: an optional setting in `NetworkSettings.metering`, an optional
-field on the network card, a capability (`gateway/attestation-v1`), an
-optional `x_pom.attestation` field, new routes, new tables on both sides and
-new proofs on the last stage. An entry node that does not offer attestations
-answers as today; a visitor that does not ask ignores the field. The last
-stage's new proofs are optional chunks in the same Merkle tree; a ledger that
-does not know them reads the receipt as before.
+Additive only: an optional setting in `NetworkSettings.metering`, a
+capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, new
+routes and new tables on both sides. An entry node that does not stamp answers
+as today; a visitor that does not ask ignores the field. Closing the catalog
+routes to other nodes on a visitor (7) changes what an admin's cluster catalog
+shows: visitors' models leave it, which no screen relies on (the deploy survey
+already leaves visitors out).
 
 ## Phases
 
-1. **Proofs:** the last stage proves the prompt's computed positions and the
-   accepted speculative rows; the calibration of short chunks.
-2. **Attestations:** the setting, the capability, the signed token and its
-   material on every answer, the fetch over the cap, storage on both sides.
-3. **The visitor's check:** the local job, the rate per membership, results on
-   the membership and Credit pages.
-4. **Disputes:** the dispute token and route, the principal's re-run, the
-   refund and the refutation.
-5. **Backends:** calibration runs for Metal and ROCm, limits keyed by backend.
+1. **Privacy of the visitor's models** (7), with route tests.
+2. **Stamps:** the setting, the capability, the signed stamp on every answer,
+   the material kept by entry nodes and in the shared database, the
+   attestation route, storage on the visitor.
+3. **Calibration** of the token test (8), CUDA and CPU first.
+4. **The visitor's check:** the local job, the random asks per membership,
+   results on the membership and Credit pages.
+5. **Disputes:** the dispute token and route, the principal's re-run, the
+   Payments screen's dispute list and manual refund.
+6. **More backends:** Metal and ROCm calibration.
 
 ## Open questions
 
-1. Can a network's admins learn which models a visitor holds today (its
-   announce, a catalog read, the deploy survey)? If so, that leak must close
-   before phase 2, or a network serves honestly only to visitors able to
-   check.
-2. Size cap: 256 KiB inline, or always fetch the material?
-3. Should a network that offers attestations be marked in the directory as
-   such, and should the directory show its upheld disputes? That is the
-   reputation question of the plan's phase 4.
-4. Refunds: the request's charge only, or a multiple of it to make
-   substitution a loss for the network, as the metering penalty factor does
-   for workers?
-5. A visitor that does not hold the model could hand its stored attestations
-   to a party that does (PoM Cloud, an auditor). Is that allowed by default,
-   given the material contains the visitor's tokens?
+1. The random ask rate: a fixed share per membership, or a budget of checks
+   per day the node spreads at random?
+2. Reasoning the network does not return to the visitor (a model that thinks
+   and the route that hides it): the output tokens then cannot be bound to
+   the text received. Refuse to stamp such answers, or stamp them as
+   `cannot`?
+3. The deadline an entry node has to answer an ask before the check is
+   `missing`, given a principal that may be away for hours.
 
 ## Out of scope
 
-Proving the sampling, plugin engines, tensor-parallel deployments, prompt
-privacy from workers, arbitration by a party outside the network, a public
-reputation system, and paying anyone for checks.
+A public reputation of networks, arbitration outside the network, checks by a
+third party, automatic refunds, plugin engines, tensor-parallel deployments,
+prompt privacy from workers and paying anyone for checks.

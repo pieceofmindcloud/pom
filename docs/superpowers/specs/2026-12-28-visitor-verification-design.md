@@ -241,8 +241,9 @@ text it received, and strips it from what reaches the client.
     sampling gives.
 - **Outcomes:** `pass`, `fail` (tokens outside the tolerances), `tampered`,
   `missing` (3), `cannot`.
-- **Where it shows:** the membership's page and the Credit page: checks run,
-  passed and failed per network, and each failure with its dispute.
+- **Strength:** a greedy result is `certain`; a sampled one is `likely`,
+  since one sampled failure can be noise. Each result carries its strength.
+- **Where it shows** and how a failure reaches the operator: section 11.
 
 ### 6. Disputes
 
@@ -312,6 +313,59 @@ tokens.
   checked through that request's own stamp, and the later positions depend on
   it.
 
+### 11. What the visitor sees
+
+The visitor's node keeps every stamp, ask and check in `pom.db`
+(`answer_stamps`, `answer_checks`) for the retention, and shows them where
+the operator already looks at a network.
+
+**On each joined network's page** (`routes/JoinedNetwork.tsx`), a
+Verification section:
+
+- the network's status, with the date of the last check:
+  - `verified`: the recent checks passed;
+  - `not checked yet`: no check has run;
+  - `cannot check here`: this machine lacks the model or calibrated
+    tolerances for its backend;
+  - `failing` (rose): a greedy failure, a `tampered` or `missing` result, or
+    sampled failures past the calibrated threshold within the window;
+  - `suspicious` (amber): sampled failures under that threshold;
+- counts: answers stamped, asks made (checked and decoy), checks run, and
+  each outcome;
+- the daily ask budget, editable, with the warning about turning it off
+  (3);
+- the checks, newest first: time, model, outcome and strength, and the
+  dispute's state (sent, upheld, refuted, unanswered). Opening one shows the
+  model digest it ran, the output tokens checked, the time the re-run took
+  and, for a failure, each failing position: the token the network sent,
+  the token the model gives there and the sent token's probability. Decoy
+  asks are listed as "asked, not checked", so the operator sees the budget
+  at work; no other node sees any of this.
+
+**On the Credit page**, one line per network: its status, the last check and
+the passed and failed counts, linking to that section.
+
+**On My Machine**, a Verification card: the checks queued and running, and
+the time spent re-running in the last day, so the operator sees what the work
+costs this machine.
+
+**How a misbehaving network is reported.** The node tells the operator and
+sends the dispute; it changes nothing else. Requests to that network keep
+running, and leaving it or stopping using it stays the operator's decision.
+
+| Event | What the operator gets |
+|---|---|
+| A check turns the network `failing` | A bell notice naming the network and the model, with "Open the check"; an entry in the network's timeline (`network_journal`, kind `verification_failed`); the rose status on the network's page, its row on the Networks screen and the top bar's networks menu |
+| `missing`: the material did not come within an hour | The same, worded as "the network did not answer", apart from a wrong answer |
+| A check turns the network `suspicious` | The amber status and a timeline entry; no bell notice |
+| The principal upholds or refutes a dispute | A bell notice and a timeline entry with the outcome, and for an upheld one whether a refund was given |
+| A dispute stays unanswered for a day | An amber bell notice |
+| Checks pass | Nothing beyond the counts and the green status: the bell stays quiet |
+
+The notices are network notices (`GET /api/ui/memberships/notices`, new
+kinds in `NOTICE_KINDS`), so they reach the bell like a network's other
+notices and are dismissed the same way.
+
 ## Compatibility
 
 Additive only: an optional setting in `NetworkSettings.metering`, an
@@ -334,9 +388,12 @@ already leaves visitors out).
    attestation route, storage on the visitor.
 3. **Calibration** of the token test (8), CUDA and CPU first.
 4. **The visitor's check:** the local job, the random asks per membership,
-   results on the membership and Credit pages.
+   the Verification section of the joined network's page, the Credit page's
+   lines, the My Machine card, the statuses on the Networks screen and the
+   networks menu (11).
 5. **Disputes:** the dispute token and route, the principal's re-run, the
-   Payments screen's dispute list and manual refund.
+   Payments screen's dispute list and manual refund, the bell notices and
+   timeline entries (11).
 6. **More backends:** Metal and ROCm calibration.
 
 ## Decided after revision 2
@@ -350,6 +407,9 @@ already leaves visitors out).
   whether or not it can check (3).
 - The admin opts in, and visitors see it before and after joining through
   the network's signed card; no dispute record is shown (1).
+- Results live on each joined network's page, with a line per network on the
+  Credit page and a card on My Machine; a misbehaving network is reported by
+  notice, timeline and status only, and requests keep running (11).
 
 ## Open questions
 

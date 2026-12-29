@@ -171,12 +171,27 @@ text it received, and strips it from what reaches the client.
   failed checks, which its principal can refute only by producing the
   material in the dispute (6).
 - The visitor's node works from a **daily budget of asks per network**, set
-  by its operator on the membership's page, and spreads them at random times
-  over the stamps it holds, plus any stamp the operator picks. Part of the
-  budget goes to answers it will not check (it does not hold the model, or
-  chose not to): those asks are what keep a network from learning that only
-  certain visitors ever ask. The load on both sides stays bounded whatever
-  the request volume.
+  by its operator on the membership's page, plus any stamp the operator picks
+  by hand. The load on both sides stays bounded whatever the request volume.
+  Three rules keep the asks from telling a network anything it could act on:
+  - **Which answer: uniform over the retention.** Each ask picks a stamp
+    uniformly among every stamp of that network still inside the retention,
+    not mostly recent ones; otherwise a network could serve honestly at
+    first and cheat once an answer has aged out of the likely picks.
+  - **When: independent of the answer.** Asks are spread at random
+    intervals over the day (exponentially distributed gaps around the
+    budget's rate), with no link to when an answer arrived; a stamp picked
+    by hand waits a random delay before its ask goes out.
+  - **Who: every visitor asks.** The budget defaults to a non-zero value
+    (`DEFAULT_ASKS_PER_DAY`, to be set by the calibration of the load) on
+    every visitor node of a network that offers attestations, whether or
+    not it holds the model or will ever check. Asks for answers it does not
+    check are made like the others and their material is dropped. Were the
+    default zero, only operators who hold the model and care would ask,
+    which marks exactly the visitors able to check. The operator may lower
+    the budget, raise it or turn it off; the membership's page says that
+    turning it off leaves this machine's answers unchecked and its asks
+    missing from the cover the other visitors give each other.
 
 ### 4. What the material describes
 
@@ -330,6 +345,9 @@ already leaves visitors out).
 - An answer with hidden reasoning is stamped and checked as `cannot` (5).
 - An entry node has one hour to produce the material before the check is
   `missing` (3).
+- Asks pick a stamp uniformly over the retention, go out at random times
+  independent of the answers, and every visitor node asks by default,
+  whether or not it can check (3).
 - The admin opts in, and visitors see it before and after joining through
   the network's signed card; no dispute record is shown (1).
 

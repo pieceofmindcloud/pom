@@ -93,10 +93,11 @@ separately). Layout:
   LAN, run on two local nodes (host network and a Docker bridge): path
   switches with and without the pin, the iroh bind order it found, and the
   dial hints a `--no-pkarr` node drops.
-- `2026-12-29-visitor-verification-calibration.md` - the token test's first
-  calibration (CPU, one small model): honest greedy gaps and sampled
-  z-scores whole, at an f16 and an i4 boundary, against answers drawn hotter
-  than claimed; the CPU tolerances and what was not measured.
+- `2026-12-29-visitor-verification-calibration.md` - the token test's
+  calibration (CPU, then CUDA on one GPU, one small model): honest greedy
+  gaps and sampled z-scores whole, at an f16 and an i4 boundary, against
+  answers drawn hotter than claimed; the tolerances per backend, why CUDA
+  greedy across a lossy wire has none, and what was not measured.
 - `2026-12-10-first-outside-pull-requests.md` - the review of the first
   outside pull requests (engine routes, model packages, an ARM fix): the
   operator's questions, the security findings and the decisions.
@@ -243,7 +244,8 @@ Notable pairs:
   stay private; the admin opts in and the network's signed card shows it to
   visitors before and after joining. Proposed in place of validators. Its
   plan: `plans/2026-12-29-visitor-verification.md` (phases 1, 2, 4 and 5
-  done; the CUDA calibration and the Metal and ROCm backends open).
+  done, CPU and CUDA calibrated; a substitution run and the Metal and ROCm
+  measurements open).
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

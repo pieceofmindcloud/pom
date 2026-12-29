@@ -181,7 +181,9 @@ when the card has `attestations`; changed live on the network's page through
   (`loads` of its own id is 0). The model is found in the local catalog by
   the stamp's identity (a `pom:` id, else the sha256 of the file named like
   the label); without it, an unsupported sampler (DRY, logit bias), a backend
-  with no `CALIBRATED` entry or a plugin engine the outcome is `cannot`. The
+  with no `CALIBRATED` entry (today CPU has every mode, CUDA all but a
+  greedy answer whose pipeline crossed an f8 or i4 wire) or a plugin engine
+  the outcome is `cannot`. The
   re-run is `attestation::rerun` (teacher forced, the stages' wire formats),
   then the received visible text must be contained in the detokenized output
   (whitespace removed; up to 16 characters may be missing only at the end,

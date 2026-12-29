@@ -52,6 +52,14 @@ pub(crate) struct Tolerances {
 /// boost lossless and 0.66 across i4, with |z| at most 2.2 lossless and 4.4
 /// across i4; answers drawn hotter than claimed missed by 7 logits or more
 /// with z below -10. Each margin is several times the honest worst.
+///
+/// CUDA, 2026-12-29 (same report, an RTX 3060, the same model and prompts):
+/// honest greedy re-runs fell at most 0.22 logits below the best token
+/// lossless, but one fell 5.95 below it across an i4 boundary, so greedy
+/// across a lossy wire has no CUDA entry (a margin that wide would pass a
+/// substituted model); honest sampled tokens needed at most 0.10 lossless and
+/// 0.35 across i4, with |z| at most 2.8; answers drawn hotter missed by 12
+/// logits or more with z below -61.
 const CALIBRATED: &[(Backend, bool, bool, Tolerances)] = &[
     (
         Backend::Cpu,
@@ -85,6 +93,36 @@ const CALIBRATED: &[(Backend, bool, bool, Tolerances)] = &[
     ),
     (
         Backend::Cpu,
+        false,
+        true,
+        Tolerances {
+            logit_margin: 1.5,
+            z_max: 6.0,
+            min_sampled: 32,
+        },
+    ),
+    (
+        Backend::Cuda,
+        true,
+        false,
+        Tolerances {
+            logit_margin: 0.5,
+            z_max: f64::INFINITY,
+            min_sampled: usize::MAX,
+        },
+    ),
+    (
+        Backend::Cuda,
+        false,
+        false,
+        Tolerances {
+            logit_margin: 0.5,
+            z_max: 4.0,
+            min_sampled: 32,
+        },
+    ),
+    (
+        Backend::Cuda,
         false,
         true,
         Tolerances {
@@ -659,8 +697,10 @@ mod tests {
             Err(Unsupported::Unreported)
         );
         // Nothing is calibrated until a run measures it.
-        assert_eq!(calibrated(Backend::Cuda, true, false), None);
+        assert_eq!(calibrated(Backend::Cuda, true, true), None);
+        assert!(calibrated(Backend::Cuda, true, false).is_some());
         assert_eq!(calibrated(Backend::Metal, false, true), None);
+        assert_eq!(calibrated(Backend::Rocm, true, false), None);
         assert!(calibrated(Backend::Cpu, false, true).is_some());
     }
 }

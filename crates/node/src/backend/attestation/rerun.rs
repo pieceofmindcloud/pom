@@ -404,8 +404,10 @@ mod tests {
         }
     }
 
-    /// The CPU entries of `check::CALIBRATED` pass honest answers re-run whole
-    /// and across an i4 boundary, and fail answers drawn hotter than claimed.
+    /// The entries of `check::CALIBRATED` for this machine's backend
+    /// (`POM_ATTEST_BACKEND`: `cpu`, the default, or `cuda`) pass honest
+    /// answers re-run whole and across an i4 boundary, and fail answers drawn
+    /// hotter than claimed. A mode the backend has no entry for is skipped.
     #[test]
     #[ignore]
     fn calibrated_tolerances_hold() {
@@ -416,6 +418,10 @@ mod tests {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(24);
+        let backend = match std::env::var("POM_ATTEST_BACKEND").as_deref() {
+            Ok("cuda") => crate::attestation::check::Backend::Cuda,
+            _ => crate::attestation::check::Backend::Cpu,
+        };
         let prompt = "<|im_start|>user\nDescribe a lighthouse at night in four sentences.<|im_end|>\n<|im_start|>assistant\n";
         let mid = total / 2;
         let whole = vec![Stage {
@@ -439,12 +445,18 @@ mod tests {
         for s in [sampler(0.0, 0, 1.0, 0.0), sampler(0.7, 40, 0.95, 0.05)] {
             let (tokens, prompt_len) = generate(&model, total, prompt, &s, 96);
             for stages in [&whole, &lossy] {
-                let tolerances = crate::attestation::check::calibrated(
-                    crate::attestation::check::Backend::Cpu,
+                let Some(tolerances) = crate::attestation::check::calibrated(
+                    backend,
                     s.greedy(),
                     crossed_lossy(stages),
-                )
-                .unwrap();
+                ) else {
+                    println!(
+                        "CALIBRATION no entry: greedy {} lossy {}",
+                        s.greedy(),
+                        crossed_lossy(stages)
+                    );
+                    continue;
+                };
                 let run = rerun(
                     &model,
                     total,
@@ -464,12 +476,8 @@ mod tests {
             }
             let (tokens, prompt_len) =
                 generate(&model, total, prompt, &sampler(1.3, 0, 1.0, 0.0), 96);
-            let tolerances = crate::attestation::check::calibrated(
-                crate::attestation::check::Backend::Cpu,
-                s.greedy(),
-                false,
-            )
-            .unwrap();
+            let tolerances =
+                crate::attestation::check::calibrated(backend, s.greedy(), false).unwrap();
             let run = rerun(
                 &model,
                 total,

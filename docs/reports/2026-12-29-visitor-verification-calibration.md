@@ -1,4 +1,4 @@
-# Visitor verification - first calibration (CPU)
+# Visitor verification - calibration (CPU and CUDA)
 
 Phase 3.3 of `docs/superpowers/plans/2026-12-29-visitor-verification.md`:
 the token test (`crates/node/src/backend/attestation/check.rs`) run over
@@ -81,6 +81,49 @@ honest worst moved up: greedy 0.15 lossless and 0.94 across i4, sampled
 0.96 across i4 (z 0.5 to 1.8). The i4 margin keeps about a third of
 headroom; more prompts and models may need a wider one.
 
+## CUDA
+
+The same model, prompts and modes, re-run on a GPU: an RTX 3060 (sm_86),
+every layer and the KV cache offloaded, the test binary built with
+`--features cuda` and `CUDAARCHS=86`. Generation and re-run both ran on
+that card.
+
+```bash
+POM_ATTEST_MODEL=<model.gguf> POM_ATTEST_LAYERS=24 \
+  <test binary> attestation::rerun::tests::calibration --ignored --nocapture
+```
+
+Greedy:
+
+| Pipeline re-run | worst gap (logits) | positions missed at margin 0 |
+|---|---|---|
+| whole | 0.16 | 0 to 2 per answer |
+| f16 boundary | 0.22 | 0 to 2 |
+| i4g64 boundary | 5.95 (next worst 1.05) | 6 to 9 |
+| hotter draw, claimed greedy | 15.1 to 16.4 | 72 to 80 of 96 |
+
+Sampled:
+
+| Pipeline re-run | worst boost | z |
+|---|---|---|
+| whole | 0.10 | -1.6 to -0.3 |
+| f16 boundary | 0.10 | -1.7 to -0.2 |
+| i4g64 boundary | 0.35 | -2.8 to -0.9 |
+| hotter draw, claimed sampled | 12.3 to 17.4 | -61 to -87 |
+
+f8 refused the residual as on the CPU.
+
+Tolerances: the CPU's, except greedy across a lossy wire, which gets no
+entry and so reads `cannot`. One honest token across i4 fell 5.95 below
+the best one, against 0.54 on the CPU for the same prompts; a margin that
+covers it would be wide enough for a near substitute to pass. Sampled
+answers are unaffected: the i4 boundary cost them 0.35 at most.
+
+`calibrated_tolerances_hold` with `POM_ATTEST_BACKEND=cuda` passed on the
+same card: honest greedy whole (worst gap 0.07) and honest sampled whole
+and across i4 (z 0.9 to 1.2) pass, both hotter draws fail, and greedy
+across i4 is skipped for having no entry.
+
 ## Limits
 
 - One small model, three prompts, about 300 positions per mode: the margins
@@ -91,4 +134,8 @@ headroom; more prompts and models may need a wider one.
   vocabulary.
 - A lossy wire passed off as f16 sits near the lossless margin (gaps up to
   0.54 against 0.5): a check does not tell those two apart.
-- CUDA, Metal and ROCm have no entry and their checks are `cannot`.
+- CUDA was measured on one card (sm_86) with the answer generated on the
+  same card. Another architecture (sm_120), and an answer generated on one
+  backend and checked on another, were not measured; the entry covers every
+  CUDA card.
+- Metal and ROCm have no entry and their checks are `cannot`.

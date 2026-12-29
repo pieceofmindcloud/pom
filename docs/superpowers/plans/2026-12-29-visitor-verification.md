@@ -79,8 +79,11 @@ wrong. Each is recorded in the spec's "Implementation notes".
   honest re-runs and substituted answers, printing the margins; the measured
   numbers become `Tolerances`. CPU done
   (`docs/reports/2026-12-29-visitor-verification-calibration.md`).
-- [ ] 3.4 CUDA calibration, and a substitution by a second model of the same
-  vocabulary, on a GPU machine.
+- [x] 3.4 CUDA calibration (an RTX 3060, same report): every mode but greedy
+  across a lossy wire, which keeps no entry.
+- [ ] 3.5 A substitution by a second model of the same vocabulary, and the
+  CUDA run on another architecture (sm_120) and across backends (generated
+  on one, checked on another).
 
 ## Phase 4 - the visitor's check
 
@@ -115,5 +118,5 @@ wrong. Each is recorded in the spec's "Implementation notes".
 
 ## Phase 6 - more backends
 
-- [ ] 6.1 `Tolerances` keyed by backend; Metal and ROCm read `cannot` until
-  measured.
+- [x] 6.1 `Tolerances` keyed by backend; Metal and ROCm read `cannot` until
+  measured (no machine to measure them on yet).

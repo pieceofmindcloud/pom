@@ -544,6 +544,16 @@ boundary.
   only path an expiry reaches a visitor that was away; the membership feed
   runs the same claim when the principal refuses it. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
+- `attestation/` - visitor verification (spec
+  `2026-12-28-visitor-verification-design.md`): `mod.rs` keeps which
+  networks stamp (`stamps_on`, refreshed with the metering context from
+  `MeteringSettings.visitor_attestations`) and prunes hourly; `stamp.rs` the
+  signed stamp (`<slug>-answer-stamp/v1`), the material and its
+  `answer_material` table, the `STAMP` task-local `delegation::delegate_route`
+  scopes for a visitor and `MeterCollect` reads; `routes.rs`
+  `POST /v1/gateway/attestation` (the material, only to the visitor the
+  stamp names); `visitor.rs` the stamps a visitor keeps (`answer_stamps`,
+  from `delegation::tap_payment`). Contract: `payments.md`, "Answer stamps".
 - A visitor's models are its own (visitor verification spec, 7):
   `gateway/state.rs` answers `403 visitor_private` to another node on the
   `webui::VISITOR_PRIVATE` routes (catalog, model metadata, downloads, jobs,

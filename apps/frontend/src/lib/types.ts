@@ -616,6 +616,8 @@ export interface MeteringSettings {
   gateway_fee: { per_request: number; per_prompt_token: number };
   grace_secs: number;
   verify_plugin_engines: boolean;
+  /** Visitors may check their own answers (visitor verification); absent from an older node. */
+  visitor_attestations?: boolean;
 }
 
 export interface NetworkInfoView {

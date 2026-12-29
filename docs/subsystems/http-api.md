@@ -2584,7 +2584,9 @@ admin-hub routing a signed call from a visitor **or an attested worker**, an
 admin caller refused `409 plan_locally`), the visitor's balance and
 credit requests, the Payments screen routes and the internal payment routes
 are listed in `docs/subsystems/payments.md`, "Routes". `x_pom.payment` is
-added to the answers of a charged visitor request.
+added to the answers of a charged visitor request, and `x_pom.stamp` to a
+visitor's answers on a network that lets visitors check them
+(`POST /v1/gateway/attestation`, payments.md "Answer stamps").
 
 ## 3. Authentication (`auth.rs`)
 

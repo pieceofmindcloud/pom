@@ -259,12 +259,23 @@ pub(crate) async fn member_layer(
         {
             Ok(answer) => {
                 let host = state.admin_trust.document().principal().node_id;
+                let stamped = state
+                    .auth
+                    .read()
+                    .await
+                    .network
+                    .metering
+                    .visitor_attestations
+                    .then(|| {
+                        crate::memberships::NetworkId::of_document(&state.admin_trust.document())
+                    });
                 return relay(
                     answer,
                     Some(Spend {
                         state: state.clone(),
                         host,
                         model,
+                        stamped,
                     }),
                 );
             }
@@ -364,12 +375,19 @@ async fn delegate_to_membership(
                     .as_str()
                     .unwrap_or_default()
                     .to_string();
+                let stamped = match context.admission_parts() {
+                    Some((auth, _)) if auth.read().await.network.metering.visitor_attestations => {
+                        Some(network.clone())
+                    }
+                    _ => None,
+                };
                 return relay(
                     answer,
                     Some(Spend {
                         state: state.clone(),
                         host,
                         model,
+                        stamped,
                     }),
                 );
             }
@@ -421,9 +439,14 @@ where
     S: futures::Stream<Item = Result<bytes::Bytes, reqwest::Error>> + Unpin,
 {
     const TAIL: usize = 64 << 10;
+    // What the client received, kept for the stamp's binding check.
+    let received = spend
+        .as_ref()
+        .is_some_and(|spend| spend.stamped.is_some())
+        .then(Vec::<u8>::new);
     futures::stream::unfold(
-        (stream, Vec::<u8>::new(), spend),
-        |(mut stream, mut tail, spend)| async move {
+        (stream, Vec::<u8>::new(), received, spend),
+        |(mut stream, mut tail, mut received, spend)| async move {
             use futures::StreamExt;
             match stream.next().await {
                 Some(Ok(chunk)) => {
@@ -431,18 +454,48 @@ where
                     if tail.len() > TAIL {
                         tail.drain(..tail.len() - TAIL);
                     }
-                    Some((Ok(chunk), (stream, tail, spend)))
+                    if let Some(received) = received.as_mut() {
+                        let room =
+                            crate::attestation::stamp::RECEIVED_CAP.saturating_sub(received.len());
+                        received.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    }
+                    Some((Ok(chunk), (stream, tail, received, spend)))
                 }
-                Some(Err(error)) => Some((Err(error), (stream, tail, spend))),
+                Some(Err(error)) => Some((Err(error), (stream, tail, received, spend))),
                 None => {
-                    if let (Some(spend), Some(payment)) = (spend, last_payment(&tail)) {
-                        record_spend(&spend.state, &spend.host, &spend.model, &payment);
+                    if let Some(spend) = spend {
+                        if let Some(payment) = last_payment(&tail) {
+                            record_spend(&spend.state, &spend.host, &spend.model, &payment);
+                        }
+                        keep_stamp(&spend, &tail, received.as_deref().unwrap_or_default());
                     }
                     None
                 }
             }
         },
     )
+}
+
+/// Keeps the stamp an answer carried, on a membership whose network stamps.
+fn keep_stamp(spend: &Spend, tail: &[u8], received: &[u8]) {
+    let Some(network) = spend.stamped.as_ref() else {
+        return;
+    };
+    let Some(token) = crate::attestation::visitor::last_stamp(tail) else {
+        return;
+    };
+    if let Err(error) = crate::attestation::visitor::keep(
+        &spend.state.database,
+        &network.0,
+        &spend.state.network.node_id,
+        &token,
+        received,
+    ) {
+        tracing::warn!(
+            "attestation: a stamp of network {} was not kept: {error:#}",
+            network.0
+        );
+    }
 }
 
 /// The last `"payment":{...}` object in `text`.
@@ -471,6 +524,9 @@ pub(crate) struct Spend {
     state: GatewayState,
     host: String,
     model: String,
+    /// The membership whose network stamps answers (`crate::attestation`):
+    /// the answer's stamp is kept with the text received.
+    stamped: Option<crate::memberships::NetworkId>,
 }
 
 fn record_spend(state: &GatewayState, host: &str, model: &str, payment: &Value) {
@@ -690,7 +746,16 @@ pub(crate) async fn delegate_route(
     };
     request.extensions_mut().insert(Delegated { caller });
     let held = charge.clone();
-    let answer = PAYMENT.scope(charge, router.oneshot(request)).await;
+    // A network that lets visitors check their answers stamps every one it
+    // gives them (visitor verification spec, 2).
+    let stamp = crate::attestation::stamps_on(state.membership_id().as_ref()).then(|| {
+        crate::attestation::stamp::StampAsk {
+            visitor: caller_node.clone(),
+        }
+    });
+    let answer = crate::attestation::stamp::STAMP
+        .scope(stamp, PAYMENT.scope(charge, router.oneshot(request)))
+        .await;
     match answer {
         Ok(response) => {
             // A refusal before the generation started (budget, quota, no

@@ -2282,6 +2282,9 @@ memberships.title,Networks,Redes
 "metering.verifier","Verifier","Verificador"
 "metering.verifierHint","The machine that re-executes samples; it needs the model on its disk.","A máquina que reexecuta as amostras; precisa do modelo no seu disco."
 "metering.verifierLedger","The ledger's admin","O admin do livro"
+"metering.visitorAttestations","Let visitors check their answers","Deixar os visitantes verificarem as respostas"
+"metering.visitorAttestationsHint","Every answer a visitor gets carries a signed stamp; the entry nodes keep what it was made of for the retention and must hand it over within an hour when the visitor asks, and a failed check is a dispute you answer. Visitors see it on the network's card. Independent of metering.","Toda resposta que um visitante recebe leva um selo assinado; os nós de entrada guardam do que ela foi feita durante a retenção e precisam entregá-lo em até uma hora quando o visitante pede, e uma verificação reprovada é uma disputa que você responde. Os visitantes veem isso no cartão da rede. Independente da medição."
+"metering.visitorAttestationsOn","Visitors may check their answers here.","Os visitantes podem verificar as respostas aqui."
 models.architecture,Architecture,Arquitetura
 models.category.checkpoint,Checkpoint,Checkpoint
 models.category.clip_vision,CLIP Vision,CLIP Vision

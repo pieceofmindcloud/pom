@@ -237,7 +237,8 @@ Notable pairs:
   a failed check is a dispute the principal re-runs, with refunds decided by
   hand; a visitor's models must stay private; the admin opts in and the
   network's signed card shows it to visitors before and after joining.
-  Proposed in place of validators.
+  Proposed in place of validators. Its plan:
+  `plans/2026-12-29-visitor-verification.md` (phases 1-2 under way).
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

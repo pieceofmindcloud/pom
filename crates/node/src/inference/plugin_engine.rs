@@ -1664,6 +1664,7 @@ async fn generate_on(
                 let summary = GenSummary {
                     payment: None,
                     metering_bundle: None,
+                    stamp: None,
                     source: format!("pipeline:{}", shown_plan.hop_chain()),
                     tokens_generated: generated,
                     reasoning_tokens,

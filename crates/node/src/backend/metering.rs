@@ -106,6 +106,7 @@ pub(crate) async fn refresh(state: &GatewayState) {
         }
     }
     refresh_remote(state).await;
+    crate::attestation::refresh(state).await;
     let (settings, net) = current_settings(state).await;
     if !settings.enabled || net.is_empty() {
         set_context(None);

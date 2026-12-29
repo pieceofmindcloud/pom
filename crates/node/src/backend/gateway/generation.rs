@@ -2562,10 +2562,15 @@ async fn generate_measured_stream(
         lease.discard();
         release_sessions_metered(&plan, &session_id, &state.peer_http, meter.as_ref()).await;
     }
+    let stamp = match meter.as_ref() {
+        Some(meter) => meter.stamp(&state, &plan, &model).await,
+        None => None,
+    };
     let bundle = meter.and_then(|meter| meter.finish(&state, &plan));
     let mut terminal = terminal;
     if let Some(GenEvent::Done(summary)) = terminal.as_mut() {
         summary.metering_bundle = bundle;
+        summary.stamp = stamp;
     }
 
     if let Some(event) = terminal {
@@ -2883,7 +2888,7 @@ pub(super) async fn rewind_sessions(
             "n_tokens": retained_tokens,
         });
         if let Some(meter) = meter {
-            body["metering_bundle"] = serde_json::json!(meter.bnd());
+            meter.lifecycle_fields(&mut body);
         }
         match post_session_lifecycle(
             clients,
@@ -2960,7 +2965,7 @@ pub(super) async fn release_sessions_metered(
     for (index, step) in plan.steps.iter().enumerate() {
         let mut body = serde_json::json!({ "session_id": session_id });
         if let Some(meter) = meter {
-            body["metering_bundle"] = serde_json::json!(meter.bnd());
+            meter.lifecycle_fields(&mut body);
         }
         match post_session_lifecycle(
             clients,
@@ -2990,7 +2995,7 @@ async fn collect_plugin_receipts(
     plan: &PipelinePlan,
     code: &str,
 ) -> Option<(String, u64)> {
-    let meter = MeterCollect::start(state, plan)?;
+    let meter = MeterCollect::start_metered(state, plan)?;
     let body = serde_json::json!({ "metering_bundle": meter.bnd() });
     let peers = state.network.alive_peers().await;
     for (index, step) in plan.steps.iter().enumerate() {
@@ -3041,9 +3046,14 @@ async fn collect_plugin_receipts(
 /// (`rewind_sessions`, `release_sessions_metered`) and turned into a bundle
 /// by `finish` (`crate::metering::finish_bundle`).
 pub(super) struct MeterCollect {
-    ticket: crate::metering::BundleTicket,
+    /// Present while this node meters the turn.
+    ticket: Option<crate::metering::BundleTicket>,
+    /// Present while the turn's answer is stamped for a visitor
+    /// (`crate::attestation`).
+    stamp: Option<crate::attestation::stamp::StampAsk>,
     answers: std::sync::Mutex<Vec<Option<String>>>,
     tokens: std::sync::Mutex<Option<Vec<i32>>>,
+    attested: std::sync::Mutex<crate::attestation::stamp::Collected>,
 }
 
 impl MeterCollect {
@@ -3052,16 +3062,45 @@ impl MeterCollect {
     pub(super) fn start(state: &GatewayState, plan: &PipelinePlan) -> Option<Self> {
         let consumer = crate::metering::current_consumer();
         let gw_visitor = state.local_profile_is_visitor();
-        let ticket = crate::metering::mint_ticket(consumer, gw_visitor)?;
+        let ticket = crate::metering::mint_ticket(consumer, gw_visitor);
+        let stamp = crate::attestation::stamp::current_ask()
+            .filter(|_| crate::attestation::stamps_on(state.membership_id().as_ref()));
+        if ticket.is_none() && stamp.is_none() {
+            return None;
+        }
         Some(Self {
             ticket,
+            stamp,
             answers: std::sync::Mutex::new(vec![None; plan.steps.len()]),
             tokens: std::sync::Mutex::new(None),
+            attested: std::sync::Mutex::new(crate::attestation::stamp::Collected {
+                wires: vec![None; plan.steps.len()],
+                ..Default::default()
+            }),
         })
     }
 
+    /// A collector only when this node meters the turn (the plugin engine
+    /// path, which stamps nothing).
+    fn start_metered(state: &GatewayState, plan: &PipelinePlan) -> Option<Self> {
+        Self::start(state, plan).filter(|meter| meter.ticket.is_some())
+    }
+
     fn bnd(&self) -> &str {
-        &self.ticket.bnd
+        self.ticket
+            .as_ref()
+            .map_or("", |ticket| ticket.bnd.as_str())
+    }
+
+    /// The fields a lifecycle call carries for this collector: the bundle
+    /// nonce of a metered turn, and `attest` for a stamped one.
+    fn lifecycle_fields(&self, body: &mut serde_json::Value) {
+        if self.ticket.is_some() {
+            body["metering_bundle"] = serde_json::json!(self.bnd());
+        }
+        if self.stamp.is_some() {
+            body["attest"] = serde_json::json!(true);
+        }
     }
 
     fn record(&self, index: usize, answer: &serde_json::Value) {
@@ -3073,15 +3112,37 @@ impl MeterCollect {
             }
         }
         if let Some(tokens) = answer.get("metering_tokens").and_then(|v| v.as_str()) {
-            use base64::Engine;
-            if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(tokens) {
-                let seq = bytes
-                    .chunks_exact(4)
-                    .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect();
+            if let Ok(seq) = crate::metering_verify::decode_tokens(tokens) {
                 if let Ok(mut slot) = self.tokens.lock() {
                     slot.get_or_insert(seq);
                 }
+            }
+        }
+        if self.stamp.is_none() {
+            return;
+        }
+        if let Ok(mut attested) = self.attested.lock() {
+            if let Some(tokens) = answer.get("attest_tokens").and_then(|v| v.as_str()) {
+                if let Ok(seq) = crate::metering_verify::decode_tokens(tokens) {
+                    if attested.tokens.is_empty() {
+                        attested.tokens = seq;
+                        attested.prompt_len = answer
+                            .get("attest_prompt_len")
+                            .and_then(|v| v.as_u64())
+                            .map(|n| n as u32);
+                    }
+                }
+            }
+            if let Some(wire) = answer
+                .get("attest_wire")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+            {
+                if let Some(slot) = attested.wires.get_mut(index) {
+                    *slot = Some(wire);
+                }
+            }
+            if let Some(sampling) = answer.get("attest_sampling") {
+                attested.sampling = Some(sampling.clone());
             }
         }
     }
@@ -3089,7 +3150,20 @@ impl MeterCollect {
     /// Assembles, countersigns and queues the bundle. The prompt the head
     /// checked against is the head's own sequence: the gateway holds text,
     /// not token ids.
+    /// Mints the stamp of a stamped turn (`crate::attestation::stamp::mint`).
+    pub(super) async fn stamp(
+        &self,
+        state: &GatewayState,
+        plan: &PipelinePlan,
+        label: &str,
+    ) -> Option<String> {
+        let ask = self.stamp.as_ref()?;
+        let collected = self.attested.lock().ok()?.clone();
+        crate::attestation::stamp::mint(state, ask, plan, label, collected).await
+    }
+
     pub(super) fn finish(self, state: &GatewayState, plan: &PipelinePlan) -> Option<(String, u64)> {
+        let ticket = self.ticket?;
         let steps: Vec<metering_core::receipt::StepRef> = plan
             .steps
             .iter()
@@ -3100,14 +3174,7 @@ impl MeterCollect {
             .collect();
         let answers = self.answers.into_inner().unwrap_or_default();
         let tokens = self.tokens.into_inner().ok().flatten().unwrap_or_default();
-        crate::metering::finish_bundle(
-            &state.database,
-            &self.ticket,
-            &steps,
-            &answers,
-            &tokens,
-            &[],
-        )
+        crate::metering::finish_bundle(&state.database, &ticket, &steps, &answers, &tokens, &[])
     }
 }
 
@@ -3780,9 +3847,12 @@ pub fn spawn_logged_generation_with_stops(
     // A visitor's charged request (`crate::delegation`): settled at the end.
     let charge = crate::delegation::current_charge();
     let charge_state = input.state.clone();
-    tokio::spawn(
+    // A visitor's answer on a network that stamps (`crate::attestation`).
+    let stamp = crate::attestation::stamp::current_ask();
+    tokio::spawn(crate::attestation::stamp::STAMP.scope(
+        stamp,
         crate::metering::CONSUMER.scope(consumer, generate_stream_with_stops(input, inner_tx)),
-    );
+    ));
 
     tokio::spawn(async move {
         let mut generated: u32 = 0;
@@ -4077,5 +4147,92 @@ mod running_generation_tests {
         drop(guard);
         drop(_other);
         assert_eq!(stop_generations_through("kept-test"), 0, "an ended generation is not listed");
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+    use crate::attestation::stamp;
+    use serde_json::json;
+
+    fn step(node_id: &str, start: u32, end: u32) -> crate::pipeline::PipelineStep {
+        crate::pipeline::PipelineStep {
+            node_id: node_id.into(),
+            inference_url: "http://127.0.0.1:8181".into(),
+            inference_candidates: Vec::new(),
+            quic_addr_candidates: Vec::new(),
+            start_layer: start,
+            end_layer: end,
+            exec_start: start,
+            exec_end: end,
+            inference_frame_capabilities: Vec::new(),
+            endpoint_id: None,
+            endpoint_addr_candidates: Vec::new(),
+            pubkey: Default::default(),
+            route: None,
+            route_remaining: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stamped_turn_signs_what_its_hops_reported_and_keeps_the_material() {
+        let _guard = crate::metering::test_guard();
+        crate::metering::set_context(None);
+        crate::attestation::set_stamping(std::collections::HashSet::from([None]));
+        let state = crate::gateway::testkit::state_with("entry", vec![]).await;
+        let plan = PipelinePlan {
+            steps: vec![step("head", 0, 11), step("tail", 12, 23)],
+            edges: Vec::new(),
+        };
+        // Not a visitor's request: nothing to stamp, nothing to collect.
+        assert!(MeterCollect::start(&state, &plan).is_none());
+        let meter = stamp::STAMP
+            .scope(
+                Some(stamp::StampAsk {
+                    visitor: "visitor".into(),
+                }),
+                async { MeterCollect::start(&state, &plan) },
+            )
+            .await
+            .expect("a visitor's turn on a stamping network is collected");
+        let mut body = json!({});
+        meter.lifecycle_fields(&mut body);
+        assert_eq!(body, json!({ "attest": true }), "stamped, not metered");
+        meter.record(
+            0,
+            &json!({
+                "attest_tokens": stamp::encode_tokens(&[1, 2, 3, 4]),
+                "attest_prompt_len": 2,
+                "attest_wire": { "in": "", "out": "f8" },
+            }),
+        );
+        meter.record(
+            1,
+            &json!({
+                "attest_wire": { "in": "f8", "out": "" },
+                "attest_sampling": { "temperature": 0.0 },
+            }),
+        );
+        let token = meter.stamp(&state, &plan, "model-a").await.unwrap();
+        let claims = stamp::open(&token).unwrap();
+        assert_eq!(claims.visitor, "visitor");
+        assert_eq!(
+            Some(claims.entry.clone()),
+            metering_core::node_id_of_pubkey_hex(&claims.entry_key)
+        );
+        assert_eq!(claims.model.label, "model-a");
+        let (visitor, material) = stamp::read_material(&state.database, &claims.rid)
+            .unwrap()
+            .unwrap();
+        assert_eq!(visitor, "visitor");
+        let (prompt, output) = stamp::matches(&claims, &material).unwrap();
+        assert_eq!((prompt, output), (vec![1, 2], vec![3, 4]));
+        let stages: Vec<stamp::Stage> = serde_json::from_str(&material.stages).unwrap();
+        assert_eq!(stages[0].end_layer, 12);
+        assert_eq!(stages[0].wire_out, "f8");
+        assert_eq!(stages[1].wire_in, "f8");
+        assert_eq!(material.sampling, r#"{"temperature":0.0}"#);
+        crate::attestation::set_stamping(Default::default());
     }
 }

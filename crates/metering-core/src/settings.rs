@@ -48,6 +48,10 @@ pub struct MeteringSettings {
     /// The share of samples the ledger's admin also re-runs, as the
     /// reference the validators' readings are held to.
     pub reference_rate: f64,
+    /// Visitors may check their own answers (visitor verification spec): the
+    /// admin entry nodes stamp every answer and keep its material for the
+    /// retention. Independent of `enabled`; off by default.
+    pub visitor_attestations: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -77,6 +81,7 @@ impl Default for MeteringSettings {
             validator_strikes: 3,
             validation_wait_cycles: 1,
             reference_rate: 0.1,
+            visitor_attestations: false,
         }
     }
 }

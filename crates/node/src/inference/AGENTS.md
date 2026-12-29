@@ -793,7 +793,12 @@ inference service runs a whole model instead through `plugin_engine.rs`.
   post-norm rows: `InferState::meter_tail_ready` turns the engine's
   embeddings output on while metering is on, `meter_tail_rows` reads the row
   of the output token (`step_blocking.rs`, `step_batch_blocking`). See
-  `docs/subsystems/inference.md` 10.1.
+  `docs/subsystems/inference.md` 10.1. On a network that stamps visitors'
+  answers (`crate::attestation::stamps_on`) a session opens a `tokens_only`
+  meter even with metering off: the sequence and wire formats only, no
+  digests, no proof, no receipt; a lifecycle body with `attest: true` gets
+  `attest_tokens`, `attest_prompt_len`, `attest_wire` and, on the last
+  stage, `attest_sampling` (`server.rs::attach_attestation`).
 - `infer_server/session_networks.rs` - which network each session belongs to
   (multi-network membership, plan task 2.3). The inference auth layer
   (`prefix.rs::run_in_session_network`) and the persistent link

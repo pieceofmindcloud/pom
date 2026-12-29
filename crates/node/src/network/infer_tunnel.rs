@@ -109,6 +109,10 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             // a demonstration among them, reaches its entry only this way. The
             // route takes `InternalNodeAuth` and checks the caller's role.
             | "/v1/gateway/delegate"
+            // A visitor asking an entry node for a stamped answer's material
+            // (`attestation::routes`): signed, and answered only to the
+            // visitor the stamp names.
+            | "/v1/gateway/attestation"
             // The control plane for deployment and cluster reads, which
             // `GatewayState::control_get`/`control_post_json` send through the
             // tunnel when no address of the peer answers - the case of a

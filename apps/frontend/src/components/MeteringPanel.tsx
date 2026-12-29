@@ -35,6 +35,7 @@ export const METERING_DEFAULTS: MeteringSettings = {
   gateway_fee: { per_request: 0, per_prompt_token: 0 },
   grace_secs: 3_600,
   verify_plugin_engines: false,
+  visitor_attestations: false,
 };
 
 const CYCLES = [3_600, 86_400, 7 * 86_400, 30 * 86_400];
@@ -97,6 +98,11 @@ export function MeteringPanel({
             {t("metering.readOnly", { cycle: cycleText(t, current.cycle_secs), samples: current.samples_per_node })}
           </p>
         )}
+        {current.visitor_attestations && (
+          <p className="px-4 pb-4 text-sm text-muted" data-testid="metering-visitor-attestations-on">
+            {t("metering.visitorAttestationsOn")}
+          </p>
+        )}
       </Panel>
     );
   }
@@ -116,6 +122,19 @@ export function MeteringPanel({
           <span>
             <span className="block text-sm text-fg">{t("metering.enable")}</span>
             <span className="block text-xs text-faint">{t("metering.enableHint")}</span>
+          </span>
+        </label>
+        <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+          <input
+            type="checkbox"
+            className="mt-1"
+            data-testid="metering-visitor-attestations"
+            checked={draft.visitor_attestations}
+            onChange={(e) => update({ visitor_attestations: e.target.checked })}
+          />
+          <span>
+            <span className="block text-sm text-fg">{t("metering.visitorAttestations")}</span>
+            <span className="block text-xs text-faint">{t("metering.visitorAttestationsHint")}</span>
           </span>
         </label>
         {draft.enabled && !ledgerHere && (

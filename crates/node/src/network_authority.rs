@@ -31,6 +31,9 @@ use uuid::Uuid;
 
 const ROSTER_LABEL: &[u8] = b"pom-admin-roster/v1\n";
 const CARD_LABEL: &[u8] = b"pom-network-card/v1\n";
+/// The card's flags signed apart from its body, so a node built before a
+/// flag existed still verifies the body and simply drops the flag.
+const CARD_FLAGS_LABEL: &[u8] = b"pom-network-card-flags/v1\n";
 const CONTROL_LABEL: &[u8] = b"pom-control/v2\n";
 
 /// The version of a control envelope signed under this module.
@@ -270,6 +273,12 @@ pub(crate) struct NetworkCard {
     #[serde(default)]
     pub(crate) relay_hints: Vec<String>,
     pub(crate) signature: String,
+    /// Visitors may check their own answers here (visitor verification
+    /// spec, 1). Signed by `flags_signature`, over the body's signature.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) attestations: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) flags_signature: String,
 }
 
 /// The fields a card copies from the settings; a save that changes none of
@@ -282,6 +291,7 @@ pub(crate) struct CardFields {
     pub(crate) admission: Admission,
     pub(crate) connections: Connections,
     pub(crate) relay_hints: Vec<String>,
+    pub(crate) attestations: bool,
 }
 
 impl CardFields {
@@ -293,6 +303,7 @@ impl CardFields {
             admission: settings.admission,
             connections: settings.connections,
             relay_hints: relay_hint_keys(relay_peers),
+            attestations: settings.metering.visitor_attestations,
         }
     }
 }
@@ -306,6 +317,7 @@ impl NetworkCard {
             admission: self.admission,
             connections: self.connections,
             relay_hints: self.relay_hints.clone(),
+            attestations: self.attestations,
         }
     }
 
@@ -324,6 +336,10 @@ impl NetworkCard {
                 &self.relay_hints,
             ),
         )
+    }
+
+    fn flags_message(&self) -> Vec<u8> {
+        labelled(CARD_FLAGS_LABEL, &(&self.signature, self.attestations))
     }
 }
 
@@ -344,8 +360,13 @@ pub(crate) fn sign_card(
         connections: fields.connections,
         relay_hints: fields.relay_hints,
         signature: String::new(),
+        attestations: fields.attestations,
+        flags_signature: String::new(),
     };
     card.signature = sign_bytes(signing_key, &card.message());
+    if card.attestations {
+        card.flags_signature = sign_bytes(signing_key, &card.flags_message());
+    }
     verify_card(&card)?;
     Ok(card)
 }
@@ -362,7 +383,11 @@ pub(crate) fn verify_card(card: &NetworkCard) -> Result<()> {
     if card.relay_hints.iter().any(|hint| hint_is_address(hint)) {
         bail!("a card carries no address");
     }
-    verify_bytes(&card.key.0, &card.message(), &card.signature)
+    verify_bytes(&card.key.0, &card.message(), &card.signature)?;
+    if card.attestations {
+        verify_bytes(&card.key.0, &card.flags_message(), &card.flags_signature)?;
+    }
+    Ok(())
 }
 
 fn hint_is_address(hint: &str) -> bool {

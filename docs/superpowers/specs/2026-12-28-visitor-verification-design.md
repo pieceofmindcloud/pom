@@ -410,7 +410,7 @@ membership's quotas and delegation, and apply at once.
 
 Additive only: an optional setting in `NetworkSettings.metering`, an
 optional `attestations` field on the network card (an earlier node reads
-the card without it), a capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, an optional
+the card without it), an optional `x_pom.stamp` field, an optional
 `verify_answers` on a saved membership (read as off when absent), new routes
 and new tables on both sides. An entry node that does not stamp answers
 as today; a visitor that does not ask ignores the field. Closing the catalog
@@ -425,7 +425,7 @@ already leaves visitors out).
    `attestations` flag and its marks on the Networks screen, the side panel,
    the lobby, the joined network's page and the Credit page, the capability,
    the signed stamp on every answer,
-   the material kept by entry nodes and in the shared database, the
+   the material kept by the entry node that stamped, the
    attestation route, storage on the visitor.
 3. **Calibration** of the token test (8), CUDA and CPU first.
 4. **The visitor's check:** the local job, the random asks per membership,
@@ -455,6 +455,26 @@ already leaves visitors out).
 - Results live on each joined network's page, with a line per network on the
   Credit page and a card on My Machine; a misbehaving network is reported by
   notice, timeline and status only, and requests keep running (11).
+
+## Implementation notes
+
+Decided while building it (plan `2026-12-29-visitor-verification.md`):
+
+- The material stays on the entry node that stamped (`pom.db`
+  `answer_material`) and the visitor asks the node the stamp names: the
+  admins' shared database would carry every answer's tokens to every admin
+  each second.
+- The sampler is the deployment's, reported by the last stage; POM applies
+  no request sampling knobs.
+- With metering off, the head keeps only the token sequence of a stamped
+  session, and signs no receipt.
+- The card's flag is signed apart from the card (`flags_signature`), so an
+  earlier node verifies the card and drops the flag.
+- There is no capability: a missing stamp says the entry node does not stamp.
+- The stamp's `entry` is the node id of its key; the visitor keeps only
+  stamps naming it.
+- Text binding is a containment of the received visible text, whitespace
+  removed, in the detokenized output.
 
 ## Open questions
 

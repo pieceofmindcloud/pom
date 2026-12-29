@@ -133,6 +133,32 @@ the prices, what this machine spent, and asks for credit
 -> the principal's `x402_credit_requests`). The admin approves (a grant) or
 declines it on the Payments screen.
 
+## Answer stamps
+
+A network whose principal turns on `metering.visitor_attestations` (the
+metering panel's "Let visitors check their answers", independent of
+`enabled`) stamps every answer an admin entry node gives a visitor
+(`crate::attestation`, spec `2026-12-28-visitor-verification-design.md`).
+The card carries the flag as `attestations`, signed apart
+(`flags_signature`) so earlier nodes still verify the card.
+
+- `delegation::delegate_route` scopes a `StampAsk` naming the caller; the
+  gateway's `MeterCollect` sends `attest: true` in the release or rewind,
+  the head answers its sequence and prompt length, each hop its wire
+  formats, the last stage its sampler.
+- At the end of the turn `stamp::mint` signs
+  `{net, entry, entry_key, visitor, rid, t, model{label, identity}, engine,
+  tokens, sampling, stages}` (digests of the material) with the node key and
+  keeps the material in `answer_material`; the answer carries it as
+  `x_pom.stamp` (OpenAI and Anthropic, streaming and blocking). A turn whose
+  head reported no sequence carries no stamp.
+- `POST /v1/gateway/attestation {rid}` (signed peer call, through the tunnel
+  too) answers `{material}` only to the visitor the stamp names; anything
+  else is `404 unknown_answer`. Material is kept for the metering retention
+  (7-day periods while metering is off).
+- The visitor keeps each stamp naming it, with up to 512 KiB of the text it
+  relayed, in `answer_stamps` for 30 days.
+
 ## Routes
 
 - `GET /api/ui/payments` (principal): switch, prices, accounts with their

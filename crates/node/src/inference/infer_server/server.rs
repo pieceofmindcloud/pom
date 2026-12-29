@@ -1826,6 +1826,10 @@ pub(super) struct ReleaseRequest {
     /// The gateway's bundle nonce when it meters this request (`meter.rs`).
     #[serde(default)]
     pub(super) metering_bundle: Option<String>,
+    /// The gateway stamps this answer (visitor verification): the hop adds
+    /// what the stamp's material needs (`attach_attestation`).
+    #[serde(default)]
+    pub(super) attest: bool,
 }
 
 pub(super) async fn handle_release(
@@ -1844,6 +1848,7 @@ pub(super) async fn handle_release(
         Err(error) => return err500(error),
     };
     let existed = s.sessions.contains_key(&req.session_id);
+    let attested = req.attest.then(|| attestation_of(&s, &req.session_id));
     let receipt = close_meter(&mut s, &req.session_id, req.metering_bundle.as_deref());
     s.finish(&req.session_id);
     let free = s.seq_pool.len();
@@ -1854,6 +1859,7 @@ pub(super) async fn handle_release(
         "free_slots": free,
         "max_sessions": max,
     });
+    attach_attestation(&mut body, attested, receipt.as_ref());
     attach_receipt(&mut body, receipt);
     Json(body).into_response()
 }
@@ -1867,12 +1873,94 @@ pub(super) struct RewindRequest {
     /// The gateway's bundle nonce when it meters this turn (`meter.rs`).
     #[serde(default)]
     pub(super) metering_bundle: Option<String>,
+    /// The gateway stamps this answer (`ReleaseRequest::attest`).
+    #[serde(default)]
+    pub(super) attest: bool,
 }
 
 /// Closes the turn's meter of `sid` for the gateway's nonce (`meter.rs`).
 fn close_meter(s: &mut InferState, sid: &str, nonce: Option<&str>) -> Option<(String, Vec<i32>)> {
     let nonce = super::meter::bundle_nonce(&json!({ "metering_bundle": nonce }));
     s.meter_close(sid, nonce)
+}
+
+/// What this hop holds for a stamped answer of `sid`, read before its meter
+/// closes: the head's sequence and this hop's wire formats, and on the last
+/// stage the sampler it applied.
+#[derive(Clone)]
+pub(super) struct Attested {
+    tokens: Vec<i32>,
+    prompt_len: Option<u32>,
+    wire: Option<metering_core::receipt::WireFormats>,
+    sampling: Option<Value>,
+}
+
+fn attestation_of(s: &InferState, sid: &str) -> Attested {
+    let (tokens, wire) = match s.meters.attested(sid) {
+        Some((tokens, wire)) => (tokens, Some(wire)),
+        None => (Vec::new(), None),
+    };
+    let last = s.total_layers > 0 && s.end_layer + 1 >= s.total_layers;
+    let prompt_len = (!tokens.is_empty())
+        .then(|| s.sessions.get(sid).map(|session| session.prompt_len))
+        .flatten();
+    Attested {
+        tokens,
+        prompt_len,
+        wire,
+        sampling: last.then(|| sampling_report(&s.sampling)),
+    }
+}
+
+/// The sampler of the last stage, as a stamp's material reports it.
+pub(crate) fn sampling_report(cfg: &crate::llm::SamplingConfig) -> Value {
+    json!({
+        "temperature": cfg.temperature,
+        "top_p": cfg.top_p,
+        "top_k": cfg.top_k,
+        "min_p": cfg.min_p,
+        "repeat_penalty": cfg.repeat_penalty,
+        "repeat_last_n": cfg.repeat_last_n,
+        "presence_penalty": cfg.presence_penalty,
+        "frequency_penalty": cfg.frequency_penalty,
+        "dry_multiplier": cfg.dry.multiplier,
+        "dry_base": cfg.dry.base,
+        "dry_allowed_length": cfg.dry.allowed_length,
+        "dry_penalty_last_n": cfg.dry.penalty_last_n,
+        "reasoning_budget": cfg.reasoning.tokens,
+        "logit_bias": !cfg.logit_bias.is_empty(),
+    })
+}
+
+/// Adds a stamped answer's share of this hop (`attest_*`) to a lifecycle
+/// answer. The head's sequence comes from its receipt when the turn was
+/// metered, else from the tokens-only meter.
+fn attach_attestation(
+    body: &mut Value,
+    attested: Option<Attested>,
+    receipt: Option<&(String, Vec<i32>)>,
+) {
+    let Some(attested) = attested else {
+        return;
+    };
+    let tokens = match receipt {
+        Some((_, tokens)) if !tokens.is_empty() => tokens.as_slice(),
+        _ => attested.tokens.as_slice(),
+    };
+    if !tokens.is_empty() {
+        use base64::Engine;
+        let bytes: Vec<u8> = tokens.iter().flat_map(|t| t.to_le_bytes()).collect();
+        body["attest_tokens"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+        if let Some(prompt_len) = attested.prompt_len {
+            body["attest_prompt_len"] = json!(prompt_len);
+        }
+    }
+    if let Some(wire) = attested.wire {
+        body["attest_wire"] = json!(wire);
+    }
+    if let Some(sampling) = attested.sampling {
+        body["attest_sampling"] = sampling;
+    }
 }
 
 /// Adds the receipt, and the head's computed sequence (LE i32, base64) for
@@ -1915,8 +2003,10 @@ pub(super) async fn handle_rewind(
         Err(error) => return err500(error),
     };
     // The turn's work is done whatever the rewind decides below.
+    let attested = req.attest.then(|| attestation_of(&state, &req.session_id));
     let receipt = close_meter(&mut state, &req.session_id, req.metering_bundle.as_deref());
-    let answer = |mut body: Value, receipt| {
+    let answer = |mut body: Value, receipt: Option<(String, Vec<i32>)>| {
+        attach_attestation(&mut body, attested.clone(), receipt.as_ref());
         attach_receipt(&mut body, receipt);
         Json(body).into_response()
     };

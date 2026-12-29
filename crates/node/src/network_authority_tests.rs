@@ -16,7 +16,40 @@ fn fields(name: &str) -> CardFields {
         admission: Admission::Ask,
         connections: Connections::OwnRelays,
         relay_hints: Vec::new(),
+        attestations: false,
     }
+}
+
+#[test]
+fn a_cards_attestations_flag_is_signed_apart_from_its_body() {
+    let signing_key = key(4);
+    let plain = sign_card(&signing_key, 1, fields("Lab"), 100).unwrap();
+    assert!(!plain.attestations);
+    assert!(plain.flags_signature.is_empty());
+    let text = serde_json::to_value(&plain).unwrap();
+    assert!(text.get("attestations").is_none(), "an unflagged card reads as before");
+
+    let flagged = sign_card(
+        &signing_key,
+        2,
+        CardFields { attestations: true, ..fields("Lab") },
+        100,
+    )
+    .unwrap();
+    assert!(verify_card(&flagged).is_ok());
+    // A node that does not know the flag drops it and still verifies the body.
+    let mut older: serde_json::Value = serde_json::to_value(&flagged).unwrap();
+    older.as_object_mut().unwrap().remove("attestations");
+    older.as_object_mut().unwrap().remove("flags_signature");
+    let older: NetworkCard = serde_json::from_value(older).unwrap();
+    assert!(verify_card(&older).is_ok());
+    // A flag nobody signed is refused.
+    let mut forged = plain.clone();
+    forged.attestations = true;
+    assert!(verify_card(&forged).is_err());
+    let mut moved = flagged.clone();
+    moved.flags_signature = plain.signature.clone();
+    assert!(verify_card(&moved).is_err());
 }
 
 fn temp_path(name: &str) -> PathBuf {

@@ -1024,6 +1024,9 @@ pub struct GenSummary {
     /// settlement names it so income lines up with payouts.
     #[serde(skip)]
     pub metering_bundle: Option<(String, u64)>,
+    /// The answer's stamp for the visitor it is for (`crate::attestation`),
+    /// handed on as `x_pom.stamp`.
+    pub stamp: Option<String>,
 }
 
 /// Performance summary of a request, aggregated over the whole pipeline.
@@ -1279,6 +1282,7 @@ pub(super) fn summary_for(
     GenSummary {
         payment: None,
         metering_bundle: None,
+        stamp: None,
         source: format!(
             "pipeline:{}{}",
             plan.hop_chain(),

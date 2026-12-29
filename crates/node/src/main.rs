@@ -85,6 +85,8 @@ mod console;
 mod continuation_lab;
 #[path = "utils/crash.rs"]
 mod crash;
+#[path = "backend/attestation/mod.rs"]
+mod attestation;
 #[path = "backend/db.rs"]
 mod db;
 #[path = "backend/decisions.rs"]

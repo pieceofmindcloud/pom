@@ -1918,6 +1918,7 @@ fn ensure_schema(connection: &Connection) -> Result<()> {
         PRAGMA user_version = 1;",
     )?;
     connection.execute_batch(crate::metering::SCHEMA)?;
+    connection.execute_batch(crate::attestation::stamp::SCHEMA)?;
     connection.execute_batch(crate::payments::SCHEMA)?;
     connection.execute_batch(crate::trace::SCHEMA)?;
     connection.execute_batch(crate::network_journal::SCHEMA)?;

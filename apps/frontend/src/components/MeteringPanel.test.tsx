@@ -54,6 +54,17 @@ describe("MeteringPanel", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
   });
 
+  it("lets visitors check their answers without turning metering on", async () => {
+    vi.mocked(api.post).mockResolvedValue({ network: { ...network, metering: { ...METERING_DEFAULTS, visitor_attestations: true } }, can_edit: true });
+    mount({});
+    fireEvent.click(screen.getByTestId("metering-visitor-attestations"));
+    fireEvent.click(within(screen.getByTestId("save-bar")).getByRole("button", { name: /save metering/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalled());
+    const [, body] = vi.mocked(api.post).mock.calls[0] as [string, NetworkSettings & { metering: typeof METERING_DEFAULTS }];
+    expect(body.metering.visitor_attestations).toBe(true);
+    expect(body.metering.enabled).toBe(false);
+  });
+
   it("warns when this machine runs no ledger plugin", async () => {
     mount({});
     fireEvent.click(screen.getByTestId("metering-enabled"));

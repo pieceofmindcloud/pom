@@ -45,6 +45,10 @@ pub(crate) struct SessionMeter {
     /// then the tokens fed back), kept as the KV holds it so a rollback
     /// trims it. Returned with the receipt for re-execution.
     pub(crate) seq: Vec<i32>,
+    /// Opened for a network that stamps answers but does not meter (visitor
+    /// verification): only the sequence and the wire formats are kept, no
+    /// link digest and no proof, and no receipt is ever signed.
+    pub(crate) tokens_only: bool,
 }
 
 fn now_ms() -> u64 {
@@ -78,6 +82,7 @@ impl SessionMeter {
             out_chain: LinkChain::default(),
             out_chain_digest: None,
             wire: WireFormats::default(),
+            tokens_only: false,
             compute_ms: 0,
             proofs: crate::metering::ProofBuffer::default(),
             seq: Vec::new(),
@@ -112,9 +117,11 @@ impl MeterTable {
     /// `METERS_PER_SLOT` per session slot; the oldest is dropped past it.
     fn open(&mut self, sid: &str, max_sessions: u32) -> Option<&mut SessionMeter> {
         if !self.meters.contains_key(sid) {
-            crate::metering::context_for(
-                super::session_networks::global().network_of(sid).as_ref(),
-            )?;
+            let network = super::session_networks::global().network_of(sid);
+            let metered = crate::metering::context_for(network.as_ref()).is_some();
+            if !metered && !crate::attestation::stamps_on(network.as_ref()) {
+                return None;
+            }
             let cap = (max_sessions as usize).max(1) * METERS_PER_SLOT;
             if self.meters.len() >= cap {
                 if let Some(oldest) = self
@@ -126,9 +133,19 @@ impl MeterTable {
                     self.meters.remove(&oldest);
                 }
             }
-            self.meters.insert(sid.to_string(), SessionMeter::new());
+            let mut meter = SessionMeter::new();
+            meter.tokens_only = !metered;
+            self.meters.insert(sid.to_string(), meter);
         }
         self.meters.get_mut(sid)
+    }
+
+    /// What a stamped answer needs of `sid` before its meter closes: the
+    /// head's sequence and the wire formats this hop used.
+    pub(crate) fn attested(&self, sid: &str) -> Option<(Vec<i32>, WireFormats)> {
+        self.meters
+            .get(sid)
+            .map(|m| (m.seq.clone(), m.wire.clone()))
     }
 
     #[cfg(test)]
@@ -152,7 +169,9 @@ impl MeterTable {
         prefix: &[i32],
     ) {
         if let Some(m) = self.open(sid, max_sessions) {
-            m.in_chain.absorb_tokens(first_pos, tokens);
+            if !m.tokens_only {
+                m.in_chain.absorb_tokens(first_pos, tokens);
+            }
             Self::place(
                 &mut m.seq,
                 0,
@@ -194,6 +213,10 @@ impl MeterTable {
         dtype: WireDtype,
     ) {
         if let Some(m) = self.open(sid, max_sessions) {
+            m.wire.input = dtype_label(dtype);
+            if m.tokens_only {
+                return;
+            }
             let bytes = f32_bytes(values);
             // Positions stay out of hidden-state links: the two ends see the
             // same frames in the same order, but not always the same position
@@ -219,6 +242,10 @@ impl MeterTable {
         let Some(m) = self.meters.get_mut(sid) else {
             return;
         };
+        if m.tokens_only {
+            m.wire.output = dtype_label(dtype);
+            return;
+        }
         let decoded = match wire::decode(encoded) {
             Ok((_, Some((values, _)))) => f32_bytes(&values),
             _ => encoded.to_vec(),
@@ -235,7 +262,7 @@ impl MeterTable {
     /// steps. The last stage sends tokens, not a hidden state, so these rows
     /// prove its work and enter no link chain.
     pub(crate) fn tail_rows(&mut self, sid: &str, first_pos: u32, values: &[f32], width: usize) {
-        if let Some(m) = self.meters.get_mut(sid) {
+        if let Some(m) = self.meters.get_mut(sid).filter(|m| !m.tokens_only) {
             m.proofs.full_chunks_only();
             m.proofs.push_rows(values, width, first_pos);
         }
@@ -296,6 +323,9 @@ impl MeterTable {
     ) -> Option<(String, Vec<i32>)> {
         let mut m = self.meters.remove(sid)?;
         let bnd = bnd?;
+        if m.tokens_only {
+            return None;
+        }
         let ctx = crate::metering::context_for(
             super::session_networks::global().network_of(sid).as_ref(),
         )?;
@@ -500,6 +530,35 @@ mod tests {
         t.input_tokens("s", 4, 0, &[1, 2], &[]);
         assert_eq!(t.len(), 0);
         assert!(t.close("s", Some("b".into()), &slice()).is_none());
+    }
+
+    #[test]
+    fn a_stamping_network_keeps_only_the_sequence_and_signs_nothing() {
+        crate::attestation::with_test_stamps(|| {
+            crate::metering::set_context(None);
+            let mut t = MeterTable::default();
+            t.input_tokens("s", 4, 2, &[7, 8, 9], &[5, 6]);
+            t.fed_tokens("s", 4, 5, &[10]);
+            let values = vec![0.5f32; 8];
+            t.input_tensor("s", 4, 0, 2, &values, WireDtype::F16);
+            t.output(
+                "s",
+                0,
+                2,
+                &frame(&values, 2, WireDtype::F8),
+                WireDtype::F8,
+                Some((&values, 4)),
+            );
+            let (seq, wire) = t.attested("s").unwrap();
+            assert_eq!(seq, vec![5, 6, 7, 8, 9, 10]);
+            assert_eq!(wire.input, "f16");
+            assert_eq!(wire.output, "f8");
+            assert!(
+                t.close("s", Some("b".into()), &slice()).is_none(),
+                "no receipt without metering"
+            );
+            assert_eq!(t.len(), 0);
+        });
     }
 
     #[test]

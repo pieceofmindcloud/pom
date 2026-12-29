@@ -1881,7 +1881,7 @@ async fn blocking_response(
                         // How many backend generations this response stitched together.
                         // `1` is a single one; greater than `1` says the output went past the
                         // deployment's `max_new_tokens` without it changing.
-                        "continuation_legs": summary.legs, "payment": summary.payment,
+                        "continuation_legs": summary.legs, "payment": summary.payment, "stamp": summary.stamp,
                     },
                 })),
             )
@@ -2498,7 +2498,7 @@ fn chunk_json_final(
             "stop_sequence": summary.stop_sequence,
             "trace": summary.trace,
             "output_limits": output_limit,
-            "continuation_legs": summary.legs, "payment": summary.payment,
+            "continuation_legs": summary.legs, "payment": summary.payment, "stamp": summary.stamp,
             "truncated_tool_call": truncated_tool_call,
         });
     }
@@ -3925,6 +3925,7 @@ mod tests {
         let summary = |n: u32| crate::gateway::GenSummary {
             payment: None,
             metering_bundle: None,
+            stamp: None,
             source: "pipeline:a→b".into(),
             tokens_generated: n,
             reasoning_tokens: 0,
@@ -4189,6 +4190,7 @@ mod tests {
         let mut summary = crate::gateway::GenSummary {
             payment: None,
             metering_bundle: None,
+            stamp: None,
             source: "pipeline:a (partial)".into(),
             tokens_generated: 1,
             reasoning_tokens: 0,
@@ -4234,6 +4236,7 @@ mod tests {
         let summary = crate::gateway::GenSummary {
             payment: None,
             metering_bundle: None,
+            stamp: None,
             source: "pipeline:a→b".into(),
             tokens_generated: 12,
             reasoning_tokens: 5,

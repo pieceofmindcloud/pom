@@ -2291,7 +2291,7 @@ memberships.title,Networks,Redes
 "metering.penalty","Penalty factor","Fator de penalidade"
 "metering.penaltyHint","Weight of a failed sample against pay; above 1 makes cheating a loss.","Peso de uma amostra reprovada contra o pagamento; acima de 1 torna trapacear um prejuízo."
 "metering.pluginEngines","Re-execute plugin engines (Strata)","Reexecutar motores de plugin (Strata)"
-"metering.pluginEnginesHint","Off by default: Strata's output is not reproducible enough yet, so its stages are paid on receipts and challenges.","Desligado por padrão: a saída do Strata ainda não é reprodutível o bastante, então seus estágios são pagos por recibos e desafios."
+"metering.pluginEnginesHint","Off by default: work is then paid on receipts and challenges, counted but not checked. On, a sample of Strata's work is re-run: it catches another model or several skipped layers (4 of 24), not one skipped layer.","Desligado por padrão: o trabalho é pago por recibos e desafios, contado mas não conferido. Ligado, uma amostra do trabalho do Strata é reexecutada: pega outro modelo ou várias camadas puladas (4 de 24), não uma camada pulada."
 "metering.readOnly","Cycles of {cycle}, {samples} samples per machine.","Ciclos de {cycle}, {samples} amostras por máquina."
 "metering.samples","Samples per machine","Amostras por máquina"
 "metering.samplesHint","Receipts re-executed per machine at each cycle's close.","Recibos reexecutados por máquina no fechamento de cada ciclo."

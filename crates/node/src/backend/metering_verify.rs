@@ -136,7 +136,7 @@ pub(crate) async fn reexecute(state: &GatewayState, params: &Value) -> Result<Va
             || crate::metering::context().is_some_and(|ctx| ctx.settings.verify_plugin_engines);
         if !enabled {
             return Ok(json!({ "job": finished_job(json!(void(format!(
-                "re-executing {engine} work is off until its TOPLOC limits are calibrated (metering.verify_plugin_engines)"
+                "re-executing {engine} work is off (metering.verify_plugin_engines): its limits catch gross cheating, such as 4 skipped layers of 24, but not one skipped layer, so its work is paid on receipts and challenges"
             )))) }));
         }
         return Ok(json!({ "job": start_plugin_audit(state, engine, request, tokens).await }));

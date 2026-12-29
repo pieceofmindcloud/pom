@@ -544,6 +544,10 @@ boundary.
   only path an expiry reaches a visitor that was away; the membership feed
   runs the same claim when the principal refuses it. `memberships_ui.rs::dismiss_ended`
   clears the notice. See `http-api.md`, "Visitor expiry".
+- A visitor's models are its own (visitor verification spec, 7):
+  `gateway/state.rs` answers `403 visitor_private` to another node on the
+  `webui::VISITOR_PRIVATE` routes (catalog, model metadata, downloads, jobs,
+  paths), and `webui/cluster.rs::cluster_models` asks no visitor.
 - Visitors apart: `webui/cluster.rs::cluster` partitions them out of `peers`
   into `visitors` (by `Network::peer_is_visitor`: the admission list on an
   admin, an admin's answer on a member, else the announce);

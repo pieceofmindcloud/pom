@@ -938,6 +938,29 @@ const VISITOR_REFUSES: &[&str] = &[
     "/api/transfer",
 ];
 
+/// Routes an inference node answers to no other node, whoever signs: what
+/// models it holds, their files and what it downloads. A network that knew
+/// which visitors hold its models could answer those honestly and cheat the
+/// rest (visitor verification spec, 7). Its own panel still reads them.
+const VISITOR_PRIVATE: &[&str] = &[
+    "/api/ui/models",
+    "/api/ui/model-metadata",
+    "/api/ui/model-identity",
+    "/api/ui/model-chat-template",
+    "/api/ui/model-layer-options",
+    "/api/ui/model-sidecar-links",
+    "/api/ui/model-provider",
+    "/api/ui/cluster/models",
+    "/api/ui/jobs",
+    "/api/ui/paths",
+    "/api/ui/audio/files",
+];
+
+/// Whether an inference node keeps `path` from other nodes (`VISITOR_PRIVATE`).
+pub(crate) fn visitor_keeps_private(path: &str) -> bool {
+    VISITOR_PRIVATE.iter().any(|prefix| is_under(path, prefix))
+}
+
 /// The routes that run inference on the answering node's network: only a
 /// member that may consume calls them from another node (need-to-know workers
 /// spec, 12.4). `/v1/gateway/delegate` gates itself, with a typed refusal.
@@ -1422,6 +1445,30 @@ mod policy_tests {
             "/api/transferred",
         ] {
             assert!(!visitor_refuses(path), "{path} should stay open");
+        }
+    }
+
+    #[test]
+    fn an_inference_node_keeps_its_models_from_other_nodes() {
+        for path in [
+            "/api/ui/models",
+            "/api/ui/models/rescan",
+            "/api/ui/model-metadata",
+            "/api/ui/model-identity",
+            "/api/ui/model-provider/downloads",
+            "/api/ui/cluster/models",
+            "/api/ui/jobs",
+            "/api/ui/audio/files",
+        ] {
+            assert!(visitor_keeps_private(path), "{path} should stay private");
+        }
+        for path in [
+            "/api/ui/node",
+            "/api/ui/unload",
+            "/api/ui/leave",
+            "/v1/chat/completions",
+        ] {
+            assert!(!visitor_keeps_private(path), "{path} should stay open");
         }
     }
 

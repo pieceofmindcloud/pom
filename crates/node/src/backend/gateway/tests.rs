@@ -1825,6 +1825,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_inference_node_answers_no_other_node_about_its_models() {
+        let state = testkit::state_with("visitor", vec![]).await;
+        {
+            let mut auth = state.auth.write().await;
+            auth.connection_key = "connection-secret".into();
+            auth.profile = crate::profile::NodeProfile::Visitor;
+        }
+        let app =
+            router_with_surface_gate(&state, &["/api/ui/models", "/api/ui/jobs", "/api/ui/node"]);
+        // Another member, by the key every member holds and the node marker.
+        for path in ["/api/ui/models", "/api/ui/jobs"] {
+            let refused = app
+                .clone()
+                .oneshot(from_another_node(axum::http::Method::GET, path, None))
+                .await
+                .unwrap();
+            assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
+            assert_eq!(
+                testkit::body_of(refused).await["reason"],
+                "visitor_private",
+                "{path}"
+            );
+        }
+        // What it serves on stays readable to the network.
+        assert_eq!(
+            app.clone()
+                .oneshot(from_another_node(
+                    axum::http::Method::GET,
+                    "/api/ui/node",
+                    None
+                ))
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+        // A call this node signed itself reads its own models.
+        let own = state
+            .signed_control_headers("GET", "/api/ui/models", b"")
+            .unwrap();
+        assert_eq!(
+            app.oneshot(from_another_node(
+                axum::http::Method::GET,
+                "/api/ui/models",
+                Some(own)
+            ))
+            .await
+            .unwrap()
+            .status(),
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
     async fn policy_gets_accept_peer_auth_and_reject_bare_connection_key() {
         let state = testkit::state_with("principal", vec![]).await;
         state.network.set_cluster_logs_enabled(true);

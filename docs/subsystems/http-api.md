@@ -256,6 +256,14 @@ last):
     `/api/ui/launch`, `/api/ui/deploy`, `/api/ui/reconfigure`,
     `/api/ui/slice`, `/api/transfer` - before anything else, so an admin's
     signed request is refused too.
+    It also answers `403` with `reason: "visitor_private"` to the routes in
+    `VISITOR_PRIVATE` - its model catalog and files (`/api/ui/models`,
+    `/api/ui/model-metadata`, `/api/ui/model-identity`,
+    `/api/ui/model-provider`, `/api/ui/jobs`, `/api/ui/paths`, and the
+    like) - from any node but itself (a call it signed, or plain loopback):
+    a network that knew which visitors hold its models could answer those
+    honestly and cheat the rest (visitor verification spec, 7). An admin's
+    cluster catalog (`/api/ui/cluster/models`) does not ask visitors.
   - **Who the caller is** (`caller_may_ask`). An `PrincipalOnly` route needs the
     control envelope signed by the **principal** (`reason:
     "signature_required"` for the key alone, `"principal_required"`

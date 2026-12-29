@@ -21,7 +21,7 @@ are either workers or visitors.
 | Principal | Holding the network key (the network is its node key) | Everything: settings, keys, grants and demotions, admissions, removals, deploys |
 | Secondary admin | An entry of the admin roster the principal signs | Deploy and undeploy models, view logs and telemetry, approve and reject admissions, remove workers and visitors |
 | Worker | An approved row of role `worker` on the admission list | Serve models; reach other nodes' serving routes (catalog, planning, transfers) |
-| Visitor | An approved row of role `visitor` on the admission list | Run inference through its own node; never holds or serves a model; no administrative call to any node |
+| Visitor | An approved row of role `visitor` on the admission list | Run inference through its own node; never holds or serves a model; no administrative call to any node; tells no other node which models it holds (`visitor_private`) |
 
 - Every profile installs plugins on its own machine.
 - A machine's own operator routes (API keys, plugins, its name, relay,

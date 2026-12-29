@@ -1182,6 +1182,8 @@ pub(super) async fn cluster_models(State(state): State<GatewayState>) -> impl In
                 && profile.allows(crate::profile::ProfileAction::ViewNetworkPeers))
                 || peer.node_id == self_id
         })
+        // A visitor keeps its models to itself (visitor verification spec, 7).
+        .filter(|peer| peer.node_id == self_id || !crate::gateway::peer_is_visitor(&state, peer))
         .collect::<Vec<_>>();
     let local = local_catalog(&state).await;
     // The name this node announces, not the raw OS hostname. See `models`.

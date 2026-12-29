@@ -1417,6 +1417,32 @@ pub(crate) async fn require_admin_for_surface(
         )
             .into_response();
     }
+    // An inference node tells no other node which models it holds: a network
+    // that knew could answer the visitors able to check honestly and cheat the
+    // rest (visitor verification spec, 7). Its own panel and its own loopback
+    // calls still read them.
+    if profile == crate::profile::NodeProfile::Visitor
+        && crate::webui::visitor_keeps_private(&path)
+        && internal_node
+            .as_ref()
+            .is_some_and(|auth| match auth.principal() {
+                Some(issuer) => issuer.node_id != state.network.node_id,
+                None => !request
+                    .extensions()
+                    .get::<crate::serve::PeerAddr>()
+                    .is_some_and(|addr| addr.0.ip().is_loopback()),
+            })
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({
+                "error": "this machine was admitted for inference only and keeps its models to itself",
+                "reason": "visitor_private",
+                "path": path,
+            })),
+        )
+            .into_response();
+    }
     // What another node may ask of this one depends on who it is. The shared
     // connection key says "a member"; it does not say which, and every member
     // holds it, inference nodes included.

@@ -210,6 +210,9 @@ text it received, and strips it from what reaches the client.
 
 ### 5. The visitor's check
 
+- **Whether:** only once the operator turned checking on for that
+  membership (11, "Opting in"). Asking for material (3) does not depend on
+  it.
 - **When:** as a background job while the machine is idle, never in the
   request's path.
 - **What it needs:** the whole model with the stamp's digest in its catalog,
@@ -322,9 +325,12 @@ the operator already looks at a network.
 **On each joined network's page** (`routes/JoinedNetwork.tsx`), a
 Verification section:
 
+- the switch "Check this network's answers on this machine" (Opting in,
+  below);
 - the network's status, with the date of the last check:
   - `verified`: the recent checks passed;
-  - `not checked yet`: no check has run;
+  - `not checked here`: checking is off on this machine;
+  - `not checked yet`: checking is on and no check has run;
   - `cannot check here`: this machine lacks the model or calibrated
     tolerances for its backend;
   - `failing` (rose): a greedy failure, a `tampered` or `missing` result, or
@@ -366,12 +372,47 @@ The notices are network notices (`GET /api/ui/memberships/notices`, new
 kinds in `NOTICE_KINDS`), so they reach the bell like a network's other
 notices and are dismissed the same way.
 
+**Opting in.** Two settings of a membership, kept apart:
+
+- **Asking for material** (3) is on by default for every visitor of a
+  network that offers attestations. It is the cover that hides who checks,
+  costs almost nothing, and is not asked at join.
+- **Checking answers on this machine** is the visitor's opt-in: it re-runs
+  answers, so it takes compute time and needs the model on disk. Off by
+  default.
+
+At join, when the network's card carries `attestations: true`, the lobby's
+request panel (`components/LobbyChat.tsx`) shows the checkbox "Check this
+network's answers on this machine", off, with a note that it needs the
+model's file and some compute time while the machine is idle; when this
+machine holds none of the network's models, the note says checking starts
+once one is downloaded. **The choice is never sent to the network**: unlike
+the delegation checkbox (`admin_delegated`), it is not part of the admission
+request. It is kept as a local setting of the membership
+(`Membership.verify_answers`, in `pom.json` `memberships.remote`, read with
+a default of off), applied when the join completes.
+
+During the membership, no rejoin is needed: the switch and the daily ask
+budget on the joined network's Verification section save through
+`PUT /api/ui/memberships/{id}`, the route that already changes a
+membership's quotas and delegation, and apply at once.
+
+- Turning checking off stops new re-runs; checks already recorded and
+  disputes already sent stay.
+- Turning it on starts checking the stamps still inside the retention, so
+  recent answers are covered too.
+- A network that turns attestations on after the visitor joined brings a bell
+  notice saying so, with "Check its answers on this machine", which opens
+  that switch. Until then the node only asks, as cover.
+- Turning asking off is possible too, with the warning of 3.
+
 ## Compatibility
 
 Additive only: an optional setting in `NetworkSettings.metering`, an
 optional `attestations` field on the network card (an earlier node reads
-the card without it), a capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, new
-routes and new tables on both sides. An entry node that does not stamp answers
+the card without it), a capability (`gateway/attestation-v1`), an optional `x_pom.stamp` field, an optional
+`verify_answers` on a saved membership (read as off when absent), new routes
+and new tables on both sides. An entry node that does not stamp answers
 as today; a visitor that does not ask ignores the field. Closing the catalog
 routes to other nodes on a visitor (7) changes what an admin's cluster catalog
 shows: visitors' models leave it, which no screen relies on (the deploy survey
@@ -388,7 +429,8 @@ already leaves visitors out).
    attestation route, storage on the visitor.
 3. **Calibration** of the token test (8), CUDA and CPU first.
 4. **The visitor's check:** the local job, the random asks per membership,
-   the Verification section of the joined network's page, the Credit page's
+   the opt-in (the lobby's checkbox, `Membership.verify_answers`, the switch
+   saved live), the Verification section of the joined network's page, the Credit page's
    lines, the My Machine card, the statuses on the Networks screen and the
    networks menu (11).
 5. **Disputes:** the dispute token and route, the principal's re-run, the
@@ -407,6 +449,9 @@ already leaves visitors out).
   whether or not it can check (3).
 - The admin opts in, and visitors see it before and after joining through
   the network's signed card; no dispute record is shown (1).
+- Checking is the visitor's opt-in, offered at join in the lobby, never sent
+  to the network and changed at any time on the joined network's page
+  without rejoining; asking for material stays on by default as cover (11).
 - Results live on each joined network's page, with a line per network on the
   Credit page and a card on My Machine; a misbehaving network is reported by
   notice, timeline and status only, and requests keep running (11).

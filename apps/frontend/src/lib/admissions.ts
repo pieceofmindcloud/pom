@@ -24,6 +24,9 @@ export interface AdmissionRecord {
    * asked; a member's live state is its `admin/delegated-v1` announce.
    */
   admin_delegated?: boolean;
+  /** A visitor that asked to check the network's answers (visitor
+   * verification). Kept on this machine only; never sent to the network. */
+  verify_answers?: boolean;
 }
 
 /** An admission request this node made to another network. Never the grant. */

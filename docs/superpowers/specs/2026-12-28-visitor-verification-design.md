@@ -474,7 +474,15 @@ Decided while building it (plan `2026-12-29-visitor-verification.md`):
 - The stamp's `entry` is the node id of its key; the visitor keeps only
   stamps naming it.
 - Text binding is a containment of the received visible text, whitespace
-  removed, in the detokenized output.
+  removed, in the detokenized output. Up to 16 characters may be missing,
+  only at the end: the final generated token is never fed back to the head,
+  so it is not in the sequence. Tool-call arguments and the rendered prompt
+  are not bound.
+- The check runs only while this machine serves no turn, one at a time; the
+  model is found in the local catalog by the stamp's identity (a `pom:` id,
+  else the sha256 of a file named like the label).
+- Outcomes live on the visitor's `answer_stamps` row; the queued material is
+  cleared once an outcome is set.
 
 ## Open questions
 

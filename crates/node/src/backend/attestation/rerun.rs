@@ -40,24 +40,87 @@ pub(crate) fn ranges(stages: &[Stage], total: u32) -> Result<Vec<[u32; 2]>> {
     Ok(out)
 }
 
-/// Re-runs `tokens` (prompt then output) and checks each output token.
-/// `forced` answers the token the reasoning budget would force after the
-/// output so far (`llm::forced_reasoning_token`), if any.
+/// What a re-run gives: the token test's verdict and the output as the
+/// model's vocabulary writes it (the text binding's reference).
+pub(crate) struct Rerun {
+    pub(crate) verdict: Verdict,
+    pub(crate) output_text: String,
+}
+
+/// The last range's sink: feeds the checker the output positions, forcing
+/// the reasoning budget's end tag where the engine would have.
+struct Sink<'a> {
+    tokens: &'a [i32],
+    prompt_len: usize,
+    reasoning_budget: i32,
+    budget: Option<crate::llm::ReasoningBudget>,
+    open_at_start: bool,
+    checker: Option<Checker>,
+    output_text: String,
+}
+
+impl crate::metering_verify::LogitsSink for Sink<'_> {
+    fn start(&mut self, engine: &crate::llm::LlmEngine) {
+        self.output_text = engine.detokenize(&self.tokens[self.prompt_len..]);
+        if self.reasoning_budget >= 0 {
+            let start = engine.tokenize(crate::llm::THINKING_START_TAG, false, true);
+            let end = engine.tokenize(crate::llm::THINKING_END_TAG, false, true);
+            self.open_at_start =
+                !start.is_empty() && self.tokens[..self.prompt_len].ends_with(&start);
+            self.budget = Some(crate::llm::ReasoningBudget {
+                tokens: self.reasoning_budget,
+                start,
+                end,
+            });
+        }
+    }
+
+    fn logits(&mut self, position: usize, logits: &[f32]) {
+        // Position p's logits predict token p + 1: the output starts at the
+        // prompt's last position.
+        let next = position + 1;
+        if next < self.prompt_len || next >= self.tokens.len() {
+            return;
+        }
+        let forced = self.budget.as_ref().and_then(|budget| {
+            crate::llm::forced_reasoning_token(
+                &self.tokens[self.prompt_len..next],
+                budget,
+                self.open_at_start,
+            )
+        });
+        if let Some(checker) = self.checker.as_mut() {
+            checker.position(logits, self.tokens[next], forced);
+        }
+    }
+}
+
+/// Re-runs `tokens` (prompt then output) and checks each output token under
+/// `checker`'s sampler; `reasoning_budget` is the sampler's (-1 none).
 pub(crate) fn rerun(
     model_path: &str,
     total: u32,
     stages: &[Stage],
     tokens: &[i32],
     prompt_len: usize,
-    mut checker: Checker,
-    mut forced: impl FnMut(&[i32]) -> Option<i32>,
-) -> Result<Verdict> {
+    checker: Checker,
+    reasoning_budget: i32,
+) -> Result<Rerun> {
     if prompt_len == 0 || prompt_len > tokens.len() {
         bail!("the material's prompt length is out of its sequence");
     }
     let ranges = ranges(stages, total)?;
     let mut input: Option<(Vec<f32>, usize)> = None;
     let last_index = ranges.len() - 1;
+    let mut sink = Sink {
+        tokens,
+        prompt_len,
+        reasoning_budget,
+        budget: None,
+        open_at_start: false,
+        checker: Some(checker),
+        output_text: String::new(),
+    };
     for (index, [first, last]) in ranges.iter().copied().enumerate() {
         let is_last = index == last_index;
         if !is_last {
@@ -82,16 +145,6 @@ pub(crate) fn rerun(
             ));
             continue;
         }
-        // Position p's logits predict token p + 1: the output starts at
-        // the prompt's last position.
-        let mut sink = |position: usize, logits: &[f32]| {
-            let next = position + 1;
-            if next < prompt_len || next >= tokens.len() {
-                return;
-            }
-            let forced_here = forced(&tokens[prompt_len..next]);
-            checker.position(logits, tokens[next], forced_here);
-        };
         crate::metering_verify::run_range(
             model_path,
             first,
@@ -104,7 +157,14 @@ pub(crate) fn rerun(
             Some(&mut sink),
         )?;
     }
-    Ok(checker.finish())
+    let checker = sink
+        .checker
+        .take()
+        .expect("the checker stays until the end");
+    Ok(Rerun {
+        verdict: checker.finish(),
+        output_text: sink.output_text,
+    })
 }
 
 #[cfg(test)]
@@ -304,9 +364,9 @@ mod tests {
                         &tokens,
                         prompt_len,
                         Checker::new(s.clone(), RAW),
-                        |_| None,
+                        -1,
                     ) {
-                        Ok(verdict) => report(&format!("honest p{p} {mode} {pipeline}"), &verdict),
+                        Ok(run) => report(&format!("honest p{p} {mode} {pipeline}"), &run.verdict),
                         Err(error) => println!(
                             "CALIBRATION honest p{p} {mode} {pipeline}: unusable: {error:#}"
                         ),
@@ -322,10 +382,10 @@ mod tests {
                     &tokens,
                     prompt_len,
                     Checker::new(s.clone(), RAW),
-                    |_| None,
+                    -1,
                 )
                 .unwrap();
-                report(&format!("hotter p{p} {mode}"), &verdict);
+                report(&format!("hotter p{p} {mode}"), &verdict.verdict);
                 if let Some(cheap) = &substitute {
                     let (tokens, prompt_len) = generate(cheap, total, prompt, s, n);
                     let verdict = rerun(
@@ -335,12 +395,97 @@ mod tests {
                         &tokens,
                         prompt_len,
                         Checker::new(s.clone(), RAW),
-                        |_| None,
+                        -1,
                     )
                     .unwrap();
-                    report(&format!("substitute p{p} {mode}"), &verdict);
+                    report(&format!("substitute p{p} {mode}"), &verdict.verdict);
                 }
             }
+        }
+    }
+
+    /// The CPU entries of `check::CALIBRATED` pass honest answers re-run whole
+    /// and across an i4 boundary, and fail answers drawn hotter than claimed.
+    #[test]
+    #[ignore]
+    fn calibrated_tolerances_hold() {
+        let Ok(model) = std::env::var("POM_ATTEST_MODEL") else {
+            return;
+        };
+        let total: u32 = std::env::var("POM_ATTEST_LAYERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(24);
+        let prompt = "<|im_start|>user\nDescribe a lighthouse at night in four sentences.<|im_end|>\n<|im_start|>assistant\n";
+        let mid = total / 2;
+        let whole = vec![Stage {
+            end_layer: total,
+            wire_in: String::new(),
+            wire_out: String::new(),
+        }];
+        let lossy = vec![
+            Stage {
+                end_layer: mid,
+                wire_in: String::new(),
+                wire_out: "i4g64".into(),
+            },
+            Stage {
+                end_layer: total,
+                wire_in: "i4g64".into(),
+                wire_out: String::new(),
+            },
+        ];
+        crate::llm::set_sampler_seed(3);
+        for s in [sampler(0.0, 0, 1.0, 0.0), sampler(0.7, 40, 0.95, 0.05)] {
+            let (tokens, prompt_len) = generate(&model, total, prompt, &s, 96);
+            for stages in [&whole, &lossy] {
+                let tolerances = crate::attestation::check::calibrated(
+                    crate::attestation::check::Backend::Cpu,
+                    s.greedy(),
+                    crossed_lossy(stages),
+                )
+                .unwrap();
+                let run = rerun(
+                    &model,
+                    total,
+                    stages,
+                    &tokens,
+                    prompt_len,
+                    Checker::new(s.clone(), tolerances),
+                    -1,
+                )
+                .unwrap();
+                report("honest, calibrated", &run.verdict);
+                assert!(
+                    matches!(run.verdict, Verdict::Pass { .. }),
+                    "{:?}",
+                    run.verdict
+                );
+            }
+            let (tokens, prompt_len) =
+                generate(&model, total, prompt, &sampler(1.3, 0, 1.0, 0.0), 96);
+            let tolerances = crate::attestation::check::calibrated(
+                crate::attestation::check::Backend::Cpu,
+                s.greedy(),
+                false,
+            )
+            .unwrap();
+            let run = rerun(
+                &model,
+                total,
+                &whole,
+                &tokens,
+                prompt_len,
+                Checker::new(s.clone(), tolerances),
+                -1,
+            )
+            .unwrap();
+            report("hotter, calibrated", &run.verdict);
+            assert!(
+                matches!(run.verdict, Verdict::Fail { .. }),
+                "{:?}",
+                run.verdict
+            );
         }
     }
 }

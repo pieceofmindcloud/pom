@@ -924,6 +924,8 @@ mod tests {
             joined_at: 0,
             inference_port: None,
             validator: false,
+            verify_answers: false,
+            asks_per_day: None,
         }
     }
 
@@ -1461,6 +1463,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         let listed = ask("GET", "/api/ui/memberships".into(), "").await.unwrap();
         let body = testkit::body_of(listed).await;

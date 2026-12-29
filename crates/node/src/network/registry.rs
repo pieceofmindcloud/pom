@@ -1048,6 +1048,8 @@ mod tests {
             joined_at: 1,
             inference_port: None,
             validator: false,
+            verify_answers: false,
+            asks_per_day: None,
         }
     }
 

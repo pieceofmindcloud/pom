@@ -15,13 +15,21 @@
 //! - `check.rs`: the token test over the visitor's re-run;
 //! - `rerun.rs`: the re-run of a stamped sequence through the local model;
 //! - `routes.rs`: the route that hands the material to its visitor;
-//! - `visitor.rs`: the stamps a visitor keeps and their outcomes.
+//! - `visitor.rs`: the stamps a visitor keeps and their outcomes;
+//! - `visitor_job.rs`: the visitor's asks, checks and verification view.
 
 pub(crate) mod check;
 pub(crate) mod rerun;
 pub(crate) mod routes;
 pub(crate) mod stamp;
 pub(crate) mod visitor;
+pub(crate) mod visitor_job;
+
+/// A visitor's asks for material per network and day when its operator set
+/// none (spec 3): every visitor asks, so the ones that check hide among them.
+pub(crate) const DEFAULT_ASKS_PER_DAY: u32 = 12;
+/// The most asks per network and day an operator may set.
+pub(crate) const MAX_ASKS_PER_DAY: u32 = 1440;
 
 use crate::memberships::NetworkId;
 use std::collections::HashSet;

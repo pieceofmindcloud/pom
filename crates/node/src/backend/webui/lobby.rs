@@ -81,6 +81,10 @@ struct CandidateRequest {
     /// to the admins. It is this node's own consent, kept here and never
     /// taken from the grant: joining writes it to `Config.admin_delegated`.
     admin_delegated: bool,
+    /// The operator chose to check this network's answers on this machine
+    /// (visitor verification spec, 11). Local only: it is not part of the
+    /// admission request, and joining writes it to the membership.
+    verify_answers: bool,
 }
 
 impl CandidateRequest {
@@ -99,6 +103,7 @@ impl CandidateRequest {
             "standing": self.standing(),
             "retry_at": self.retry_at,
             "admin_delegated": self.admin_delegated,
+            "verify_answers": self.verify_answers,
             // What the grant says this machine may do besides its role: a
             // visitor uses the models, a worker only while the network lets
             // workers (`workers_consume`, need-to-know workers spec 12.3).
@@ -151,6 +156,7 @@ fn sync_requests(database: &crate::db::PomDb, changed: bool) {
                     asked: value["asked"].as_bool().unwrap_or(true),
                     retry_at: value["retry_at"].as_i64(),
                     admin_delegated: value["admin_delegated"].as_bool().unwrap_or(false),
+                    verify_answers: value["verify_answers"].as_bool().unwrap_or(false),
                 });
         }
     }
@@ -261,6 +267,7 @@ async fn exchange(
                                         asked: asking,
                                         retry_at: None,
                                         admin_delegated: false,
+                                        verify_answers: false,
                                     }
                                 });
                             if asking {
@@ -433,6 +440,10 @@ pub struct AdmissionAsk {
     /// (`Config.admin_delegated`). Ignored for a visitor.
     #[serde(default)]
     pub admin_delegated: bool,
+    /// Check this network's answers on this machine once joined, a visitor
+    /// only. Kept here, never sent to the network.
+    #[serde(default)]
+    pub verify_answers: bool,
 }
 
 /// `POST /api/ui/network-chat/lobby/admission` - ask the network under `key`
@@ -443,7 +454,7 @@ pub(super) async fn lobby_admission(
     State(state): State<GatewayState>,
     Json(ask): Json<AdmissionAsk>,
 ) -> Response {
-    exchange(
+    let answer = exchange(
         &ask.key,
         Ask::Admission {
             role: ask.role,
@@ -454,7 +465,17 @@ pub(super) async fn lobby_admission(
         Some(&ask.name),
         Some(&state.database),
     )
-    .await
+    .await;
+    if let Some(entry) = candidate_state()
+        .lock()
+        .expect("candidate state lock")
+        .requests
+        .get_mut(ask.key.trim())
+    {
+        entry.verify_answers =
+            ask.verify_answers && ask.role == crate::config::EnrollmentRole::Visitor;
+    }
+    answer
 }
 
 /// `GET /api/ui/network-chat/lobby/requests` - the admission requests this
@@ -637,6 +658,8 @@ pub(super) async fn join_network(
         delegated: request.admin_delegated
             && role == crate::memberships::RemoteRole::Worker
             && !grant.validator,
+        verify_answers: request.verify_answers && role == crate::memberships::RemoteRole::Visitor,
+        asks_per_day: None,
         quotas: Default::default(),
         joined_at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1142,6 +1165,7 @@ mod tests {
             asked,
             retry_at: None,
             admin_delegated: false,
+            verify_answers: false,
         };
         use network_lobby::AdmissionStatus::{Approved, Pending, Rejected};
         // Admitted before, left, came back: the approval is still there.

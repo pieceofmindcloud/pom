@@ -72,6 +72,15 @@ f8 E4M3FN refused this model's residual (a value near 1719, past the
 format's range), as the converter is meant to, so the lossy entries come from
 i4g64, the lossier format.
 
+## A check of the chosen tolerances
+
+`attestation::rerun::tests::calibrated_tolerances_hold` (`#[ignore]`, same
+environment) runs a fourth prompt with the entries above: honest answers
+pass whole and across i4, answers drawn hotter fail. On that prompt the
+honest worst moved up: greedy 0.15 lossless and 0.94 across i4, sampled
+0.96 across i4 (z 0.5 to 1.8). The i4 margin keeps about a third of
+headroom; more prompts and models may need a wider one.
+
 ## Limits
 
 - One small model, three prompts, about 300 positions per mode: the margins

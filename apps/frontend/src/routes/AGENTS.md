@@ -340,7 +340,9 @@ Per-file list:
   payments) and what its principal published, from `useJoinedNetwork`
   (`GET /api/ui/memberships/{id}/network`), then `MembershipSettings` (disk
   limit and delegation with a `SaveBar`, credit), Timeline and "Open its
-  Dashboard" (`/?network=`). A secondary admin there reads "Secondary admin",
+  Dashboard" (`/?network=`). A visitor also gets the `grant-attestations` row
+  and, above the settings, `components/VerificationPanel.tsx` (its checks of
+  that network's answers). A secondary admin there reads "Secondary admin",
   gets the `grant-administers` row and "Deploy on it"
   (`/deploy?network=`). Read-only but for that editor. Tests in
   `JoinedNetwork.test.tsx` (with `components/SettingsScope.tsx`). While the machine

@@ -1942,9 +1942,11 @@ joined.description,Description,Descrição
 joined.findNetworks,Find networks,Procurar redes
 joined.grant.administers,"Administers it: deploys models, decides admissions and removes workers and visitors","Administra a rede: implanta modelos, decide admissões e remove workers e visitantes"
 joined.grant.allDeployments,Sees every deployment of the network,Vê todas as implantações da rede
+joined.grant.attestations,Stamps its answers: this machine may check them,Carimba suas respostas: esta máquina pode conferi-las
 joined.grant.chat,May use the network Chat,Pode usar o Chat da rede
 joined.grant.metering,GPU work is metered,O trabalho de GPU é medido
 joined.grant.models,May use the network's models,Pode usar os modelos da rede
+joined.grant.noAttestations,Does not stamp its answers: they cannot be checked,Não carimba suas respostas: elas não podem ser conferidas
 joined.grant.noChat,The network Chat is closed to visitors,O Chat da rede é fechado para visitantes
 joined.grant.noMetering,GPU work is not metered,O trabalho de GPU não é medido
 joined.grant.noModels,May not use the network's models: workers there only serve,Não pode usar os modelos da rede: lá os workers só servem
@@ -2134,6 +2136,8 @@ lobby.unloadOwnTitle,Stop serving your own network?,Parar de servir a sua rede?
 "lobby.validatorRole","validator","validador"
 "lobby.workerConsumes","This network also lets its workers use its models, under the visitor rules and limits.","Esta rede também deixa seus trabalhadores usarem os modelos, sob as regras e limites de visitante."
 "lobby.workerServesOnly","As a worker you lend this machine's hardware; this network keeps its models to visitors.","Como trabalhador você empresta o hardware desta máquina; esta rede reserva os modelos aos visitantes."
+lobby.verify,Check this network's answers with my own models,Conferir as respostas desta rede com meus próprios modelos
+lobby.verifyHint,Now and then this machine asks for an answer's proof and runs it again on a model it holds. Nothing about it is sent to the network; it can be turned off later on the network's page.,De vez em quando esta máquina pede a prova de uma resposta e a executa de novo num modelo que ela tem. Nada disso é enviado à rede; dá para desligar depois na página da rede.
 lobby.you,(you),(você)
 lobby.yourCard,What the network sees,O que a rede vê
 location.attribution,"City data: Countries States Cities Database, under the Open Database License.","Dados de cidades: Countries States Cities Database, sob a Open Database License."
@@ -3372,6 +3376,8 @@ publicNetworks.addDetail,"Add a network from its card, a JSON file a machine of 
 publicNetworks.allCities,All cities,Todas as cidades
 publicNetworks.allCountries,All countries,Todos os países
 publicNetworks.askToJoin,Ask to join,Pedir para entrar
+publicNetworks.attestations,Answers can be checked,Respostas podem ser conferidas
+publicNetworks.attestationsTip,"This network stamps the answers it gives visitors, so a visitor that holds the model can check them.","Esta rede carimba as respostas que dá a visitantes, então um visitante que tem o modelo pode conferi-las."
 publicNetworks.browserLocationDenied,The browser did not share its location.,O navegador não compartilhou a localização.
 publicNetworks.browserLocationUnavailable,The browser only shares its location on HTTPS or on localhost.,O navegador só compartilha a localização em HTTPS ou em localhost.
 publicNetworks.cached,Not seen now · last seen {when},Não vista agora · vista {when}
@@ -3998,6 +4004,52 @@ unsaved.title,Leave without saving?,Sair sem salvar?
 "windows.minimize","Minimize {name}","Minimizar {name}"
 "windows.restore","Restore {name}","Restaurar {name}"
 "windows.zoom","Zoom {name}","Ampliar {name}"
+verification.budget,Answers asked for per day,Respostas pedidas por dia
+verification.budgetHint,Spread at random over the day; most are re-run on this machine while it is idle.,Espalhadas ao acaso pelo dia; a maioria é executada de novo nesta máquina enquanto ela está ociosa.
+verification.budgetOff,Zero asks for nothing: no answer is checked.,Zero não pede nada: nenhuma resposta é conferida.
+verification.budgetSave,Save,Salvar
+verification.checks,Checks,Conferências
+verification.count.asked,{count} asked ({decoys} without checking),{count} pedidas ({decoys} sem conferir)
+verification.count.cannot,{count} could not be checked,{count} não puderam ser conferidas
+verification.count.fail,{count} failed,{count} falharam
+verification.count.missing,{count} not handed over,{count} não entregues
+verification.count.pass,{count} passed,{count} passaram
+verification.count.stamped,{count} stamped,{count} carimbadas
+verification.detail.elapsed,Re-run took {seconds} s,A nova execução levou {seconds} s
+verification.detail.miss,"Token {position}: sent {sent}, expected {best} (gap {gap})","Token {position}: enviado {sent}, esperado {best} (diferença {gap})"
+verification.detail.model,Model {identity},Modelo {identity}
+verification.detail.positions,{count} tokens checked,{count} tokens conferidos
+verification.detail.z,Likelihood z {z},Verossimilhança z {z}
+verification.lastCheck,Last check: {at},Última conferência: {at}
+verification.notOffered,"This network does not stamp its answers, so they cannot be checked.","Esta rede não carimba suas respostas, então elas não podem ser conferidas."
+verification.outcome.asked,Asked,Pedida
+verification.outcome.cannot,Could not check,Não deu para conferir
+verification.outcome.decoy,"Asked, not checked","Pedida, não conferida"
+verification.outcome.fail,Failed,Falhou
+verification.outcome.missing,Not handed over,Não entregue
+verification.outcome.pass,Passed,Passou
+verification.outcome.queued,Waiting to run,Aguardando execução
+verification.outcome.tampered,Tampered,Adulterada
+verification.outcome.waiting,Waiting for the network,Aguardando a rede
+verification.saveFailed,Could not save the verification setting,Não foi possível salvar a configuração de conferência
+verification.status.cannot_check_here,Cannot check here,Não dá para conferir aqui
+verification.status.failing,Failing,Falhando
+verification.status.not_checked_here,Not checked here,Não conferida aqui
+verification.status.not_checked_yet,Not checked yet,Ainda não conferida
+verification.status.suspicious,Suspicious,Suspeita
+verification.status.verified,Verified,Verificada
+verification.strength.certain,certain,certeza
+verification.strength.likely,likely,provável
+verification.subtitle,"Whether this machine checks the answers this network gives it, and what it found","Se esta máquina confere as respostas que esta rede lhe dá, e o que encontrou"
+verification.title,Verification,Conferência
+verification.verify,Check this network's answers,Conferir as respostas desta rede
+verification.verifyHint,"Takes effect at once. Off, this machine still asks now and then, so the network never learns who checks.","Vale na hora. Desligado, esta máquina ainda pede de vez em quando, para a rede nunca saber quem confere."
+verification.work.checks,{count} checks in the last day,{count} conferências no último dia
+verification.work.queued,{count} waiting for the machine to be idle,{count} aguardando a máquina ficar ociosa
+verification.work.running,Checking one now,Conferindo uma agora
+verification.work.time,{minutes} min of re-runs,{minutes} min de novas execuções
+verification.workSubtitle,The answers this machine re-ran to check the networks it visits,As respostas que esta máquina executou de novo para conferir as redes que visita
+verification.workTitle,Verification work,Trabalho de conferência
 wizard.addAll,Add all,Adicionar todos
 wizard.addUser,Add person,Adicionar pessoa
 wizard.addUserMock,User management will connect to the backend later.,O gerenciamento de usuários será ligado ao backend depois.

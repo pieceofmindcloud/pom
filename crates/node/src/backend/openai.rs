@@ -4324,6 +4324,8 @@ mod network_pick_tests {
             joined_at: 0,
             inference_port: None,
             validator: false,
+            verify_answers: false,
+            asks_per_day: None,
         }
     }
 

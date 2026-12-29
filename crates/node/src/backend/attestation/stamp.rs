@@ -34,7 +34,8 @@ pub(crate) const SCHEMA: &str = r#"
         outcome TEXT,
         detail TEXT,
         checked_at INTEGER,
-        decoy INTEGER NOT NULL DEFAULT 0
+        decoy INTEGER NOT NULL DEFAULT 0,
+        material TEXT
     );
     CREATE INDEX IF NOT EXISTS answer_stamps_network_idx ON answer_stamps(network_id, created_at);
 "#;

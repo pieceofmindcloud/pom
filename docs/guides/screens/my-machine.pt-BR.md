@@ -38,7 +38,7 @@ Num worker da própria rede: se os admins dessa rede podem baixar modelos e gere
 
 ## Redes em que entrou
 
-Quando esta máquina está em redes além da sua, **Redes em que entrou** as lista, a mesma lista de Configurações > Esta máquina > Redes em que entrou: cada uma com o papel desta máquina lá, a ligação e o crédito restante e gasto, com um total abaixo. Uma máquina trabalha para uma rede por vez: a sua, ou uma rede em que entrou como worker, marcada **servindo**. Um clique numa rede abre a página dela, onde se definem o limite de disco e a delegação.
+Quando esta máquina está em redes além da sua, **Redes em que entrou** as lista, a mesma lista de Configurações > Esta máquina > Redes em que entrou: cada uma com o papel desta máquina lá, a ligação e o crédito restante e gasto, com um total abaixo. Uma máquina trabalha para uma rede por vez: a sua, ou uma rede em que entrou como worker, marcada **servindo**. Um clique numa rede abre a página dela, onde se definem o limite de disco e a delegação. Uma rede cujas respostas esta máquina confere mostra o estado da conferência ao lado do nome, e **Trabalho de conferência**, abaixo da lista, diz quantas respostas esta máquina executou de novo no último dia, por quanto tempo, e quantas aguardam ela ficar ociosa.
 
 :::note Trabalhando para outra rede
 Enquanto esta máquina trabalha para outra rede, a sua rede continua ligada mas não serve modelo, e a tela de Implantar avisa isso. Saia daquela rede para servir a sua de novo.

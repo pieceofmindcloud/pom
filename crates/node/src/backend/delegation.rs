@@ -1214,6 +1214,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         state
             .database
@@ -1288,6 +1290,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         state
             .database
@@ -1375,6 +1379,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         // An own visitor's request, run here by delegation: `m@B` is refused.
         let refusal = crate::openai::resolve_model_and_head(&state, "m@B".into(), None)
@@ -1414,6 +1420,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         let app = axum::Router::new()
             .route(

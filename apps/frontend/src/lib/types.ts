@@ -747,6 +747,8 @@ export interface LobbyExchange {
     retry_at?: number | null;
     /** This machine asked to join with its management delegated to the admins. */
     admin_delegated?: boolean;
+    /** A visitor that asked to check the network's answers (kept on this machine only). */
+    verify_answers?: boolean;
     /** The grant lets this machine use the network's models: a visitor, or a worker of a network that lets workers. */
     may_consume?: boolean;
   } | null;

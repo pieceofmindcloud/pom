@@ -17,10 +17,11 @@ import { Link } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../i18n/provider";
+import { STATUS_TONE } from "./VerificationPanel";
 import { api } from "../lib/api";
 import { keys, useMemberships, type RemoteMembershipView } from "../lib/queries";
 import { useToast } from "../lib/toast";
-import { Panel, PanelHeader, SaveBar } from "./ui";
+import { Badge, Panel, PanelHeader, SaveBar } from "./ui";
 
 const GIB = 1024 ** 3;
 
@@ -123,6 +124,9 @@ export function MembershipSettings({ membership }: { membership: RemoteMembershi
   );
 }
 
+/** The verification statuses worth naming on the list: a check ran. */
+const SHOWN_STATUS = new Set(["verified", "suspicious", "failing"]);
+
 export function MembershipsPanel() {
   const { t } = useI18n();
   const memberships = useMemberships();
@@ -145,7 +149,14 @@ export function MembershipsPanel() {
               className="grid gap-2 px-5 py-4 transition-colors hover:bg-fg/5"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="text-sm font-semibold text-fg">{m.label}</p>
+                <p className="flex items-center gap-2 text-sm font-semibold text-fg">
+                  {m.label}
+                  {m.verification_status && SHOWN_STATUS.has(m.verification_status) && (
+                    <Badge tone={STATUS_TONE[m.verification_status]} data-testid={`membership-verification-${m.network_id}`}>
+                      {t(`verification.status.${m.verification_status}`)}
+                    </Badge>
+                  )}
+                </p>
                 <p className="flex items-center gap-1 text-xs text-muted">
                   {t(`memberships.role.${membershipRole(m)}`)}{m.serving ? ` · ${t("memberships.serving")}` : ""} · {t(`memberships.state.${m.state}`)}
                   <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />

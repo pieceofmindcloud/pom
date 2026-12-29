@@ -94,6 +94,14 @@ pub(super) fn routes() -> Router<GatewayState> {
         .route("/api/ui/memberships/:id/unload", post(unload_membership))
         .route("/api/ui/memberships/:id/network", get(membership_network))
         .route(
+            "/api/ui/memberships/:id/verification",
+            get(crate::attestation::visitor_job::verification),
+        )
+        .route(
+            "/api/ui/memberships/verification-work",
+            get(crate::attestation::visitor_job::work),
+        )
+        .route(
             "/api/ui/memberships/notices",
             get(crate::network_journal::notices),
         )

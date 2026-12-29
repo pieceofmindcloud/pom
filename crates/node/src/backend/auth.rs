@@ -1536,6 +1536,8 @@ mod registry_membership_tests {
                 joined_at: 0,
                 inference_port: None,
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         let b = crate::registry::CallNetwork(crate::memberships::NetworkId::new("b"));
         // A membership runtime's config takes its own network's key.

@@ -84,16 +84,19 @@ wrong. Each is recorded in the spec's "Implementation notes".
 
 ## Phase 4 - the visitor's check
 
-- [ ] 4.1 `Membership.verify_answers`, `asks_per_day` (default
+- [x] 4.1 `Membership.verify_answers`, `asks_per_day` (default
   `DEFAULT_ASKS_PER_DAY`), saved through `PUT /api/ui/memberships/{id}`.
-- [ ] 4.2 The asker: uniform pick over the retained stamps, exponential gaps,
+- [x] 4.2 The asker: uniform pick over the retained stamps, exponential gaps,
   decoys, one hour of retries, outcome `missing`.
-- [ ] 4.3 The checker job: idle machine, local model by identity, binding,
-  re-run, token test; outcomes stored in `answer_checks`.
-- [ ] 4.4 `GET /api/ui/memberships/{id}/verification`, network status, the
+- [x] 4.3 The checker job: idle machine, local model by identity, binding,
+  re-run, token test; outcomes stored on the `answer_stamps` row (no
+  separate `answer_checks` table).
+- [x] 4.4 `GET /api/ui/memberships/{id}/verification`, network status, the
   journal kind `verification_failed`, the bell notices.
-- [ ] 4.5 UI: the lobby's checkbox, the joined network's Verification
+- [x] 4.5 UI: the lobby's checkbox, the joined network's Verification
   section, the Credit page line, My Machine's card, the Networks screen mark.
+  The status shows on each membership row instead of the Credit page, which
+  covers the own network's visited network only (development mode).
 
 ## Phase 5 - disputes
 

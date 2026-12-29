@@ -196,6 +196,10 @@ pub(crate) const NOTICE_KINDS: &[&str] = &[
     "discovery.pkarr",
     "discovery.relay",
     "discovery.directory",
+    // Visitor verification (spec 11): a check that failed, and an entry node
+    // that did not hand an answer's material over.
+    "verification_failed",
+    "verification_missing",
 ];
 /// How far back the notices go.
 pub(crate) const NOTICE_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;

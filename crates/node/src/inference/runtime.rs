@@ -2859,6 +2859,8 @@ mod tests {
                 joined_at: 0,
                 inference_port: Some(8182),
                 validator: false,
+                verify_answers: false,
+                asks_per_day: None,
             });
         let auth = Arc::new(RwLock::new(config));
         let rt =

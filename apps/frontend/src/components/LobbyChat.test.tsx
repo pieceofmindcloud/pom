@@ -173,6 +173,35 @@ describe("LobbyChat", () => {
     expect(screen.getByText(/Você já pode pedir de novo/)).toBeTruthy();
   });
 
+  it("offers a visitor to check the answers of a network that stamps them, on by default", async () => {
+    render(
+      <LocaleProvider initialLocale="pt-BR">
+        <LobbyChat network={{ ...network, accepted_enrollments: ["visitor"], attestations: true }} endpoint="/api/ui/network-chat/lobby" onClose={() => undefined} />
+      </LocaleProvider>,
+    );
+    const ask = await screen.findByRole("button", { name: "Pedir admissão" });
+    const box = screen.getByTestId("lobby-verify") as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    fireEvent.click(ask);
+    await waitFor(() =>
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/api/ui/network-chat/lobby/admission",
+        expect.objectContaining({ role: "visitor", verify_answers: false }),
+      ),
+    );
+  });
+
+  it("does not offer the check on a network that does not stamp its answers", async () => {
+    render(
+      <LocaleProvider initialLocale="pt-BR">
+        <LobbyChat network={{ ...network, accepted_enrollments: ["visitor"] }} endpoint="/api/ui/network-chat/lobby" onClose={() => undefined} />
+      </LocaleProvider>,
+    );
+    await screen.findByRole("button", { name: "Pedir admissão" });
+    expect(screen.queryByTestId("lobby-verify")).toBeNull();
+  });
+
   it("asks as a non-delegated worker unless the box is checked", async () => {
     mount();
     const ask = await screen.findByRole("button", { name: "Pedir admissão" });

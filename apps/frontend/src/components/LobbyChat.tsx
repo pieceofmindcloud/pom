@@ -56,7 +56,7 @@ function errorKey(code: string | null | undefined): string {
 const SHOW_VALIDATOR_OPTION = false;
 
 export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLabel, headerActions, focusAdmission = false, onUnavailable }: {
-  network: { name: string; publisher_key: string; accepted_enrollments?: EnrollmentRole[] } | null;
+  network: { name: string; publisher_key: string; accepted_enrollments?: EnrollmentRole[]; attestations?: boolean } | null;
   endpoint: LobbyEndpoint;
   onClose: () => void;
   /**
@@ -91,6 +91,8 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
   // A worker may let the admins manage it on its behalf (download models,
   // send files, manage plugins). Off unless the operator checks it.
   const [delegated, setDelegated] = useState<boolean | null>(null);
+  // Visitor verification: on by default when the network stamps its answers.
+  const [verify, setVerify] = useState<boolean | null>(null);
   const [asking, setAsking] = useState(false);
   const [joinConfirm, setJoinConfirm] = useState(false);
   const [unloadAsk, setUnloadAsk] = useState(false);
@@ -223,6 +225,7 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
           ...(role === "worker" && asValidator ? { validator: true } : {}),
           // Asking again keeps what the pending request already said.
           ...(role === "worker" ? { admin_delegated: delegated ?? admission?.admin_delegated === true } : {}),
+          ...(role === "visitor" && network?.attestations ? { verify_answers: verify ?? admission?.verify_answers ?? true } : {}),
         }),
       );
     } catch {
@@ -346,6 +349,15 @@ export function LobbyChat({ network, endpoint, onClose, layout = "modal", backLa
                       <span>
                         <span className="block text-fg">{t("lobby.delegation.delegated")}</span>
                         <span className="block text-[0.68rem] text-faint">{t("lobby.delegation.delegatedHint")}</span>
+                      </span>
+                    </label>
+                  )}
+                  {askRole === "visitor" && network?.attestations && (
+                    <label className="flex items-start gap-2 text-xs text-muted">
+                      <input type="checkbox" className="mt-0.5" data-testid="lobby-verify" checked={verify ?? admission?.verify_answers ?? true} onChange={(event) => setVerify(event.target.checked)} />
+                      <span>
+                        <span className="block text-fg">{t("lobby.verify")}</span>
+                        <span className="block text-[0.68rem] text-faint">{t("lobby.verifyHint")}</span>
                       </span>
                     </label>
                   )}

@@ -38,7 +38,7 @@ On a worker of its own network: whether that network's admins may download model
 
 ## Joined networks
 
-When this machine is in networks besides its own, **Joined networks** lists them, the same list as Settings > This machine > Joined networks: each one with this machine's role there, its link and the credit left and spent, with a total below. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. A click on a network opens its own page, where its disk limit and delegation are set.
+When this machine is in networks besides its own, **Joined networks** lists them, the same list as Settings > This machine > Joined networks: each one with this machine's role there, its link and the credit left and spent, with a total below. A machine works for one network at a time: either its own, or one network it joined as a worker, marked **serving**. A click on a network opens its own page, where its disk limit and delegation are set. A network whose answers this machine checks shows its verification status beside its name, and **Verification work** below the list says how many answers this machine re-ran in the last day, for how long, and how many wait for it to be idle.
 
 :::note Working for another network
 While this machine works for another network, your own network stays on but serves no model, and its Deploy screen says so. Leave that network to serve your own again.

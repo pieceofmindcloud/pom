@@ -1165,7 +1165,9 @@ by the node; nothing in the journal leaves the machine.
 entries of the kinds in `network_journal::NOTICE_KINDS`
 (`settings.changed`, `access.deployments`, `standing.consume`, and the
 discovery alerts `discovery.pkarr`, `discovery.relay`,
-`discovery.directory`, `p2p-network.md` "Seeing discovery at work") of every
+`discovery.directory`, `p2p-network.md` "Seeing discovery at work", and a
+visitor's `verification_failed` / `verification_missing`, payments.md
+"Checking answers") of every
 network in the last 7 days, newest first (at most 100), each with
 `network_id` and `network_name`. The bell lists them; which it showed and
 which the operator dismissed stay in the browser.
@@ -1200,10 +1202,17 @@ running context); the own network is `connected` or `alone`. A banned
 membership ends at once, so it never lists. `credit` comes from
 `x402_spend` against that network's principal (last reported balance,
 total charged); `earnings_micro` is `null`, earnings as a worker are not
-tracked locally. `PUT /api/ui/memberships/{id}` takes `{quotas?,
-delegated?}`, saves `pom.json` and copies quotas and delegation into the
+tracked locally. Each row also carries `attestations` (the network stamps
+its answers), `verify_answers` and `verification_status` (a visitor's only,
+else `null`; payments.md "Checking answers"). `PUT /api/ui/memberships/{id}` takes `{quotas?,
+delegated?, verify_answers?, asks_per_day?}`, saves `pom.json` and copies quotas and delegation into the
 running membership context at once (`404 not_a_member`; delegation on
-anything but the worker membership is `409 not_the_worker_network`). `DELETE /api/ui/memberships/{id}` leaves it, as
+anything but the worker membership is `409 not_the_worker_network`;
+`verify_answers` on anything but a visitor membership is `409 not_a_visitor`;
+`asks_per_day` is capped at `attestation::MAX_ASKS_PER_DAY`).
+`GET /api/ui/memberships/{id}/verification` and
+`GET /api/ui/memberships/verification-work` (LocalOnly) are the visitor's
+checks, in payments.md "Checking answers". `DELETE /api/ui/memberships/{id}` leaves it, as
 `POST /api/ui/network/leave`; the own network's id gets `409 own_network`.
 `GET /api/ui/memberships/{id}/network` (`membership_network`) answers what a
 joined network's principal published and what its rules give this machine's
@@ -1211,7 +1220,7 @@ role there, read from the settings the principal pushed over the membership
 feed (`memberships.remote[i].network`): `{network_id, name, organization,
 description, rules, channels, listing, admission, connections, city,
 country_name, role, validator, sees_all_deployments, may_use_models,
-chat_open_to_visitors, metering, payments}` (`404 not_a_member`). It carries
+chat_open_to_visitors, metering, payments, attestations}` (`404 not_a_member`). It carries
 no key; `sees_all_deployments` is `network_view::sees_all` for the role and
 `may_use_models` is a visitor, or `workers_consume` for a worker. With the
 principal out of sight it is the last copy pushed.

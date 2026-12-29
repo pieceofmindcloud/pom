@@ -19,6 +19,7 @@ import { ADMISSION_LABELS, CONNECTIONS_LABELS, LISTING_LABELS } from "../compone
 import { MembershipSettings, MembershipsPanel, membershipRole } from "../components/MembershipsPanel";
 import { NetworkJournalDialog } from "../components/NetworkJournal";
 import { Markdown } from "../components/Markdown";
+import { VerificationPanel } from "../components/VerificationPanel";
 import { Button, Empty, ErrorState, KeyValue, PageHeader, Panel, PanelHeader, Skeleton } from "../components/ui";
 import { useI18n } from "../i18n/provider";
 import { useJoinedNetwork, useMemberships } from "../lib/queries";
@@ -160,6 +161,11 @@ export function JoinedNetwork() {
               <Grant testId="grant-payments" on={data.payments}>
                 {t(data.payments ? "joined.grant.payments" : "joined.grant.noPayments")}
               </Grant>
+              {visitor && (
+                <Grant testId="grant-attestations" on={data.attestations === true}>
+                  {t(data.attestations ? "joined.grant.attestations" : "joined.grant.noAttestations")}
+                </Grant>
+              )}
             </ul>
           </Panel>
 
@@ -180,6 +186,7 @@ export function JoinedNetwork() {
         </>
       )}
 
+      <VerificationPanel networkId={networkId} visitor={visitor} />
       <MembershipSettings membership={membership} />
       <NetworkJournalDialog networkId={journal ? networkId : null} name={name} onClose={() => setJournal(false)} />
     </div>

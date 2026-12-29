@@ -229,6 +229,15 @@ pub struct RemoteMembership {
     /// (single-network workers spec, section 2).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub validator: bool,
+    /// Checking that network's answers on this machine (visitor
+    /// verification spec, 11): off by default, a local choice never sent to
+    /// the network.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verify_answers: bool,
+    /// Asks for stamped answers' material per day; absent is
+    /// `attestation::DEFAULT_ASKS_PER_DAY`, 0 is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks_per_day: Option<u32>,
 }
 
 /// The networks this node joined besides its own.
@@ -667,6 +676,8 @@ mod tests {
             joined_at: 0,
             inference_port: None,
             validator: false,
+            verify_answers: false,
+            asks_per_day: None,
         }
     }
 

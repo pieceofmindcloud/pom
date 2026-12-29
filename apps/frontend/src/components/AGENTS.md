@@ -325,6 +325,16 @@ Per-file list:
   worker only) and the credit, saved with `PUT /api/ui/memberships/{id}`
   through a `SaveBar`. `membershipRole` is the role a row names: the one this
   machine holds there, `secondaryAdmin` for an admin of a joined network.
+- `VerificationPanel.tsx` - visitor verification (payments.md "Checking
+  answers"): `VerificationPanel` is a joined network's Verification section
+  for a visitor (`GET /api/ui/memberships/{id}/verification`: status badge,
+  the check switch and the daily ask budget saved at once with
+  `PUT /api/ui/memberships/{id}`, counts, each check opening on its misses);
+  `VerificationWorkCard` is My Machine's card (`/verification-work`), its
+  query mounted only while a membership checks; `stampsAnswers` reads a
+  card's `attestations` (the Networks screen's shield, the lobby's
+  `verify_answers` checkbox); `STATUS_TONE` colours the status on
+  `MembershipsPanel` rows. Tests in `VerificationPanel.test.tsx`.
 - `NetworkPicker.tsx` - the row of network buttons (own network, then the
   memberships offered, each with `membershipRole`) over the Dashboard and the
   deploy tabs, kept in `?network=`; `useAdministeredNetwork` is the deploy

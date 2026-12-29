@@ -1056,6 +1056,12 @@ export interface RemoteMembershipView {
   loaded: string | null;
   credit: { balance_micro: number | null; spent_micro: number };
   earnings_micro: number | null;
+  /** The network stamps its answers (visitor verification). */
+  attestations?: boolean;
+  /** This machine checks that network's answers (visitor only). */
+  verify_answers?: boolean;
+  /** That network's verification status here; `null` off a visitor. */
+  verification_status?: import("../components/VerificationPanel").VerificationStatus | null;
 }
 
 export interface MembershipsView {
@@ -1160,6 +1166,8 @@ export interface JoinedNetworkInfo {
   chat_open_to_visitors: boolean;
   metering: boolean;
   payments: boolean;
+  /** The network stamps its answers so visitors may check them. */
+  attestations?: boolean;
 }
 
 export function useJoinedNetwork(id: string) {

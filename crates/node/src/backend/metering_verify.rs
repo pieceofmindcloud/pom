@@ -846,9 +846,13 @@ pub(crate) fn roundtrip(values: &[f32], width: usize, dtype: &str) -> anyhow::Re
 /// its logits (vocabulary-wide), so the chunk stays small.
 const TAIL_CHUNK: usize = 64;
 
-/// The logits of each position of the last range, by absolute position
-/// (visitor verification's re-run, `attestation::rerun`).
-pub(crate) type LogitsSink<'a> = &'a mut dyn FnMut(usize, &[f32]);
+/// What the last range hands visitor verification's re-run
+/// (`attestation::rerun`): the loaded engine once, before decoding (its
+/// vocabulary), then the logits of each position, by absolute position.
+pub(crate) trait LogitsSink {
+    fn start(&mut self, engine: &crate::llm::LlmEngine);
+    fn logits(&mut self, position: usize, logits: &[f32]);
+}
 
 /// Cuts `[first, last)` of the model, loads it alone, runs the sequence and
 /// returns the range's output rows and width: the residual it hands on, or for
@@ -864,7 +868,7 @@ pub(crate) fn run_range(
     is_last: bool,
     tokens: &[i32],
     input: Option<(Vec<f32>, usize)>,
-    mut logits: Option<LogitsSink<'_>>,
+    mut logits: Option<&mut dyn LogitsSink>,
 ) -> anyhow::Result<(Vec<f32>, usize)> {
     let dir = crate::plan::virtual_slice_dir().join("metering");
     std::fs::create_dir_all(&dir)?;
@@ -919,6 +923,9 @@ pub(crate) fn run_range(
     let wants_logits = is_last && logits.is_some();
     if wants_logits {
         batch = batch.min(TAIL_CHUNK);
+        if let Some(sink) = logits.as_mut() {
+            sink.start(&engine);
+        }
     } else if is_last {
         if let Err(error) = engine.set_output_embeddings(true) {
             engine.unload();
@@ -931,7 +938,7 @@ pub(crate) fn run_range(
         |engine: &crate::llm::LlmEngine, start: usize, n: usize| -> anyhow::Result<Vec<f32>> {
             if let Some(sink) = logits.as_mut().filter(|_| is_last) {
                 for j in 0..n {
-                    sink(start + j, engine.logits_ith(j as i32));
+                    sink.logits(start + j, engine.logits_ith(j as i32));
                 }
                 Ok(Vec::new())
             } else if is_last {

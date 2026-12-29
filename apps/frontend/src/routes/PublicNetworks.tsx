@@ -3,7 +3,8 @@ import clsx from "clsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isDemoUser } from "../lib/session";
 import type { ReactNode } from "react";
-import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, History, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, SlidersHorizontal, Trash2, TriangleAlert, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
+import { Boxes, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Gauge, Globe2, History, House, LoaderCircle, LocateFixed, Lock, LogIn, LogOut, Maximize2, MessageCircle, MessagesSquare, Plus, RefreshCw, Search, Share2, ShieldCheck, SlidersHorizontal, Trash2, TriangleAlert, WandSparkles, Laptop, Waypoints, X, Map as MapIcon } from "lucide-react";
+import { stampsAnswers } from "../components/VerificationPanel";
 import { ConnectionBadge } from "../components/ConnectionStatus";
 import { Confirm, Modal } from "../components/Confirm";
 import { NetworkJournalDialog } from "../components/NetworkJournal";
@@ -718,7 +719,7 @@ export function PublicNetworks() {
       )}
       {lobbies.map(({ network, focusAdmission }) => (
         <div key={network.fingerprint} className={activeLobby === network.fingerprint ? "min-h-0 flex-1 bg-surface/35" : "hidden"}>
-          <LobbyChat layout="page" focusAdmission={focusAdmission} network={{ name: network.name || network.cluster_id, publisher_key: network.publisher_key, accepted_enrollments: network.accepted_enrollments }} endpoint="/api/ui/network-chat/lobby" onClose={() => setActiveLobby(null)} />
+          <LobbyChat layout="page" focusAdmission={focusAdmission} network={{ name: network.name || network.cluster_id, publisher_key: network.publisher_key, accepted_enrollments: network.accepted_enrollments, attestations: stampsAnswers(network.card) }} endpoint="/api/ui/network-chat/lobby" onClose={() => setActiveLobby(null)} />
         </div>
       ))}
       <div className={activeLobby ? "hidden" : "relative flex min-h-0 flex-1 overflow-hidden border-y border-line bg-surface/35"}>
@@ -869,7 +870,7 @@ export function PublicNetworks() {
         )}
       </div>
       <Confirm open={leaveConfirm} title={t("network.forgetNetworkTitle")} description={t("network.forgetNetworkDescription")} confirmLabel={t("network.leave")} tone="danger" busy={leaving} onConfirm={() => void leave()} onCancel={() => !leaving && setLeaveConfirm(false)} />
-      <LobbyChat network={requestLobby && { name: requestLobby.name || requestLobby.cluster_id, publisher_key: requestLobby.publisher_key, accepted_enrollments: requestLobby.accepted_enrollments }} focusAdmission endpoint="/api/ui/network-chat/lobby" onClose={() => setRequestLobby(null)} />
+      <LobbyChat network={requestLobby && { name: requestLobby.name || requestLobby.cluster_id, publisher_key: requestLobby.publisher_key, accepted_enrollments: requestLobby.accepted_enrollments, attestations: stampsAnswers(requestLobby.card) }} focusAdmission endpoint="/api/ui/network-chat/lobby" onClose={() => setRequestLobby(null)} />
       <Confirm open={removeTarget !== null} title={t("publicNetworks.removeTitle")} description={t("publicNetworks.removeDescription", { name: removeTarget?.name || removeTarget?.cluster_id || "" })} confirmLabel={t("publicNetworks.remove")} tone="danger" busy={removing} onConfirm={() => void removeCustom()} onCancel={() => !removing && setRemoveTarget(null)} />
       <NetworkQuickSetup
         open={quickSetupOpen}
@@ -981,7 +982,7 @@ function NetworkRow({ layout = "row", network, kind, visibility, selected, cache
     : closed
     ? <span className="whitespace-nowrap text-[0.65rem] text-rose">{t("publicNetworks.closedShort")}</span>
     : kind !== "own"
-      ? <>{<EnrollmentIcons roles={network.accepted_enrollments} t={t} />}{gap === "unknown" && <span data-testid={`network-protocol-unknown-${network.fingerprint}`} className="ml-1 whitespace-nowrap text-[0.6rem] text-faint" title={tip}>{t("publicNetworks.protocolUnknown")}</span>}</>
+      ? <>{<EnrollmentIcons roles={network.accepted_enrollments} t={t} />}{stampsAnswers(network.card) && <IconTip label={t("publicNetworks.attestations")} message={t("publicNetworks.attestationsTip")} className="ml-1 h-7 w-7 border border-aqua/30 bg-aqua/10 text-aqua hover:bg-aqua/20"><ShieldCheck className="h-4 w-4" aria-hidden="true" data-testid="network-attestations" /></IconTip>}{gap === "unknown" && <span data-testid={`network-protocol-unknown-${network.fingerprint}`} className="ml-1 whitespace-nowrap text-[0.6rem] text-faint" title={tip}>{t("publicNetworks.protocolUnknown")}</span>}</>
       : null;
   const distanceText = distance !== null
     ? <p className="mt-1 whitespace-nowrap text-[0.65rem] text-lime">{t((network.location?.accuracy_m ?? 0) >= 1000 ? "publicNetworks.distanceApproximate" : "publicNetworks.distance", { value: distance.toFixed(0) })}</p>

@@ -3,6 +3,7 @@
  * authority and the address announced to the peers. Separate from
  * `NetworkSettings.tsx`, which shows the overall picture of the network.
  */
+import { VerificationWorkCard } from "../components/VerificationPanel";
 import { MembershipsPanel } from "../components/MembershipsPanel";
 import { SettingsScope } from "../components/SettingsScope";
 import { MachineBackupPanel } from "../components/MachineBackup";
@@ -47,7 +48,8 @@ export function MyMachine() {
   const node = useNode();
   const toast = useToast();
   const invalidate = useInvalidate();
-  const ownNetwork = useMemberships().data?.own.name || t("memberships.ownNetwork");
+  const memberships = useMemberships();
+  const ownNetwork = memberships.data?.own.name || t("memberships.ownNetwork");
 
   const [busy, setBusy] = useState(false);
   const [advertiseAddr, setAdvertiseAddr] = useState("");
@@ -275,6 +277,7 @@ export function MyMachine() {
         )}
 
         <MembershipsPanel />
+        <VerificationWorkCard shown={memberships.data?.remote.some((m) => m.verify_answers === true) === true} />
 
         {node.data?.own_network && <MachineBackupPanel status={node.data.backup} onMade={invalidate} />}
 

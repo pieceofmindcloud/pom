@@ -557,8 +557,15 @@ boundary.
   sampler chain mirrored, a logit margin and a likelihood z bound from
   `CALIBRATED`, `cannot` without an entry); `rerun.rs` the teacher-forced
   re-run through `metering_verify::run_range` (its `LogitsSink` hands the
-  last range's logits) and the `#[ignore]` calibration test. Contract:
-  `payments.md`, "Answer stamps".
+  last range's logits through `start`/`logits`, the output detokenized and
+  the reasoning budget rebuilt) and the `#[ignore]` calibration tests;
+  `visitor_job.rs` the visitor's side: the asker (exponential gaps, uniform
+  pick, decoys, an hour of retries), the checker (idle only, model by
+  identity, binding, re-run), the status and the routes
+  `/api/ui/memberships/{id}/verification` and `/verification-work`.
+  `memberships_ui.rs` takes `verify_answers`/`asks_per_day` on the `PUT` and
+  `lobby.rs` the opt-in of a visitor's admission request (kept here, never
+  sent). Contract: `payments.md`, "Answer stamps" and "Checking answers".
 - A visitor's models are its own (visitor verification spec, 7):
   `gateway/state.rs` answers `403 visitor_private` to another node on the
   `webui::VISITOR_PRIVATE` routes (catalog, model metadata, downloads, jobs,
@@ -1494,6 +1501,12 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
   stay at the last copy.
 
 ## Defects noted
+
+- `user_session::tests::gate::the_operator_path_opens_a_session_and_throttles_wrong_passwords`
+  and `network::network_chat_tests::chat_pressure_is_try_send_only_and_does_not_wait`
+  (a 250 ms wall-clock bound) failed once together in a full
+  `cargo test -p node --bin pom` (2026-12-29) and passed alone: timing
+  dependent under the suite's load, not traced.
 
 - **The map of a joined network's Dashboard gets no latency.** `useNetworkRtt`
   posts `/api/ui/chat/telemetry` with the network scope and so without the

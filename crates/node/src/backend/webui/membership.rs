@@ -1141,20 +1141,28 @@ mod claimed_grant_tests {
 
         let state = crate::gateway::testkit::state_with("me", vec![]).await;
         let id = NetworkId::new("prime-net");
-        state.auth.write().await.memberships.remote.push(RemoteMembership {
-            network_id: id.clone(),
-            display_name: "prime".into(),
-            role: RemoteRole::Worker,
-            connection_key: "old-key".into(),
-            network: Default::default(),
-            bootstrap_nodes: vec![],
-            relay_peers: vec![],
-            delegated: false,
-            quotas: Default::default(),
-            joined_at: 0,
-            inference_port: None,
-            validator: false,
-        });
+        state
+            .auth
+            .write()
+            .await
+            .memberships
+            .remote
+            .push(RemoteMembership {
+                network_id: id.clone(),
+                display_name: "prime".into(),
+                role: RemoteRole::Worker,
+                connection_key: "old-key".into(),
+                network: Default::default(),
+                bootstrap_nodes: vec![],
+                relay_peers: vec![],
+                delegated: false,
+                quotas: Default::default(),
+                joined_at: 0,
+                inference_port: None,
+                validator: false,
+                verify_answers: false,
+                asks_per_day: None,
+            });
         let document = principal.document();
         let grant = crate::network_lobby::AdmissionGrant {
             card: document.card.clone().unwrap(),
@@ -1184,20 +1192,28 @@ mod claimed_grant_tests {
         held.refresh_card(&key, crate::network_authority::test_card_fields("prime")).unwrap();
         let state = crate::gateway::testkit::state_with("me", vec![]).await;
         let id = NetworkId::new("prime-net");
-        state.auth.write().await.memberships.remote.push(RemoteMembership {
-            network_id: id.clone(),
-            display_name: "prime".into(),
-            role: RemoteRole::Visitor,
-            connection_key: "old-key".into(),
-            network: Default::default(),
-            bootstrap_nodes: vec![],
-            relay_peers: vec![],
-            delegated: false,
-            quotas: Default::default(),
-            joined_at: 0,
-            inference_port: None,
-            validator: false,
-        });
+        state
+            .auth
+            .write()
+            .await
+            .memberships
+            .remote
+            .push(RemoteMembership {
+                network_id: id.clone(),
+                display_name: "prime".into(),
+                role: RemoteRole::Visitor,
+                connection_key: "old-key".into(),
+                network: Default::default(),
+                bootstrap_nodes: vec![],
+                relay_peers: vec![],
+                delegated: false,
+                quotas: Default::default(),
+                joined_at: 0,
+                inference_port: None,
+                validator: false,
+                verify_answers: false,
+                asks_per_day: None,
+            });
         let stranger = NetworkAuthority::empty_at(None);
         let other = ed25519_dalek::SigningKey::from_bytes(&[46; 32]);
         stranger.found(&other).unwrap();

@@ -124,10 +124,83 @@ pub(crate) fn set_outcome(
     db.with_write("answer check", |c| {
         c.execute(
             "UPDATE answer_stamps SET outcome = ?2, detail = ?3, decoy = ?4, checked_at = ?5,
-             asked_at = COALESCE(asked_at, ?5) WHERE rid = ?1",
+             asked_at = COALESCE(asked_at, ?5), material = NULL WHERE rid = ?1",
             params![rid, outcome, detail, decoy as i64, at],
         )?;
         Ok(())
+    })
+}
+
+/// The stamps of `network_id` received at or after `since` and not asked
+/// about yet: what an ask picks from, uniformly.
+pub(crate) fn unasked(db: &crate::db::PomDb, network_id: &str, since: i64) -> Result<Vec<String>> {
+    db.with_read("answer stamps unasked", |c| {
+        let mut stmt = c.prepare(
+            "SELECT rid FROM answer_stamps WHERE network_id = ?1 AND created_at >= ?2 AND asked_at IS NULL",
+        )?;
+        let rows = stmt
+            .query_map(params![network_id, since], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(rows)
+    })
+}
+
+/// Marks a stamp asked at `at`, as a decoy when its material will not be
+/// checked.
+pub(crate) fn mark_asked(db: &crate::db::PomDb, rid: &str, at: i64, decoy: bool) -> Result<()> {
+    db.with_write("answer stamp asked", |c| {
+        c.execute(
+            "UPDATE answer_stamps SET asked_at = ?2, decoy = ?3 WHERE rid = ?1 AND asked_at IS NULL",
+            params![rid, at, decoy as i64],
+        )?;
+        Ok(())
+    })
+}
+
+/// The stamps asked about whose material has not come yet.
+pub(crate) fn awaiting(db: &crate::db::PomDb) -> Result<Vec<KeptStamp>> {
+    db.with_read("answer stamps awaiting", |c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM answer_stamps WHERE asked_at IS NOT NULL AND outcome IS NULL"
+        ))?;
+        let rows = stmt
+            .query_map([], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    })
+}
+
+/// Keeps a stamp's material until its check runs (`outcome` `queued`).
+pub(crate) fn queue(db: &crate::db::PomDb, rid: &str, material: &str) -> Result<()> {
+    db.with_write("answer check queued", |c| {
+        c.execute(
+            "UPDATE answer_stamps SET outcome = 'queued', material = ?2 WHERE rid = ?1",
+            params![rid, material],
+        )?;
+        Ok(())
+    })
+}
+
+/// The oldest queued check and its material.
+pub(crate) fn next_queued(db: &crate::db::PomDb) -> Result<Option<(KeptStamp, String)>> {
+    db.with_read("answer check next", |c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS}, material FROM answer_stamps WHERE outcome = 'queued' AND material IS NOT NULL
+             ORDER BY asked_at LIMIT 1"
+        ))?;
+        let mut rows = stmt.query_map([], |r| Ok((row(r)?, r.get::<_, String>(12)?)))?;
+        Ok(rows.next().transpose()?)
+    })
+}
+
+/// How many queued checks wait on this machine.
+pub(crate) fn queued_count(db: &crate::db::PomDb) -> Result<i64> {
+    db.with_read("answer checks queued", |c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM answer_stamps WHERE outcome = 'queued'",
+            [],
+            |r| r.get(0),
+        )?)
     })
 }
 

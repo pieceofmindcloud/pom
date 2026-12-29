@@ -1334,6 +1334,11 @@ pub(super) async fn resolve_deployment_slice_file(
         .map(|shard| shard.path.clone())
 }
 
+/// This node's catalog, for the visitor's checks (`attestation::visitor_job`).
+pub(crate) async fn catalog_for_attestation(state: &GatewayState) -> Arc<Catalog> {
+    local_catalog(state).await
+}
+
 /// The local whole GGUF the catalog lists under `model_label`, with its
 /// layer count when the header told it. Used by the metering verifier
 /// (`crate::metering_verify`), which cuts ranges from it.

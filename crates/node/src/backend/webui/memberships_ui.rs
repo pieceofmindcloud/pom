@@ -88,6 +88,20 @@ pub(super) async fn list_memberships(
             "inference_port": membership.inference_port,
             "joined_at": membership.joined_at,
             "metered": crate::metering::context_for(Some(&membership.network_id)).is_some(),
+            // Visitor verification (spec 11): whether that network stamps
+            // its answers, this machine's opt-in and the network's status.
+            "attestations": match context.as_ref().and_then(|c| c.admission_parts()) {
+                Some((auth, _)) => auth.read().await.network.metering.visitor_attestations,
+                None => membership.network.metering.visitor_attestations,
+            },
+            "verify_answers": membership.verify_answers,
+            "verification_status": (membership.role == crate::memberships::RemoteRole::Visitor).then(|| {
+                crate::attestation::visitor_job::status_of(
+                    &state.database,
+                    membership.network_id.as_str(),
+                    membership.verify_answers,
+                )
+            }),
             "loaded": loaded,
             "credit": { "balance_micro": balance, "spent_micro": spent },
             "earnings_micro": serde_json::Value::Null,
@@ -185,6 +199,8 @@ pub(super) fn joined_network_view(
         "chat_open_to_visitors": network.chat_visitors,
         "metering": network.metering.enabled,
         "payments": network.payments.enabled,
+        // The network lets visitors check their answers (its card's flag).
+        "attestations": network.metering.visitor_attestations,
     })
 }
 
@@ -194,6 +210,12 @@ pub(super) struct MembershipUpdate {
     pub quotas: Option<crate::memberships::MembershipQuotas>,
     #[serde(default)]
     pub delegated: Option<bool>,
+    /// Check this network's answers on this machine (visitor verification).
+    #[serde(default)]
+    pub verify_answers: Option<bool>,
+    /// Asks per day for stamped answers' material; `null` keeps it.
+    #[serde(default)]
+    pub asks_per_day: Option<u32>,
 }
 
 /// `PUT /api/ui/memberships/{id}` - changes a membership's quotas and
@@ -231,6 +253,20 @@ pub(super) async fn update_membership(
         }
         membership.delegated = delegated;
     }
+    if let Some(verify) = update.verify_answers {
+        // Only a visitor's answers are stamped.
+        if verify && membership.role != crate::memberships::RemoteRole::Visitor {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({ "reason": "not_a_visitor", "error": "only a visitor's answers are stamped" })),
+            )
+                .into_response();
+        }
+        membership.verify_answers = verify;
+    }
+    if let Some(asks) = update.asks_per_day {
+        membership.asks_per_day = Some(asks.min(crate::attestation::MAX_ASKS_PER_DAY));
+    }
     let saved = membership.clone();
     if let Err(error) = updated.save() {
         return (
@@ -246,6 +282,8 @@ pub(super) async fn update_membership(
         "network_id": saved.network_id.as_str(),
         "quotas": saved.quotas,
         "delegated": saved.delegated,
+        "verify_answers": saved.verify_answers,
+        "asks_per_day": saved.asks_per_day.unwrap_or(crate::attestation::DEFAULT_ASKS_PER_DAY),
     }))
     .into_response()
 }
@@ -353,6 +391,8 @@ mod joined_network_tests {
             joined_at: 0,
             inference_port: None,
             validator: false,
+            verify_answers: false,
+            asks_per_day: None,
         }
     }
 

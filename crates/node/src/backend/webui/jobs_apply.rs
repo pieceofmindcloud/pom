@@ -407,7 +407,7 @@ pub(super) fn tp_shard_to_extract(req: &ApplyRequest) -> Option<&crate::network:
 
 pub(super) const SOURCE_HASH_PROGRESS_BYTES: u64 = 64 * 1024 * 1024;
 
-pub(super) fn hash_source_with_progress<F>(
+pub(crate) fn hash_source_with_progress<F>(
     path: &std::path::Path,
     mut on_progress: F,
 ) -> anyhow::Result<String>

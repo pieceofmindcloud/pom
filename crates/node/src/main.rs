@@ -1846,6 +1846,8 @@ fn spawn_gateway_companions(gw_state: &GatewayState, database: &Arc<db::PomDb>, 
     crate::webui::spawn_network_settings_ratchet(gw_state.clone());
     crate::webui::network::spawn_demo_membership_authorizer(gw_state.clone());
     crate::metering::spawn_refresher(gw_state.clone());
+    // Visitor verification: this machine's asks and checks (spec 3, 5).
+    crate::attestation::visitor_job::spawn(gw_state.clone());
     #[cfg(unix)]
     if let Some(socket) = crate::plugin_host_api::socket_path_for(&crate::config::project_root()) {
         if let Err(error) =

@@ -159,6 +159,48 @@ The card carries the flag as `attestations`, signed apart
 - The visitor keeps each stamp naming it, with up to 512 KiB of the text it
   relayed, in `answer_stamps` for 30 days.
 
+## Checking answers
+
+A visitor opts in per network (`RemoteMembership.verify_answers`, the
+lobby's "Check this network's answers with my own models", on by default
+when the card has `attestations`; changed live on the network's page through
+`PUT /api/ui/memberships/{id}`). Nothing about it is sent to the network.
+`attestation::visitor_job` (started in `main.rs`) runs every 30 s:
+
+- **Asking.** Per network, the next ask is an exponential gap of mean
+  `86400 / asks_per_day` (`DEFAULT_ASKS_PER_DAY` 12, `0` asks nothing), a
+  stamp picked uniformly among those not yet asked. A machine that does not
+  check still asks (decoys, outcome `asked`), so the entry node cannot tell
+  who checks. The ask is `POST /v1/gateway/attestation {rid}` to the stamping
+  entry node (the own network through `control_post_json`, a membership
+  through its admin entry nodes); a `404` is `missing` at once, no answer is
+  retried every 300 s and is `missing` after `ASK_DEADLINE_SECS` (one hour).
+- **The material.** It must match the stamp's digests, else `tampered`; a
+  match is queued in `answer_stamps.material`.
+- **The check.** One at a time, only while this machine serves no turn
+  (`loads` of its own id is 0). The model is found in the local catalog by
+  the stamp's identity (a `pom:` id, else the sha256 of the file named like
+  the label); without it, an unsupported sampler (DRY, logit bias), a backend
+  with no `CALIBRATED` entry or a plugin engine the outcome is `cannot`. The
+  re-run is `attestation::rerun` (teacher forced, the stages' wire formats),
+  then the received visible text must be contained in the detokenized output
+  (whitespace removed; up to 16 characters may be missing only at the end,
+  the final token the head never fed back); tool-call arguments and the
+  prompt are not bound. The verdict is `pass` or `fail` (`certain` greedy,
+  `likely` sampled).
+- **Status** (`visitor_job::status`, last 7 days of outcomes): `failing` on a
+  `missing`, a `tampered`, a greedy fail or 3 sampled fails; `suspicious` on
+  fewer sampled fails; otherwise `verified`, `cannot_check_here`,
+  `not_checked_yet`, or `not_checked_here` while off. A `missing` or a fail
+  writes the timeline kinds `verification_missing` / `verification_failed`
+  (bell notices) and a lone sampled fail `verification_suspicious`.
+- `GET /api/ui/memberships/{id}/verification` (LocalOnly): `{network_id,
+  attestations, verify_answers, asks_per_day, status, last_check_at, counts,
+  checks}` (the last 50 asked, each with its outcome and detail: misses,
+  positions, z, re-run time, model identity). `GET
+  /api/ui/memberships/verification-work`: `{queued, running,
+  checks_last_day, rerun_ms_last_day}`, the card on My Machine.
+
 ## Routes
 
 - `GET /api/ui/payments` (principal): switch, prices, accounts with their

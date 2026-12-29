@@ -325,7 +325,7 @@ describe("NetworkSettings", () => {
     queryMocks.networkInfo.data.network.listing = "private";
     vi.mocked(api.post).mockReset();
     vi.mocked(api.post).mockResolvedValue({ lan_window_until: 1 } as never);
-    render(
+    const view = render(
       <LocaleProvider initialLocale="pt-BR">
         <NetworkSettings />
       </LocaleProvider>,
@@ -340,6 +340,22 @@ describe("NetworkSettings", () => {
     await waitFor(() => expect(vi.mocked(api.post)).toHaveBeenCalledWith("/api/ui/network/lan-window", { minutes: 10 }));
     expect(vi.mocked(api.post).mock.calls.map(([path]) => path)).toEqual(["/api/ui/network/lan-window"]);
     expect(screen.queryByTestId("save-bar")).toBeNull();
+    // The saved network now carries the window's end in the node's key
+    // order (it left the key out while closed): still no Save bar.
+    const saved = queryMocks.networkInfo.data.network;
+    const { location, ...head } = saved;
+    queryMocks.networkInfo.data.network = { ...head, lan_window_until: 4102444800, location } as typeof saved;
+    try {
+      view.rerender(
+        <LocaleProvider initialLocale="pt-BR">
+          <NetworkSettings />
+        </LocaleProvider>,
+      );
+      expect(screen.getByTestId("lan-window-open").textContent).toContain("Aberta até");
+      expect(screen.queryByTestId("save-bar")).toBeNull();
+    } finally {
+      queryMocks.networkInfo.data.network = saved;
+    }
     queryMocks.networkInfo.data.network.listing = "private";
   });
 

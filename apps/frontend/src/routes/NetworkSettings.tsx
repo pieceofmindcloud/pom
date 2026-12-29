@@ -55,9 +55,14 @@ import { nodeLabel } from "../lib/peerName";
 
 /** Whether the draft holds the saved settings. The pairing window's end is
  * left out: it is no draft field (its own route sets it, the settings save
- * keeps the stored one) and it moves under a form held open. */
+ * keeps the stored one) and it moves under a form held open. It is removed,
+ * not nulled: the node leaves the key out while no window is open, and a
+ * key added back lands last, so the two texts differed by key order alone
+ * and opening a window brought the Save bar. */
 function sameNetwork(a: NetworkSettingsData, b: NetworkSettingsData): boolean {
-  return JSON.stringify({ ...a, lan_window_until: null }) === JSON.stringify({ ...b, lan_window_until: null });
+  const { lan_window_until: _a, ...left } = a;
+  const { lan_window_until: _b, ...right } = b;
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
 export function NetworkSettings({ participantsOnly = false }: { participantsOnly?: boolean }) {

@@ -2,7 +2,8 @@
 
 Date: 2026-12-28 - Status: draft for iteration (revision 2: the check is of
 the tokens, the material is asked for at random, after the operator's
-answers on the open questions)
+answers on the open questions; the ask budget, hidden reasoning and the
+deadline decided since)
 
 ## Problem
 
@@ -147,15 +148,20 @@ text it received, and strips it from what reaches the client.
   entry node writes it.
 - The material: the token ids (prompt and output), the effective sampling
   parameters, the pipeline description, the cached prefix length.
-- **An entry node that does not answer within a deadline, or answers that the
+- **An entry node that does not answer within one hour, or answers that the
   request is unknown, while the stamp is inside the retention, fails the
   check** (`missing`): the stamp proves the answer existed and what it
-  claimed.
-- The visitor's node asks for a share of its stamps at random, the rate set
-  per membership, plus any stamp the operator picks. It also asks for some
-  answers it will not check (it does not hold the model, or chose not to):
-  those asks are what keep a network from learning that only certain visitors
-  ever ask.
+  claimed. The visitor's node retries through any entry node of the network
+  during that hour; a network whose entry nodes are all away for longer gets
+  failed checks, which its principal can refute only by producing the
+  material in the dispute (6).
+- The visitor's node works from a **daily budget of asks per network**, set
+  by its operator on the membership's page, and spreads them at random times
+  over the stamps it holds, plus any stamp the operator picks. Part of the
+  budget goes to answers it will not check (it does not hold the model, or
+  chose not to): those asks are what keep a network from learning that only
+  certain visitors ever ask. The load on both sides stays bounded whatever
+  the request volume.
 
 ### 4. What the material describes
 
@@ -184,6 +190,11 @@ text it received, and strips it from what reaches the client.
   and tool calls as rendered), and the prompt token ids must equal its own
   rendering of its request with the model's template (the same POM code). A
   mismatch fails the check (`tampered`).
+- **Hidden reasoning:** an answer whose route did not return the model's
+  reasoning to the visitor is stamped as usual, but its output tokens cannot
+  be matched to the text received, so its check is `cannot`, and the screen
+  says why. The network stays checkable on every answer that returns its
+  reasoning.
 - **Re-run:** one teacher-forced pass of the token sequence through the
   pipeline's ranges in order, encoding and decoding each boundary with its
   wire format (`wire::decode(wire::encode ..)`, as metering's re-execution
@@ -294,16 +305,16 @@ already leaves visitors out).
    Payments screen's dispute list and manual refund.
 6. **More backends:** Metal and ROCm calibration.
 
+## Decided after revision 2
+
+- The asks follow a daily budget per network, spread at random (3).
+- An answer with hidden reasoning is stamped and checked as `cannot` (5).
+- An entry node has one hour to produce the material before the check is
+  `missing` (3).
+
 ## Open questions
 
-1. The random ask rate: a fixed share per membership, or a budget of checks
-   per day the node spreads at random?
-2. Reasoning the network does not return to the visitor (a model that thinks
-   and the route that hides it): the output tokens then cannot be bound to
-   the text received. Refuse to stamp such answers, or stamp them as
-   `cannot`?
-3. The deadline an entry node has to answer an ask before the check is
-   `missing`, given a principal that may be away for hours.
+None at the moment.
 
 ## Out of scope
 

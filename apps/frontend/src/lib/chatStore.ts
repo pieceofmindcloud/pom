@@ -159,6 +159,8 @@ export interface ChatSession {
   modelAtStart?: string | null;
   /** Per-inference Think choice, kept for every message in this conversation. */
   thinkingEnabled?: boolean;
+  /** Per-conversation choice to offer the model OpenUI widgets (`lib/chatWidgets.ts`). Absent means on. */
+  widgetsEnabled?: boolean;
   /** Per-conversation choice to add retrieved context (RAG). Absent means off. */
   ragEnabled?: boolean;
   /** The collection retrieval is kept to in this conversation. Absent means all. */
@@ -192,6 +194,8 @@ export interface StartChatStreamOptions {
   inferenceHead?: string;
   /** Per-inference choice captured when the user sends this message. */
   thinkingEnabled: boolean;
+  /** A system message sent before the turns (the widgets' prompt). Absent: none. */
+  system?: string;
   /** Whether this message asks the gateway for retrieved context. Absent: no RAG server, nothing is sent. */
   ragEnabled?: boolean;
   /** The collection the retrieval of this message is kept to. */
@@ -578,7 +582,9 @@ export function ChatSessionProvider({ children }: { children: ReactNode }) {
             ...(options.ragEnabled === undefined ? {} : { rag: options.ragEnabled }),
             ...(options.ragEnabled && options.ragCollection ? { rag_collection: options.ragCollection } : {}),
             ...(roundTools && roundTools.length > 0 ? { tools: roundTools } : {}),
-            messages: [...turnsOnly(options.history).map((message) => ({
+            messages: [
+              ...(options.system ? [{ role: "system", content: options.system }] : []),
+              ...turnsOnly(options.history).map((message) => ({
               role: message.role,
               content: historyContent(message),
             })),

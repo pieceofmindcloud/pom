@@ -119,7 +119,7 @@ Per-file list:
   contact, the footer link goes to the plugin's card in the site's store. While no plugin
   serves `/logs` or `/statistics`, `nav.ts` folds the Logs section and
   Statistics into one "Business Pack" entry. Tests in `EnterpriseFeatureShowcase.test.tsx`.
-- `PluginBridge.tsx` - mounted once in the shell (`App.tsx`). It publishes
+- `PluginBridge.tsx` - mounted once in the shell (`App.tsx`). It publishes A node notice with an `approve` action that the Chat's Auto-approve answered enters the bell answered and read with no toast; with Auto-approve on, the toast of such a notice waits `AUTO_APPROVE_TOAST_GRACE_MS` (4 s) and is dropped once the notice is answered.
   `locale.changed`/`theme.changed`, forwards the node's events read every 3 s
   in `GET /api/ui/plugins/events`, runs the plugins' commands (a local toast, a `plugin_notice`
   warning to the network through the network Chat, a confirmation in the bell or in a dialog with
@@ -198,17 +198,35 @@ Per-file list:
   the mention stays in the message, and `MentionText` draws each `@code` of a
   user message in the history as a chip.
 
-- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`.
+- `ChatNoticeQuestion.tsx` - a plugin's question in the Chat (`noticeOf` reads `payload.notice`), answering the bell's notice from the conversation through `NoticeAnswer`; a long body scrolls in a capped box, and a notice the Chat's Auto-approve answered (`lib/autoApprove.ts`) is drawn as one quiet "<plugin> asks · Approved automatically" line with the request folded behind it (`chat-notice-auto`); the Chat does not draw it at all in Calm mode.
+- `ChatToolConfirm.tsx` - the Chat's question before a tool that asks first (`lib/toolTrust.ts`), a card above the composer in place of a dialog: the arguments (`readableArgs`, pretty JSON) folded to one line and opened in a `max-h-48` box that scrolls, so the buttons stay on screen; Deny, Run and Always allow (turns Auto-approve on). Tests in `routes/Chat.mcp.test.tsx`.
 - `NoticeAnswer.tsx` - the answer controls shared by the bell and the Chat: one button per option (the `recommended` one marked), toggles plus Send with `multiple`, a text field with `allowText` (the node's `pom.ask_user`); posts `{action}` or `{actions, text}`. Tests in `NoticeAnswer.test.tsx`.
 - `FileViewer.tsx` - the Chat's file viewer: a workspace file in a frame beside
   the conversation (`fixed` full screen on a phone, 45% or 65% wide from `md`),
   with a top bar to reload (asks the node for a new link and redraws the frame),
   open in a new tab, widen and close. The link comes from `lib/fileViewer.ts`;
   HTML runs in an iframe `sandbox` without `allow-same-origin`, a PDF or media
-  without a sandbox (`needsNativeViewer`). Test: `FileViewer.test.tsx`.
+  without a sandbox (`needsNativeViewer`). A `ViewerTarget.inline` page (an
+  answer's ```html code) is drawn as `srcdoc` in the same sandbox, alone
+  (`inlineOnly`, the Preview button) or when the file is not in the
+  workspace, with no new-tab button. Test: `FileViewer.test.tsx`.
 - `Markdown.tsx` - inside the Chat (`lib/fileViewer.ts` `FileOpenContext`),
   inline code or a relative link that `looksLikeFile` becomes a `FileLink`
-  button opening the file viewer; elsewhere it stays code or a link.
+  button opening the file viewer, carrying the answer's page for an HTML file
+  (`inlinePageFor`), and a block of HTML (`isHtmlCode`: marked html, a whole
+  document whatever its language, or a fragment opening with a common tag in
+  an unmarked or markup block) gets a Preview button beside copy, always
+  shown; elsewhere it
+  stays code or a link. A code block's text is read from the hast `node`
+  (`textOf`), since highlighted children are spans.
+- `ChatWidget.tsx` - one OpenUI widget of a Chat answer, loaded lazily by
+  `Markdown.tsx` for a ```openui-lang fence inside the Chat
+  (`ChatWidgetContext`): OpenUI's `Renderer` with the Chat's library, its
+  theme tokens mapped onto the panel's CSS variables and scoped to the
+  `.pom-openui` wrapper, `@ToAssistant` sent as a turn, `@OpenUrl` http(s)
+  only, the source shown when it cannot be drawn; a program the model wrote
+  without its fence is fenced first (`fenceBareWidgets`). Tests in
+  `ChatWidget.test.tsx`; see `docs/subsystems/web-ui.md`, "Widgets in answers".
 - `Markdown.tsx` - a memoized assistant-answer renderer: `ReactMarkdown` with
   `remark-gfm` + `rehype-highlight` (auto-detect language), inline vs fenced
   code split, every fenced block gets a copy button (answers here are mostly
@@ -247,7 +265,10 @@ Per-file list:
   Notification Center's `BackgroundServicesWidget` lists them (with or without
   a route of their own): a click on the row of one with a screen, or its
   window button, opens that screen (`PiecesState.openScreen`: a window outside
-  full screen mode, launching it first when stopped) and closes the center,
+  full screen mode, launching it first when stopped) and closes the center;
+  the screen is `screenOf` - the menu's destination, else the plugin's first
+  route (`pluginScreenRoute`), so a menu-less engine such as Basalt, which has
+  no dock tile, still opens its screen there,
   and its gear opens their settings window; its X closes any of them but
   `ALWAYS_ON_PLUGINS`, resident ones included (they come back when opened or
   when POM starts again; `isOpen` reads `running`); a long name or description is

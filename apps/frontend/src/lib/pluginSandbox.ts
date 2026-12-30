@@ -22,6 +22,7 @@ export function sandboxWidens(installed: PluginSandbox | null | undefined, next:
     || (LISTEN_ORDER[next.listen] ?? 0) > (LISTEN_ORDER[installed.listen] ?? 0)
     || (next.gpu && !installed.gpu)
     || (Boolean(next.tmp) && !installed.tmp)
+    || (Boolean(next.mcp) && !installed.mcp)
     || (next.read_paths ?? []).some((path) => !(installed.read_paths ?? []).includes(path));
 }
 
@@ -32,6 +33,7 @@ export function sandboxPermissions(sandbox: PluginSandbox, t: Translate): string
   if (sandbox.gpu) lines.push(t("plugins.sandboxGpu"));
   if (sandbox.read_paths?.length) lines.push(t("plugins.sandboxReadPaths", { paths: sandbox.read_paths.join(", ") }));
   if (sandbox.tmp) lines.push(t("plugins.sandboxTmp"));
+  if (sandbox.mcp) lines.push(t("plugins.sandboxMcp"));
   return lines;
 }
 
@@ -40,13 +42,19 @@ export function sandboxSummary(
   sandbox: PluginSandbox | null | undefined,
   enforced: boolean,
   t: Translate,
-  level?: "baseline" | "pid_namespace" | null,
+  level?: "baseline" | "pid_namespace" | "app_container" | null,
 ): string {
   if (!sandbox) return t("plugins.unsandboxedHint");
   if (!enforced) return [t("plugins.sandboxDeclaredHint"), ...sandboxPermissions(sandbox, t)].join("\n");
   return [
     t("plugins.sandboxedHint"),
-    t(level === "pid_namespace" ? "plugins.sandboxLevelPid" : "plugins.sandboxLevelBaseline"),
+    t(
+      level === "pid_namespace"
+        ? "plugins.sandboxLevelPid"
+        : level === "app_container"
+          ? "plugins.sandboxLevelAppContainer"
+          : "plugins.sandboxLevelBaseline",
+    ),
     t("plugins.sandboxNetworkOpen"),
     ...sandboxPermissions(sandbox, t),
   ].join("\n");

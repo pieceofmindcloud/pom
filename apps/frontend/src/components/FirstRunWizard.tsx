@@ -8,6 +8,7 @@ import type { NetworkInfoView } from "../lib/types";
 import { useI18n } from "../i18n/provider";
 import { BrandLanguageSwitch } from "./BrandLanguageSwitch";
 import pomMark from "../assets/pom-mark-dark.png";
+import { brand, brandArt, brandSubtitle, isBranded } from "../lib/brand";
 
 /** The longest name the node takes for a machine, and what a network gets at creation. */
 const NAME_MAX = 64;
@@ -94,7 +95,7 @@ export function FirstRunWizard({ step, welcomeMs = WELCOME_MS }: { step: WizardS
     return (
       <main className="pom-login pom-setup" data-testid="first-run-wizard" data-wizard-step={stage}>
         <section className="pom-login-panel pom-welcome" data-testid="wizard-welcome" style={{ "--pom-welcome-ms": `${welcomeMs}ms` } as CSSProperties}>
-          <img className="pom-login-mark pom-welcome-mark" src={pomMark} alt="POM" width={815} height={320} />
+          <img className="pom-login-mark pom-welcome-mark" src={brandArt("dark") ?? pomMark} alt={isBranded() ? brand.name : "POM"} width={815} height={320} />
           <h1 className="pom-welcome-title">{t("firstWizard.welcomeTitle")}</h1>
           <div className="pom-login-link pom-welcome-link" aria-hidden="true">
             <i />
@@ -139,8 +140,8 @@ export function FirstRunWizard({ step, welcomeMs = WELCOME_MS }: { step: WizardS
       <BrandLanguageSwitch />
       <section className="pom-login-panel pom-setup-panel pom-setup-scope">
         <header className="pom-setup-brand">
-          <img className="pom-login-mark pom-setup-mark" src={pomMark} alt="POM" width={815} height={320} />
-          <p className="pom-login-sub pom-setup-sub">PIECE OF MIND</p>
+          <img className="pom-login-mark pom-setup-mark" src={brandArt("dark") ?? pomMark} alt={isBranded() ? brand.name : "POM"} width={815} height={320} />
+          <p className="pom-login-sub pom-setup-sub">{brandSubtitle()}</p>
         </header>
         <form onSubmit={onSubmit}>
           <div className="min-h-[200px]">

@@ -26,6 +26,7 @@ import {
   Mic,
   MicOff,
   Leaf,
+  ShieldCheck,
   Paperclip,
   Puzzle,
   Volume2,
@@ -40,7 +41,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Markdown } from "../components/Markdown";
 import { FileViewer } from "../components/FileViewer";
-import { FileOpenContext } from "../lib/fileViewer";
+import { FileOpenContext, type ViewerTarget } from "../lib/fileViewer";
 import { confirmReason, type ConfirmReason } from "../lib/toolTrust";
 import { PluginEventCard } from "../components/PluginEventCard";
 import { eventBelongsTo, eventTurnText } from "../lib/chatEvents";
@@ -50,7 +51,10 @@ import { ChatNoticeQuestion, noticeOf } from "../components/ChatNoticeQuestion";
 import { storageKey } from "../lib/brand";
 import { useWindowFrame } from "../lib/inlineWindow";
 import { MentionText, PluginChips, PluginMentionList, mentionMatches, mentionQuery, withMention } from "../components/PluginMention";
-import { Confirm } from "../components/Confirm";
+import { ChatToolConfirm } from "../components/ChatToolConfirm";
+import { APPROVE_ACTION, isAutoAnsweredEvent, markAutoAnswered, useAutoApprove } from "../lib/autoApprove";
+import { markPluginNoticeAutoAnswered } from "../lib/pluginInbox";
+import { api } from "../lib/api";
 import { useChatMcp } from "../lib/chatMcp";
 import { splitVoice } from "../lib/chatVoice";
 import { CLOSE_TOOL, OPEN_TOOL, openAiTools, type McpTool, type PluginEvent } from "../lib/mcpClient";
@@ -70,6 +74,7 @@ import { TelemetryLine } from "../components/TelemetryLine";
 import { InferenceHeadChoice } from "../components/InferenceHeadChoice";
 import { Badge, Button } from "../components/ui";
 import { isNearBottom } from "../lib/chatScroll";
+import { ChatWidgetContext, widgetSystemPrompt, type ChatWidgetHost, type WidgetTurn } from "../lib/chatWidgets";
 import { copyText } from "../lib/clipboard";
 import {
   CHAT_TELEMETRY_SLOT,
@@ -354,12 +359,15 @@ function AnswerActivity({ message, live, voice = [] }: { message: ChatMessage; l
 }
 
 /** The questions among these events (an agent's ask_user), answered with buttons in the conversation. */
-function NoticeQuestions({ events }: { events: PluginEvent[] }) {
+function NoticeQuestions({ events, calm = false }: { events: PluginEvent[]; calm?: boolean }) {
+  // Calm mode keeps only what still waits for the person: an approval
+  // auto-approve answered is not drawn there.
   return (
     <>
       {events.map((event, index) => {
         const notice = noticeOf(event);
-        return notice ? <ChatNoticeQuestion key={notice.id ?? index} event={event} notice={notice} /> : null;
+        if (!notice || (calm && isAutoAnsweredEvent(event))) return null;
+        return <ChatNoticeQuestion key={notice.id ?? index} event={event} notice={notice} />;
       })}
     </>
   );
@@ -391,7 +399,7 @@ function useCalmMode(): [boolean, (next: boolean) => void] {
 function EventsGroup({ events, calm }: { events: PluginEvent[]; calm?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  if (calm) return events.some((event) => noticeOf(event)) ? <div><NoticeQuestions events={events} /></div> : null;
+  if (calm) return events.some((event) => noticeOf(event) && !isAutoAnsweredEvent(event)) ? <div><NoticeQuestions events={events} calm /></div> : null;
   return (
     <div data-testid="chat-events-group">
       <ActivityChip active={open} onClick={() => setOpen((value) => !value)} testId="chat-events">
@@ -520,6 +528,8 @@ export function Bubble({
   message,
   streaming,
   onAsk,
+  onWidgetTurn,
+  widgetsDisabled = false,
   calm = false,
   analysisDisabled = false,
   telemetryPlugin = null,
@@ -532,6 +542,10 @@ export function Bubble({
   streaming: boolean;
   /** Sends a follow-up turn on behalf of the telemetry plugin. */
   onAsk?: (question: ChatTelemetryQuestion) => void;
+  /** Sends the turn a widget's button asked for (`@ToAssistant`). Absent: widgets draw as code. */
+  onWidgetTurn?: (turn: WidgetTurn) => void;
+  /** The Chat cannot take a turn now: widget buttons stay inert. */
+  widgetsDisabled?: boolean;
   analysisDisabled?: boolean;
   /** The plugin claiming the `chat.telemetry` slot, when one is active. */
   telemetryPlugin?: ResolvedPluginSlot | null;
@@ -551,7 +565,16 @@ export function Bubble({
   const trace = message.trace ?? telemetryTrace;
   const timings = message.timings ?? telemetryTimings;
   const source = message.source ?? telemetrySource;
-  if (message.role === "event") return message.pluginEvent ? <PluginEventCard event={message.pluginEvent} /> : <EventMark message={message} />;
+  // What a widget in this answer may do: draw while streaming, and send its buttons as turns.
+  const widgetHost = useMemo<ChatWidgetHost | null>(
+    () => (onWidgetTurn ? { streaming, sendTurn: onWidgetTurn, disabled: widgetsDisabled } : null),
+    [onWidgetTurn, streaming, widgetsDisabled],
+  );
+  // Calm mode keeps the conversation only: no "model changed to" marks between the turns.
+  if (message.role === "event") {
+    if (message.pluginEvent) return calm && isAutoAnsweredEvent(message.pluginEvent) ? null : <PluginEventCard event={message.pluginEvent} />;
+    return calm ? null : <EventMark message={message} />;
+  }
   // The Chat's own turn that handed plugin events to the model: the answer shows them.
   if (message.eventTurn) return null;
   const isUser = message.role === "user";
@@ -604,9 +627,11 @@ export function Bubble({
           {!calm && <AnswerActivity message={message} live={streaming} voice={spoken.voice} />}
           {/* a reply made only of spoken parts still shows them in calm mode */}
           {(spoken.text || (calm && spoken.voice.length > 0)) && (
-            <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
+            <ChatWidgetContext.Provider value={widgetHost}>
+              <Markdown>{spoken.text || spoken.voice.join("\n\n")}</Markdown>
+            </ChatWidgetContext.Provider>
           )}
-          {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} />}
+          {message.pluginEvents && <NoticeQuestions events={message.pluginEvents} calm={calm} />}
           {message.imageProgress && (
             <div className="py-2" data-testid="chat-image-progress">
               <MissingPiece
@@ -1129,7 +1154,9 @@ function ChatScreen() {
   const { t, locale } = useI18n();
   const { profile } = useProfile();
   // The workspace file open beside the conversation (`components/FileViewer.tsx`).
-  const [viewedFile, setViewedFile] = useState<string | null>(null);
+  // `n` remounts the viewer on every open, so a new page replaces the last.
+  const [viewedFile, setViewed] = useState<{ target: ViewerTarget; n: number } | null>(null);
+  const setViewedFile = useCallback((target: ViewerTarget) => setViewed((last) => ({ target, n: (last?.n ?? 0) + 1 })), []);
   const showTelemetry = profile !== "visitor";
   const historyLivesInMainMenu = profile === "visitor";
   const {
@@ -1152,14 +1179,40 @@ function ChatScreen() {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [calm, setCalm] = useCalmMode();
+  // Auto-approve: what would ask first runs at once (`lib/autoApprove.ts`).
+  const [autoApprove, setAutoApprove] = useAutoApprove();
+  const autoApproveRef = useRef(autoApprove);
+  autoApproveRef.current = autoApprove;
   const windowFrame = useWindowFrame();
   const pendingEvents = useRef<PluginEvent[]>([]);
-  const sendRef = useRef<((options: { events: PluginEvent[] }) => Promise<unknown>) | null>(null);
+  const sendRef = useRef<((options: { events: PluginEvent[] } | WidgetTurn) => Promise<unknown>) | null>(null);
+  /**
+   * A widget's button (`@ToAssistant`): its message is the person's next turn.
+   * Stable across renders: it reaches every answer's widgets through context,
+   * and a new function each render would redraw every answer on every token.
+   */
+  const sendWidgetTurn = useCallback((turn: WidgetTurn) => {
+    void sendRef.current?.(turn);
+  }, []);
   const [eventTick, setEventTick] = useState(0);
   const onPluginEvent = useCallback((event: PluginEvent) => {
     const open = (sessionRef.current.openPlugins ?? []).includes(event.plugin);
     traceChat(open ? "chat.event.received" : "chat.event.not_open", sessionRef.current.id, `${event.plugin} ${event.type}${open ? "" : " (plugin not open here)"}`, { event });
     if (!open) return;
+    // A plugin's approval notice (an `approve` action) is answered here at once.
+    const notice = noticeOf(event);
+    const approve = notice?.actions.find((action) => action.id === APPROVE_ACTION);
+    if (notice && approve && autoApproveRef.current) {
+      markAutoAnswered(notice.id, approve.label);
+      // The bell takes it as answered and read: no toast, no unread count.
+      markPluginNoticeAutoAnswered(notice.id, approve.id, approve.label);
+      traceChat("chat.event.auto_approved", sessionRef.current.id, `${event.plugin} ${event.type}: ${approve.label}`, { event });
+      void api.post(`/api/ui/notifications/${encodeURIComponent(notice.id)}/answer`, { action: approve.id }).catch(() => undefined);
+      // Saved with the conversation, so a reload still knows it was answered.
+      pendingEvents.current.push({ ...event, autoApproved: approve.label });
+      setEventTick((tick) => tick + 1);
+      return;
+    }
     pendingEvents.current.push(event);
     setEventTick((tick) => tick + 1);
   }, []);
@@ -1321,29 +1374,44 @@ function ChatScreen() {
   // of the session and would drop a row added under it.
   useEffect(() => {
     if (streamingSessionId || pendingEvents.current.length === 0) return;
-    const events = pendingEvents.current.splice(0);
-    const current = sessionRef.current;
+    const arrived = pendingEvents.current.splice(0);
+    let current = sessionRef.current;
+    // The rest only join the last answer's Events block.
+    const showOnly = (shown: PluginEvent[]) => {
+      if (shown.length === 0) return;
+      const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
+      const messages = lastAnswer >= 0
+        ? current.messages.map((message, index) => index === lastAnswer ? { ...message, pluginEvents: [...(message.pluginEvents ?? []), ...shown] } : message)
+        : [
+            ...current.messages,
+            ...shown.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
+          ];
+      current = { ...current, messages };
+      setSession(current);
+      upsert(current);
+    };
+    // An approval auto-approve already answered leaves the person nothing to
+    // decide: it never wakes the model, which would only narrate it.
+    const answered = arrived.filter(isAutoAnsweredEvent);
+    const events = arrived.filter((event) => !isAutoAnsweredEvent(event));
+    if (answered.length > 0) traceChat("chat.event.shown", current.id, `${answered.length} auto-approved event(s) only shown`, { events: answered });
+    if (events.length === 0) {
+      showOnly(answered);
+      return;
+    }
     // Events of what this conversation started go back to the model, which
     // answers the person; a chain of them stops after a few unanswered turns.
     const ours = events.some((event) => eventBelongsTo(event, current.messages));
     const inARow = eventTurnsInARow(current.messages);
     if (ours && inARow < MAX_EVENT_TURNS && sendRef.current) {
       traceChat("chat.event.answered", current.id, `${events.length} event(s) go back to the model: ${events.map((event) => `${event.plugin} ${event.type}`).join(", ")}`, { events });
+      // The answered approvals join the reply once that turn ends.
+      pendingEvents.current.unshift(...answered);
       void sendRef.current({ events });
       return;
     }
     traceChat("chat.event.shown", current.id, `${events.length} event(s) only shown (${ours ? `${inARow} event turns in a row` : "not this conversation's"})`, { events, ours });
-    // The rest only join the last answer's Events block.
-    const lastAnswer = current.messages.map((message) => message.role).lastIndexOf("assistant");
-    const messages = lastAnswer >= 0
-      ? current.messages.map((message, index) => index === lastAnswer ? { ...message, pluginEvents: [...(message.pluginEvents ?? []), ...events] } : message)
-      : [
-          ...current.messages,
-          ...events.map((event) => ({ id: newId(), role: "event" as const, content: `${event.plugin} ${event.type}`, pluginEvent: event, at: new Date().toISOString() })),
-        ];
-    const updated: ChatSession = { ...current, messages };
-    setSession(updated);
-    upsert(updated);
+    showOnly([...answered, ...events]);
   }, [eventTick, streamingSessionId, setSession, upsert]);
 
   // `@` lists the plugins with tools: arrows move, Enter or Tab picks, Esc closes.
@@ -1414,7 +1482,7 @@ function ChatScreen() {
         }
         // After a web page or a remote server's answer, a tool that acts asks first (`lib/toolTrust.ts`).
         const reason = confirmReason(tool.name, Boolean(tool.destructive), runs.map((run) => run.name));
-        const allowed = !reason || await askToolConfirm(tool.name, call.arguments || "{}", reason);
+        const allowed = !reason || autoApproveRef.current || await askToolConfirm(tool.name, call.arguments || "{}", reason);
         if (!allowed) {
           result = t("chatPlugins.denied");
           isError = true;
@@ -1494,6 +1562,9 @@ function ChatScreen() {
   const visionAvailable = providers.has(model) || chatCapabilities.data?.vision === "supported";
   const thinkingAvailable = chatCapabilities.data?.thinking === "supported";
   const thinkingEnabled = session.thinkingEnabled ?? thinkingAvailable;
+  // Widgets (OpenUI): on unless this conversation turned them off. An ACP
+  // agent writes its own answers, so the switch is not drawn for one.
+  const widgetsEnabled = session.widgetsEnabled ?? true;
   // The switch only exists while the network has a RAG server; without one
   // there is nothing to turn off.
   const ragAvailable = chatCapabilities.data?.rag === "supported";
@@ -1539,8 +1610,12 @@ function ChatScreen() {
   useEffect(
     () =>
       setPermissionAsker(
-        (request) =>
-          new Promise<string | null>((resolve) =>
+        (request) => {
+          if (autoApproveRef.current) {
+            const option = request.options.find((entry) => entry.kind.startsWith("allow"));
+            if (option) return Promise.resolve(option.optionId);
+          }
+          return new Promise<string | null>((resolve) =>
             setToolConfirm({
               tool: request.toolCall.title ?? "",
               reason: "destructive",
@@ -1550,7 +1625,8 @@ function ChatScreen() {
                 resolve(option?.optionId ?? null);
               },
             }),
-          ),
+          );
+        },
       ),
     [],
   );
@@ -2164,6 +2240,15 @@ function ChatScreen() {
     const toolRuns: ChatToolRun[] = [];
     const imageTools: unknown[] = offerImageTool && imageWorkflow ? [generateImageTool, ...workflowTools(imageWorkflows)] : [];
     const allTools = withoutTools ? [] : [...imageTools, ...mcpSet.tools];
+    // The widgets' prompt goes as a system message; a failure to load it only costs the widgets.
+    let system: string | undefined;
+    if (widgetsEnabled && !agent) {
+      try {
+        system = await widgetSystemPrompt();
+      } catch {
+        system = undefined;
+      }
+    }
     autoFollow.current = true;
     window.requestAnimationFrame(grow);
 
@@ -2185,6 +2270,7 @@ function ChatScreen() {
       // chooses among the heads by their cost and queue.
       inferenceHead: headChoice.model === model ? headChoice.nodeId ?? undefined : undefined,
       thinkingEnabled,
+      system,
       ragEnabled: ragAvailable ? ragEnabled : undefined,
       ragCollection: ragAvailable && ragCollection ? ragCollection : undefined,
       ...(allTools.length > 0
@@ -2420,21 +2506,20 @@ function ChatScreen() {
               codes={session.openPlugins ?? []}
               onRemove={(code) => changeOpenPlugins({ close: [code] })}
             />
-            <Confirm
-              open={toolConfirm !== null}
-              title={t("chatPlugins.confirmTitle", { tool: toolConfirm?.tool ?? "" })}
-              description={t(toolConfirm?.reason === "untrusted" ? "chatPlugins.confirmUntrusted" : "chatPlugins.confirmBody", { args: toolConfirm?.args ?? "" })}
-              confirmLabel={t("chatPlugins.confirmRun")}
-              tone="danger"
-              onConfirm={() => {
-                toolConfirm?.resolve(true);
-                setToolConfirm(null);
-              }}
-              onCancel={() => {
-                toolConfirm?.resolve(false);
-                setToolConfirm(null);
-              }}
-            />
+            {toolConfirm && (
+              <ChatToolConfirm
+                request={toolConfirm}
+                onAnswer={(ok) => {
+                  toolConfirm.resolve(ok);
+                  setToolConfirm(null);
+                }}
+                onAlwaysAllow={() => {
+                  setAutoApprove(true);
+                  toolConfirm.resolve(true);
+                  setToolConfirm(null);
+                }}
+              />
+            )}
             <div
               role="group"
               aria-label={t("chat.messageFieldAria")}
@@ -2550,6 +2635,27 @@ function ChatScreen() {
                       )}
                     >
                       {t("chat.thinkToggle")}
+                    </Button>
+                  )}
+                  {!agent && (
+                    <Button
+                      size="sm"
+                      variant={widgetsEnabled ? "outline" : "ghost"}
+                      aria-pressed={widgetsEnabled}
+                      aria-label={t("chat.widgetsToggle")}
+                      title={t("chat.widgetsToggleHint")}
+                      data-testid="chat-widgets-toggle"
+                      onClick={() => {
+                        const updated = { ...session, widgetsEnabled: !widgetsEnabled };
+                        setSession(updated);
+                        upsert(updated);
+                      }}
+                      className={clsx(
+                        "shrink-0",
+                        widgetsEnabled ? "border-iris/50 bg-iris/[0.08] text-iris" : "text-faint",
+                      )}
+                    >
+                      {t("chat.widgetsToggle")}
                     </Button>
                   )}
                   {speechSupported && (
@@ -2710,6 +2816,20 @@ function ChatScreen() {
               <Leaf className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">{t("chat.calm")}</span>
             </button>
+            <button
+              type="button"
+              aria-pressed={autoApprove}
+              onClick={() => setAutoApprove(!autoApprove)}
+              title={t(autoApprove ? "chat.autoApproveOff" : "chat.autoApproveOn")}
+              data-testid="chat-auto-approve-toggle"
+              className={clsx(
+                "inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-iris",
+                autoApprove ? "border-amber/40 bg-amber/[0.1] text-amber" : "border-line text-muted hover:text-fg",
+              )}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("chat.autoApprove")}</span>
+            </button>
             {!historyLivesInMainMenu && showHistory && (
               <Button
                 size="sm"
@@ -2767,7 +2887,8 @@ function ChatScreen() {
           <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
               <div className="space-y-6">
                 <AnimatePresence initial={false}>
-                  {modelAtStart && <ModelIntroMark model={modelAtStart} />}
+                  {/* Calm mode keeps the conversation only: the model's name is not drawn in it. */}
+                  {modelAtStart && !calm && <ModelIntroMark model={modelAtStart} />}
                   {session.messages.map((m, index, all) => {
                     // Plugin event rows (events with no answer to join, or
                     // saved by an earlier release) fold into one Events chip.
@@ -2786,6 +2907,8 @@ function ChatScreen() {
                         message={m}
                         streaming={streaming && m.id === session.messages[session.messages.length - 1]?.id}
                         onAsk={askAboutTelemetry}
+                        onWidgetTurn={sendWidgetTurn}
+                        widgetsDisabled={streaming || (!model && !agent)}
                         calm={calm}
                         analysisDisabled={streaming || !model}
                         telemetryPlugin={showTelemetry ? telemetryPlugin : null}
@@ -2821,7 +2944,7 @@ function ChatScreen() {
           </>
         )}
       </div>
-      {viewedFile && <FileViewer key={viewedFile} path={viewedFile} onClose={() => setViewedFile(null)} />}
+      {viewedFile && <FileViewer key={viewedFile.n} target={viewedFile.target} onClose={() => setViewed(null)} />}
     </div>
     </FileOpenContext.Provider>
   );

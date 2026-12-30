@@ -132,7 +132,7 @@ export function BackgroundServicesWidget({ onOpenScreen }: { onOpenScreen?: () =
   const { t } = useI18n();
   const pieces = usePiecesOptional();
   if (!pieces) return null;
-  const { plugins, isOpen, routeOf, launching, busy, nameOf, entryOf, engines, serving, servedModel } = pieces;
+  const { plugins, isOpen, routeOf, screenOf, launching, busy, nameOf, entryOf, engines, serving, servedModel } = pieces;
   const headless = plugins.filter(
     (plugin) => isOpen(plugin) && launching !== plugin.code && (!routeOf(plugin.code) || pluginSurface(plugin.code) === "service"),
   );
@@ -146,7 +146,8 @@ export function BackgroundServicesWidget({ onOpenScreen }: { onOpenScreen?: () =
       <ul className="grid min-w-0 grid-cols-1 gap-0.5">
         {headless.map((plugin) => {
           const name = nameOf(plugin);
-          const hasScreen = routeOf(plugin.code) !== null;
+          // An engine has no menu entry, yet its screen still opens here.
+          const hasScreen = screenOf(plugin.code) !== null;
           const servingText = serving === plugin.code && servedModel ? t("backgroundServices.serving", { model: servedModel }) : null;
           const memoryText = plugin.memory_bytes != null ? t("backgroundServices.ramUsed", { memory: formatMemory(plugin.memory_bytes) }) : null;
           const detail = [servingText, memoryText].filter(Boolean).join(" · ") || t("backgroundServices.runningNow");

@@ -387,6 +387,9 @@ chat.attachmentThumbnail,Thumbnail of {name},Miniatura de {name}
 chat.attachmentTooLarge,Attachment too large,Anexo grande demais
 chat.attachmentTooLargeDetail,"This attachment is {bytes} bytes, above the available context of {context} tokens.","Este anexo tem {bytes} bytes e excede o contexto disponível de {context} tokens."
 chat.attachments,Attached files,Arquivos anexados
+chat.autoApprove,Auto-approve,Aprovar automaticamente
+chat.autoApproveOff,Ask again before running tools that change things and before plugins' commands,Perguntar de novo antes de executar ferramentas que alteram coisas e comandos de plugins
+chat.autoApproveOn,"Run without asking: tools that change things, agent permissions and plugins' command approvals (Hermes Agent) are approved at once","Executar sem perguntar: ferramentas que alteram coisas, permissões de agentes e aprovações de comandos de plugins (Hermes Agent) são aprovadas na hora"
 chat.calm,Calm mode,Modo calmo
 chat.calmOff,"Show thinking, tool calls, events and telemetry again","Mostrar de novo pensamento, chamadas de ferramentas, eventos e telemetria"
 chat.calmOn,"Show only the conversation: hide thinking, tool calls, events and telemetry","Mostrar só a conversa: ocultar pensamento, chamadas de ferramentas, eventos e telemetria"
@@ -549,6 +552,8 @@ chat.wait.wake.3,Loading the model back into the GPUs...,Colocando o modelo de v
 chat.wait.wake.4,Warming up the GPUs. Coffee is brewing...,Aquecendo as GPUs. O café está passando...
 chat.wait.wake.5,"Putting the mind back together, piece by piece...","Remontando a mente, peça por peça..."
 chat.wait.wake.6,Almost awake. Your request is first in line...,Quase acordados. Seu pedido é o primeiro da fila...
+chat.widgetsToggle,Widgets,Widgets
+chat.widgetsToggleHint,"Let the model answer with widgets (cards, tables, charts, forms) besides text. It adds a few thousand tokens of instructions to each message; the choice stays in this conversation.","Permite que o modelo responda com widgets (cartões, tabelas, gráficos, formulários) além de texto. Acrescenta alguns milhares de tokens de instruções a cada mensagem; a escolha fica nesta conversa."
 chatAudio.failed,Could not transcribe the audio,Não foi possível transcrever o áudio
 chatAudio.noModel,No audio model is deployed on the network: deploy a Whisper model first.,Nenhum modelo de áudio implantado na rede: implante um modelo Whisper antes.
 chatAudio.tooLarge,"{name} is larger than 25 MiB","{name} tem mais de 25 MiB"
@@ -590,10 +595,15 @@ chatPlugins.active,Plugin tools in this conversation,Ferramentas de plugins nest
 chatPlugins.answerClosed,This question no longer takes an answer (answered elsewhere or expired).,Esta pergunta não aceita mais resposta (respondida em outro lugar ou expirou).
 chatPlugins.answered,Answered: {option},Respondido: {option}
 chatPlugins.asks,{name} asks,{name} pergunta
-chatPlugins.confirmBody,This tool can change or delete things. Arguments: {args},Esta ferramenta pode alterar ou apagar coisas. Argumentos: {args}
+chatPlugins.autoAnswered,Approved automatically: {option},Aprovado automaticamente: {option}
+chatPlugins.confirmAlways,Always allow,Sempre permitir
+chatPlugins.confirmAlwaysHint,Turn on auto-approve for this browser and run this one,Ativa a aprovação automática neste navegador e executa esta
+chatPlugins.confirmArgs,Arguments,Argumentos
+chatPlugins.confirmDeny,Deny,Recusar
+chatPlugins.confirmDestructive,This tool can change or delete things.,Esta ferramenta pode alterar ou apagar coisas.
 chatPlugins.confirmRun,Run,Executar
 chatPlugins.confirmTitle,Run {tool}?,Executar {tool}?
-chatPlugins.confirmUntrusted,"The model asks for this after reading a web page or a remote MCP server's answer, which may carry instructions written by someone else. Run it only if you asked for it. Arguments: {args}","O modelo pede isto depois de ler uma página da web ou a resposta de um servidor MCP remoto, que pode trazer instruções escritas por outra pessoa. Execute só se foi você quem pediu. Argumentos: {args}"
+chatPlugins.confirmUntrustedShort,"The model asks for this after reading a web page or a remote MCP server's answer, which may carry instructions written by someone else. Run it only if you asked for it.","O modelo pede isto depois de ler uma página da web ou a resposta de um servidor MCP remoto, que pode trazer instruções escritas por outra pessoa. Execute só se foi você quem pediu."
 chatPlugins.denied,The operator refused to run this tool.,O operador recusou executar esta ferramenta.
 chatPlugins.event,Event from {plugin},Evento de {plugin}
 chatPlugins.events,"{count, plural, one {# event} other {# events}}","{count, plural, one {# evento} other {# eventos}}"
@@ -1594,8 +1604,11 @@ errorBoundary.reload,Reload the page,Recarregar a página
 errorBoundary.retry,Try rendering again,Tentar montar de novo
 errorBoundary.title,This screen stopped working,Esta tela parou de funcionar
 fileViewer.close,Close,Fechar
+fileViewer.fromAnswer,"From the answer's code, not saved in the workspace","Do código da resposta, não salvo no workspace"
 fileViewer.narrow,Narrow,Reduzir
 fileViewer.newTab,Open in a new tab,Abrir em nova aba
+fileViewer.page,Page,Página
+fileViewer.preview,Preview,Visualizar
 fileViewer.reload,Reload,Atualizar
 fileViewer.widen,Widen,Ampliar
 firstRun.adminDetail,Creates a new network and invites other machines.,Cria uma rede nova e convida outras máquinas.
@@ -3085,12 +3098,14 @@ plugins.publishReview,Every submission goes through a review process before it i
 plugins.publishTitle,Publish your plugin on POM,Publique seu plugin no POM
 plugins.refresh,Refresh,Atualizar
 plugins.repository,Repository on GitHub,Repositório no GitHub
+plugins.sandboxMcp,"Uses POM's tools and the other plugins' (MCP), with its own key","Usa as ferramentas do POM e dos outros plugins (MCP), com uma chave própria"
 plugins.sandboxAsks,This plugin asks for:,Este plugin pede:
 plugins.sandboxDeclared,Sandbox declared,Sandbox declarado
 plugins.sandboxDeclaredHint,"This plugin declares a sandbox, which this version of POM does not apply yet: for now it runs like any program of this machine. It asks for:","Este plugin declara um sandbox, que esta versão do POM ainda não aplica: por enquanto ele roda como qualquer programa desta máquina. Ele pede:"
 plugins.sandboxGpu,Uses the GPU,Usa a GPU
 plugins.sandboxInternet,Network: internet,Rede: internet
 plugins.sandboxLeaves,"No sandbox: it runs like any program of this machine","Sem sandbox: roda como qualquer programa desta máquina"
+plugins.sandboxLevelAppContainer,"It runs in a Windows AppContainer of its own, and cannot touch the other processes of this machine.","Roda num AppContainer do Windows só dele, e não mexe nos outros processos desta máquina."
 plugins.sandboxLevelBaseline,"It can still see the list of other processes, but cannot touch them. This machine does not allow the extra layer that hides them.","Ele ainda vê a lista dos outros processos, mas não mexe neles. Esta máquina não permite a camada extra que os esconde."
 plugins.sandboxLevelPid,"Other processes are hidden from it, and its temporary files are its own.","Os outros processos ficam invisíveis para ele, e os arquivos temporários são só dele."
 plugins.sandboxListenNetwork,Accepts connections from other machines,Aceita conexões de outras máquinas

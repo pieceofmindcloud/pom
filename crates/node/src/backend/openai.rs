@@ -2081,6 +2081,7 @@ fn apply_scan_events_openai(
     tool_call_index: &mut u32,
     saw_tool_call: &mut bool,
     in_progress: &mut Option<CallInProgress>,
+    tools: &ToolSignatures,
     out: &mut Vec<serde_json::Value>,
 ) {
     /// The opening: index, id and name, with the arguments still empty. It goes out
@@ -2124,7 +2125,10 @@ fn apply_scan_events_openai(
             ScanEvent::ToolCallOpen => {
                 *in_progress = Some(CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(EAGER_STREAMING_OPENAI),
+                    streamer: crate::tool_call::CallArgsStreamer::new(
+                        EAGER_STREAMING_OPENAI,
+                        tools.clone(),
+                    ),
                     index: None,
                 });
             }
@@ -2144,7 +2148,10 @@ fn apply_scan_events_openai(
                 *saw_tool_call = true;
                 let mut call = in_progress.take().unwrap_or_else(|| CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(EAGER_STREAMING_OPENAI),
+                    streamer: crate::tool_call::CallArgsStreamer::new(
+                        EAGER_STREAMING_OPENAI,
+                        tools.clone(),
+                    ),
                     index: None,
                 });
                 let idx = open_call(&name, tool_call_index, &mut call, out);
@@ -2169,6 +2176,7 @@ fn apply_scan_events_openai(
                     tool_call_index,
                     saw_tool_call,
                     in_progress,
+                    tools,
                     out,
                 );
             }
@@ -2180,7 +2188,10 @@ fn apply_scan_events_openai(
             ScanEvent::ToolCallTruncated(partial) => {
                 let mut call = in_progress.take().unwrap_or_else(|| CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(EAGER_STREAMING_OPENAI),
+                    streamer: crate::tool_call::CallArgsStreamer::new(
+                        EAGER_STREAMING_OPENAI,
+                        tools.clone(),
+                    ),
                     index: None,
                 });
                 let idx = open_call(&partial.name, tool_call_index, &mut call, out);
@@ -2236,6 +2247,8 @@ fn sse_stream(
         output_limit: OutputTokenLimit,
         queue: VecDeque<Event>,
         scanner: TagScanner,
+        /// The request's declared tools, for the argument streamer.
+        tools: ToolSignatures,
         tool_call_index: u32,
         saw_tool_call: bool,
         /// `true` when the client's ceiling fell inside a tool
@@ -2255,7 +2268,8 @@ fn sse_stream(
         max_tokens,
         output_limit,
         queue: VecDeque::new(),
-        scanner: TagScanner::with_tools(tools),
+        scanner: TagScanner::with_tools(tools.clone()),
+        tools,
         tool_call_index: 0,
         saw_tool_call: false,
         truncated_tool_call: false,
@@ -2311,6 +2325,7 @@ fn sse_stream(
                                     &mut s.tool_call_index,
                                     &mut s.saw_tool_call,
                                     &mut s.in_progress,
+                                    &s.tools,
                                     &mut deltas,
                                 );
                                 for delta in deltas {
@@ -2351,6 +2366,7 @@ fn sse_stream(
                                 &mut s.tool_call_index,
                                 &mut s.saw_tool_call,
                                 &mut s.in_progress,
+                                &s.tools,
                                 &mut deltas,
                             );
                             for delta in deltas {
@@ -4024,6 +4040,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
         assert_eq!(out, vec![json!({ "content": "hi" })]);
@@ -4043,6 +4060,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
         assert!(saw_tool_call);
@@ -4071,6 +4089,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
         assert_eq!(out[0]["tool_calls"][0]["index"], 0);
@@ -4090,6 +4109,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
         assert!(!saw_tool_call);
@@ -4111,6 +4131,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
         apply_scan_events_openai(
@@ -4118,6 +4139,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
 
@@ -4141,6 +4163,7 @@ mod tests {
                 &mut tool_call_index,
                 &mut saw_tool_call,
                 &mut None,
+                &ToolSignatures::default(),
                 &mut out,
             );
         }
@@ -4149,6 +4172,7 @@ mod tests {
             &mut tool_call_index,
             &mut saw_tool_call,
             &mut None,
+            &ToolSignatures::default(),
             &mut out,
         );
 

@@ -46,6 +46,16 @@ pub(super) fn routes() -> Router<GatewayState> {
             "/api/ui/appearance/images/:id",
             get(get_image).delete(delete_image),
         )
+        .route(
+            "/api/ui/branding",
+            get(get_branding).post(save_branding).delete(reset_branding),
+        )
+        .route(
+            "/api/ui/branding/images/:slot",
+            post(upload_branding_image)
+                .delete(delete_branding_image)
+                .layer(axum::extract::DefaultBodyLimit::max(MAX_BRANDING_IMAGE_BYTES)),
+        )
         .route("/api/ui/network/relay", get(get_relay).post(save_relay))
         .route("/api/ui/plan", post(plan_split_endpoint))
         .route("/api/ui/model-identity", post(model_identity))

@@ -347,6 +347,30 @@ describe("Chat", () => {
     await waitFor(() => expect(streamScenario.lastBody?.thinking_enabled).toBe(false));
   });
 
+  it("teaches the model widgets in a system message until the conversation turns them off", async () => {
+    mountChat();
+    const widgets = screen.getByTestId("chat-widgets-toggle");
+    expect(widgets.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "primeira" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(streamScenario.lastBody?.messages).toBeTruthy());
+    const first = streamScenario.lastBody?.messages as Array<{ role: string; content: unknown }>;
+    expect(first[0].role).toBe("system");
+    expect(String(first[0].content)).toContain("```openui-lang");
+    expect(first.filter((message) => message.role === "system")).toHaveLength(1);
+
+    await waitFor(() => expect(screen.getByText(/segundo/)).toBeTruthy());
+    // The composer moved from the hero to the bottom bar: its toggle is a new element.
+    fireEvent.click(screen.getByTestId("chat-widgets-toggle"));
+    expect(screen.getByTestId("chat-widgets-toggle").getAttribute("aria-pressed")).toBe("false");
+    streamScenario.lastBody = undefined;
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "segunda" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(streamScenario.lastBody?.messages).toBeTruthy());
+    const second = streamScenario.lastBody?.messages as Array<{ role: string }>;
+    expect(second.some((message) => message.role === "system")).toBe(false);
+  });
+
   it("offers RAG in an icon with a menu, off until the person chooses", async () => {
     ragScenario.available = true;
     ragScenario.collections = ["folha", "manuais"];

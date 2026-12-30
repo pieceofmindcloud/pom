@@ -183,7 +183,13 @@ A membership's context announces the own network's addresses (the pinned
 `Network::address_source`): it is the same machine on the same socket and
 endpoint, and its own copies stayed empty, so it announced only the
 container's interfaces and the other network could not reach its
-`/handshake`.
+`/handshake`. It also shares the own network's `p2p_tunnel_ready`, so its
+announce carries `transport/iroh-tunnel-v1` once the endpoint is up. Releases
+up to 1.0.5 leave it out, and a member behind NAT was approved but never
+admitted: the probe skipped the tunnel. A receiver therefore infers the
+capability from an announce with a valid endpoint id and published endpoint
+addresses, unless it says `direct_only` (`PeerInfo::infer_tunnel_capability`);
+the proof of the connection key is still required.
 
 - On a private network, a non-empty `connection_key` selects the proof through
   `/handshake`. The key never leaves the node: it sends its identity and a

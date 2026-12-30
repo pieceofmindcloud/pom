@@ -865,10 +865,19 @@ pub(crate) async fn network_audio(state: &GatewayState) -> Vec<NetworkAudio> {
 /// The ready replicas of the model a client names (a deployment's name or
 /// its id), the fewest calls in flight first, this node before the others on
 /// a tie.
+/// OpenAI's own model names, for clients that cannot pick one of this
+/// network's (Hermes Agent's `stt.openai.model` default): any ready audio
+/// model serves them, unless a deployment carries that very name.
+pub(crate) const ANY_AUDIO_MODEL: [&str; 3] =
+    ["whisper-1", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"];
+
 pub(crate) fn replicas_for(network: &[NetworkAudio], model: &str, here: &str) -> Vec<NetworkAudio> {
+    let named =
+        |m: &&NetworkAudio| m.status == "ready" && (m.name == model || m.deploy_id == model);
+    let any = ANY_AUDIO_MODEL.contains(&model) && !network.iter().any(|m| named(&m));
     let mut list: Vec<NetworkAudio> = network
         .iter()
-        .filter(|m| m.status == "ready" && (m.name == model || m.deploy_id == model))
+        .filter(|m| if any { m.status == "ready" } else { named(m) })
         .cloned()
         .collect();
     list.sort_by(|a, b| {
@@ -1835,6 +1844,16 @@ mod tests {
         assert_eq!(order, ["me", "b", "a"]);
         assert_eq!(replicas_for(&network, "aud-1", "me").len(), 3);
         assert!(replicas_for(&network, "other", "me").is_empty());
+        // OpenAI's own names take any ready model, unless one carries the name.
+        assert_eq!(replicas_for(&network, "whisper-1", "me").len(), 3);
+        let mut named = served("b", "ready", 0);
+        named.name = "whisper-1".into();
+        let with_name = vec![served("a", "ready", 0), named];
+        let order: Vec<String> = replicas_for(&with_name, "whisper-1", "me")
+            .into_iter()
+            .map(|m| m.node_id)
+            .collect();
+        assert_eq!(order, ["b"]);
     }
 
     #[test]

@@ -5,6 +5,7 @@ import {
   addPluginNotice,
   answerPendingPluginConfirm,
   dismissPluginNotice,
+  markPluginNoticeAutoAnswered,
   markPluginNoticesRead,
   pendingPluginConfirms,
   pluginNotices,
@@ -23,6 +24,15 @@ const notice = (id: string) => ({
 });
 
 describe("plugin inbox", () => {
+  it("an auto-approved confirmation is answered and read, also when it reaches the bell afterwards", () => {
+    addPluginNotice(notice("a1"));
+    markPluginNoticeAutoAnswered("a1", "approve", "Allow once");
+    expect(pluginNotices().find((item) => item.id === "a1")).toMatchObject({ read: true, answered: "approve", answeredLabel: "Allow once" });
+    markPluginNoticeAutoAnswered("a2", "approve", "Allow once");
+    expect(addPluginNotice(notice("a2"))).toBe(false);
+    expect(pluginNotices().find((item) => item.id === "a2")?.read).toBe(true);
+  });
+
   it("keeps a question until it is answered once and resolves the plugin's promise", () => {
     const resolve = vi.fn();
     addPendingPluginConfirm({ id: "c1", code: "base", request: { title: "Continuar?" }, createdAt: "now" }, resolve);

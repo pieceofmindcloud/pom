@@ -245,9 +245,11 @@ describe("pom-plugin-events/v1", () => {
       expect(loaderState("base")).toBeNull();
     });
 
-    it("is host version 16, with api.post and plugin engine helpers", () => {
-      expect(buildPluginHost().version).toBe(16);
+    it("is host version 17, with api.post, api.postRaw, the branding and plugin engine helpers", () => {
+      expect(buildPluginHost().version).toBe(17);
       expect(typeof buildPluginHost().components.Terminal).toBe("function");
+      expect(typeof buildPluginHost().api.postRaw).toBe("function");
+      expect(typeof buildPluginHost().branding.reload).toBe("function");
       expect(typeof buildPluginHost().api.post).toBe("function");
       const engine = buildPluginHost().plugin("basalt").engine;
       expect(typeof engine.call).toBe("function");

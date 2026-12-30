@@ -164,6 +164,17 @@ export default defineConfig({
             return `docs-${chunkName}`;
           }
           if (!normalizedId.includes("/node_modules/")) return undefined;
+          // The Chat's widgets (OpenUI) load on demand. Their own copies of
+          // lucide-react and the markdown packages, and the math packages
+          // only they use, must stay in their lazy chunks: the rules below
+          // would put them in vendor chunks every screen loads.
+          if (
+            normalizedId.includes("/node_modules/@openuidev/") ||
+            normalizedId.includes("/micromark-extension-math/") ||
+            normalizedId.includes("/mdast-util-math/")
+          ) {
+            return undefined;
+          }
           if (
             normalizedId.includes("/react-markdown/") ||
             normalizedId.includes("/rehype-highlight/") ||

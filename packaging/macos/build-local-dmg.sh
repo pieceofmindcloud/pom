@@ -32,7 +32,7 @@ fi
 if [ "${POM_SKIP_UI:-0}" != "1" ]; then
     node_major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
     [ "$node_major" -ge 20 ] || { echo "Node >= 20 required on PATH (found: $(node -v 2>/dev/null || echo none))" >&2; exit 1; }
-    (cd apps/frontend && npm ci && npm run build)
+    (cd apps/frontend && OPENUI_TELEMETRY_DISABLED=1 npm ci && npm run build)
 fi
 [ -f apps/frontend/dist/index.html ] || { echo "apps/frontend/dist is missing" >&2; exit 1; }
 

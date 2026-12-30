@@ -55,6 +55,17 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   Vitest. `Chat.tsx` records each plugin event received, answered or only
   shown, each inbox turn and each tool call; `chatInbox.ts` each delivery
   and how many Chats were live.
+- `chatWidgets.ts` - the Chat's OpenUI widgets, light side: `ChatWidgetContext`
+  (`ChatWidgetHost`: streaming, `sendTurn`, `disabled`), `isWidgetFence`,
+  `widgetTurn` (the button's message shown, the form values added for the
+  model), `safeWidgetUrl` (http(s) only) and `widgetSystemPrompt`, which loads
+  `chatWidgetsPrompt.generated.ts` on demand. `chatWidgetsLibrary.ts` is the
+  heavy side: OpenUI's chat library less `REMOVED_COMPONENTS`, and the prompt
+  built from it with our preamble and examples; `chatWidgetsLibrary.test.ts`
+  keeps the generated file equal to it (`UPDATE_WIDGET_PROMPT=1 npm test --
+  chatWidgetsLibrary`). `chatWidgetsNoDevtools.ts` keeps OpenUI's dev
+  inspector off `npm run dev`. See `docs/subsystems/web-ui.md`, "Widgets in
+  answers (OpenUI)".
 - `chatAsk.ts` - `askChat`, a plugin's turn answered without the Chat screen
   (`plugin(code).chat.ask`, host version 12): streams `/v1/chat/completions`
   with the chat key and keeps the turns in the plugin's conversation
@@ -89,17 +100,22 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   `getRandomValues` when available and keeps a fallback for non-secret ids in
   old browsers.
 - `chatScroll.ts` - whether the chat viewport is near the bottom (auto-scroll policy).
+- `autoApprove.ts` - the Chat's Auto-approve, kept per browser like Calm mode (`useAutoApprove`, `readAutoApprove`): with it on, a tool that would ask runs at once, an ACP permission request is allowed and a plugin notice with an `approve` action is answered as it arrives; `markAutoAnswered`/`autoAnsweredLabel` let `ChatNoticeQuestion` draw that notice as already answered, and `isAutoAnsweredEvent` (also true for an event saved with `PluginEvent.autoApproved`) keeps such an approval out of the event turns sent to the model and out of Calm mode. `pluginInbox.ts` `markPluginNoticeAutoAnswered` closes the bell's copy as answered and read, also when it arrives after the answer.
 - `toolTrust.ts` - the prompt injection guard of the Chat's tool rounds:
   `readsOutside` (`pom.fetch`, `pom.web_search`, `mcp-*`) and
   `confirmReason(name, destructive, earlier)`: `destructive`, or `untrusted`
   for a tool that acts after the reply read outside text (read-only `pom.*`
-  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person with
-  `chatPlugins.confirmUntrusted`. Test: `toolTrust.test.ts`.
+  and `mcp-*` tools stay free). `routes/Chat.tsx` asks the person in
+  `components/ChatToolConfirm.tsx` (`chatPlugins.confirmUntrustedShort`). Test: `toolTrust.test.ts`.
 - `fileViewer.ts` - the Chat's file viewer: `FileOpenContext` (provided by
   `routes/Chat.tsx`, read by `components/Markdown.tsx`), `looksLikeFile` (a
   path or name with a known extension, never a web address),
   `openWorkspaceFile` (`POST /api/ui/workspace/view`, answers
-  `{url, name, path, mime}`) and `needsNativeViewer`. Contract:
+  `{url, name, path, mime}`), `needsNativeViewer`, and the answer's own
+  pages: `ViewerTarget` (a path, an `inline` page to fall back on, or
+  `inlineOnly`), `isHtmlCode` (a block is a page by its fence or by its
+  text), `htmlTitle` and `inlinePageFor` (the largest HTML block of an
+  answer, a whole document first). Contract:
   `docs/subsystems/mcp-servers.md` section 3.
 - `clipboard.ts` - `copyText(text)`: every copy button goes through it. It uses `navigator.clipboard` only in a secure context (HTTPS or localhost) and falls back to a hidden `<textarea>` + `document.execCommand("copy")`, so copying works when the UI is opened over plain HTTP. Never call `navigator.clipboard` directly.
 - `chatModels.ts` - presentation-only options for the chat; hides deployment-qualified ids containing `@d-` while leaving the backend catalog unchanged.
@@ -445,7 +461,7 @@ relative path (`api.ts`) and the browser never learns a peer's address.
   (`profile not authorized for this route`) is deliberately not this: sending
   an authenticated operator back to the gate would only make them re-enter to
   see the same refusal.
-- `brand.ts` - the product identity on the screen side: `brand` (name, tagline, slug, logo/mark/favicon URLs) from the generated `src/brand/brand.json`, same source the binary embeds. `storageKey(name)` prefixes every `localStorage` key with the slug (`pom.theme`, `pom.locale`, `pom.connectionKey`, `pom.chat.sessions`, `pom.deploy.last`, `pom.network-layout`), which is what makes renaming the product one edit - and why a rename drops local preferences, deliberately: they belong to another product's keys.
+- `brand.ts` - the product identity on the screen side: `brand` (name, tagline, slug, logo/mark/favicon URLs) from the generated `src/brand/brand.json`, same source the binary embeds. `storageKey(name)` prefixes every `localStorage` key with the slug (`pom.theme`, `pom.locale`, `pom.connectionKey`, `pom.chat.sessions`, `pom.deploy.last`, `pom.network-layout`), which is what makes renaming the product one edit - and why a rename drops local preferences, deliberately: they belong to another product's keys. `brand` is a mutable copy: `applyBranding` puts an operator's branding (Business Pack, `GET /api/public/branding`) over the product's name, tagline, logos, mark, favicon and tab title, never the slug; `main.tsx` applies the browser's cached copy (`cachedBranding`) before the first render, or waits for the node (`refreshBranding`, 1.5 s at most), and remounts the app when it changed (`onBrandingChange`, `reloadBranding` for the plugins). `brandArt(theme)` and `brandMarkImage()` give the branded art for the sign-in screens, the Chat's opening screen, the puzzle and the POM menu, `null` meaning the product's own; under a branding `i18n/locales.ts` reads POM and PoM in every message as `{brand}` (`brandedTemplate`). Tests: `brand.test.ts`.
 - `licenses.generated.ts` - static catalog generated by
   `apps/frontend/scripts/build-licenses.mjs`, with name, version, license,
   repository and ecosystem of the direct dependencies listed in About. Do not

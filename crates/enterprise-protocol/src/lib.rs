@@ -8,8 +8,8 @@ pub mod tools;
 
 pub use engine_routes::{EngineRouteSpec, EngineRoutes, RouteUsage};
 pub use sandbox::{
-    sandbox_widens, HostSandboxPolicy, PluginSandbox, SandboxLevel, SandboxListen, SandboxNetwork,
-    HOST_SANDBOX_ENV,
+    app_container_name, sandbox_widens, AppContainerPolicy, HostSandboxPolicy, PluginSandbox,
+    SandboxLevel, SandboxListen, SandboxNetwork, HOST_SANDBOX_ENV, MAX_APP_CONTAINER_NAME,
 };
 pub use tools::{PluginTool, PluginTools};
 

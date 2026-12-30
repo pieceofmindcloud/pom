@@ -449,7 +449,22 @@ another plugin's tool through `plugin_tools::call` with `caller_plugin` set
 `main` also serves it on `<project root>/.pom-host-api.sock` (0600,
 `spawn_unix_server`), named to plugins as `host_api.socket_path`. Each install state keeps the release's `sandbox` declaration
 (`PluginStatus.sandbox`, the running artifact's: a development build wins);
-`sandbox_enforced` is `true` once the running host reported a level. An install
+`sandbox_enforced` is `true` once the running host reported a level. On Windows
+`sandbox_launch` adds the plugin's AppContainer and grants record
+(`<data dir>/<code>.sandbox-grants.json`) to the policy and moves the database
+to `<data dir>/<code>.sandbox/` (`database_beside_home`: granted read and
+write, with a directory junction `<code>` to the home, since every plugin
+derives its home as `<folder of POM_PLUGIN_DB>/<code>`; `POM_PLUGIN_DB` names
+the new path; `unsandboxed_database` finds it for a later unsandboxed start); before the host starts,
+`plugin_sandbox_windows::prepare` creates the AppContainer profile and grants
+its folders (outside the 30 s the node waits for `ready`: a first grant walks
+the whole folder), and `ensure_loopback` asks through UAC
+(`pom.exe --plugin-loopback-helper <name>`: the loopback exemption and POM's
+inbound loopback permit; one prompt at a time, a declined plugin not asked
+again for 10 minutes; `<code>.sandbox-grants.loopback` marks it done, since the
+permit cannot be read without an administrator) and refuses the start
+(`sandbox_unavailable:`) without them; `deactivate` then
+`forget_sandbox` revokes the grants and deletes the profile. An install
 starts the new host through `start_host_in` with the release's own `sandbox`,
 because `start_host` reads the stored state, which still names the previous
 artifact at that point (a fresh GitHub install used to run unsandboxed until the
@@ -614,7 +629,10 @@ absolute inside the workspace, no `..`, canonicalized and still inside, no
 secret-looking component; `read`: no binary, 16 MiB cap, numbered lines,
 256 KiB per answer); `edit`, behind `pom.edit_file`: the same
 rules, then a string replaced once - it must be unique - or everywhere with
-`replace_all`), `pom.list_models`, the `/v1/models` rows from
+`replace_all`; `write`, behind `pom.write_file`: a new text file and its
+missing folders, `resolve_new` applying the same rules to the deepest folder
+that exists, an existing file only with `overwrite` and through `resolve`),
+`pom.list_models`, the `/v1/models` rows from
 `openai::model_rows` as text lines, `pom.fetch`/`pom.web_search`
 (`web_tools.rs`) and `pom.list_mcp_servers`/`pom.add_mcp_server`/
 `pom.remove_mcp_server` (the closed groups, with their tools, are listed in
@@ -665,12 +683,13 @@ the gateway is assembled) assembles that JSON with
 `http://127.0.0.1:<gateway_port>/v1` and the node's chat key
 (`admin::node_chat_key`, the same one the interface's Chat uses, because it is the
 only key class a node without authority registers on the principal). For the
-first-party `goose`, `harness` and `openmausbot` agent integrations it also provisions a
+plugins whose installed release asks for it (`sandbox.mcp`, `PluginManager::mcp_requests`; revoked by `admin::revoke_plugin_mcp_key` when it no longer does) it also provisions a
 dedicated `plugin_tools` key and a loopback `/mcp` URL; `plugin_host_context`
 selects only the key for the matching plugin, leaving the shared model key
 inference-only. It stores the secrets in `local_secrets`, never returns them by
 RPC, and re-evaluates the context every 10 min, or every 30 s while a key does
-not come out.
+not come out, and at once when a plugin is installed, updated or removed
+(`PluginManager::tools_changed`).
 `PluginManager::set_host_context` re-delivers it to running hosts when the context
 changes, and `PluginRuntime::start_host` hands it to every host that comes up. A
 plugin that does not know the operation answers an error, and that is ignored. None

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { pluginAssetUrl, pluginDisplayName, pluginSlot, pluginLabel, pluginMenuItems, pluginRouteProfiles, pluginSurface, isServicePlugin, pluginUiSnapshot, resolvePluginRoute, setPluginUi, type ActivePluginUi } from "./pluginUi";
+import { pluginAssetUrl, pluginDisplayName, pluginSlot, pluginLabel, pluginMenuItems, pluginRouteProfiles, pluginScreenRoute, pluginSurface, isServicePlugin, pluginUiSnapshot, resolvePluginRoute, setPluginUi, type ActivePluginUi } from "./pluginUi";
 import { canAccessRoute } from "./access";
 import { navForProfile } from "../components/nav";
 
@@ -175,6 +175,19 @@ describe("plugin UI registry", () => {
 
     expect(pluginMenuItems("admin")[0]?.to).toBe("/base/nested/example");
     expect(resolvePluginRoute("/base//nested/example/")?.route.path).toBe("/base/nested/example");
+  });
+
+  it("finds the screen of a plugin with routes but no menu entry", () => {
+    const engine: ActivePluginUi = {
+      ...basePlugin,
+      code: "engine",
+      manifest: { ...basePlugin.manifest, plugin_code: "engine", menu: [], routes: [{ path: "/main", screen: basePlugin.manifest.routes[0].screen }] },
+    };
+    setPluginUi([engine]);
+
+    expect(pluginMenuItems("admin")).toEqual([]);
+    expect(pluginScreenRoute("engine", "visitor")).toBe("/engine/main");
+    expect(pluginScreenRoute("missing", "admin")).toBeNull();
   });
 
   it("preserves screen, layout, asset and i18n metadata", () => {

@@ -962,6 +962,13 @@ runtime, context, config, trust chain and Chat. Every route - deploy,
 apply, unload, status, `/api/ui/node` - answers as a single-network member
 of that network would, with that network's role checks.
 
+The Dashboard of a joined network reads through the same router and sends no
+connection key: the panel holds only the own network's. For
+`GET /api/ui/deployments` and `GET /api/ui/image-deployments`,
+`ConnectionAuth` takes the operator's panel session instead
+(`auth::operator_reads_joined_network`), never for a call from another node or
+a plugin. Every other `ConnectionAuth` route still asks for the key.
+
 **One serving network** (spec `2026-11-29-single-network-workers-design.md`).
 A machine serves layers for one network: its own, or the one remote worker
 membership (`role: worker`, `validator: false`). While that membership
@@ -1192,6 +1199,18 @@ because `true`/`false`/`null` are short literals). A file that starts with `{`
 is held back - it costs latency in a rare case, and is the price of never
 delivering an array turned into text.
 
+The request's tool schemas settle the type where they can (`ParamTypes` in
+`tool_call.rs`, carried by `ToolSignatures`). A parameter the schema types as
+`"string"` (or `["string", "null"]`) keeps its raw text, trimmed only of the
+format's surrounding newlines, even when that text is JSON: a `write_file`
+call writing a `.json` file gets `content` as a string, not an object. Such a
+parameter streams in eager mode above the threshold whatever its first
+character. A bare `null` in a nullable string parameter is `null`. A
+parameter with another type, or with no declared type, is decoded as above.
+The streaming and blocking paths read the same types, so their arguments
+still agree. The Hermes JSON form and Gemma 4's native form carry their own
+types and are not changed.
+
 The invariant that holds it all up is **monotonicity**: the streamable prefix
 only grows, never shrinks or diverges, because there is no unsending an SSE
 fragment. From it come trimming whitespace at the end of the value, holding
@@ -1406,10 +1425,11 @@ another one (a peer's mutual TLS identity, the tunnel, a delegated request, a
 control signature or the node-to-node marker) gets `403
 {"error":"local_only"}`, even with a plugin-tools key; no credential is 401.
 The node's model/chat key remains inference-only. POM separately provisions a
-node-local plugin-tools key for the first-party `goose`, `harness` and
-`openmausbot` agent integrations, stores each secret in `local_secrets`, and hands it only
-to the matching plugin host in the optional `host.configure.mcp` object; it is
-never returned by plugin RPC. Other plugins receive no such key. The admin can
+node-local plugin-tools key for each plugin whose installed release asks for
+it (`sandbox.mcp`, approved by the operator with the sandbox), stores each
+secret in `local_secrets`, and hands it only to the matching plugin host in the
+optional `host.configure.mcp` object; it is never returned by plugin RPC. Other
+plugins receive no such key, and a release that stops asking loses it. The admin can
 turn an integration off by disabling `plugin_tools` on its managed key; revoking
 the key rotates it before POM delivers the replacement.
 `/mcp` sits outside the UI gate, like `/v1`, and judges its callers itself. An
@@ -1429,7 +1449,10 @@ node's config - are refused, `src/workspace_files.rs`) and
 `pom.edit_file {path, old_string, new_string, replace_all?}` (destructive:
 replaces a string that must occur once unless `replace_all`, in a UTF-8 text
 file under the same rules, and answers how many replacements and the first
-line), `pom.ask_user {question, details?, options?, recommended?, multiple?, allow_text?, expires_in_s?, wait_s?, notice_id?}` (asks this machine's operator in the bell and in the Chat: up to 6 options, `recommended` 1-based marks one, `multiple` lets several be chosen with a Send button, `allow_text` adds a free answer; the notice comes from origin `pom`, never persisted across restarts, expires after `expires_in_s` (default 3600). The call waits up to `wait_s` (default 50, at most 110) and returns the chosen labels and the person's words; unanswered it returns the `notice_id`, and calling again with it waits on the same question. `POST /api/ui/notifications/:id/answer` takes `{action}` or `{actions?, text?}`, and the `notification.answer` event carries `actions` and `text` when given; `PluginManager::ask_user`/`wait_answer`), `pom.fetch {url, max_chars?}` and `pom.web_search {query}` (a public web page as text, web search results; private addresses refused), `pom.list_mcp_servers`, `pom.add_mcp_server {name, url, headers?, id?, enabled?}` and `pom.remove_mcp_server {id}` (the last two only for the operator's panel session, never an API key; remote servers' tools are the `mcp-<id>` groups - `mcp-servers.md`), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
+line), `pom.write_file {path, content, overwrite?}` (destructive: creates a
+text file and the folders it needs under the same rules, checked on the
+deepest folder that exists; an existing file only with `overwrite`, 16 MiB
+and no NUL byte; answers created or replaced, bytes and lines), `pom.ask_user {question, details?, options?, recommended?, multiple?, allow_text?, expires_in_s?, wait_s?, notice_id?}` (asks this machine's operator in the bell and in the Chat: up to 6 options, `recommended` 1-based marks one, `multiple` lets several be chosen with a Send button, `allow_text` adds a free answer; the notice comes from origin `pom`, never persisted across restarts, expires after `expires_in_s` (default 3600). The call waits up to `wait_s` (default 50, at most 110) and returns the chosen labels and the person's words; unanswered it returns the `notice_id`, and calling again with it waits on the same question. `POST /api/ui/notifications/:id/answer` takes `{action}` or `{actions?, text?}`, and the `notification.answer` event carries `actions` and `text` when given; `PluginManager::ask_user`/`wait_answer`), `pom.fetch {url, max_chars?}` and `pom.web_search {query}` (a public web page as text, web search results; private addresses refused), `pom.list_mcp_servers`, `pom.add_mcp_server {name, url, headers?, id?, enabled?}` and `pom.remove_mcp_server {id}` (the last two only for the operator's panel session, never an API key; remote servers' tools are the `mcp-<id>` groups - `mcp-servers.md`), and `pom.list_models` (the `/v1/models` rows one per line - id, `provider` for `model@provider`, context, output limit, vision - with the providers of the node's own keys, `backend/openai.rs` `model_rows`); opening a plugin adds its tools, named
 `<code>.<name>`, and sends `notifications/tools/list_changed`. `?plugins=a,b`
 on the `initialize` request opens those plugins, and calling a closed plugin's
 tool opens it. The sessionless revision (2026-07-28, which Goose speaks) is
@@ -1687,6 +1710,22 @@ content hash so the same bytes are one image, at most 48 per node;
 `GET appearance/images/:id` serves it with `nosniff`, `DELETE` removes it and
 a wallpaper that was it goes back to `default`. Kept under
 `<project root>/appearance/`),
+`branding` (the panel's branding, Business Pack, `LocalOnly`,
+`webui/branding.rs`, edited by the logs plugin's Branding screen: GET answers
+`{entitled, name, tagline, images, preview, defaults, limits}` also without
+the license; POST `{name, tagline}` - trimmed, no control characters, at most
+40 and 60 characters, empty goes back to the product's - and
+`POST branding/images/:slot` (slot `mark`, `logo_light` or `logo_dark`, the
+image as the raw body, up to 4 MB, PNG, JPEG, WebP, GIF or AVIF by its first
+bytes, never SVG) answer 403 `branding_requires_business_pack` unless the logs
+plugin is active with its `request_logs` feature; `DELETE branding/images/:slot`
+and `DELETE branding` (everything back to the product) work without it. Kept
+under `<project root>/branding/`. The public side is
+`GET /api/public/branding`, read by every page before sign-in: `{custom:
+false}` without the license or with nothing saved, else `{custom, name,
+tagline, images}` with one versioned link per image, served by
+`GET /api/public/branding/images/:slot` with `nosniff` and a 5 minute cache,
+404 without the license),
 `network/advertise-addr` (POST `{advertise_addr, advertise_only?}`, answers `advertise_only` and `advertise_only_restart`), `network/node-name` (POST `{node_name}`, at most 64
 characters and no control characters; empty goes back to the system hostname;
 it writes `node_name` to the config and renames the node live, answering

@@ -14,7 +14,7 @@ import { Confirm, Modal } from "../Confirm";
 import { Button } from "../ui";
 import { useI18n } from "../../i18n/provider";
 import { closePlugin, openPlugin, setPluginLifecycle } from "../../lib/api";
-import { ALWAYS_ON_PLUGINS, pluginMenuItems, type ActivePluginUi } from "../../lib/pluginUi";
+import { ALWAYS_ON_PLUGINS, pluginMenuItems, pluginScreenRoute, type ActivePluginUi } from "../../lib/pluginUi";
 import { useProfile } from "../../lib/profile";
 import { useNode, usePluginUi, usePublicPluginCatalog } from "../../lib/queries";
 import type { PublicPluginCatalogEntry } from "../../lib/pluginCatalog";
@@ -35,6 +35,8 @@ export interface PiecesState {
   entryOf: (code: string) => PublicPluginCatalogEntry | undefined;
   /** The app's screen in the POM: the first menu entry its manifest gives. */
   routeOf: (code: string) => string | null;
+  /** The screen to open: the menu's destination, else the plugin's first route (a menu-less engine). */
+  screenOf: (code: string) => string | null;
   engines: Set<string>;
   serving: string | null;
   servedModel: string | null;
@@ -91,6 +93,7 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     const first = pluginMenuItems(profile).find((item) => item.code === code);
     return first ? (first.children?.[0]?.to ?? first.to) : null;
   };
+  const screenOf = (code: string) => routeOf(code) ?? pluginScreenRoute(code, profile);
   // The plugins that publish an inference service on this machine (a stopped
   // on-demand engine keeps its service, as `stopped`).
   const engines = new Set(
@@ -126,8 +129,7 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const launch = (plugin: ActivePluginUi) => {
-    const route = routeOf(plugin.code);
+  const launch = (plugin: ActivePluginUi, route: string | null = routeOf(plugin.code)) => {
     setLaunching(plugin.code);
     openPlugin(plugin.code)
       .then(() => query.refetch())
@@ -158,6 +160,7 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     nameOf,
     entryOf,
     routeOf,
+    screenOf,
     engines,
     serving,
     servedModel,
@@ -167,10 +170,10 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
     launch,
     goTo: (route) => navigate(route),
     openScreen: (plugin) => {
-      const route = routeOf(plugin.code);
+      const route = screenOf(plugin.code);
       if (!route) return;
       if (isOpen(plugin)) show(plugin, route);
-      else launch(plugin);
+      else launch(plugin, route);
     },
     openSettings: setSettingsCode,
     // Only an engine serving a model right now asks first; anything else just closes.
@@ -190,9 +193,10 @@ export function PiecesProvider({ children }: { children: ReactNode }) {
       {menu && menuPlugin && (() => {
         const running = isOpen(menuPlugin);
         const route = routeOf(menuPlugin.code);
+        const screen = screenOf(menuPlugin.code);
         const items: MenuItem[] = [
           ...(!running ? [{ key: "open", label: t("backgroundServices.open"), act: () => launch(menuPlugin) }] : []),
-          ...(running && route ? [{ key: "go", label: t("backgroundServices.menuGoTo"), act: () => show(menuPlugin, route) }] : []),
+          ...(running && screen ? [{ key: "go", label: t("backgroundServices.menuGoTo"), act: () => show(menuPlugin, screen) }] : []),
           { key: "settings", label: t("backgroundServices.menuSettings"), act: () => setSettingsCode(menuPlugin.code) },
           ...(route
             ? [dock.kept.has(menuPlugin.code)

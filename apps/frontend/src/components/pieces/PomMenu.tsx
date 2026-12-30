@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useI18n } from "../../i18n/provider";
 import { canAccessRoute } from "../../lib/access";
-import { brand } from "../../lib/brand";
+import { brand, brandMarkImage } from "../../lib/brand";
 import { useProfile } from "../../lib/profile";
 import { useWindows } from "./windows";
 import { setActiveApp } from "../../lib/activeApp";
@@ -89,7 +89,9 @@ export function PomMenu() {
         onClick={() => setOpen((value) => !value)}
         className={clsx("flex h-6 w-8 items-center justify-center rounded-md transition-colors", open ? "bg-fg/15" : "hover:bg-fg/10")}
       >
-        {brand.menubar ? (
+        {brandMarkImage() ? (
+          <img src={brandMarkImage()!} alt="" aria-hidden="true" className="h-[18px] w-[18px] rounded-[22%] object-contain" draggable={false} />
+        ) : brand.menubar ? (
           <span
             aria-hidden="true"
             className="h-[18px] w-[18px] bg-fg"

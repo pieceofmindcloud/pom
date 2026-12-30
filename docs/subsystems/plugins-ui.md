@@ -207,6 +207,12 @@ served by that engine, and the serving plugin must declare the route in its
 installed manifest and running service. Route limits, quota and audit remain
 server-enforced. Other inference API keys still require an explicit
 `engine_scopes` grant.
+Version 17 adds `api.del(path)` and `api.postRaw(path, blob)` (a file as the
+request body, same credentials as `api.post`) and `branding` (`current()`,
+the name and tagline on screen and whether a branding is applied; `reload()`,
+which reads `/api/public/branding` again and redraws the panel when it
+changed). The logs plugin's Branding screen uses them (`http-api.md`,
+`branding`; `web-ui.md`, "Branding").
 
 The plugin's CSS uses the same color tokens (CSS variables) as POM.
 
@@ -488,7 +494,8 @@ The same release manifest may carry a `sandbox` section
 `gpu`, `read_paths` (absolute or `~/`, no `..`, at most 16) and `tmp` (read
 and write in `/tmp`: the plugin's own under the Linux extra layer, the
 machine's shared one on the baseline, `/private/tmp` on macOS; for programs
-that write there whatever `TMPDIR` says). Absent, the
+that write there whatever `TMPDIR` says) and `mcp` (the node's `/mcp`: its
+own plugin-tools key in `host.configure.mcp`, see below). Absent, the
 plugin is a legacy plugin and runs as it always did, with no sandbox; that is
 the compatibility rule of the plugin sandbox
 (`docs/superpowers/specs/2026-11-27-plugin-sandbox-design.md`). Unknown fields
@@ -497,7 +504,7 @@ node keeps the declaration of the installed release (license, GitHub and
 development installs, the last read from the source's `release/manifest.json`
 or root `manifest.json` at rebuild time) and the Plugins screen shows it as a
 badge on the card: "Not sandboxed" for a legacy plugin, "Sandbox declared"
-while the declaration is not applied (Windows, `POM_DEV_MODE=1` with
+while the declaration is not applied (`POM_DEV_MODE=1` with
 `POM_PLUGIN_SANDBOX=off`, or a host started before the release that declared
 it: a running plugin keeps its process until it is closed and opened again),
 "Sandbox" once the running
@@ -505,9 +512,22 @@ host reported a level (`PluginStatus.sandbox_enforced`, `sandbox_level`); the
 tooltip lists what it asks for, the level and that the network is not
 isolated yet.
 
-On Linux and macOS the node resolves the declaration into a policy
+On Linux, macOS and Windows the node resolves the declaration into a policy
 (`plugins::sandbox_launch`) and `pom-plugin-host` applies it before loading the
-plugin (`crates/plugin-host/AGENTS.md`). An install or update (GitHub,
+plugin (`crates/plugin-host/AGENTS.md`). On Windows that is an AppContainer of
+the plugin's own (level `app_container`): the same folders, granted through
+their ACLs and taken back on uninstall; no access to processes outside it;
+`HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TMPDIR`, `TEMP` and `TMP`
+inside the home; the database moved to `<data dir>/<code>.sandbox/` (a file
+symlink needs a privilege few Windows users have), granted too, with a
+directory junction `<code>` to the home beside it, so the home a plugin
+derives from `POM_PLUGIN_DB` (`<folder>/<code>`) is the one it always had;
+`tmp` grants nothing. The first start of each sandboxed plugin asks
+the operator through UAC to exempt its AppContainer from the loopback block
+and to add POM's inbound loopback permit (the exemption alone lets the plugin
+reach the node, not the node reach the plugin's servers), which keeps the
+network as open as on the other systems; declined, the plugin
+does not start (`sandbox_unavailable:`) and is asked again after 10 minutes. An install or update (GitHub,
 licensed or development rebuild) starts the new host with the new release's
 own declaration (`start_host_in`), before its install state is stored; a
 restart reads it back from that stored state. Landlock and seccomp on Linux, a
@@ -669,13 +689,15 @@ operation:
 always accepted, even with TLS). `api_key` is the node's chat key
 (`pom-<node_id>`), the same one the UI Chat uses, so it also works on a node
 without administrative authority. The optional `mcp` object is a distinct
-node-local key with `plugin_tools` permission. POM currently provisions one
-each for `ghostly` (its phone assistant), `goose`, `harness` and
-`openmausbot`, stores each secret in its local secret
+node-local key with `plugin_tools` permission. POM provisions one for each
+plugin whose installed release asks for it in its sandbox (`"mcp": true`,
+which the operator approves with the rest of the sandbox at install, and again
+when an update starts asking for it), revokes it when the installed release no
+longer asks, stores each secret in its local secret
 vault, and selects only the matching key for that plugin's `host.configure`;
 the inference-only `gateway.api_key` is never upgraded or reused for `/mcp`.
 The node hands the context to every host that starts and again when it changes
-(key revoked and recreated); plugins that
+(key revoked and recreated, a plugin installed, updated or removed); plugins that
 do not know the operation answer with an error, which is ignored.
 `workspace_root` is an absolute path visible and writable by the plugin
 process inside the container. On a new install the persisted default is

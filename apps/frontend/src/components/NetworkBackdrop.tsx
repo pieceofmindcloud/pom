@@ -11,6 +11,7 @@
 import { useEffect, useRef } from "react";
 import markOnDark from "../assets/pom-mark-dark.png";
 import markOnLight from "../assets/pom-mark-light.png";
+import { brandArt } from "../lib/brand";
 
 type Node = { x: number; y: number; vx: number; vy: number; r: number; hue: number; ph: number };
 type Packet = { from: number; to: number; t: number; speed: number; hue: number; answer: boolean };
@@ -28,7 +29,7 @@ export function NetworkBackdrop({ className = "", light = false }: { className?:
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
     const DPR = Math.min(window.devicePixelRatio || 1, 2);
     const mark = new Image();
-    mark.src = light ? markOnLight : markOnDark;
+    mark.src = brandArt(light ? "light" : "dark") ?? (light ? markOnLight : markOnDark);
 
     let W = 1, H = 1;
     let nodes: Node[] = [];

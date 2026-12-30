@@ -1693,6 +1693,21 @@ pub(crate) async fn plugin_mcp_key(
     Ok(Some(issued))
 }
 
+/// Revokes the plugin-tools key of a plugin that no longer asks for `/mcp`
+/// (`sandbox.mcp`) and forgets its secret; nothing when it has none.
+pub(crate) async fn revoke_plugin_mcp_key(
+    state: &crate::gateway::GatewayState,
+    plugin_code: &str,
+) -> anyhow::Result<()> {
+    let Some((id, _)) = state.database.plugin_mcp_api_key(plugin_code)? else {
+        return Ok(());
+    };
+    state.database.revoke_api_key(&id, &state.network.node_id)?;
+    state.database.forget_plugin_mcp_api_key(plugin_code)?;
+    let _ = refresh_api_key_snapshot(state).await;
+    Ok(())
+}
+
 /// The API key this node uses to call its own `/v1`: the interface's Chat one
 /// and the one handed to plugins as `host.configure.gateway.api_key`. The
 /// secret stays in the local vault and the registry stores only its hash.
@@ -2143,6 +2158,31 @@ mod tests {
             Some((harness.key.id.clone(), harness.secret.clone()))
         );
         assert!(state.database.plugin_mcp_api_key("../harness").is_err());
+
+        // Any plugin code the node accepts, and a release that stops asking
+        // loses its key: the secret is forgotten and the key revoked.
+        let underscore = plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap()
+            .unwrap();
+        revoke_plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap();
+        assert_eq!(
+            state
+                .database
+                .plugin_mcp_api_key("deepseek_harness")
+                .unwrap(),
+            None
+        );
+        assert!(!state
+            .database
+            .api_key_for_token(&underscore.secret)
+            .unwrap()
+            .is_some_and(|key| key.active));
+        revoke_plugin_mcp_key(&state, "deepseek_harness")
+            .await
+            .unwrap();
         state
             .database
             .set_api_key_plugin_tools(&harness.key.id, false)

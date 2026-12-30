@@ -19,6 +19,7 @@ import { Modal } from "./Confirm";
 import { Badge, Button, KeyValue, Panel, PanelHeader } from "./ui";
 import { peerDisplayName } from "../lib/peerName";
 import pomMark from "../assets/pom-mark-dark.png";
+import { brand, brandArt, brandSubtitle, isBranded } from "../lib/brand";
 
 /** The public POM repository, where a visitor who liked it can leave a star. */
 const POM_REPOSITORY = "https://github.com/pieceofmindcloud/pom";
@@ -219,8 +220,8 @@ export function DemoQueue({ seat }: { seat: DemoSeat }) {
   return (
     <main className="pom-login" data-testid="demo-queue">
       <section className="pom-login-panel">
-        <img className="pom-login-mark" src={pomMark} alt="POM" width={815} height={320} />
-        <p className="pom-login-sub">PIECE OF MIND</p>
+        <img className="pom-login-mark" src={brandArt("dark") ?? pomMark} alt={isBranded() ? brand.name : "POM"} width={815} height={320} />
+        <p className="pom-login-sub">{brandSubtitle()}</p>
         <span className="pom-login-link" aria-hidden="true"><i /><i /><i /></span>
         <div className="pom-login-form" aria-live="polite">
           <p className="pom-login-error" style={{ opacity: 0.9 }}>{t("demo.queueTitle")}</p>

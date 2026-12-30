@@ -92,7 +92,7 @@ Chat and every agent can read the internet:
   real guard is in the Chat (`apps/frontend/src/lib/toolTrust.ts`): once a
   reply has run `pom.fetch`, `pom.web_search` or any `mcp-*` tool, every
   later tool of that reply that acts (a plugin's tool such as
-  `harness.run_command`, `pom.edit_file`, `pom.add_mcp_server`) asks the
+  `harness.run_command`, `pom.edit_file`, `pom.write_file`, `pom.add_mcp_server`) asks the
   person first, even when it is not marked destructive; reading tools
   (`pom.*` that only read, `pom.open_plugin`, other `mcp-*` tools) stay free.
   A remote server's tool is marked destructive only when it says so
@@ -122,7 +122,9 @@ Code: `crates/node/src/workspace_view.rs`.
   opens only the file's folder and what is below it.
 - `GET /api/workspace-view/:token/*path` (`HandlerAuth`: the link is the
   credential, so a page's relative scripts, styles and images load from a
-  sandboxed frame, which carries no cookie) serves the bytes, at most
+  sandboxed frame, which carries no cookie; the path is also outside the
+  panel's session gate, `gateway::is_pipeline_or_public_path`, or a browser on
+  another machine got 401 for every file) serves the bytes, at most
   256 MiB, `no-store`, `nosniff`, `no-referrer`. Source files show as plain
   text (a page's `.js` keeps its script type). HTML, SVG and XHTML carry
   `Content-Security-Policy: sandbox ...` without `allow-same-origin`, and the
@@ -130,3 +132,15 @@ Code: `crates/node/src/workspace_view.rs`.
   and never reaches the panel's session or the node's API. A PDF, a video or
   an audio file is framed without a sandbox, since the browser's own viewer
   needs it and runs no page script.
+- A page the answer only wrote as code is drawn from that code, with no
+  request to the node: each HTML block of an answer has a Preview button
+  beside copy - marked `html`, a whole document whatever its language, or a
+  fragment opening with a common tag in an unmarked or markup block
+  (`lib/fileViewer.ts` `isHtmlCode`) - and a link to an HTML file that is not
+  in the workspace falls back to the answer's largest HTML block (a whole
+  document before a snippet; `inlinePageFor`). The frame gets it as `srcdoc` with
+  the same `sandbox` (opaque origin), a line under the name says it is not
+  saved in the workspace, and there is no new-tab button: a page opened from
+  the panel would carry the panel's origin.
+- The model saves a page with `pom.write_file` (`http-api.md`, `/mcp`), so
+  the file then opens from the workspace.

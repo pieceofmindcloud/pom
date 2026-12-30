@@ -615,6 +615,18 @@ export function pluginMenuItems(profile: Profile): RegisteredMenuItem[] {
   });
 }
 
+/**
+ * Where a plugin's screen opens when nothing in the menu points at it: its
+ * first route the profile may open, or `null`. An inference engine has no
+ * menu (no dock tile), but the "Running in the background" widget still
+ * opens its screen in a window from here.
+ */
+export function pluginScreenRoute(code: string, profile: Profile): string | null {
+  const plugin = registry.find((entry) => entry.plugin.code === code);
+  const route = plugin?.routes.find(({ route }) => effectiveRouteProfiles(route).includes(profile));
+  return route?.route.path ?? null;
+}
+
 export const pluginLabelKey = (code: string, id: string) => `plugin:${code}:${id}`;
 
 /** Label of a plugin menu item in the active language; `en` is the floor. */

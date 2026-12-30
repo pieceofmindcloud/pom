@@ -487,6 +487,17 @@ impl PomDb {
         })
     }
 
+    pub fn forget_plugin_mcp_api_key(&self, plugin_code: &str) -> Result<()> {
+        let secret_key = plugin_mcp_secret_key(plugin_code)?;
+        self.with_write("forget plugin MCP API key", |connection| {
+            connection.execute(
+                "DELETE FROM local_secrets WHERE secret_key = ?",
+                params![secret_key],
+            )?;
+            Ok(())
+        })
+    }
+
     /// Turn the `/mcp` permission of an existing active key on or off. Returns
     /// the updated row, or `None` for an unknown or revoked key.
     pub fn set_api_key_plugin_tools(&self, id: &str, enabled: bool) -> Result<Option<ApiKey>> {
@@ -2158,13 +2169,10 @@ const API_KEY_COLUMNS: &str =
 /// `local_secrets` row holding this node's own API key (`node_api_key`).
 const NODE_API_KEY_SECRET: &str = "node_api_key";
 
+/// Any plugin code the node accepts (`deepseek_harness` has an underscore):
+/// since `sandbox.mcp`, every installed plugin may ask for a key.
 fn plugin_mcp_secret_key(plugin_code: &str) -> Result<String> {
-    if plugin_code.is_empty()
-        || plugin_code.len() > 64
-        || !plugin_code
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
+    if !crate::plugins::is_valid_plugin_code(plugin_code) {
         anyhow::bail!("invalid plugin code for MCP secret")
     }
     Ok(format!("plugin_mcp_api_key:{plugin_code}"))

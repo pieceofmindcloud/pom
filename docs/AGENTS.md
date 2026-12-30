@@ -204,6 +204,12 @@ Notable pairs:
   own sandbox on Linux, macOS and Windows, applied by `pom-plugin-host`: the
   manifest's `sandbox` section, the shared workspace and plugin-to-plugin
   messages through `host_api`.
+- `2026-12-21-shared-voice-design.md` - proposed: the Whisper plugin as the
+  ear of every voice assistant (targets any plugin registers, wake word and
+  voice per target) and the TTS plugin as the mouth (`tts.say` from any
+  plugin), meeting on the browser's `pom-voice` channel; Hermes profiles as
+  assistants without the Jarvis. Supersedes decision 2 of
+  `2026-12-07-voice-assistant-design.md`.
 - `2026-12-09-engine-operations-design.md` - proposed: operations an
   inference engine plugin declares beyond generation, served at
   `/v1/engines/<code>/<operation>` with media allowlists, key scopes,

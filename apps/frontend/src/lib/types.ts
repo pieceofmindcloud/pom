@@ -392,7 +392,7 @@ export interface PluginStatus {
   /** The engine routes the installed release registers. */
   engine_routes?: EngineRoutes | null;
   /** The isolation the running host reported. */
-  sandbox_level?: "baseline" | "pid_namespace" | null;
+  sandbox_level?: "baseline" | "pid_namespace" | "app_container" | null;
 }
 
 /** The `engine_routes` section of a plugin's release manifest (`enterprise_protocol::engine_routes`). */
@@ -419,6 +419,8 @@ export interface PluginSandbox {
   read_paths?: string[];
   /** Read and write in the machine's temporary folder (`/tmp`). */
   tmp?: boolean;
+  /** Call the node's `/mcp`: its tools and the other plugins'. */
+  mcp?: boolean;
 }
 
 /**

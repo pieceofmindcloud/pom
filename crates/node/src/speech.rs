@@ -398,7 +398,69 @@ pub(crate) fn requested_voice(body: &OpenAiSpeech) -> String {
     }
 }
 
-/// `POST /v1/audio/speech`: WAV only (the engines write PCM).
+/// What `POST /v1/audio/speech` answers for a `response_format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SpeechFormat {
+    /// The engine's WAV as it is.
+    Wav,
+    /// The WAV's samples alone (16-bit little-endian mono), as OpenAI's
+    /// `pcm`, with the rate in `X-Audio-Sample-Rate`: what a client that
+    /// plays as it streams asks for (Hermes Agent's voice mode).
+    Pcm,
+}
+
+/// `wav` and `pcm` are what they say. The engines encode nothing else, so a
+/// compressed format (`mp3`, `opus`, `aac`, `flac`) is answered as WAV with
+/// `audio/wav`, as other OpenAI-compatible servers do; clients that name a
+/// format by habit (Hermes's `mp3` files, its `opus` voice notes) read the
+/// container and convert it. Anything else is refused.
+pub(crate) fn speech_format(requested: Option<&str>) -> Result<SpeechFormat, String> {
+    match requested
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        None | Some("") | Some("wav") | Some("mp3") | Some("opus") | Some("aac") | Some("flac") => {
+            Ok(SpeechFormat::Wav)
+        }
+        Some("pcm") => Ok(SpeechFormat::Pcm),
+        Some(other) => Err(format!(
+            "response_format {other} is not offered; use wav or pcm"
+        )),
+    }
+}
+
+/// The samples of a 16-bit PCM WAV and their rate, `None` for anything else.
+pub(crate) fn wav_samples(wav: &[u8]) -> Option<(u32, &[u8])> {
+    if wav.len() < 12 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut at = 12;
+    let mut rate = None;
+    while at + 8 <= wav.len() {
+        let id = &wav[at..at + 4];
+        let size = u32::from_le_bytes(wav[at + 4..at + 8].try_into().ok()?) as usize;
+        let body = at + 8;
+        if id == b"fmt " {
+            let fmt = wav.get(body..body + 16)?;
+            let format = u16::from_le_bytes([fmt[0], fmt[1]]);
+            let channels = u16::from_le_bytes([fmt[2], fmt[3]]);
+            let bits = u16::from_le_bytes([fmt[14], fmt[15]]);
+            if format != 1 || channels != 1 || bits != 16 {
+                return None;
+            }
+            rate = Some(u32::from_le_bytes(fmt[4..8].try_into().ok()?));
+        } else if id == b"data" {
+            // A streamed WAV may say a larger size than it holds.
+            let end = body.saturating_add(size).min(wav.len());
+            return Some((rate?, &wav[body..end]));
+        }
+        at = body.checked_add(size)?.checked_add(size % 2)?;
+    }
+    None
+}
+
+/// `POST /v1/audio/speech`: WAV, or its samples as `pcm` (the engines write WAV).
 pub(crate) async fn speech_route(
     _auth: crate::auth::ApiKeyAuth,
     axum::extract::State(state): axum::extract::State<GatewayState>,
@@ -409,21 +471,33 @@ pub(crate) async fn speech_route(
         Ok(body) => body,
         Err(error) => return openai_error(400, &format!("bad request body: {error}")),
     };
-    match body.response_format.as_deref() {
-        None | Some("wav") => {}
-        Some(other) => {
-            return openai_error(
-                400,
-                &format!("response_format {other} is not offered; use wav"),
-            )
-        }
-    }
+    let format = match speech_format(body.response_format.as_deref()) {
+        Ok(format) => format,
+        Err(message) => return openai_error(400, &message),
+    };
     let request = SpeakRequest {
         voice: requested_voice(&body),
         text: body.input.clone(),
         speed: body.speed.unwrap_or(1.0),
     };
     match speak(&state, request).await {
+        Ok(wav) if format == SpeechFormat::Pcm => match wav_samples(&wav) {
+            Some((rate, samples)) => (
+                [
+                    (
+                        axum::http::header::CONTENT_TYPE,
+                        format!("audio/pcm;rate={rate}"),
+                    ),
+                    (
+                        axum::http::HeaderName::from_static("x-audio-sample-rate"),
+                        rate.to_string(),
+                    ),
+                ],
+                samples.to_vec(),
+            )
+                .into_response(),
+            None => openai_error(502, "the voice did not answer 16-bit mono WAV"),
+        },
         Ok(wav) => ([(axum::http::header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
         Err((status, message)) => openai_error(status, &message),
     }
@@ -576,6 +650,49 @@ mod tests {
             speed: f64::NAN,
         };
         assert_eq!(nameless.checked().unwrap_err().0, 400);
+    }
+
+    fn wav(rate: u32, samples: &[u8]) -> Vec<u8> {
+        let mut out = b"RIFF".to_vec();
+        out.extend(((36 + samples.len()) as u32).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(rate.to_le_bytes());
+        out.extend((rate * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"LIST");
+        out.extend(3u32.to_le_bytes());
+        out.extend(b"abc\0");
+        out.extend(b"data");
+        out.extend((samples.len() as u32).to_le_bytes());
+        out.extend(samples);
+        out
+    }
+
+    #[test]
+    fn pcm_is_the_wav_samples_with_their_rate() {
+        let samples = [1u8, 0, 2, 0, 3, 0];
+        assert_eq!(
+            wav_samples(&wav(24_000, &samples)),
+            Some((24_000, &samples[..]))
+        );
+        assert_eq!(wav_samples(b"not a wav"), None);
+        let mut stereo = wav(24_000, &samples);
+        stereo[22] = 2;
+        assert_eq!(wav_samples(&stereo), None);
+    }
+
+    #[test]
+    fn a_compressed_format_is_answered_as_wav_and_pcm_as_samples() {
+        assert_eq!(speech_format(None), Ok(SpeechFormat::Wav));
+        assert_eq!(speech_format(Some("wav")), Ok(SpeechFormat::Wav));
+        assert_eq!(speech_format(Some("mp3")), Ok(SpeechFormat::Wav));
+        assert_eq!(speech_format(Some("opus")), Ok(SpeechFormat::Wav));
+        assert_eq!(speech_format(Some("PCM")), Ok(SpeechFormat::Pcm));
+        assert!(speech_format(Some("midi")).is_err());
     }
 
     #[test]

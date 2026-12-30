@@ -306,6 +306,8 @@ dedicated or member, with iroh's hole punching), are in
   HTTP on the first attempt. Learned, not configured - a direct success erases it - and
   `relay.rs` consults it on both sending ladders. `TunnelPeer`/`tunnel_gateway_call` carry a
   control plane call through the tunnel when no direct address answers.
+  `PeerInfo::infer_tunnel_capability` (`network.rs`) fills in the tunnel capability that
+  releases up to 1.0.5 leave out of a joined network's announce.
   `get_internal_from_candidates` walks every announced gateway for an authenticated control
   route, trying the direct addresses and only then the tunnel, and returns an
   `InternalResponse` (status + body already read) because the tunnel does not produce a

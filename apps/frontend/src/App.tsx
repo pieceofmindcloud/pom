@@ -43,6 +43,7 @@ import { isDemoUser, isUserSession, loadSession } from "./lib/session";
 import { modelSearchRoute } from "./lib/modelSearch";
 import { DemoExpiredNotice, DemoNetwork, guestHold, startGuestVisit, DemoQueue, DemoWelcome, useDemoSeat, useQueueReload } from "./components/DemoMode";
 import pomMark from "./assets/pom-mark-dark.png";
+import { brand, brandArt, brandSubtitle, isBranded } from "./lib/brand";
 import { BrandLanguageSwitch } from "./components/BrandLanguageSwitch";
 import { Panel, PanelHeader } from "./components/ui";
 
@@ -178,8 +179,8 @@ function AdminAccessGate({ onAuthenticated }: { onAuthenticated: () => void }) {
           flags switch instantly, as on the site's home page. */}
       <BrandLanguageSwitch />
       <section className="pom-login-panel">
-        <img className="pom-login-mark" src={pomMark} alt="POM" width={815} height={320} />
-        <p className="pom-login-sub">PIECE OF MIND</p>
+        <img className="pom-login-mark" src={brandArt("dark") ?? pomMark} alt={isBranded() ? brand.name : "POM"} width={815} height={320} />
+        <p className="pom-login-sub">{brandSubtitle()}</p>
         {/* A piece of mind traveling between machines: decorative. */}
         <span className="pom-login-link" aria-hidden="true"><i /><i /><i /></span>
         {guestUrl && !operatorPath ? (

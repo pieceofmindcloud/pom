@@ -318,7 +318,7 @@ const ROUTE_RULES: &[RouteRule] = &[
         scope: RouteScope::LocalOnly,
     },
     RouteRule {
-        prefix: "/api/workspace-view/",
+        prefix: crate::workspace_view::VIEW_PREFIX,
         method: None,
         scope: RouteScope::HandlerAuth,
     },
@@ -437,6 +437,13 @@ const ROUTE_RULES: &[RouteRule] = &[
     // the role (`webui/appearance.rs`).
     RouteRule {
         prefix: "/api/ui/appearance",
+        method: None,
+        scope: RouteScope::LocalOnly,
+    },
+    // The panel's branding (Business Pack) is this machine's own screens,
+    // its operator's whatever the role (`webui/branding.rs`).
+    RouteRule {
+        prefix: "/api/ui/branding",
         method: None,
         scope: RouteScope::LocalOnly,
     },

@@ -76,9 +76,28 @@ Linux.
 
 ## Phase 4 - Windows
 
-- AppContainer profile per plugin, ACL grants and revocation on uninstall,
-  loopback solution chosen in phase 0, started from
-  `crates/node/src/plugin_host.rs`; same fixture tests.
+Delivered 2026-12-17 for files, processes and the loopback exemption, straight
+to code (operator decision: no separate spike; the CI runner measures).
+
+- [x] `crates/appcontainer`: profile, ACL grants with a record, revocation,
+  loopback exemption, start inside an AppContainer.
+- [x] `crates/plugin-host/src/sandbox.rs` `appcontainer`: the host grants and
+  runs itself again inside; level `app_container`.
+- [x] The node resolves the policy on Windows (`sandbox_launch`), asks for the
+  loopback exemption through UAC (`plugin_sandbox_windows.rs`), takes the
+  grants back on uninstall (`forget_sandbox`); the Plugins card names the level.
+- [x] `tests/sandbox.rs` on Windows, the loopback both ways included, in
+  `.github/workflows/plugin-sandbox-windows.yml` with a Windows `clippy` of
+  the node.
+- [x] A green run of that workflow: files, processes and loopback both ways;
+  the inbound side needed POM's WFP permit (the exemption is outbound only).
+- [x] The 25 `pom-plugin-*` repositories reviewed for Windows: no plugin
+  change needed. What they share (a home derived from `POM_PLUGIN_DB`,
+  runtimes downloaded into it, `TEMP` and the `uv` folders inside it) works
+  once the database keeps that home (`database_beside_home`).
+- [ ] A live run of real plugins on a Windows machine (a desktop with UAC,
+  not the CI's administrator).
+- [ ] CUDA inside an AppContainer on a real NVIDIA GPU.
 
 ## Phase 5 - plugins
 

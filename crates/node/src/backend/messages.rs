@@ -1024,6 +1024,7 @@ impl EagerTools {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_scan_events(
     events: Vec<ScanEvent>,
     text_open: &mut Option<u32>,
@@ -1031,6 +1032,7 @@ fn apply_scan_events(
     saw_tool_call: &mut bool,
     in_progress: &mut Option<CallInProgress>,
     eager_tools: &EagerTools,
+    tools: &ToolSignatures,
     out: &mut Vec<(&'static str, serde_json::Value)>,
 ) {
     /// Opens the `tool_use` block: `input` goes empty, which is the documented
@@ -1123,7 +1125,7 @@ fn apply_scan_events(
                 // `eager_input_streaming` is per tool. Until then, held back.
                 *in_progress = Some(CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(false),
+                    streamer: crate::tool_call::CallArgsStreamer::new(false, tools.clone()),
                     index: None,
                 });
             }
@@ -1139,8 +1141,10 @@ fn apply_scan_events(
                 // As soon as the name comes out, the tool's mode is applied. No
                 // fragment has gone out yet, so switching here is safe.
                 if call.index.is_none() && call.streamer.emitted_len() == 0 {
-                    call.streamer =
-                        crate::tool_call::CallArgsStreamer::new(eager_tools.contains(&name));
+                    call.streamer = crate::tool_call::CallArgsStreamer::new(
+                        eager_tools.contains(&name),
+                        tools.clone(),
+                    );
                 }
                 if let Some(delta) = call.streamer.advance(&body) {
                     let idx = open_call(&name, text_open, next_index, call, out);
@@ -1151,7 +1155,7 @@ fn apply_scan_events(
                 *saw_tool_call = true;
                 let mut call = in_progress.take().unwrap_or_else(|| CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(false),
+                    streamer: crate::tool_call::CallArgsStreamer::new(false, tools.clone()),
                     index: None,
                 });
                 let idx = open_call(&name, text_open, next_index, &mut call, out);
@@ -1179,6 +1183,7 @@ fn apply_scan_events(
                     saw_tool_call,
                     in_progress,
                     eager_tools,
+                    tools,
                     out,
                 );
             }
@@ -1189,7 +1194,7 @@ fn apply_scan_events(
             ScanEvent::ToolCallTruncated(partial) => {
                 let mut call = in_progress.take().unwrap_or_else(|| CallInProgress {
                     body: String::new(),
-                    streamer: crate::tool_call::CallArgsStreamer::new(false),
+                    streamer: crate::tool_call::CallArgsStreamer::new(false, tools.clone()),
                     index: None,
                 });
                 let idx = open_call(&partial.name, text_open, next_index, &mut call, out);
@@ -1252,6 +1257,8 @@ fn sse_stream(
         /// becomes several: content_block_stop, message_delta, message_stop).
         queue: VecDeque<Event>,
         scanner: TagScanner,
+        /// The request's declared tools, for the argument streamer.
+        tools: ToolSignatures,
         /// Index of the currently open text block, if any.
         text_open: Option<u32>,
         /// Index of the currently open thinking block, if any.
@@ -1279,7 +1286,8 @@ fn sse_stream(
         input_tokens,
         output_limit,
         queue: VecDeque::new(),
-        scanner: TagScanner::with_tools(tools),
+        scanner: TagScanner::with_tools(tools.clone()),
+        tools,
         text_open: None,
         thinking_open: None,
         next_index: 0,
@@ -1334,6 +1342,7 @@ fn sse_stream(
                             &mut s.saw_tool_call,
                             &mut s.in_progress,
                             &s.eager_tools,
+                            &s.tools,
                             &mut pairs,
                         );
                         for (name, data) in pairs {
@@ -1401,6 +1410,7 @@ fn sse_stream(
                             &mut s.saw_tool_call,
                             &mut s.in_progress,
                             &s.eager_tools,
+                            &s.tools,
                             &mut pairs,
                         );
                         for (name, data) in pairs {
@@ -1852,6 +1862,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
         assert_eq!(out.len(), 1);
@@ -1877,6 +1888,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
         assert!(saw_tool_call);
@@ -1910,6 +1922,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
         let names: Vec<&str> = out.iter().map(|(n, _)| *n).collect();
@@ -1934,6 +1947,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
         assert!(!saw_tool_call);
@@ -1958,6 +1972,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
         apply_scan_events(
@@ -1967,6 +1982,7 @@ mod tests {
             &mut saw_tool_call,
             &mut None,
             &EagerTools::default(),
+            &ToolSignatures::default(),
             &mut out,
         );
 

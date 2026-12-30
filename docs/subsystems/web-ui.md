@@ -1328,6 +1328,35 @@ the details card, with Details opening `EngineFailureDialog` - the engine,
 attempts, the whole message, the engine's last log lines and a copy button
 (`components/EngineFailure.tsx`). See `deployment.md`, "Why a load failed".
 
+## Branding (Business Pack)
+
+An operator with the Business Pack (the logs plugin, licensed with its
+`request_logs` feature) can show a machine's panel under their own identity:
+the logs plugin's Settings > Branding screen saves a product name, a tagline,
+a square mark and a logo per theme on the node (`webui/branding.rs`,
+`http-api.md`, `branding`). The node serves them at `GET /api/public/branding`
+only while the license is active, so the gate is the node's, not the screen's:
+without the license every page draws the product's own identity, and what was
+saved stays on disk for when the license comes back.
+
+The panel applies it before its first render (`main.tsx`, `lib/brand.ts`):
+the browser's last copy at once, or the node's answer within 1.5 s, and a
+changed branding remounts the app. Under a branding:
+
+- `brand.name`, `brand.tagline`, the logos and the mark are the operator's
+  (`applyBranding`), and so are the tab title and favicon. The slug is not:
+  it names the browser's saved preferences.
+- Every message names the branded product: `i18n/locales.ts` reads POM and
+  PoM as `{brand}` in each template (plugins' catalogs included).
+- The sign-in, password and first run screens, the Chat's opening screen, the
+  missing-piece puzzle, the network backdrop and the POM menu draw the
+  operator's art (`brandArt`, `brandMarkImage`); the Chat's opening line is
+  the tagline instead of the P-O-M phrases.
+
+The binary, the configuration file, the environment variables, the GGUF
+metadata, the network's records and the desktop apps keep `brand.json`'s
+identity: branding is a property of one machine's panel.
+
 ## Chat
 
 ### Talking to an ACP agent
@@ -1364,7 +1393,7 @@ offers it (`configOptions`, category `model`), and Think maps to a
 What comes back is folded by the pure reducer (`lib/acp/session.ts`) and
 written into the reply (`replyOf`): the agent's text as the answer, thoughts
 and plans as reasoning, tool calls as tool runs. A permission request uses the
-Chat's tool confirmation dialog (allow picks the first `allow*` option, refuse
+Chat's tool confirmation card (allowed at once with Auto-approve on; allow picks the first `allow*` option, refuse
 the first `reject*`). The agent's earlier sessions (`session/list`) that this
 browser does not hold appear in the conversation list as "<agent> session";
 opening one loads its replayed history into a local conversation
@@ -1561,6 +1590,57 @@ configuration, effective placement by GPU/CPU/mixed buffers and each peer's own
 sync state is not deduced from a zero time. If the collection fails, the screen
 says unavailable or not measured instead of filling in zero. In a one-machine
 pipeline, it explains that there are no edges between peers.
+
+### Widgets in answers (OpenUI)
+
+An answer can carry widgets - cards, tables, charts, metrics, steps, tabs,
+forms and follow-up buttons - drawn by OpenUI
+(`https://github.com/thesysdev/openui`, MIT) with its chat component library.
+Nothing on the node changes: the widgets are text the model writes and the
+browser draws.
+
+- **The prompt.** With a conversation's **Widgets** switch on (the default,
+  `ChatSession.widgetsEnabled`, absent means on), each `/v1/chat/completions`
+  turn starts with one `system` message that teaches the OpenUI Lang
+  (`lib/chatWidgetsPrompt.generated.ts`, ~23k characters). The model answers in
+  Markdown and adds at most one fenced ` ```openui-lang ` block where a layout
+  reads better than prose; it is told never to invent data for one. The node
+  takes the `system` part as the shared prefix of the prefix cache, so after
+  the first conversation the prompt costs little prefill. An ACP agent's turn
+  gets no prompt and the switch is not drawn for one.
+- **The library.** `lib/chatWidgetsLibrary.ts` is OpenUI's `openuiChatLibrary`
+  less images (an image would be a request to an address the model wrote) and
+  the rarer components, to keep the prompt small. The prompt is generated
+  from it and committed; `chatWidgetsLibrary.test.ts` fails when they differ
+  (`UPDATE_WIDGET_PROMPT=1 npm test -- chatWidgetsLibrary` rewrites it) and
+  parses every example of the prompt against the library.
+- **Drawing.** `components/Markdown.tsx` hands a ` ```openui-lang ` fence to
+  `components/ChatWidget.tsx` only inside the Chat (`ChatWidgetContext`,
+  provided by `Bubble`); anywhere else it stays a code block. The widget is
+  drawn inline, in the answer's flow, while it streams (OpenUI re-parses the
+  growing block; forms wait for the end). OpenUI's tokens point at the panel's
+  CSS variables, written to the widget's own wrapper (`.pom-openui`), so the
+  theme follows the panel and nothing outside the widget changes. A widget
+  that cannot be drawn shows its source. Smaller models sometimes write the
+  program without its fence: inside the Chat, `chatWidgets.ts`
+  `fenceBareWidgets` puts a run of `name = ...` lines holding a
+  `root = Component(` line into a fence before rendering, and never touches
+  text already inside a fence.
+- **What a widget can do.** `@ToAssistant` becomes the Chat's next turn: the
+  person sees the button's message, the model also gets the form's values
+  (`lib/chatWidgets.ts` `widgetTurn`). `@OpenUrl` opens only an http(s)
+  address in a new tab with `noopener`. No tool provider is given, so
+  `Query`/`Mutation` reach nothing. Form values are not saved with the
+  conversation.
+- **Loading.** OpenUI is two lazy chunks (`ChatWidget`, `chatWidgetsLibrary`,
+  about 620 KB gzip with its CSS), fetched the first time an answer carries a
+  widget; sending a turn loads only the prompt's small chunk.
+  `vite.config.ts` keeps OpenUI's nested copies of lucide-react and the
+  markdown packages out of the shared vendor chunks.
+- **Install telemetry.** `@openuidev/lang-core`'s `postinstall` reports each
+  `npm install` to its authors unless `OPENUI_TELEMETRY_DISABLED=1` (or
+  `DO_NOT_TRACK=1`) is set; the Dockerfile, the workflows and the release
+  scripts set it. Its runtime telemetry is opt-in and never runs in a browser.
 
 ## Documentation: two audiences on the same route
 

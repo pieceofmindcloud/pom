@@ -482,6 +482,12 @@ boundary.
   `/api/ui/appearance*`): the choice, the operator's Unsplash key and the
   added images (raster only, sniffed by magic bytes, content-hash ids) under
   `<project root>/appearance/`. Contract in `http-api.md`.
+- `webui/branding.rs` - the panel's branding (Business Pack): name, tagline
+  and three images under `<project root>/branding/`, edited through the
+  `LocalOnly` `/api/ui/branding*` routes by the logs plugin's screen and
+  served publicly at `/api/public/branding*` only while the logs plugin's
+  `request_logs` feature is licensed (`branding_entitled`). Contract in
+  `http-api.md`.
 - `webui/https.rs` - the local CA for the interface (`LocalOnly`):
   `GET /api/ui/tls/ca` (fingerprint, trust state, a past refusal, whether this
   request may install), `GET /api/ui/tls/ca.crt` (the public certificate as a
@@ -768,10 +774,12 @@ boundary.
   `crates/node/src/audio.rs`: the whisper catalog, a node's assignments
   (`/api/ui/audio/apply|release`), the deployments
   (`/api/ui/audio-deploy`, `-deployments`, `-undeploy`, `-machines`), replica
-  routing, `/v1/audio/transcriptions|translations|models` and the Chat's
+  routing (OpenAI's model names take any ready model, `ANY_AUDIO_MODEL`),
+  `/v1/audio/transcriptions|translations|models` and the Chat's
   `/api/ui/chat/transcribe`. Contract: `docs/subsystems/audio.md`.
 - Voices (text to speech, the TTS plugin) live in `crates/node/src/speech.rs`:
-  the `speech` services' voices, replica routing, `/v1/audio/speech|voices`,
+  the `speech` services' voices, replica routing, `/v1/audio/speech|voices`
+  (`wav` or `pcm` samples, a compressed format answered as WAV),
   the panel's `/api/ui/chat/speak|voices` and the signed
   `/api/internal/plugins/tts/speech/speak`. Contract: `docs/subsystems/speech.md`.
 - `user_session.rs` - people on the node: the session principal
@@ -1241,6 +1249,15 @@ change lands in the right place.
   `TagScanner::with_tools` / `parse_output_with_tools`) when exactly one tool
   takes every parameter it carries, a trailing `</function>` included;
   otherwise it stays text.
+  `ToolSignatures` also carries each tool's `ParamTypes`: a parameter its
+  schema types as `"string"` (or `["string", "null"]`) keeps its raw text in
+  every XML-like dialect (`<parameter=P>`, invoke, `<arg_value>`, attribute
+  values), even when that text is JSON, instead of being decoded by
+  `decode_parameter_value`; other or missing types decode as before. A
+  nameless call is read untyped to attribute it, then again with that tool's
+  types. `CallArgsStreamer::new(eager, tools)` reads the same types, so a
+  string parameter streams eagerly whatever its first character and the
+  fragments still concatenate to the blocking arguments.
   `parse_call_body` accepts the nested `<function=...>` XML form or the legacy
   Hermes JSON-object form, including an extra JSON-encoded `arguments` string;
   a sole object parameter named `arguments` is unwrapped for provider schemas;
@@ -1324,6 +1341,10 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 
 ## Defects noted
 
+- **The map of a joined network's Dashboard gets no latency.** `useNetworkRtt`
+  posts `/api/ui/chat/telemetry` with the network scope and so without the
+  connection key, which `ConnectionAuth` refuses with 401: that route is not
+  in `auth::JOINED_NETWORK_READS`.
 - `webui::profile_network_tests::chat_capabilities_reads_mmproj_from_a_remote_sliced_head_config`
   passes alone but failed once in the full `cargo test --bin pom` (2026-12-07): order or
   shared-state dependent, not traced. On 2026-12-10 it failed again in the full

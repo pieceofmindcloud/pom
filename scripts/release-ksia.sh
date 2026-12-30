@@ -152,7 +152,8 @@ export CCACHE_DIR="${cache}/ccache"
 if [[ "${POM_RELEASE_SKIP_UI:-0}" != 1 ]]; then
   (
     cd "$root/apps/frontend"
-    run npm ci --no-fund --no-audit
+    # @openuidev/lang-core (the Chat's widgets) reports each install unless told not to.
+    OPENUI_TELEMETRY_DISABLED=1 run npm ci --no-fund --no-audit
     run npm run build
   )
 fi

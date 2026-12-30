@@ -27,8 +27,16 @@
 //! no access to other processes; the network and the GPU (Metal goes through
 //! IOKit and Mach services) stay open. The level is `baseline`.
 //!
-//! Windows gets its sandbox in a later phase; until then the host reports no
-//! level and the plugin runs as before.
+//! Windows: an AppContainer of the plugin's own (`appcontainer::apply`, with
+//! `crates/appcontainer`). A process cannot move itself into one, so the host
+//! started by the node gives the AppContainer access to the policy's folders
+//! and to its own executable, starts a copy of itself inside it with the same
+//! arguments and standard handles, waits, and exits with its status (as the
+//! parent does around the Linux PID namespace). The copy sees it is inside
+//! and goes on as the host; the level is `app_container`. Processes outside
+//! the AppContainer, other plugins' included, cannot be opened from it. The
+//! network is not filtered, as on Linux and macOS: the node lists the
+//! AppContainer as exempt from the loopback block before it starts the host.
 use enterprise_protocol::{HostSandboxPolicy, SandboxLevel};
 use std::io;
 
@@ -70,8 +78,8 @@ const DEVICES: &[&str] = &[
 #[cfg(target_os = "linux")]
 const MIN_LANDLOCK_ABI: i32 = 6;
 
-/// Applies the policy. `Ok(None)` on a system without a sandbox yet
-/// (Windows); an error means the plugin must not be loaded.
+/// Applies the policy. `Ok(None)` on a system without a sandbox; an error
+/// means the plugin must not be loaded.
 pub fn apply(policy: &HostSandboxPolicy) -> io::Result<Option<SandboxLevel>> {
     #[cfg(target_os = "linux")]
     {
@@ -81,7 +89,11 @@ pub fn apply(policy: &HostSandboxPolicy) -> io::Result<Option<SandboxLevel>> {
     {
         macos::apply(policy).map(Some)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        appcontainer::apply(policy).map(Some)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = policy;
         Ok(None)
@@ -384,6 +396,45 @@ mod linux {
     }
 }
 
+#[cfg(windows)]
+mod appcontainer {
+    use super::*;
+    use std::path::Path;
+
+    fn unavailable(error: impl std::fmt::Display) -> io::Error {
+        io::Error::other(format!("sandbox_unavailable: {error}"))
+    }
+
+    /// Outside the AppContainer: prepare it, run the host again inside and
+    /// exit with its status (never returns). Inside: the level.
+    pub fn apply(policy: &HostSandboxPolicy) -> io::Result<SandboxLevel> {
+        if pom_appcontainer::in_app_container().map_err(unavailable)? {
+            return Ok(SandboxLevel::AppContainer);
+        }
+        let container = policy
+            .app_container
+            .as_ref()
+            .ok_or_else(|| unavailable("the policy names no AppContainer"))?;
+        let sid =
+            pom_appcontainer::profile(&container.name, &container.name).map_err(unavailable)?;
+        // Normally the node granted all of it already, outside the time the
+        // node waits for `ready`; then this is one ACL read per folder.
+        let host = std::env::current_exe()?;
+        let grants = pom_appcontainer::policy_grants(&policy.read_write, &policy.read_only, &host);
+        for warning in pom_appcontainer::grant_all(&sid, &grants, Path::new(&container.grants))
+            .map_err(unavailable)?
+        {
+            eprintln!("pom-plugin-host: sandbox: no access granted to {warning}");
+        }
+        let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        let home = Path::new(&container.home);
+        let inside = pom_appcontainer::spawn(&sid, &host, &args, home.is_dir().then_some(home))
+            .map_err(unavailable)?;
+        let status = inside.wait()?;
+        std::process::exit(status as i32);
+    }
+}
+
 #[cfg(any(target_os = "macos", test))]
 mod macos {
     use super::*;
@@ -520,6 +571,7 @@ mod macos {
                 read_only: vec!["/nonexistent/install \"x\"".into()],
                 gpu: true,
                 pid_namespace: false,
+                app_container: None,
             };
             let text = profile(&policy);
             assert!(text.starts_with("(version 1)\n(deny default)"), "{text}");

@@ -32,6 +32,8 @@ use serde_json::json;
 use crate::auth::ConnectionAuth;
 use crate::gateway::GatewayState;
 
+/// Where a link is served; past the panel's session gate, the token is the credential.
+pub(crate) const VIEW_PREFIX: &str = "/api/workspace-view/";
 const TOKEN_TTL: Duration = Duration::from_secs(4 * 60 * 60);
 const MAX_TOKENS: usize = 256;
 /// The largest file served.
@@ -500,5 +502,39 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(&body[..], b"<p>snake</p>");
+        // From another machine, as a browser on the network opens the panel:
+        // the sandboxed frame carries no session, the link is the credential.
+        let remote = app
+            .clone()
+            .oneshot(request("GET", &url, false, "192.168.1.20:5000"))
+            .await
+            .unwrap();
+        assert_eq!(remote.status(), StatusCode::OK);
+        let forged = app
+            .clone()
+            .oneshot(request(
+                "GET",
+                "/api/workspace-view/00112233445566778899aabbccddeeff0011223344556677/snake.html",
+                false,
+                "192.168.1.20:5000",
+            ))
+            .await
+            .unwrap();
+        assert_eq!(forged.status(), StatusCode::NOT_FOUND);
+        let mint_remote = app
+            .clone()
+            .oneshot(request(
+                "POST",
+                "/api/ui/workspace/view",
+                false,
+                "192.168.1.20:5000",
+            ))
+            .await
+            .unwrap();
+        assert!(
+            mint_remote.status().is_client_error(),
+            "{}",
+            mint_remote.status()
+        );
     }
 }

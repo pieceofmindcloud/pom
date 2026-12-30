@@ -2,6 +2,7 @@ import { motion, useReducedMotion } from "framer-motion";
 import { useId } from "react";
 import markOnDark from "../assets/pom-mark-dark.png";
 import markOnLight from "../assets/pom-mark-light.png";
+import { brand, brandArt, isBranded } from "../lib/brand";
 import { useTheme } from "../lib/theme";
 
 /** -1 a blank (hole), 0 a straight border, 1 a tab sticking out. */
@@ -109,8 +110,8 @@ export function MissingPiece({ title, detail, variant = "missing", compact = fal
     >
       <motion.img
         className={compact ? "pom-chat-hero-mark !mb-1 !w-[min(84px,30vw)]" : "pom-chat-hero-mark !mb-2 !w-[min(150px,40vw)]"}
-        src={theme === "dark" ? markOnDark : markOnLight}
-        alt="POM"
+        src={brandArt(theme) ?? (theme === "dark" ? markOnDark : markOnLight)}
+        alt={isBranded() ? brand.name : "POM"}
         width={815}
         height={320}
         initial={still ? false : { opacity: 0, y: 40 }}

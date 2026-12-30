@@ -75,7 +75,7 @@ RUN set -eu; \
         curl -fL --retry 3 -o /tmp/llama-cpu.tar.gz \
           "${release_url}/llama-${POM_LLAMA_CPP_RELEASE_TAG}-bin-ubuntu-x64.tar.gz"; \
         curl -fL --retry 3 -o /tmp/llama-cuda.tar.gz \
-          "${release_url}/llama-${POM_LLAMA_CPP_RELEASE_TAG}-bin-ubuntu-cuda-13.4-x64.tar.gz"; \
+          "${release_url}/llama-${POM_LLAMA_CPP_RELEASE_TAG}-bin-ubuntu-cuda-13.5-x64.tar.gz"; \
         curl -fL --retry 3 -o /tmp/llama-vulkan.tar.gz \
           "${release_url}/llama-${POM_LLAMA_CPP_RELEASE_TAG}-bin-ubuntu-vulkan-x64.tar.gz"; \
         curl -fL --retry 3 -o /tmp/llama-source.tar.gz \

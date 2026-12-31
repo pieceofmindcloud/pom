@@ -320,7 +320,9 @@ pub fn revoke(path: &Path, sid: &Sid) -> io::Result<()> {
 }
 
 /// What [`open_ancestor`] gives: the folder's attributes, nothing else.
-const ATTRIBUTES: u32 = FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0;
+fn attributes() -> u32 {
+    std::env::var("MASK").ok().and_then(|v| u32::from_str_radix(&v, 16).ok()).unwrap_or(FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0)
+}
 
 /// Whether the plugins' AppContainers already may ask what `path` is.
 pub fn ancestor_open(path: &Path) -> io::Result<bool> {
@@ -329,7 +331,7 @@ pub fn ancestor_open(path: &Path) -> io::Result<bool> {
     Ok(has_entry(
         current.dacl,
         &capability,
-        ATTRIBUTES,
+        attributes(),
         NO_INHERITANCE,
     ))
 }
@@ -345,7 +347,7 @@ pub fn open_ancestor(path: &Path) -> io::Result<()> {
     let capability = Sid::from_string(PATHS_CAPABILITY)?;
     let name = wide(path);
     let current = read_dacl(&name)?;
-    if current.dacl.is_null() || has_entry(current.dacl, &capability, ATTRIBUTES, NO_INHERITANCE) {
+    if current.dacl.is_null() || has_entry(current.dacl, &capability, attributes(), NO_INHERITANCE) {
         // No DACL at all lets everyone in.
         return Ok(());
     }
@@ -361,7 +363,7 @@ pub fn open_ancestor(path: &Path) -> io::Result<()> {
     .map_err(|error| failed("GetSecurityDescriptorControl", error))?;
 
     let entry = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: ATTRIBUTES,
+        grfAccessPermissions: attributes(),
         grfAccessMode: GRANT_ACCESS,
         grfInheritance: NO_INHERITANCE,
         Trustee: trustee(&capability),

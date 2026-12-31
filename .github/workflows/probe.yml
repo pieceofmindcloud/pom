@@ -1,78 +1,78 @@
-name: Harness AppContainer probe
+name: Plugins in an AppContainer
 on:
   push:
     branches: [tmp/win-harness-probe]
 permissions:
   contents: read
 jobs:
-  probe:
+  names:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with: { toolchain: '1.99.1' }
       - uses: Swatinem/rust-cache@v2
-        with: { save-if: 'true' }
       - shell: pwsh
         run: cargo build --locked -p pom-plugin-host --bins --examples
-      - shell: pwsh
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: |
-          $d = "$env:USERPROFILE\pomtest"; mkdir "$d\install","$d\data" | Out-Null
-          gh release download v1.0.23 -R pieceofmindcloud/pom-plugin-harness -p '*windows-x86_64.dll' -D "$d\install"
-          npm install --no-save --prefix . ws 2>&1 | Out-Null
-          "D=$d" >> $env:GITHUB_ENV
-      - name: 1 path names inside, by right on the folders above
+      - name: path names by right
         shell: pwsh
-        continue-on-error: true
+        timeout-minutes: 4
         run: |
-          $h = Resolve-Path target\debug\pom-plugin-host.exe
-          mkdir "$env:D\tools","$env:D\data\exec" -Force | Out-Null
-          Copy-Item target\debug\examples\run_plugin.exe "$env:D\tools\"
-          $x = "$env:D\tools\run_plugin.exe"; $in = "$env:D\data\exec"
-          "--- nothing open"; & $x $h $x exec "$env:D\data" final $in
+          $D="$env:USERPROFILE\pomtest"; mkdir "$D\data\exec","$D\tools" -Force | Out-Null
+          Copy-Item target\debug\examples\run_plugin.exe "$D\tools\"
+          $h = Resolve-Path target\debug\pom-plugin-host.exe; $x = "$D\tools\run_plugin.exe"; $in = "$D\data\exec"
+          "--- nothing"; & $x $h $x exec "$D\data" final $in
           $env:OPEN='1'
-          "--- attributes"; & $x $h $x exec "$env:D\data" final $in C:\Users
-          $cap='*S-1-15-3-1024-3368003566-2232006867-1565970844-113581449-1657878882-1617626805-2593814329-3613948982'
-          $up = "$env:D\data","$env:D","$env:USERPROFILE","C:\Users","C:\"
-          foreach ($r in 'RA,S,X','RA,S,RD') {
-            "--- $r"
-            foreach ($f in $up) { $acl = Get-Item $f; icacls $f /grant "${cap}:($r)" /q | Out-Null; "icacls $f $LASTEXITCODE" }
-            & $x $h $x exec "$env:D\data" final $in
-          }
-      - name: 2 unpacked outside first, as before the sandbox
+          foreach ($m in '100080','1000a0','1200a0','1200a1','1200a9') { "--- $m"; $env:MASK=$m; & $x $h $x exec "$D\data" final $in }
+          exit 0
+  plugin:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { repo: pom-plugin-harness, code: harness, check: terminal.mjs }
+          - { repo: pom-plugin-deepseek-harness, code: deepseek_harness, check: http.mjs }
+          - { repo: pom-plugin-code-server, code: code_server, check: http.mjs }
+    name: ${{ matrix.code }}
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: 'pieceofmindcloud/${{ matrix.repo }}', path: plugin }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: '1.99.1' }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: command -v unzip >/dev/null || choco install unzip -y --no-progress
+      - shell: pwsh
+        run: cargo build --locked -p pom-plugin-host --bins --examples
+      - name: package
+        shell: bash
+        working-directory: plugin
+        env: { GITHUB_TOKEN: '${{ github.token }}' }
+        run: ./scripts/package.sh --platform windows-x86_64 --version 0.0.1
+      - name: clean install inside
         shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 6
-        env: { NOBOX: '1' }
-        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data"
-      - name: 3 released launcher inside
-        shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 6
-        env: { OPEN: '1' }
-        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data"
-      - name: 4 fixed launcher inside
-        shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 6
-        env: { OPEN: '1' }
-        run: |
-          $l = @(Get-ChildItem "$env:D\data\harness\runtime" -Recurse -Depth 1 -Filter launcher.mjs)[0].FullName
-          $t = [IO.File]::ReadAllText($l)
-          $n = $t.Replace('import.meta.url === pathToFileURL(process.argv[1]).href', 'import.meta.main')
-          if ($n -eq $t) { throw 'not patched' }
-          [IO.File]::WriteAllText($l, $n)
-          target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data" probe\terminal.mjs
-      - name: 5 npm installs dsh inside
-        shell: pwsh
-        continue-on-error: true
-        timeout-minutes: 6
+        timeout-minutes: 8
         env: { OPEN: '1' }
         run: |
-          $rt = @(Get-ChildItem "$env:D\data\harness\runtime" -Directory)[0].FullName
-          mkdir "$env:D\node" | Out-Null; Copy-Item "$rt\*" "$env:D\node" -Recurse
+          $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data" -Force | Out-Null
+          $dll = @(Get-ChildItem plugin -Recurse -Filter "*windows-x86_64.dll")
+          Copy-Item $dll[0].FullName "$D\install\plugin.dll"
+          npm install --no-save --prefix . ws 2>&1 | Out-Null
+          target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$D\install\plugin.dll" ${{ matrix.code }} "$D\data" probe\${{ matrix.check }}
+      - name: npm install inside
+        if: always() && matrix.code == 'harness'
+        shell: pwsh
+        timeout-minutes: 5
+        env: { OPEN: '1' }
+        run: |
+          $D="$env:USERPROFILE\pomtest"
+          $rt = @(Get-ChildItem "$D\data\harness\runtime" -Directory)[0].FullName
+          mkdir "$D\node" | Out-Null; Copy-Item "$rt\*" "$D\node" -Recurse
           $h = Resolve-Path target\debug\pom-plugin-host.exe
-          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('sync piped child',r.status,String(r.stdout),r.error);c.execFile(process.execPath,['-v'],(e,o)=>console.log('async piped child',e,o));try{console.log(require('fs').realpathSync.native('.'))}catch(e){console.log('native realpath',e.message)}"
-          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" "$env:D\node\npm\bin\npm-cli.js" install --prefix "$env:D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund
+          target\debug\examples\run_plugin.exe $h "$D\node\bin\node.exe" exec "$D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('sync piped child',r.status,String(r.stdout),r.error);c.execFile(process.execPath,['-v'],(e,o)=>console.log('async piped child',e,o));try{console.log(require('fs').realpathSync.native('.'))}catch(e){console.log('native realpath',e.message)}"
+          target\debug\examples\run_plugin.exe $h "$D\node\bin\node.exe" exec "$D\data" "$D\node\npm\bin\npm-cli.js" install --prefix "$D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund

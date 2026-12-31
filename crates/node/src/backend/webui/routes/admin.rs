@@ -115,6 +115,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             post(crate::plugins::activate_plugin),
         )
         .route(
+            "/api/ui/plugins/:code/retry",
+            post(crate::plugins::retry_plugin),
+        )
+        .route(
             "/api/ui/plugins/:code/refresh",
             post(crate::plugins::refresh_plugin),
         )

@@ -2728,6 +2728,46 @@ impl PluginRuntime {
         Ok(())
     }
 
+    /// The card's "Try again" after `installation_error`: starts what is
+    /// already installed, or finishes an activation whose install failed. The
+    /// license is not asked for again.
+    async fn retry_failed_start(&self) -> Result<(), String> {
+        {
+            let status = self.status.read().await;
+            if status.active || status.installation_error.is_none() {
+                return Ok(());
+            }
+        }
+        let persisted = self.persisted.lock().await.clone();
+        if let Some(persisted) = persisted {
+            let _guard = self.update_lock.lock().await;
+            if persisted.plugin_path.is_some() {
+                self.ensure_host_running(&persisted).await;
+                if self.host.lock().await.is_some() {
+                    let started = self.persisted.lock().await.clone().unwrap_or(persisted);
+                    self.restore_ready(&started).await;
+                }
+            } else if self.pending.lock().await.is_some() {
+                if let Err(error) = self.install_pending_activation().await {
+                    self.record_installation_failure(error.to_string()).await;
+                }
+            }
+        } else if self.public_install.lock().await.is_some() {
+            self.restore_public_install().await;
+        } else {
+            self.restore_development_install().await;
+        }
+        self.notify_tools_changed();
+        let status = self.status.read().await;
+        if status.active {
+            return Ok(());
+        }
+        Err(status
+            .installation_error
+            .clone()
+            .unwrap_or_else(|| "the plugin did not start".into()))
+    }
+
     /// Stops the plugin's process. The plugin stays installed and active, and
     /// comes back with `open_on_demand`. A resident plugin may be stopped too:
     /// it stays down until opened again or until POM starts again (always on
@@ -5056,6 +5096,14 @@ impl PluginManager {
         }
     }
 
+    /// See `PluginRuntime::retry_failed_start`.
+    pub(crate) async fn retry_failed_start(&self, code: &str) -> Result<(), String> {
+        match self.runtime_for(code) {
+            Some(runtime) => runtime.retry_failed_start().await,
+            None => Err("unknown plugin on this node".into()),
+        }
+    }
+
     /// How a plugin loads on this machine (`PluginRuntime::set_lifecycle`).
     pub(crate) async fn set_lifecycle(
         &self,
@@ -6190,11 +6238,38 @@ pub(crate) struct LicenseActivationRequest {
     pub license_key: String,
 }
 
+/// The operator is at the interface asking for a plugin to start: Windows may
+/// ask for the sandbox's administrator permission again even if it was just
+/// declined (`plugin_sandbox_windows`).
+fn operator_asked_to_start() {
+    #[cfg(windows)]
+    crate::plugin_sandbox_windows::ask_again();
+}
+
+/// `POST /api/ui/plugins/:code/retry`: starts a plugin whose install or start
+/// failed. The reason of a new failure stays in `installation_error`.
+pub(crate) async fn retry_plugin(
+    _auth: crate::auth::ConnectionAuth,
+    axum::extract::State(state): axum::extract::State<crate::gateway::GatewayState>,
+    axum::extract::Path(code): axum::extract::Path<String>,
+) -> axum::response::Response {
+    operator_asked_to_start();
+    match state.plugins.retry_failed_start(&code).await {
+        Ok(()) => axum::Json(state.plugins.all_statuses().await).into_response(),
+        Err(error) => (
+            axum::http::StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({ "error": error })),
+        )
+            .into_response(),
+    }
+}
+
 pub(crate) async fn activate_plugin(
     _auth: crate::auth::ConnectionAuth,
     axum::extract::State(state): axum::extract::State<crate::gateway::GatewayState>,
     axum::Json(request): axum::Json<LicenseActivationRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state.plugins.activate(&request.license_key).await {
         Ok(activated) => axum::Json(serde_json::json!({
             "activated": activated,
@@ -6252,6 +6327,7 @@ pub(crate) async fn apply_plugin_update(
     axum::extract::Path(code): axum::extract::Path<String>,
     axum::Json(request): axum::Json<PluginUpdateApplyRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state.plugins.apply_update(&code, &request.release_id).await {
         Ok(()) => axum::Json(state.plugins.all_statuses().await).into_response(),
         Err(error) => license_error_response(error),
@@ -6367,6 +6443,7 @@ pub(crate) async fn install_github_repository_release(
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Json(request): axum::Json<PluginUpdateApplyRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state
         .plugins
         .install_github_repository_release(&id, &request.release_id)
@@ -9874,6 +9951,23 @@ pub(crate) mod tests {
             .expect("read persisted state")
             .expect("persisted license state");
         assert!(persisted.contains("plugin refused the configuration"));
+
+        // "Try again" keeps the reason while the host still refuses, then
+        // finishes the same activation, with no license key.
+        let error = manager
+            .retry_failed_start("logs")
+            .await
+            .expect_err("still refused");
+        assert!(
+            error.contains("plugin refused the configuration"),
+            "{error}"
+        );
+        std::env::remove_var("POM_FAKE_HOST_READY_ERROR");
+        manager.retry_failed_start("logs").await.expect("retry");
+        let status = manager.status("logs").await.expect("status");
+        assert!(status.active, "{status:?}");
+        assert_eq!(status.installation_error, None);
+        manager.deactivate("logs").await.expect("deactivate");
     }
 
     /// The node context (`host.configure`) reaches the host on startup, on

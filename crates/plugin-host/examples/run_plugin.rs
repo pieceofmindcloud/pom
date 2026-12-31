@@ -29,6 +29,23 @@ fn main() {
     let sid = pom_appcontainer::profile(&name, &name).unwrap();
     pom_appcontainer::add_loopback_exemption(&sid).unwrap();
     pom_appcontainer::allow_inbound_loopback(&sid).unwrap();
+    if std::env::var_os("OPEN").is_some() {
+        for folder in pom_appcontainer::ancestors([home.as_path(), install.as_path()]) {
+            println!("OPEN {} {:?}", folder.display(), pom_appcontainer::open_ancestor(&folder));
+        }
+    }
+    if code == "exec" {
+        let g = pom_appcontainer::policy_grants(&[home.to_string_lossy().into_owned()], &[install.to_string_lossy().into_owned()], std::path::Path::new(host));
+        println!("{:?}", pom_appcontainer::grant_all(&sid, &g, &grants));
+        for (k, v) in [("HOME", &user), ("USERPROFILE", &user), ("APPDATA", &roaming), ("LOCALAPPDATA", &local), ("TEMP", &tmp), ("TMP", &tmp)] {
+            std::env::set_var(k, v);
+        }
+        let rest: Vec<std::ffi::OsString> = args[5..].iter().map(Into::into).collect();
+        let p = pom_appcontainer::spawn(&sid, std::path::Path::new(dll), &rest, Some(&home)).unwrap();
+        let code = p.wait().unwrap();
+        println!("RESULT exit {code}");
+        std::process::exit(code as i32);
+    }
     let models = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/v1", models.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -69,7 +86,7 @@ fn main() {
         serde_json::from_slice(&a).unwrap()
     };
     println!("READY {}", call("ready", Value::Null));
-    println!("CONFIGURE {}", call("query", json!({"operation":"host.configure","openai_base_url":base,"api_key":"k","workspace_root":&workspace})));
+    println!("CONFIGURE {}", call("query", json!({"operation":"host.configure","gateway":{"openai_base_url":base,"api_key":"k"},"workspace_root":&workspace})));
     let mut last = String::new();
     let mut good = false;
     for _ in 0..240 {

@@ -318,6 +318,8 @@ type PluginCardProps = {
   targetOs: string | null;
   targetArch: string | null;
   onRefresh: (code: string) => void;
+  /** Starts again a plugin whose install or start failed. */
+  onRetry: (code: string) => void;
   onDeactivate: (code: string) => void;
   onApplyUpdate: (code: string, releaseId: string) => void;
   onOpenPreferences: (code: string) => void;
@@ -356,6 +358,7 @@ function PluginCard({
   targetOs,
   targetArch,
   onRefresh,
+  onRetry,
   onDeactivate,
   onApplyUpdate,
   onOpenPreferences,
@@ -591,6 +594,11 @@ function PluginCard({
           <div role="alert" className="space-y-1 rounded-lg border border-rose/35 bg-rose/5 px-3 py-2 text-xs text-rose">
             <p className="font-medium">{t("plugins.installationFailed")}</p>
             <p className="break-words">{status.installation_error}</p>
+            {!active && !readOnly && (
+              <Button variant="outline" disabled={busyCode !== null} onClick={() => onRetry(code)}>
+                {t("common.retry")}
+              </Button>
+            )}
           </div>
         )}
         <ScreenshotStrip name={name} screenshots={screenshots} />
@@ -1000,6 +1008,18 @@ export function Plugins() {
     }
   }
 
+  async function retryStart(code: string) {
+    setBusyCode(code);
+    try {
+      await api.post(`/api/ui/plugins/${encodeURIComponent(code)}/retry`);
+    } catch {
+      // The card shows the new reason (`installation_error`) after the refresh.
+    } finally {
+      await refreshPluginData();
+      setBusyCode(null);
+    }
+  }
+
   async function deactivate(code: string) {
     setBusyCode(code);
     setDeactivateFailedCode(null);
@@ -1316,6 +1336,7 @@ export function Plugins() {
         targetOs={targetOs}
         targetArch={targetArch}
         onRefresh={(target) => void refresh(target)}
+        onRetry={(target) => void retryStart(target)}
         onDeactivate={(target) => {
           setDeactivateFailedCode(null);
           setDeactivateTarget(target);

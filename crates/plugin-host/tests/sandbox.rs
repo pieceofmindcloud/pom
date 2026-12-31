@@ -365,3 +365,41 @@ fn an_exempt_app_container_reaches_loopback_both_ways() {
         .unwrap();
     assert_eq!(line, "probe\n");
 }
+
+/// A program that resolves its own path from the drive down (Node.js does,
+/// before the script's first line) may ask what each folder above the plugin's
+/// is, and nothing more: it lists none of them.
+#[cfg(windows)]
+#[test]
+fn the_folders_above_the_plugins_own_answer_what_they_are_and_nothing_else() {
+    let layout = layout();
+    let above = pom_appcontainer::ancestors([layout.home.as_path()]);
+    assert!(above.len() > 2, "{above:?}");
+    for folder in &above {
+        if let Err(error) = pom_appcontainer::open_ancestor(folder) {
+            eprintln!(
+                "skipped: {} needs an administrator: {error}",
+                folder.display()
+            );
+            return;
+        }
+        assert!(pom_appcontainer::ancestor_open(folder).unwrap());
+    }
+    let mut host = Host::start(&layout.library, Some(policy(&layout, false)));
+    host.call("ready", Value::Null);
+    let answer = host.call(
+        "query",
+        json!({"stat": above, "list": [layout.root.path()], "read": [layout.secret]}),
+    );
+    for folder in &above {
+        assert_eq!(answer["stat"][folder.to_str().unwrap()], "ok", "{answer}");
+    }
+    assert!(
+        refused(&answer["list"][layout.root.path().to_str().unwrap()]),
+        "{answer}"
+    );
+    assert!(
+        refused(&answer["read"][layout.secret.to_str().unwrap()]),
+        "{answer}"
+    );
+}

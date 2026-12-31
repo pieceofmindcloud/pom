@@ -3046,7 +3046,7 @@ plugins.githubUninstallConfirmTitle,Uninstall {name}?,Desinstalar {name}?
 plugins.githubUpdate,Update,Atualizar
 "plugins.githubUpdateConfirmTitle","Update {name}?","Atualizar {name}?"
 plugins.inactiveTitle,Available,Disponível
-plugins.installationFailed,"Plugin installation failed. The host is not ready. Resolve the error below and activate again.","Falha na instalação do plugin. O host não está pronto. Corrija o erro abaixo e tente ativar novamente."
+plugins.installationFailed,"The plugin could not start. See the reason below and try again.","O plugin não conseguiu iniciar. Veja o motivo abaixo e tente de novo."
 plugins.installedAt,Last installed,Última instalação
 plugins.keyPrivacy,The license key stays in this form only while activation is running.,A chave fica somente neste formulário durante a ativação.
 plugins.licenseExpires,License expires,Licença válida até

@@ -39,6 +39,11 @@ def opened(name, access):
     h = k.CreateFileW(name, access, 3, None, 3, 0, None); need(h not in (None, BAD)); return "opened"
 def run(**kw): return subprocess.run([sys.executable, "-c", "print('hi')"], timeout=20, **kw)
 show("windows", lambda: sys.getwindowsversion())
+def in_box():
+    t = w.HANDLE(); need(a.OpenProcessToken(k.GetCurrentProcess(), 8, ctypes.byref(t)))
+    v, n = w.DWORD(), w.DWORD(); need(a.GetTokenInformation(t, 29, ctypes.byref(v), 4, ctypes.byref(n))); return bool(v.value)
+show("IN APPCONTAINER", in_box)
+show("python", lambda: sys.version)
 show("default DACL", dacl)
 show("CreatePipe default", pipe)
 show("CreatePipe everyone + packages", lambda: pipe("D:(A;;GA;;;WD)(A;;GA;;;AC)"))
@@ -49,6 +54,7 @@ for n in ("NUL", r"\\.\NUL"):
 show("run inherit", lambda: run().returncode)
 show("run PIPE", lambda: run(stdout=subprocess.PIPE).stdout)
 show("run stdin PIPE only", lambda: run(input=b"x", stdout=None).returncode)
+show("run PIPE no window", lambda: run(stdout=subprocess.PIPE, creationflags=0x08000200).stdout)
 show("run DEVNULL", lambda: run(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode)
 def sid_of(cls):
     t = w.HANDLE(); need(a.OpenProcessToken(k.GetCurrentProcess(), 8, ctypes.byref(t)))

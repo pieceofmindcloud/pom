@@ -21,18 +21,24 @@ jobs:
         shell: pwsh
         timeout-minutes: 6
         run: |
-          $D="C:\pt"; mkdir "$D\host","$D\py","$D\std","$D\basic","$D\out" -Force | Out-Null
+          $D="C:\pt"; mkdir "$D\host","$D\out" -Force | Out-Null
           Copy-Item target\debug\pom-plugin-host.exe,target\debug\examples\run_plugin.exe "$D\host"
-          curl.exe -sSfLo p.zip https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip; tar -xf p.zip -C "$D\py"
-          Copy-Item probe\pipes.py "$D\py\"
-          icacls $D /grant "*S-1-5-32-545:(OI)(CI)F" /T /Q | Out-Null
-          foreach ($n in 'std','basic') {
+          curl.exe -sSfLo p.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only.tar.gz"
+          tar -xf p.tgz -C $D; Rename-Item "$D\python" py; Copy-Item probe\pipes.py "$D\py\"
+          foreach ($n in 'admin','task','logon') {
+            mkdir "$D\$n" -Force | Out-Null
             Set-Content "$D\$n.cmd" "@set BOX=1`r`n@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\pipes.py > C:\pt\out\$n.txt 2>&1`r`n@echo finished >> C:\pt\out\$n.txt"
           }
-          $pw = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid()) -AsPlainText -Force
-          New-LocalUser probeuser -Password $pw | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member probeuser
+          icacls $D /grant "*S-1-5-32-545:(OI)(CI)F" /T /Q | Out-Null
+          cmd /c "$D\admin.cmd"
+          $plain = "Aa1!" + [guid]::NewGuid(); $pw = ConvertTo-SecureString $plain -AsPlainText -Force
+          New-LocalUser probeuser -Password $pw | Out-Null
+          Add-LocalGroupMember -SID S-1-5-32-545 -Member probeuser; Add-LocalGroupMember -SID S-1-5-32-559 -Member probeuser
+          Register-ScheduledTask -TaskName pipeprobe -Action (New-ScheduledTaskAction -Execute cmd.exe -Argument '/c C:\pt\task.cmd') -User "$env:COMPUTERNAME\probeuser" -Password $plain | Out-Null
+          Start-ScheduledTask pipeprobe
+          foreach ($i in 1..60) { if (Select-String -Path "$D\out\task.txt" -Pattern '^finished' -ErrorAction SilentlyContinue) { break }; Start-Sleep 2 }
+          Get-ScheduledTaskInfo pipeprobe | Format-List LastTaskResult
           $c = New-Object pscredential("$env:COMPUTERNAME\probeuser", $pw)
-          Start-Process cmd.exe -ArgumentList '/c','C:\pt\std.cmd' -Credential $c -LoadUserProfile -WorkingDirectory C:\pt
-          runas /trustlevel:0x20000 "cmd /c C:\pt\basic.cmd"
-          foreach ($i in 1..100) { if (@(Select-String -Path C:\pt\out\*.txt -Pattern '^finished' -ErrorAction SilentlyContinue).Count -ge 2) { break }; Start-Sleep 2 }
-          foreach ($n in 'std','basic') { "== $n"; Get-Content "$D\out\$n.txt" -ErrorAction Continue | ForEach-Object { "$n> $_" } }
+          Start-Process cmd.exe -ArgumentList '/c','C:\pt\logon.cmd' -Credential $c -LoadUserProfile -WorkingDirectory C:\pt
+          foreach ($i in 1..60) { if (Select-String -Path "$D\out\logon.txt" -Pattern '^finished' -ErrorAction SilentlyContinue) { break }; Start-Sleep 2 }
+          foreach ($n in 'admin','task','logon') { "== $n"; Get-Content "$D\out\$n.txt" -ErrorAction Continue | ForEach-Object { "$n> $_" } }

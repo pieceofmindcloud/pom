@@ -9,6 +9,10 @@ fn main() {
     use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     let args: Vec<String> = std::env::args().collect();
+    if args[1] == "final" {
+        for path in &args[2..] { final_names(path); }
+        return;
+    }
     let (host, dll, code, data) = (&args[1], &args[2], &args[3], std::path::PathBuf::from(&args[4]));
     let home = data.join(code);
     let user = home.join("home");
@@ -62,10 +66,15 @@ fn main() {
         "pid_namespace": false,
         "app_container": {"name": name, "home": &home, "grants": &grants},
     });
-    let mut child = Command::new(host)
+    let boxed = std::env::var_os("NOBOX").is_none();
+    let mut child = Command::new(host);
+    if boxed {
+        child.env("POM_PLUGIN_SANDBOX", policy.to_string()).env("POM_PLUGIN_DB", folder.join(format!("{code}.db")));
+    } else {
+        child.env("POM_PLUGIN_DB", data.join(format!("{code}.db")));
+    }
+    let mut child = child
         .arg(dll).arg(code)
-        .env("POM_PLUGIN_SANDBOX", policy.to_string())
-        .env("POM_PLUGIN_DB", folder.join(format!("{code}.db")))
         .env("HOME", &user).env("USERPROFILE", &user).env("APPDATA", &roaming).env("LOCALAPPDATA", &local)
         .env("TMPDIR", &tmp).env("TEMP", &tmp).env("TMP", &tmp)
         .stdin(Stdio::piped()).stdout(Stdio::piped())
@@ -110,4 +119,27 @@ fn main() {
     let _ = child.wait();
     println!("RESULT {}", if good { "OK" } else { "FAILED" });
     std::process::exit(if good { 0 } else { 1 });
+}
+
+#[cfg(windows)]
+fn final_names(path: &str) {
+    use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetFinalPathNameByHandleW(h: *mut core::ffi::c_void, p: *mut u16, n: u32, f: u32) -> u32;
+        fn GetLongPathNameW(a: *const u16, b: *mut u16, n: u32) -> u32;
+    }
+    println!("canonicalize {path}: {:?}", std::fs::canonicalize(path));
+    match std::fs::OpenOptions::new().access_mode(0).custom_flags(0x0200_0000).open(path) {
+        Ok(f) => for (n, flags) in [("normalized dos", 0), ("opened dos", 8), ("normalized guid", 1), ("normalized nt", 2), ("opened nt", 10), ("opened none", 12), ("normalized none", 4)] {
+            let mut b = [0u16; 1024];
+            let r = unsafe { GetFinalPathNameByHandleW(f.as_raw_handle().cast(), b.as_mut_ptr(), 1024, flags) };
+            println!("  {n}: {}", if r == 0 { format!("{}", std::io::Error::last_os_error()) } else { String::from_utf16_lossy(&b[..r as usize]) });
+        },
+        Err(e) => println!("  open: {e}"),
+    }
+    let w: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain([0]).collect();
+    let mut b = [0u16; 1024];
+    let r = unsafe { GetLongPathNameW(w.as_ptr(), b.as_mut_ptr(), 1024) };
+    println!("  long: {r} {}", std::io::Error::last_os_error());
 }

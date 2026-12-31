@@ -23,27 +23,40 @@ jobs:
           gh release download v1.0.23 -R pieceofmindcloud/pom-plugin-harness -p '*windows-x86_64.dll' -D "$d\install"
           npm install --no-save --prefix . ws 2>&1 | Out-Null
           "D=$d" >> $env:GITHUB_ENV
-      - name: 0 ACLs before
+      - name: 1 path names inside, by right on the folders above
         shell: pwsh
-        run: icacls C:\ ; icacls C:\Users ; (Get-Acl C:\).Sddl
-      - name: 1 released plugin, POM as released
+        continue-on-error: true
+        run: |
+          $h = Resolve-Path target\debug\pom-plugin-host.exe
+          mkdir "$env:D\tools","$env:D\data\exec" -Force | Out-Null
+          Copy-Item target\debug\examples\run_plugin.exe "$env:D\tools\"
+          $x = "$env:D\tools\run_plugin.exe"; $in = "$env:D\data\exec"
+          "--- nothing open"; & $x $h $x exec "$env:D\data" final $in
+          $env:OPEN='1'
+          "--- attributes"; & $x $h $x exec "$env:D\data" final $in C:\Users
+          $cap='*S-1-15-3-1024-3368003566-2232006867-1565970844-113581449-1657878882-1617626805-2593814329-3613948982'
+          $up = "$env:D\data","$env:D","$env:USERPROFILE","C:\Users","C:\"
+          foreach ($r in 'RA,S,X','RA,S,RD') {
+            "--- $r"
+            foreach ($f in $up) { $acl = Get-Item $f; icacls $f /grant "${cap}:($r)" /q | Out-Null; "icacls $f $LASTEXITCODE" }
+            & $x $h $x exec "$env:D\data" final $in
+          }
+      - name: 2 unpacked outside first, as before the sandbox
         shell: pwsh
         continue-on-error: true
         timeout-minutes: 6
-        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data" probe\terminal.mjs
-      - name: 2 released plugin, folders open
+        env: { NOBOX: '1' }
+        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data"
+      - name: 3 released launcher inside
         shell: pwsh
         continue-on-error: true
         timeout-minutes: 6
         env: { OPEN: '1' }
-        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data" probe\terminal.mjs
-      - name: 2b ACLs after
-        shell: pwsh
-        run: icacls C:\ ; icacls C:\Users ; (Get-Acl C:\).Sddl
-      - name: 3 fixed launcher, folders open
+        run: target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data"
+      - name: 4 fixed launcher inside
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 6
         env: { OPEN: '1' }
         run: |
           $l = @(Get-ChildItem "$env:D\data\harness\runtime" -Recurse -Depth 1 -Filter launcher.mjs)[0].FullName
@@ -52,14 +65,14 @@ jobs:
           if ($n -eq $t) { throw 'not patched' }
           [IO.File]::WriteAllText($l, $n)
           target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$env:D\install\pom-plugin-harness-windows-x86_64.dll" harness "$env:D\data" probe\terminal.mjs
-      - name: 4 npm installs dsh inside
+      - name: 5 npm installs dsh inside
         shell: pwsh
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 6
         env: { OPEN: '1' }
         run: |
           $rt = @(Get-ChildItem "$env:D\data\harness\runtime" -Directory)[0].FullName
           mkdir "$env:D\node" | Out-Null; Copy-Item "$rt\*" "$env:D\node" -Recurse
           $h = Resolve-Path target\debug\pom-plugin-host.exe
-          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('piped child',r.status,String(r.stdout),r.error);"
-          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" "$env:D\node\npm\bin\npm-cli.js" install --prefix "$env:D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5"
+          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('sync piped child',r.status,String(r.stdout),r.error);c.execFile(process.execPath,['-v'],(e,o)=>console.log('async piped child',e,o));try{console.log(require('fs').realpathSync.native('.'))}catch(e){console.log('native realpath',e.message)}"
+          target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" "$env:D\node\npm\bin\npm-cli.js" install --prefix "$env:D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund

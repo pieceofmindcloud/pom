@@ -27,7 +27,7 @@ jobs:
           tar -xf p.tgz -C $D; Rename-Item "$D\python" py; Copy-Item probe\pipes.py "$D\py\"
           foreach ($n in 'admin','task','logon') {
             mkdir "$D\$n" -Force | Out-Null
-            Set-Content "$D\$n.cmd" "@set BOX=1`r`n@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\pipes.py > C:\pt\out\$n.txt 2>&1`r`n@echo finished >> C:\pt\out\$n.txt"
+            Set-Content "$D\$n.cmd" "@set BOX=1`r`n@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\pipes.py > C:\pt\out\$n.txt 2>&1`r`n@echo finished > C:\pt\out\$n.done"
           }
           icacls $D /grant "*S-1-5-32-545:(OI)(CI)F" /T /Q | Out-Null
           cmd /c "$D\admin.cmd"
@@ -36,9 +36,9 @@ jobs:
           Add-LocalGroupMember -SID S-1-5-32-545 -Member probeuser; Add-LocalGroupMember -SID S-1-5-32-559 -Member probeuser
           Register-ScheduledTask -TaskName pipeprobe -Action (New-ScheduledTaskAction -Execute cmd.exe -Argument '/c C:\pt\task.cmd') -User "$env:COMPUTERNAME\probeuser" -Password $plain | Out-Null
           Start-ScheduledTask pipeprobe
-          foreach ($i in 1..60) { if (Select-String -Path "$D\out\task.txt" -Pattern '^finished' -ErrorAction SilentlyContinue) { break }; Start-Sleep 2 }
+          foreach ($i in 1..60) { if (Test-Path "$D\out\task.done") { break }; Start-Sleep 2 }
           Get-ScheduledTaskInfo pipeprobe | Format-List LastTaskResult
           $c = New-Object pscredential("$env:COMPUTERNAME\probeuser", $pw)
           Start-Process cmd.exe -ArgumentList '/c','C:\pt\logon.cmd' -Credential $c -LoadUserProfile -WorkingDirectory C:\pt
-          foreach ($i in 1..60) { if (Select-String -Path "$D\out\logon.txt" -Pattern '^finished' -ErrorAction SilentlyContinue) { break }; Start-Sleep 2 }
+          foreach ($i in 1..60) { if (Test-Path "$D\out\logon.done") { break }; Start-Sleep 2 }
           foreach ($n in 'admin','task','logon') { "== $n"; Get-Content "$D\out\$n.txt" -ErrorAction Continue | ForEach-Object { "$n> $_" } }

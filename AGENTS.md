@@ -46,6 +46,8 @@ reference and recipes for the optional capabilities, gathered from the
 `pom-inference-engine` skill (`.claude/skills/pom-inference-engine/`): engine
 fork intake, an engine plugin overlay, the `engine.*` contract, feature
 levels, fork branch rules and the analysis of the llama.cpp and Strata forks.
+**Bringing upstream into the Strata fork** (merge, checks, plugin release) follows
+the `pom-strata-fork-sync` skill (`.claude/skills/pom-strata-fork-sync/`).
 
 **Guides for people** live in `docs/guides/` (concepts, one guide per screen
 with screenshots, deployment settings) and `docs/human/` (`HUMAN.md`, the

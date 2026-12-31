@@ -39,6 +39,7 @@ Then move `ENGINE_COMMIT` in the plugin's `engine.lock`, in its own commit.
 The tag keeps every pinned commit reachable. When the official branch moves,
 merge `upstream/<default>` into `pom` (never rewrite `pom`) and rebase each
 open feature branch on it (force-push only those).
+For Strata, the `pom-strata-fork-sync` skill is the whole procedure.
 
 ## Proposing upstream (only when the operator asks)
 

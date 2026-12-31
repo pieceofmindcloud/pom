@@ -1,4 +1,4 @@
-name: Restricted token prototype
+name: AppContainer with the fixed Node
 on:
   push:
     branches: [tmp/win-harness-probe]
@@ -8,19 +8,19 @@ jobs:
   package:
     strategy:
       fail-fast: false
-      matrix: { repo: [pom-plugin-harness, pom-plugin-deepseek-harness, pom-plugin-code-server] }
+      matrix: { repo: [pom-plugin-harness, pom-plugin-deepseek-harness] }
     runs-on: windows-2022
     timeout-minutes: 30
     steps:
       - uses: actions/cache@v4
         id: c
-        with: { path: out, key: 'dll-${{ matrix.repo }}-1' }
+        with: { path: out, key: 'dll-${{ matrix.repo }}-27a6' }
       - if: steps.c.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with: { repository: 'pieceofmindcloud/${{ matrix.repo }}', path: plugin }
       - if: steps.c.outputs.cache-hit != 'true'
         shell: bash
-        env: { GITHUB_TOKEN: '${{ github.token }}' }
+        env: { GITHUB_TOKEN: '${{ github.token }}', PI_NODE_VERSION: 27.0.0-alpha.0.6.0, DSH_NODE_VERSION: 27.0.0-alpha.0.6.0 }
         run: |
           command -v unzip >/dev/null || choco install unzip -y --no-progress
           cd plugin && ./scripts/package.sh --platform windows-x86_64 --version 0.0.1; cd ..
@@ -46,12 +46,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        box: [aap, users]
-        what: [inside, harness, deepseek_harness, code_server]
-    name: ${{ matrix.what }} ${{ matrix.box }}
+        what: [node24, node27, harness, deepseek_harness]
+    name: ${{ matrix.what }}
     runs-on: windows-2022
     timeout-minutes: 15
-    env: { BOX: '${{ matrix.box }}' }
+    env: { OPEN: '1' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -63,8 +62,12 @@ jobs:
           $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data","$D\host","$D\node" -Force | Out-Null
           Copy-Item got\host\* "$D\host"; $h="$D\host\pom-plugin-host.exe"; $x="$D\host\run_plugin.exe"
           npm install --no-save --prefix . ws 2>&1 | Out-Null
-          if ('${{ matrix.what }}' -eq 'inside') {
-            $n = Split-Path (Get-Command node).Source; Copy-Item "$n\*" "$D\node" -Recurse
+          if ('${{ matrix.what }}' -like 'node2*') {
+            $v = @{ node24='24.24.0'; node27='27.0.0-alpha.0.6.0' }['${{ matrix.what }}']
+            curl.exe -sSfLo n.zip "https://nodejs.org/dist/v$v/node-v$v-win-x64.zip"; tar -xf n.zip; Copy-Item "node-v$v-win-x64\*" "$D\node" -Recurse
+            foreach ($d in 'pty','ptylocal') { mkdir "$D\node\$d" | Out-Null; npm install --prefix "$D\node\$d" node-pty 2>&1 | Out-Null }
+            $f = "$D\node\ptylocal\node_modules\node-pty\lib\windowsPtyAgent.js"
+            (Get-Content $f -Raw) -replace '"conpty-"','"LOCAL\\conpty-"' | Set-Content $f; Select-String -Path $f -Pattern 'conpty-' | Out-String
             Copy-Item probe\inside.mjs "$D\node\"
             'k' > "$D\data\pom.json"; 'k' > D:\secret-root.txt; 'k' > C:\ProgramData\pom-secret.txt; mkdir "$env:USERPROFILE\.ssh-test" | Out-Null; 'k' > "$env:USERPROFILE\.ssh-test\id"
             $s = Start-Process ping -ArgumentList '-n','600','127.0.0.1' -PassThru -WindowStyle Hidden

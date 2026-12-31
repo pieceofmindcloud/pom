@@ -10,6 +10,11 @@ await t("powershell", () => run("powershell.exe", ["-NoProfile", "-Command", "1+
 await t("whoami", () => run("whoami.exe", ["/user"]));
 await t("named pipe", () => new Promise((r, j) => { const p = "\\\\.\\pipe\\pom-" + process.pid; const s = net.createServer((c) => c.end("x")).listen(p, () => net.connect(p, () => { s.close(); r("connected"); }).on("error", j)).on("error", j); }));
 await t("https", async () => (await fetch("https://registry.npmjs.org/ws/latest")).status); await t("random", () => crypto.randomBytes(4).toString("hex"));
+import { createRequire } from "node:module"; const req = createRequire(import.meta.url);
+const pty = (dir) => new Promise((r, j) => { const { spawn } = req(path.join(path.dirname(process.argv[1]), dir, "node_modules/node-pty")); let out = ""; const q = spawn("cmd.exe", ["/c", "echo hi-pty"], { cols: 80, rows: 24, useConptyDll: process.env.CONPTY_DLL === "1" }); q.onData((d) => { out += d; if (out.includes("hi-pty")) r("hi-pty"); }); q.onExit((e) => setTimeout(() => j(new Error("exit " + JSON.stringify(e) + JSON.stringify(out).slice(0, 80))), 500)); setTimeout(() => j(new Error("timeout " + JSON.stringify(out))), 12000); });
+process.on("uncaughtException", (e) => console.log("FAIL uncaught", e.message.slice(0, 200)));
+await t("node-pty as published", () => pty("pty")); await t("node-pty with LOCAL names", () => pty("ptylocal"));
+for (const n of ["\\\\.\\pipe\\pom-x" + process.pid, "\\\\.\\pipe\\LOCAL\\pom-x" + process.pid]) await t("listen " + n, () => new Promise((r, j) => { const s = net.createServer((c) => c.end("x")).listen(n, () => net.connect(n, () => { s.close(); r("connected"); }).on("error", j)).on("error", j); }));
 await t("loopback server", () => new Promise((r, j) => net.createServer().listen(0, "127.0.0.1", function () { this.close(); r("listening"); }).on("error", j)));
 await t("write own", () => fs.writeFileSync("own.txt", "x"));
 console.log("should be refused:");

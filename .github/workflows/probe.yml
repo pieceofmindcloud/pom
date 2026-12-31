@@ -1,58 +1,78 @@
-name: Plugins in an AppContainer
+name: Restricted token prototype
 on:
   push:
     branches: [tmp/win-harness-probe]
 permissions:
   contents: read
 jobs:
-  plugin:
+  package:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { repo: pom-plugin-harness, code: harness, check: terminal.mjs }
-          - { repo: pom-plugin-deepseek-harness, code: deepseek_harness, check: http.mjs }
-          - { repo: pom-plugin-code-server, code: code_server, check: http.mjs }
-    name: ${{ matrix.code }}
+      matrix: { repo: [pom-plugin-harness, pom-plugin-deepseek-harness, pom-plugin-code-server] }
     runs-on: windows-2022
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: c
+        with: { path: out, key: 'dll-${{ matrix.repo }}-1' }
+      - if: steps.c.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
         with: { repository: 'pieceofmindcloud/${{ matrix.repo }}', path: plugin }
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: '1.99.1' }
-      - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - shell: bash
-        run: command -v unzip >/dev/null || choco install unzip -y --no-progress
-      - shell: pwsh
-        run: cargo build --locked -p pom-plugin-host --bins --examples
-      - name: package
+      - if: steps.c.outputs.cache-hit != 'true'
         shell: bash
         env: { GITHUB_TOKEN: '${{ github.token }}' }
         run: |
-          mv plugin ../plugin && cd ../plugin
-          ./scripts/package.sh --platform windows-x86_64 --version 0.0.1
-      - name: clean install inside
+          command -v unzip >/dev/null || choco install unzip -y --no-progress
+          cd plugin && ./scripts/package.sh --platform windows-x86_64 --version 0.0.1; cd ..
+          mkdir out; cp "$(find plugin -name '*windows-x86_64.dll' | head -1)" out/plugin.dll
+      - uses: actions/upload-artifact@v4
+        with: { name: '${{ matrix.repo }}', path: out }
+  host:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: '1.99.1' }
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p pom-plugin-host --bins --examples
+      - shell: bash
+        run: mkdir host; cp target/debug/pom-plugin-host.exe target/debug/examples/run_plugin.exe host/
+      - uses: actions/upload-artifact@v4
+        with: { name: host, path: host }
+  try:
+    needs: [package, host]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        box: [aap, users]
+        what: [inside, harness, deepseek_harness, code_server]
+    name: ${{ matrix.what }} ${{ matrix.box }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env: { BOX: '${{ matrix.box }}' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: got }
+      - name: run it
         shell: pwsh
-        timeout-minutes: 8
-        env: { OPEN: '1' }
+        timeout-minutes: 7
         run: |
-          $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data" -Force | Out-Null
-          $dll = @(Get-ChildItem ..\plugin -Recurse -Filter "*windows-x86_64.dll")
-          Copy-Item $dll[0].FullName "$D\install\plugin.dll"
+          $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data","$D\host","$D\node" -Force | Out-Null
+          Copy-Item got\host\* "$D\host"; $h="$D\host\pom-plugin-host.exe"; $x="$D\host\run_plugin.exe"
           npm install --no-save --prefix . ws 2>&1 | Out-Null
-          target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$D\install\plugin.dll" ${{ matrix.code }} "$D\data" probe\${{ matrix.check }}
-      - name: npm install inside
-        if: ${{ !cancelled() && matrix.code == 'harness' }}
-        shell: pwsh
-        timeout-minutes: 5
-        env: { OPEN: '1' }
-        run: |
-          $D="$env:USERPROFILE\pomtest"
-          $rt = @(Get-ChildItem "$D\data\harness\runtime" -Directory)[0].FullName
-          mkdir "$D\node" | Out-Null; Copy-Item "$rt\*" "$D\node" -Recurse
-          $h = Resolve-Path target\debug\pom-plugin-host.exe
-          target\debug\examples\run_plugin.exe $h "$D\node\bin\node.exe" exec "$D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('sync piped child',r.status,String(r.stdout),r.error);c.execFile(process.execPath,['-v'],(e,o)=>console.log('async piped child',e,o));try{console.log(require('fs').realpathSync.native('.'))}catch(e){console.log('native realpath',e.message)}"
-          target\debug\examples\run_plugin.exe $h "$D\node\bin\node.exe" exec "$D\data" "$D\node\npm\bin\npm-cli.js" install --prefix "$D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund
+          if ('${{ matrix.what }}' -eq 'inside') {
+            $n = Split-Path (Get-Command node).Source; Copy-Item "$n\*" "$D\node" -Recurse
+            Copy-Item probe\inside.mjs "$D\node\"
+            'k' > "$D\data\pom.json"; 'k' > D:\secret-root.txt; 'k' > C:\ProgramData\pom-secret.txt; mkdir "$env:USERPROFILE\.ssh-test" | Out-Null; 'k' > "$env:USERPROFILE\.ssh-test\id"
+            $s = Start-Process ping -ArgumentList '-n','600','127.0.0.1' -PassThru -WindowStyle Hidden
+            & $x $h "$D\node\node.exe" exec "$D\data" "$D\node\inside.mjs" "$D\data" $s.Id
+            "npm:"; & $x $h "$D\node\node.exe" exec "$D\data" "$D\node\node_modules\npm\bin\npm-cli.js" install --prefix "$D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund
+          } else {
+            $r = @{ harness='pom-plugin-harness'; deepseek_harness='pom-plugin-deepseek-harness'; code_server='pom-plugin-code-server' }['${{ matrix.what }}']
+            $c = @{ harness='terminal.mjs'; deepseek_harness='http.mjs'; code_server='http.mjs' }['${{ matrix.what }}']
+            Copy-Item "got\$r\plugin.dll" "$D\install\"
+            & $x $h "$D\install\plugin.dll" ${{ matrix.what }} "$D\data" "probe\$c"
+          }

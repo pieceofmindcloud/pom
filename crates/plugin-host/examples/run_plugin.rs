@@ -31,8 +31,10 @@ fn main() {
     let name = enterprise_protocol::app_container_name(code, &home.to_string_lossy());
     let grants = data.join(format!("{code}.sandbox-grants.json"));
     let sid = pom_appcontainer::profile(&name, &name).unwrap();
+    if std::env::var_os("BOX").is_none() {
     pom_appcontainer::add_loopback_exemption(&sid).unwrap();
     pom_appcontainer::allow_inbound_loopback(&sid).unwrap();
+    }
     if std::env::var_os("OPEN").is_some() {
         for folder in pom_appcontainer::ancestors([home.as_path(), install.as_path()]) {
             println!("OPEN {} {:?}", folder.display(), pom_appcontainer::open_ancestor(&folder));
@@ -101,7 +103,7 @@ fn main() {
     for _ in 0..240 {
         let up = call("query", json!({"operation":"ui.upstream"}));
         let text = up.to_string();
-        if text != last { println!("UPSTREAM {text}"); last = text; }
+        let text = text.split_once(",\"ok\"").map(|x| x.1.to_owned()).unwrap_or(text); if text != last { println!("UPSTREAM {text}"); last = text; }
         let r = &up["result"];
         if r["port"].is_u64() {
             good = true;

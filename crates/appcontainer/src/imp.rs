@@ -137,6 +137,7 @@ impl Sid {
 
 /// The AppContainer profile `name`, created when it does not exist yet.
 pub fn profile(name: &str, display: &str) -> io::Result<Sid> {
+    if boxed().is_some() { return Sid::from_string(BOX_SID); }
     let wide_name = wide(name);
     let wide_display = wide(display);
     match unsafe {
@@ -155,6 +156,7 @@ pub fn profile(name: &str, display: &str) -> io::Result<Sid> {
 
 /// The SID of the AppContainer `name`, whether or not its profile exists.
 pub fn derive(name: &str) -> io::Result<Sid> {
+    if boxed().is_some() { return Sid::from_string(BOX_SID); }
     let wide_name = wide(name);
     let sid = unsafe { DeriveAppContainerSidFromAppContainerName(PCWSTR(wide_name.as_ptr())) }
         .map_err(|error| failed("DeriveAppContainerSidFromAppContainerName", error))?;
@@ -511,6 +513,7 @@ pub fn add_loopback_exemption(sid: &Sid) -> io::Result<()> {
 
 /// Whether this process runs inside an AppContainer.
 pub fn in_app_container() -> io::Result<bool> {
+    if std::env::var_os("POM_BOXED").is_some() { return Ok(true); }
     let mut token = HANDLE::default();
     unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }
         .map_err(|error| failed("OpenProcessToken", error))?;
@@ -614,6 +617,7 @@ pub fn spawn(
     args: &[OsString],
     cwd: Option<&Path>,
 ) -> io::Result<Process> {
+    if let Some(kind) = boxed() { return spawn_boxed(&kind, sid, program, args, cwd); }
     let capabilities = CAPABILITIES
         .iter()
         .map(|text| Sid::from_string(text))
@@ -698,5 +702,84 @@ pub fn spawn(
         let _ = CloseHandle(process.hThread);
     }
     drop(capabilities);
+    Ok(Process(process.hProcess))
+}
+
+const BOX_SID: &str = "S-1-5-21-1111111111-2222222222-3333333333-4444";
+fn boxed() -> Option<String> { std::env::var("BOX").ok().filter(|b| !b.is_empty()) }
+
+fn allow_object(handle: HANDLE, sid: &Sid, mask: u32) -> io::Result<()> {
+    use windows::Win32::Security::Authorization::{GetSecurityInfo, SetSecurityInfo, SE_WINDOW_OBJECT};
+    let mut dacl: *mut ACL = std::ptr::null_mut();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    check("GetSecurityInfo", unsafe { GetSecurityInfo(handle, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(&mut dacl), None, Some(&mut sd)) })?;
+    let _sd = Local(sd.0);
+    let entry = EXPLICIT_ACCESS_W { grfAccessPermissions: mask, grfAccessMode: GRANT_ACCESS, grfInheritance: NO_INHERITANCE, Trustee: trustee(sid) };
+    let mut new: *mut ACL = std::ptr::null_mut();
+    check("SetEntriesInAclW", unsafe { SetEntriesInAclW(Some(&[entry]), Some(dacl), &mut new) })?;
+    let _new = Local(new.cast());
+    check("SetSecurityInfo", unsafe { SetSecurityInfo(handle, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, None, None, Some(new), None) })
+}
+
+fn spawn_boxed(kind: &str, sid: &Sid, program: &Path, args: &[OsString], cwd: Option<&Path>) -> io::Result<Process> {
+    use windows::Win32::Security::{CreateRestrictedToken, SetTokenInformation, TokenDefaultDacl, DISABLE_MAX_PRIVILEGE, LUA_TOKEN, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE};
+    use windows::Win32::System::StationsAndDesktops::{CreateDesktopW, GetProcessWindowStation, DESKTOP_CONTROL_FLAGS};
+    use windows::Win32::System::Threading::CreateProcessAsUserW;
+    std::env::set_var("POM_BOXED", "1");
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &mut token) }.map_err(|e| failed("OpenProcessToken", e))?;
+    let mut names = vec!["S-1-1-0", "S-1-5-12"];
+    names.push(if kind == "aap" { "S-1-15-2-1" } else { "S-1-5-32-545" });
+    let sids = names.iter().map(|n| Sid::from_string(n)).collect::<io::Result<Vec<_>>>()?;
+    let mut only: Vec<SID_AND_ATTRIBUTES> = sids.iter().map(|s| SID_AND_ATTRIBUTES { Sid: s.as_psid(), Attributes: 0 }).collect();
+    only.push(SID_AND_ATTRIBUTES { Sid: sid.as_psid(), Attributes: 0 });
+    let mut inside = HANDLE::default();
+    unsafe { CreateRestrictedToken(token, DISABLE_MAX_PRIVILEGE | LUA_TOKEN, None, None, Some(&only), &mut inside) }.map_err(|e| failed("CreateRestrictedToken", e))?;
+    let mut size = 0u32;
+    let _ = unsafe { GetTokenInformation(inside, TokenDefaultDacl, None, 0, &mut size) };
+    let mut buffer = vec![0usize; (size as usize).div_ceil(8)];
+    unsafe { GetTokenInformation(inside, TokenDefaultDacl, Some(buffer.as_mut_ptr().cast()), size, &mut size) }.map_err(|e| failed("GetTokenInformation", e))?;
+    let old = unsafe { (*(buffer.as_ptr() as *const TOKEN_DEFAULT_DACL)).DefaultDacl };
+    let entry = EXPLICIT_ACCESS_W { grfAccessPermissions: 0x1000_0000, grfAccessMode: GRANT_ACCESS, grfInheritance: NO_INHERITANCE, Trustee: trustee(sid) };
+    let mut new: *mut ACL = std::ptr::null_mut();
+    check("SetEntriesInAclW", unsafe { SetEntriesInAclW(Some(&[entry]), Some(old), &mut new) })?;
+    let default = TOKEN_DEFAULT_DACL { DefaultDacl: new };
+    unsafe { SetTokenInformation(inside, TokenDefaultDacl, std::ptr::from_ref(&default).cast(), std::mem::size_of::<TOKEN_DEFAULT_DACL>() as u32) }.map_err(|e| failed("SetTokenInformation", e))?;
+
+    let station = unsafe { GetProcessWindowStation() }.map_err(|e| failed("GetProcessWindowStation", e))?;
+    if let Err(e) = allow_object(HANDLE(station.0), sid, 0x000F_037F) { eprintln!("box: window station: {e}"); }
+    let mut desktop_name = wide("pom-plugin-box");
+    match unsafe { CreateDesktopW(PCWSTR(desktop_name.as_ptr()), PCWSTR::null(), None, DESKTOP_CONTROL_FLAGS(0), 0x1000_0000, None) } {
+        Ok(desktop) => if let Err(e) = allow_object(HANDLE(desktop.0), sid, 0x000F_01FF) { eprintln!("box: desktop: {e}"); },
+        Err(e) => { eprintln!("box: CreateDesktopW: {e}"); desktop_name = wide(""); }
+    }
+
+    let standard = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE].map(std_handle);
+    let mut inherited: Vec<HANDLE> = Vec::new();
+    for handle in standard.iter().flatten() {
+        if !inherited.contains(handle) {
+            unsafe { SetHandleInformation(*handle, HANDLE_FLAG_INHERIT.0, HANDLE_FLAG_INHERIT) }.map_err(|e| failed("SetHandleInformation", e))?;
+            inherited.push(*handle);
+        }
+    }
+    let attributes = AttributeList::new(1)?;
+    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited.as_ptr(), inherited.len() * std::mem::size_of::<HANDLE>())?;
+    let mut startup = STARTUPINFOEXW::default();
+    startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = standard[0].unwrap_or_default();
+    startup.StartupInfo.hStdOutput = standard[1].unwrap_or_default();
+    startup.StartupInfo.hStdError = standard[2].unwrap_or_default();
+    startup.StartupInfo.lpDesktop = PWSTR(desktop_name.as_mut_ptr());
+    startup.lpAttributeList = attributes.list;
+    let mut line = Vec::new();
+    push_quoted(&mut line, &program.as_os_str().encode_wide().collect::<Vec<_>>());
+    for arg in args { push_quoted(&mut line, &arg.encode_wide().collect::<Vec<_>>()); }
+    line.push(0);
+    let program = wide(program);
+    let cwd = cwd.map(wide);
+    let mut process = PROCESS_INFORMATION::default();
+    unsafe { CreateProcessAsUserW(Some(inside), PCWSTR(program.as_ptr()), Some(PWSTR(line.as_mut_ptr())), None, None, true, EXTENDED_STARTUPINFO_PRESENT, None, cwd.as_ref().map_or(PCWSTR::null(), |c| PCWSTR(c.as_ptr())), &startup.StartupInfo, &mut process) }.map_err(|e| failed("CreateProcessAsUserW", e))?;
+    unsafe { let _ = CloseHandle(process.hThread); }
     Ok(Process(process.hProcess))
 }

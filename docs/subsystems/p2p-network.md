@@ -1876,7 +1876,10 @@ effort). The principal acts only when the signer is the node named in the
 body and a peer it currently admits. It forgets that node's admission record
 and, unless the network is in the open mode, generates a new connection key
 and pushes it in the admin-signed settings envelope to every admitted peer
-except the one that left (`rotate_connection_key`). The departed node drops
+except the one that left (`rotate_connection_key`). The push goes to all of
+them at once, over each announced address and last over the p2p tunnel
+(`fanout_network_settings`, `POST /api/internal/network/settings`), so a member
+behind NAT gets it too. The departed node drops
 the key it held along with the rest of that network's config, and coming
 back takes a new admission request. When the control channel is not there -
 the node does not see the principal as a peer, or the principal never
@@ -1902,7 +1905,14 @@ calls all go on, and the members do not drop one another. The key a departed
 node still holds stops working about a minute after the rotation. The
 transition is kept in memory (`auth::begin_key_transition`); a node that
 restarts in the middle of one simply uses the new key, which its peers
-already accept. A member that never got the push is the case below.
+already accept. Several rotations may be under way at once, one per network
+the machine is in.
+
+**A joined network's key lives in two places** on the member:
+`memberships.remote` in `pom.json`, which a restart reads, and the config of
+the running context (`registry::membership_config`). `adopt_membership_key`
+replaces both, for a push and for a claim. Only the key is taken from a joined
+network's push: the machine's database holds the own network's details. A member that never got the push is the case below.
 
 **The member list, and claiming a rotated key.** The principal's approved
 admission records are the network's member list: the node identities that
@@ -1914,8 +1924,9 @@ the peer table do not put it back. The list lives on the principal only, so
 there is nothing to distribute or to keep consistent.
 
 A member whose key stopped being accepted - it was offline during a rotation
-- gets back in by itself. `spawn_key_reclaimer` runs on every member: when
-the principal is not among its admitted peers, it sends `ClaimKey { identity
+- gets back in by itself. `spawn_key_reclaimer` runs on every member, for its
+own network and for each joined one: when that network's
+principal is not among its admitted peers, it sends `ClaimKey { identity
 }` to the principal's key over the lobby connection. The principal answers
 with the grant only to a node on the list whose signature over the transport
 verifies, and the member adopts the key without restarting. It works with

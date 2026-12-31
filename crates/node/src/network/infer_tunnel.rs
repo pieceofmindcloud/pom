@@ -152,6 +152,10 @@ pub fn gateway_path_is_allowed(path: &str) -> bool {
             // The relay passes a member fetches from an admin, the admission list a
             // secondary admin reads from the principal, the revocation
             // exchange and the roster-vouch exchange (`webui/membership.rs`).
+            // The principal's settings push, which carries a rotated
+            // connection key: a member reached only through the tunnel that
+            // does not get it drops out of the network a minute later.
+            | "/api/internal/network/settings"
             | "/api/internal/membership/relays"
             | "/api/internal/membership/roster"
             | "/api/internal/membership/decide"
@@ -948,6 +952,7 @@ mod tests {
             "/api/cluster/logs",
             "/api/cluster/network-chat",
             "/api/cluster/network-settings",
+            "/api/internal/network/settings",
             "/v1/relay-result",
             "/v1/remote-stream-result",
         ] {

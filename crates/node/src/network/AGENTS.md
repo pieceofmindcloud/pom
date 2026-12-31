@@ -120,7 +120,8 @@ dedicated or member, with iroh's hole punching), are in
   `AdmissionRecord` / `AdmissionView` / `AdmissionGrant`, `apply_admission_request` (pending is
   refreshed, approved is kept, rejected waits an hour) and `NetworkChat::{request_admission,
   admission_of, admissions, decide_admission}`. `LobbyRequest::ClaimKey` hands the current key to
-  a node on the member list (`NetworkChat::{record_member, member_departed}` keep it). The lobby
+  a node on the member list (`NetworkChat::{record_member, member_departed}` keep it), asked by
+  `webui::network::spawn_key_reclaimer` for the own network and each joined one. The lobby
   has no switch: it answers whenever discovery is not off. The joining rules and the lobby
   protocol are `docs/subsystems/p2p-network.md`, 6.1.
 - `network_chat.rs` - a conversation channel over the p2p endpoint, with its own

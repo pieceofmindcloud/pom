@@ -336,10 +336,12 @@ struct KeyTransition {
     effective_at: i64,
 }
 
-fn key_transition() -> &'static std::sync::Mutex<Option<KeyTransition>> {
-    static TRANSITION: std::sync::OnceLock<std::sync::Mutex<Option<KeyTransition>>> =
+/// The rotations under way, one per new key: the own network and each joined
+/// one rotate on their own, and one must not end another's grace.
+fn key_transitions() -> &'static std::sync::Mutex<Vec<KeyTransition>> {
+    static TRANSITIONS: std::sync::OnceLock<std::sync::Mutex<Vec<KeyTransition>>> =
         std::sync::OnceLock::new();
-    TRANSITION.get_or_init(Default::default)
+    TRANSITIONS.get_or_init(Default::default)
 }
 
 /// Starts replacing `old` by `new`, which the caller has already stored as
@@ -349,7 +351,11 @@ pub fn begin_key_transition(old: &str, new: &str, effective_at: i64) {
     if old.is_empty() || new.is_empty() || old == new {
         return;
     }
-    *key_transition().lock().expect("key transition lock") = Some(KeyTransition {
+    let now = chrono::Utc::now().timestamp();
+    let mut transitions = key_transitions().lock().expect("key transition lock");
+    transitions
+        .retain(|other| other.new != new && now < other.effective_at + KEY_TRANSITION_GRACE_SECS);
+    transitions.push(KeyTransition {
         old: old.to_string(),
         new: new.to_string(),
         effective_at,
@@ -357,16 +363,15 @@ pub fn begin_key_transition(old: &str, new: &str, effective_at: i64) {
 }
 
 fn transition_for(current: &str, now: i64) -> Option<KeyTransition> {
-    let mut slot = key_transition().lock().expect("key transition lock");
-    let transition = slot.as_ref()?;
-    if transition.new != current {
+    let mut transitions = key_transitions().lock().expect("key transition lock");
+    let index = transitions
+        .iter()
+        .position(|transition| transition.new == current)?;
+    if now >= transitions[index].effective_at + KEY_TRANSITION_GRACE_SECS {
+        transitions.remove(index);
         return None;
     }
-    if now >= transition.effective_at + KEY_TRANSITION_GRACE_SECS {
-        *slot = None;
-        return None;
-    }
-    Some(transition.clone())
+    Some(transitions[index].clone())
 }
 
 fn outbound_connection_key_at(config: &Config, now: i64) -> String {
@@ -2268,5 +2273,17 @@ mod tests {
             990
         ));
         assert!(!connection_key_accepted_at(&rotated, "", after));
+    }
+
+    /// A machine in two networks may see both rotate within the same minute.
+    #[test]
+    fn two_networks_rotate_their_keys_at_the_same_time() {
+        let _lock = transition_test_lock();
+        let now = chrono::Utc::now().timestamp();
+        begin_key_transition("own-old", "own-new", now + 30);
+        begin_key_transition("joined-old", "joined-new", now + 30);
+        assert!(key_accepted_at("own-new", "own-old", now));
+        assert!(key_accepted_at("joined-new", "joined-old", now));
+        assert!(!key_accepted_at("own-new", "joined-old", now));
     }
 }

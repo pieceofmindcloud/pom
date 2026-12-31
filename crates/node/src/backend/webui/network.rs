@@ -317,60 +317,50 @@ async fn fanout_network_settings(
     exclude: Option<&str>,
     key_effective_at: Option<i64>,
 ) -> usize {
-    let mut synced = 0;
-    for peer in state.all_peers().await {
-        if peer.node_id == state.network.node_id || Some(peer.node_id.as_str()) == exclude {
-            continue;
-        }
-        let Ok(client) = state.peer_http.for_peer(&peer.node_id) else {
-            warn!(peer = %peer.node_id, "could not create a client to sync the network details");
-            continue;
-        };
-        let mut updated = false;
-        for base in state.gateway_bases(&peer) {
-            let request = match state
-                .control_json_request(
-                    client
-                        .post(format!("{base}{NETWORK_SETTINGS_PATH}"))
-                        .timeout(crate::webui::PEER_TIMEOUT),
+    let envelope = NetworkSettingsEnvelope {
+        network: NetworkSettings {
+            demo_mode_active: crate::user_session::demo_mode_active_env(),
+            ..settings.clone()
+        },
+        connection_key: if !settings.open_admission() {
+            connection_key.to_string()
+        } else {
+            String::new()
+        },
+        key_effective_at,
+    };
+    let peers = state.all_peers().await;
+    // All at once: a rotated key has `KEY_TRANSITION_LEAD_SECS` to arrive, and
+    // one member that does not answer must not spend it for the others.
+    let sends = peers
+        .iter()
+        .filter(|peer| {
+            peer.node_id != state.network.node_id && Some(peer.node_id.as_str()) != exclude
+        })
+        .map(|peer| async {
+            // Each address and, last, the p2p tunnel: the only way to a member
+            // behind NAT.
+            let refused = match state
+                .control_post_json(
+                    peer,
                     NETWORK_SETTINGS_PATH,
-                    &NetworkSettingsEnvelope {
-                        network: NetworkSettings {
-                            demo_mode_active: crate::user_session::demo_mode_active_env(),
-                            ..settings.clone()
-                        },
-                        connection_key: if !settings.open_admission() {
-                            connection_key.to_string()
-                        } else {
-                            String::new()
-                        },
-                        key_effective_at,
-                    },
+                    &envelope,
+                    crate::webui::PEER_TIMEOUT,
                 )
                 .await
             {
-                Ok(request) => request,
-                Err(error) => {
-                    warn!(peer = %peer.node_id, "could not sign the network details: {error:#}");
-                    break;
-                }
+                Ok(response) if response.status().is_success() => return true,
+                Ok(response) => format!("answered {}", response.status()),
+                Err(error) => format!("{error:#}"),
             };
-            if request
-                .send()
-                .await
-                .is_ok_and(|response| response.status().is_success())
-            {
-                updated = true;
-                break;
-            }
-        }
-        if updated {
-            synced += 1;
-        } else {
-            warn!(peer = %peer.node_id, "peer did not confirm the updated network details");
-        }
-    }
-    synced
+            warn!(peer = %peer.node_id, "peer did not confirm the updated network details: {refused}");
+            false
+        });
+    futures::future::join_all(sends)
+        .await
+        .into_iter()
+        .filter(|confirmed| *confirmed)
+        .count()
 }
 
 pub(crate) const MEMBER_LEFT_PATH: &str = "/api/cluster/member-left";
@@ -555,61 +545,143 @@ pub(crate) fn spawn_member_list_keeper(state: GatewayState) {
 /// usual sign that this node's connection key is no longer the network's -
 /// asks the principal for the current key and adopts it. A member that was
 /// offline during a rotation gets back in by itself this way; one that was
-/// removed is answered without a grant and stays out.
+/// removed is answered without a grant and stays out. It looks after the own
+/// network and every joined one (`memberships.remote`).
 pub(crate) fn spawn_key_reclaimer(state: GatewayState) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
         loop {
             ticker.tick().await;
-            if state.network.is_detached() {
-                continue;
-            }
-            let primary = state.admin_trust.current_primary();
-            if primary.pubkey == state.authority_principal.pubkey {
-                continue;
-            }
-            if state
-                .network
-                .alive_peers()
-                .await
-                .iter()
-                .any(|peer| peer.node_id == primary.node_id)
+            if let Some(new_key) = claim_current_key(
+                &state.network,
+                &state.admin_trust,
+                &state.authority_principal,
+            )
+            .await
             {
-                continue;
-            }
-            let Some(key) = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&primary.pubkey)
-            else {
-                continue;
-            };
-            let Ok(client) = crate::network_lobby::client().await else {
-                continue;
-            };
-            let request = crate::network_lobby::LobbyRequest::ClaimKey {
-                identity: client.proof(),
-            };
-            let granted = match client.request(&key, request).await {
-                Ok(response) => response.admission.and_then(|view| view.grant),
-                Err(error) => {
-                    tracing::debug!("network key: the principal did not answer: {error:#}");
-                    continue;
+                let mut config = state.auth.write().await;
+                if config.connection_key != new_key {
+                    config.connection_key = new_key;
+                    match config.save() {
+                        Ok(()) => info!("network connection key renewed from the principal"),
+                        Err(error) => warn!("could not save the new connection key: {error:#}"),
+                    }
                 }
-            };
-            let Some(grant) = granted else {
-                tracing::debug!("network key: this machine is not in the member list");
-                continue;
-            };
-            let new_key = grant.connection_key.trim();
-            let mut config = state.auth.write().await;
-            if new_key.is_empty() || config.connection_key == new_key {
-                continue;
             }
-            config.connection_key = new_key.to_string();
-            match config.save() {
-                Ok(()) => info!("network connection key renewed from the principal"),
-                Err(error) => warn!("could not save the new connection key: {error:#}"),
+            let Some(registry) = crate::registry::get() else {
+                continue;
+            };
+            for id in registry.remote_ids() {
+                let Some(context) = registry.get(&id) else {
+                    continue;
+                };
+                let Some((member, trust)) = context.admission_parts() else {
+                    continue;
+                };
+                let Some(new_key) =
+                    claim_current_key(&context, &trust, &state.authority_principal).await
+                else {
+                    continue;
+                };
+                match adopt_membership_key(&state.auth, &member, &id, &new_key, None).await {
+                    Ok(true) => {
+                        info!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), "connection key of a joined network renewed from its principal")
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        warn!(target: crate::cluster_logs::MEMBERSHIP_TARGET, network = %id.short(), "could not renew the connection key of a joined network: {error}")
+                    }
+                }
             }
         }
     });
+}
+
+/// The key the principal of `network` hands this node, asked only while that
+/// principal is out of sight. `None` when there is nothing to ask, it did not
+/// answer, or this machine is not on its member list.
+async fn claim_current_key(
+    network: &crate::network::Network,
+    trust: &crate::admin_trust::AdminTrust,
+    own: &crate::admin_trust::AuthorityPrincipal,
+) -> Option<String> {
+    let primary = trust.current_primary();
+    if network.is_detached()
+        || primary.pubkey == own.pubkey
+        || network
+            .alive_peers()
+            .await
+            .iter()
+            .any(|peer| peer.node_id == primary.node_id)
+    {
+        return None;
+    }
+    let key = crate::pkarr_node::PkarrNode::public_key_uri_from_hex(&primary.pubkey)?;
+    let client = crate::network_lobby::client().await.ok()?;
+    let request = crate::network_lobby::LobbyRequest::ClaimKey {
+        identity: client.proof(),
+    };
+    // Bounded: one principal that hangs must not hold back the other networks.
+    let answer = tokio::time::timeout(Duration::from_secs(20), client.request(&key, request)).await;
+    let granted = match answer {
+        Ok(Ok(response)) => response.admission.and_then(|view| view.grant),
+        Ok(Err(error)) => {
+            tracing::debug!("network key: the principal did not answer: {error:#}");
+            return None;
+        }
+        Err(_) => {
+            tracing::debug!("network key: the principal did not answer in time");
+            return None;
+        }
+    };
+    let Some(grant) = granted else {
+        tracing::debug!("network key: this machine is not in the member list");
+        return None;
+    };
+    let new_key = grant.connection_key.trim();
+    (!new_key.is_empty()).then(|| new_key.to_string())
+}
+
+/// Replaces the connection key of the joined network `id`: in `pom.json`
+/// (`memberships.remote`, the own config), so a restart keeps it, and in the
+/// config its running context admits with. Returns whether it changed.
+async fn adopt_membership_key(
+    own: &crate::auth::AuthState,
+    member: &crate::auth::AuthState,
+    id: &crate::memberships::NetworkId,
+    incoming: &str,
+    effective_at: Option<i64>,
+) -> Result<bool, String> {
+    let incoming = incoming.trim();
+    if incoming.is_empty() {
+        return Ok(false);
+    }
+    // One lock at a time: nothing here waits for the other config while
+    // holding the first.
+    let previous = {
+        let mut config = own.write().await;
+        let mut updated = config.clone();
+        let membership = updated
+            .memberships
+            .get_mut(id)
+            .ok_or("this machine is not a member of that network")?;
+        let previous = std::mem::replace(&mut membership.connection_key, incoming.to_string());
+        if previous != incoming {
+            updated
+                .save()
+                .map_err(|error| format!("save the new connection key: {error:#}"))?;
+            // Before the new key is in use, so nothing in flight is refused.
+            if let Some(effective_at) = effective_at {
+                crate::auth::begin_key_transition(&previous, incoming, effective_at);
+            }
+            *config = updated;
+        }
+        previous
+    };
+    let mut config = member.write().await;
+    let stale = config.connection_key != incoming;
+    config.connection_key = incoming.to_string();
+    Ok(stale || previous != incoming)
 }
 
 pub(crate) async fn internal_network_settings(
@@ -627,6 +699,36 @@ pub(crate) async fn internal_network_settings(
             "admin_authority_required",
             "the network change must be signed by an administrative authority",
         );
+    }
+    // The principal of a joined network: only its key is taken. The rest of
+    // the document would land in this machine's database, which holds the own
+    // network's details.
+    let joined = state.auth.read().await.serving_network.clone();
+    if let Some(id) = joined {
+        let own = crate::registry::get()
+            .and_then(|registry| registry.own().admission_parts())
+            .map(|(auth, _)| auth);
+        let adopted = match own {
+            Some(own) => {
+                adopt_membership_key(
+                    &own,
+                    &state.auth,
+                    &id,
+                    &envelope.connection_key,
+                    envelope.key_effective_at,
+                )
+                .await
+            }
+            None => Err("this machine's own network is not up yet".to_string()),
+        };
+        return match adopted {
+            Ok(_) => Json(json!({ "saved": true })).into_response(),
+            Err(error) => network_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "membership_key_not_saved",
+                &error,
+            ),
+        };
     }
     match apply_network_settings_with_key(
         &state,
@@ -1060,6 +1162,106 @@ mod tests {
         assert_eq!(stranger.status(), StatusCode::FORBIDDEN);
         // Neither attempt cost the network its key.
         assert_eq!(state.auth.read().await.connection_key, key_before);
+    }
+
+    /// The new key of a joined network reaches both places that hold it, and
+    /// the own network's key and details stay as they were.
+    #[tokio::test]
+    async fn a_joined_networks_new_key_is_saved_and_used() {
+        let state = state_with("member", vec![]).await;
+        let id = crate::memberships::NetworkId::new("joined");
+        let membership: crate::memberships::RemoteMembership = serde_json::from_value(json!({
+            "network_id": "joined", "display_name": "Joined", "role": "worker",
+            "connection_key": "joined-key-1",
+        }))
+        .unwrap();
+        let member = {
+            let mut own = state.auth.write().await;
+            own.connection_key = "own-key".into();
+            own.memberships.remote.push(membership.clone());
+            Arc::new(tokio::sync::RwLock::new(
+                crate::registry::membership_config(&own, &membership),
+            ))
+        };
+        let soon = chrono::Utc::now().timestamp() + 30;
+        let adopt = |key: &'static str, at| {
+            let (own, member, id) = (state.auth.clone(), member.clone(), id.clone());
+            async move { adopt_membership_key(&own, &member, &id, key, at).await }
+        };
+
+        assert_eq!(adopt("joined-key-2", Some(soon)).await, Ok(true));
+        {
+            let own = state.auth.read().await;
+            assert_eq!(own.connection_key, "own-key");
+            assert_eq!(
+                own.memberships.get(&id).unwrap().connection_key,
+                "joined-key-2"
+            );
+            let saved = std::fs::read_to_string(own.saved_at.as_ref().unwrap()).unwrap();
+            assert!(saved.contains("joined-key-2") && !saved.contains("joined-key-1"));
+        }
+        // Both keys hold while the rotation lasts, and the old one is sent.
+        let config = member.read().await.clone();
+        assert_eq!(config.connection_key, "joined-key-2");
+        assert!(crate::auth::connection_key_accepted(
+            &config,
+            "joined-key-1"
+        ));
+        assert_eq!(
+            crate::auth::outbound_connection_key(&config),
+            "joined-key-1"
+        );
+
+        // The same key again, and an open network's empty one, change nothing.
+        assert_eq!(adopt("joined-key-2", None).await, Ok(false));
+        assert_eq!(adopt(" ", None).await, Ok(false));
+        assert_eq!(member.read().await.connection_key, "joined-key-2");
+        // A network this machine left is not brought back.
+        state.auth.write().await.memberships.remove(&id);
+        assert!(adopt("joined-key-3", None).await.is_err());
+        assert_eq!(member.read().await.connection_key, "joined-key-2");
+    }
+
+    /// A joined network's principal pushes its settings to this machine: they
+    /// must not replace the own network's details, kept in the one database.
+    #[tokio::test]
+    async fn a_joined_networks_settings_never_replace_the_own_ones() {
+        let state = state_with("member", vec![]).await;
+        let own = NetworkSettings {
+            public_name: "Own network".into(),
+            ..NetworkSettings::default()
+        };
+        state.database.save_network_settings(&own).unwrap();
+        state.auth.write().await.serving_network =
+            Some(crate::memberships::NetworkId::new("joined"));
+        let response = internal_network_settings(
+            InternalNodeAuth {
+                principal: Some(state.authority_principal.clone()),
+            },
+            State(state.clone()),
+            Json(NetworkSettingsEnvelope {
+                network: NetworkSettings {
+                    public_name: "Joined network".into(),
+                    ..NetworkSettings::default()
+                },
+                connection_key: "joined-key-2".into(),
+                key_effective_at: None,
+            }),
+        )
+        .await;
+        // No registry in a unit test, so the key has nowhere to be saved: the
+        // principal hears that instead of a confirmation.
+        let body = body_of(response).await;
+        assert_eq!(body["reason"], "membership_key_not_saved", "{body}");
+        assert_eq!(
+            state
+                .database
+                .network_settings()
+                .unwrap()
+                .unwrap()
+                .public_name,
+            "Own network"
+        );
     }
 
     #[tokio::test]

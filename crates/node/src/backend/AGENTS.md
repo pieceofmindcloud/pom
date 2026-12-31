@@ -1336,8 +1336,10 @@ kill-switch before rendering the template) is `docs/subsystems/web-ui.md` and
 - A remote membership's `NetworkSettings` are the snapshot taken at
   admission (`registry::membership_config`) and are never re-synced from that
   network's principal; only a demonstration's `demo_mode_active` is polled
-  (`webui::network::spawn_demo_membership_authorizer`). The own
-  `apply_network_settings` cannot serve a membership: it saves the config.
+  (`webui::network::spawn_demo_membership_authorizer`) and only the connection
+  key is taken from a push or a claim (`webui::network::adopt_membership_key`).
+  The own `apply_network_settings` cannot serve a membership: it saves the
+  config and the own network's details.
 
 ## Defects noted
 

@@ -32,8 +32,8 @@ fn main() {
     let grants = data.join(format!("{code}.sandbox-grants.json"));
     let sid = pom_appcontainer::profile(&name, &name).unwrap();
     if std::env::var_os("BOX").is_none() {
-    pom_appcontainer::add_loopback_exemption(&sid).unwrap();
-    pom_appcontainer::allow_inbound_loopback(&sid).unwrap();
+    // Not an administrator: these two may be refused, and pipes do not need them.
+    println!("LOOPBACK {:?} {:?}", pom_appcontainer::add_loopback_exemption(&sid), pom_appcontainer::allow_inbound_loopback(&sid));
     }
     if std::env::var_os("OPEN").is_some() {
         for folder in pom_appcontainer::ancestors([home.as_path(), install.as_path()]) {

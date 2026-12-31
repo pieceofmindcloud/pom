@@ -2,7 +2,8 @@ import cp from "node:child_process"; import fs from "node:fs"; import net from "
 const [outside, server] = process.argv.slice(2);
 const t = async (n, f) => { try { console.log("ok  ", n, String((await f()) ?? "").trim().slice(0, 160)); } catch (e) { console.log("FAIL", n, e.code ?? "", e.message.slice(0, 160)); } };
 const run = (f, a, o) => new Promise((r, j) => { const c = cp.execFile(f, a, { timeout: 15000, ...o }, (e, so, se) => e ? j(new Error(`${e.message} ${se}`)) : r(so)); c.stdin?.end(); });
-console.log("should work:");
+console.log("should work:", process.version, process.execPath);
+for (const o of ["ignore", "inherit", "pipe", "overlapped", ["ignore", "ignore", "pipe"], ["pipe", "ignore", "ignore"], ["ignore", "pipe", "inherit"]]) for (const h of [false, true]) await t("stdio " + JSON.stringify(o) + " hide=" + h, () => new Promise((r, j) => { const c = cp.spawn(process.execPath, ["-e", "process.exit(7)"], { stdio: o, windowsHide: h }); c.on("error", j); c.on("exit", (e) => r("exit " + e)); setTimeout(() => { c.kill(); j(new Error("timeout")); }, 8000).unref(); }));
 await t("realpath", () => fs.realpathSync(".")); await t("realpath native", () => fs.realpathSync.native("."));
 await t("sync child", () => { const r = cp.spawnSync(process.execPath, ["-v"], { timeout: 15000 }); if (r.error) throw r.error; return r.stdout; });
 await t("async child", () => run(process.execPath, ["-v"])); await t("cmd", () => run("cmd.exe", ["/c", "echo hi"]));

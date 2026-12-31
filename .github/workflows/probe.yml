@@ -5,28 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  package:
-    strategy:
-      fail-fast: false
-      matrix: { repo: [pom-plugin-harness, pom-plugin-deepseek-harness] }
-    runs-on: windows-2022
-    timeout-minutes: 30
-    steps:
-      - uses: actions/cache@v4
-        id: c
-        with: { path: out, key: 'dll-${{ matrix.repo }}-27a6' }
-      - if: steps.c.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
-        with: { repository: 'pieceofmindcloud/${{ matrix.repo }}', path: plugin }
-      - if: steps.c.outputs.cache-hit != 'true'
-        shell: bash
-        env: { GITHUB_TOKEN: '${{ github.token }}', PI_NODE_VERSION: 27.0.0-alpha.0.6.0, DSH_NODE_VERSION: 27.0.0-alpha.0.6.0 }
-        run: |
-          command -v unzip >/dev/null || choco install unzip -y --no-progress
-          cd plugin && ./scripts/package.sh --platform windows-x86_64 --version 0.0.1; cd ..
-          mkdir out; cp "$(find plugin -name '*windows-x86_64.dll' | head -1)" out/plugin.dll
-      - uses: actions/upload-artifact@v4
-        with: { name: '${{ matrix.repo }}', path: out }
   host:
     runs-on: windows-2022
     timeout-minutes: 20
@@ -41,12 +19,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: host, path: host }
   try:
-    needs: [package, host]
+    needs: [host]
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        what: [node24, node27, harness, deepseek_harness]
+        what: [node24, node27]
     name: ${{ matrix.what }}
     runs-on: windows-2022
     timeout-minutes: 15
@@ -65,7 +43,7 @@ jobs:
           if ('${{ matrix.what }}' -like 'node2*') {
             $v = @{ node24='24.24.0'; node27='27.0.0-alpha.0.6.0' }['${{ matrix.what }}']
             curl.exe -sSfLo n.zip "https://nodejs.org/dist/v$v/node-v$v-win-x64.zip"; tar -xf n.zip; Copy-Item "node-v$v-win-x64\*" "$D\node" -Recurse
-            foreach ($d in 'pty','ptylocal') { mkdir "$D\node\$d" | Out-Null; npm install --prefix "$D\node\$d" node-pty 2>&1 | Out-Null }
+            foreach ($k in 'pty','ptylocal') { mkdir "$D\node\$k" | Out-Null; npm install --prefix "$D\node\$k" node-pty 2>&1 | Out-Null }
             $f = "$D\node\ptylocal\node_modules\node-pty\lib\windowsPtyAgent.js"
             (Get-Content $f -Raw) -replace '"conpty-"','"LOCAL\\conpty-"' | Set-Content $f; Select-String -Path $f -Pattern 'conpty-' | Out-String
             Copy-Item probe\inside.mjs "$D\node\"

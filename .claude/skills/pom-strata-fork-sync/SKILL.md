@@ -131,9 +131,13 @@ the runtime goes without it.
 Commit the merge. Then keep the old head and push, without force:
 
 ```bash
-git push pom pom/pom:refs/heads/backup/pom-pre-upstream-<date>
-git push pom HEAD:refs/heads/pom && git push origin HEAD:refs/heads/pom
+old=$(git rev-parse pom/pom)   # before any push: pushing pom moves pom/pom
+git push pom "$old:refs/heads/backup/pom-pre-upstream-<date>"
+git push pom HEAD:refs/heads/pom
+git ls-remote pom 'refs/heads/backup/*' refs/heads/pom   # the backup must show $old
 ```
+
+`origin` (pereirajair/Strata) redirects to the same repository: push once.
 
 ## 5. The plugin
 

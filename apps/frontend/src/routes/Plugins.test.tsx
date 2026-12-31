@@ -300,7 +300,7 @@ describe("Plugins", () => {
     expect(screen.queryByText("PM-invalid")).toBeNull();
   });
 
-  it("shows an installation failure without presenting the plugin as ready", () => {
+  it("shows an installation failure without presenting the plugin as ready", async () => {
     mocks.catalog.data = { plugins: [publicPlugin("logs", { display_name: "Enterprise" })] };
     mocks.plugins.data = [pluginStatus("logs", {
       state: "active",
@@ -316,6 +316,8 @@ describe("Plugins", () => {
     );
     expect(within(card as HTMLElement).queryByRole("button", { name: "Desativar" })).toBeNull();
     expect(screen.getByLabelText("Chave de licença")).toBeTruthy();
+    fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Tentar de novo" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/plugins/logs/retry"));
   });
 
   it("lists several public plugins and shows the available metadata", () => {

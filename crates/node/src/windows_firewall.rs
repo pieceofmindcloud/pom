@@ -17,6 +17,11 @@ use std::{
     sync::Arc,
 };
 
+/// What the operator reads when Windows did not get its administrator prompt
+/// accepted. Windows reports a prompt that nobody answered as cancelled too.
+#[cfg(windows)]
+pub(crate) const ELEVATION_DECLINED: &str = "Windows asked for administrator permission and it was not given: the request was declined, or it expired without an answer. Try again and choose Yes; if no window opens, look for a flashing shield on the taskbar.";
+
 #[derive(Debug, Copy, Clone, Serialize, Deserialize, Eq, PartialEq)]
 pub enum SetupDecision {
     Granted,
@@ -315,7 +320,7 @@ mod platform {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
     use windows::core::{BSTR, GUID, PCWSTR};
-    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED};
     use windows::Win32::NetworkManagement::WindowsFirewall::{
         INetFwPolicy2, INetFwRule, NET_FW_ACTION_ALLOW, NET_FW_IP_PROTOCOL_TCP,
         NET_FW_IP_PROTOCOL_UDP, NET_FW_PROFILE2_ALL, NET_FW_RULE_DIR_IN,
@@ -415,12 +420,12 @@ mod platform {
     }
 
     pub(super) fn launch_elevated_helper(port: u16) -> Result<()> {
-        launch_elevated(&format!("--windows-firewall-helper {port}"))
+        launch_elevated(format!("--windows-firewall-helper {port}"))
     }
 
     /// Runs this executable again with `parameters`, elevated through UAC,
     /// and waits for it: `Ok` only when the user accepted and it exited 0.
-    pub(crate) fn launch_elevated(parameters: &str) -> Result<()> {
+    pub(crate) fn launch_elevated(parameters: impl AsRef<std::ffi::OsStr>) -> Result<()> {
         let executable = std::env::current_exe()?;
         let executable = wide(executable.as_os_str());
         let verb = wide("runas");
@@ -434,8 +439,13 @@ mod platform {
             nShow: 0,
             ..Default::default()
         };
-        unsafe { ShellExecuteExW(&mut info) }
-            .map_err(|error| anyhow!("request UAC elevation: {error}"))?;
+        unsafe { ShellExecuteExW(&mut info) }.map_err(|error| {
+            if error.code() == ERROR_CANCELLED.to_hresult() {
+                anyhow!(ELEVATION_DECLINED)
+            } else {
+                anyhow!("request UAC elevation: {error}")
+            }
+        })?;
         let process = info.hProcess;
         if process.is_invalid() {
             return Err(anyhow!("Windows did not return the elevated process"));

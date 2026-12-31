@@ -527,7 +527,8 @@ the operator through UAC to exempt its AppContainer from the loopback block
 and to add POM's inbound loopback permit (the exemption alone lets the plugin
 reach the node, not the node reach the plugin's servers), which keeps the
 network as open as on the other systems; declined, the plugin
-does not start (`sandbox_unavailable:`) and is asked again after 10 minutes. An install or update (GitHub,
+does not start (`sandbox_unavailable:`) and is asked again after 10 minutes, or at once when the operator
+installs, activates, updates or presses "Try again" on the card (`POST /api/ui/plugins/:code/retry`). An install or update (GitHub,
 licensed or development rebuild) starts the new host with the new release's
 own declaration (`start_host_in`), before its install state is stored; a
 restart reads it back from that stored state. Landlock and seccomp on Linux, a

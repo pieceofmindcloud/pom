@@ -387,6 +387,11 @@ struct Args {
     #[arg(long, hide = true)]
     plugin_loopback_helper: Option<String>,
 
+    /// A folder above the plugins' own for the same elevated child to open.
+    #[cfg(windows)]
+    #[arg(long, hide = true)]
+    plugin_path: Vec<std::path::PathBuf>,
+
     #[command(subcommand)]
     command: Option<Command>,
 
@@ -657,7 +662,7 @@ fn run_main() -> Result<()> {
     }
     #[cfg(windows)]
     if let Some(name) = args.plugin_loopback_helper.as_deref() {
-        return plugin_sandbox_windows::run_loopback_helper(name);
+        return plugin_sandbox_windows::run_loopback_helper(name, &args.plugin_path);
     }
     if let Some(command) = args.command.as_ref() {
         return run_command(command);

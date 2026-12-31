@@ -5,27 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  names:
-    runs-on: windows-2022
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
-        with: { toolchain: '1.99.1' }
-      - uses: Swatinem/rust-cache@v2
-      - shell: pwsh
-        run: cargo build --locked -p pom-plugin-host --bins --examples
-      - name: path names by right
-        shell: pwsh
-        timeout-minutes: 4
-        run: |
-          $D="$env:USERPROFILE\pomtest"; mkdir "$D\data\exec","$D\tools" -Force | Out-Null
-          Copy-Item target\debug\examples\run_plugin.exe "$D\tools\"
-          $h = Resolve-Path target\debug\pom-plugin-host.exe; $x = "$D\tools\run_plugin.exe"; $in = "$D\data\exec"
-          "--- nothing"; & $x $h $x exec "$D\data" final $in
-          $env:OPEN='1'
-          foreach ($m in '100080','1000a0','1200a0','1200a1','1200a9') { "--- $m"; $env:MASK=$m; & $x $h $x exec "$D\data" final $in }
-          exit 0
   plugin:
     strategy:
       fail-fast: false
@@ -51,21 +30,22 @@ jobs:
         run: cargo build --locked -p pom-plugin-host --bins --examples
       - name: package
         shell: bash
-        working-directory: plugin
         env: { GITHUB_TOKEN: '${{ github.token }}' }
-        run: ./scripts/package.sh --platform windows-x86_64 --version 0.0.1
+        run: |
+          mv plugin ../plugin && cd ../plugin
+          ./scripts/package.sh --platform windows-x86_64 --version 0.0.1
       - name: clean install inside
         shell: pwsh
         timeout-minutes: 8
         env: { OPEN: '1' }
         run: |
           $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data" -Force | Out-Null
-          $dll = @(Get-ChildItem plugin -Recurse -Filter "*windows-x86_64.dll")
+          $dll = @(Get-ChildItem ..\plugin -Recurse -Filter "*windows-x86_64.dll")
           Copy-Item $dll[0].FullName "$D\install\plugin.dll"
           npm install --no-save --prefix . ws 2>&1 | Out-Null
           target\debug\examples\run_plugin.exe (Resolve-Path target\debug\pom-plugin-host.exe) "$D\install\plugin.dll" ${{ matrix.code }} "$D\data" probe\${{ matrix.check }}
       - name: npm install inside
-        if: always() && matrix.code == 'harness'
+        if: ${{ !cancelled() && matrix.code == 'harness' }}
         shell: pwsh
         timeout-minutes: 5
         env: { OPEN: '1' }

@@ -19,12 +19,20 @@ jobs:
       - run: cargo build --locked -p pom-plugin-host --bins --examples
       - name: run it
         shell: pwsh
-        timeout-minutes: 4
-        env: { OPEN: '1' }
+        timeout-minutes: 6
         run: |
-          $D="$env:USERPROFILE\pomtest"; mkdir "$D\data","$D\host","$D\py" -Force | Out-Null
+          $D="C:\pt"; mkdir "$D\host","$D\py","$D\std","$D\basic","$D\out" -Force | Out-Null
           Copy-Item target\debug\pom-plugin-host.exe,target\debug\examples\run_plugin.exe "$D\host"
           curl.exe -sSfLo p.zip https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip; tar -xf p.zip -C "$D\py"
           Copy-Item probe\pipes.py "$D\py\"
-          "== outside"; & "$D\py\python.exe" "$D\py\pipes.py" outside
-          "== inside"; & "$D\host\run_plugin.exe" "$D\host\pom-plugin-host.exe" "$D\py\python.exe" exec "$D\data" "$D\py\pipes.py"
+          icacls $D /grant "*S-1-5-32-545:(OI)(CI)F" /T /Q | Out-Null
+          foreach ($n in 'std','basic') {
+            Set-Content "$D\$n.cmd" "@set BOX=1`r`n@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\pipes.py > C:\pt\out\$n.txt 2>&1`r`n@echo finished >> C:\pt\out\$n.txt"
+          }
+          $pw = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid()) -AsPlainText -Force
+          New-LocalUser probeuser -Password $pw | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member probeuser
+          $c = New-Object pscredential("$env:COMPUTERNAME\probeuser", $pw)
+          Start-Process cmd.exe -ArgumentList '/c','C:\pt\std.cmd' -Credential $c -LoadUserProfile -WorkingDirectory C:\pt
+          runas /trustlevel:0x20000 "cmd /c C:\pt\basic.cmd"
+          foreach ($i in 1..100) { if (@(Select-String -Path C:\pt\out\*.txt -Pattern '^finished' -ErrorAction SilentlyContinue).Count -ge 2) { break }; Start-Sleep 2 }
+          foreach ($n in 'std','basic') { "== $n"; Get-Content "$D\out\$n.txt" -ErrorAction Continue | ForEach-Object { "$n> $_" } }

@@ -11,6 +11,7 @@ a.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
 a.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD, ctypes.POINTER(w.DWORD)]
 a.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [w.LPCWSTR, w.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
 a.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [ctypes.c_void_p, w.DWORD, w.DWORD, ctypes.POINTER(w.LPWSTR), ctypes.c_void_p]
+a.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(w.LPWSTR)]
 a.SetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, w.BOOL, ctypes.c_void_p, w.BOOL]
 BAD = w.HANDLE(-1).value; tag = sys.argv[1] if len(sys.argv) > 1 else "top"
 def show(name, fn):
@@ -49,5 +50,22 @@ show("run inherit", lambda: run().returncode)
 show("run PIPE", lambda: run(stdout=subprocess.PIPE).stdout)
 show("run stdin PIPE only", lambda: run(input=b"x", stdout=None).returncode)
 show("run DEVNULL", lambda: run(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode)
+def sid_of(cls):
+    t = w.HANDLE(); need(a.OpenProcessToken(k.GetCurrentProcess(), 8, ctypes.byref(t)))
+    b = ctypes.create_string_buffer(512); n = w.DWORD(); need(a.GetTokenInformation(t, cls, b, 512, ctypes.byref(n)))
+    s = w.LPWSTR(); need(a.ConvertSidToStringSidW(ctypes.c_void_p.from_buffer(b), ctypes.byref(s))); return s.value
+def fix():
+    a.GetSecurityDescriptorDacl.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    a.SetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, ctypes.c_void_p, w.DWORD]
+    text = f"D:(A;;GA;;;SY)(A;;GA;;;{sid_of(1)})(A;;GA;;;{sid_of(31)})"
+    sd = ctypes.c_void_p(); need(a.ConvertStringSecurityDescriptorToSecurityDescriptorW(text, 1, ctypes.byref(sd), None))
+    present, defaulted, acl = w.BOOL(), w.BOOL(), ctypes.c_void_p()
+    need(a.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(acl), ctypes.byref(defaulted)))
+    t = w.HANDLE(); need(a.OpenProcessToken(k.GetCurrentProcess(), 0x80 | 8, ctypes.byref(t)))
+    need(a.SetTokenInformation(t, 6, ctypes.byref(acl), 8)); return dacl()
 if tag == "top":
+    print(subprocess.run(["whoami", "/groups", "/fo", "csv", "/nh"], timeout=20).returncode, flush=True)
     show("child process", lambda: subprocess.run([sys.executable, __file__, "child"], timeout=60).returncode)
+    show("FIX default DACL", fix)
+    show("after fix CreatePipe", pipe); show("after fix run PIPE", lambda: run(stdout=subprocess.PIPE).stdout)
+    show("after fix child", lambda: subprocess.run([sys.executable, __file__, "fixedchild"], timeout=60).returncode)

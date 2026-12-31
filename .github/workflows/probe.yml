@@ -1,12 +1,15 @@
-name: AppContainer with the fixed Node
+name: AppContainer pipes and NUL
 on:
   push:
-    branches: [tmp/win-harness-probe]
+    branches: [tmp/win-pipe-probe]
 permissions:
   contents: read
 jobs:
-  host:
-    runs-on: windows-2022
+  probe:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -14,46 +17,14 @@ jobs:
         with: { toolchain: '1.99.1' }
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked -p pom-plugin-host --bins --examples
-      - shell: bash
-        run: mkdir host; cp target/debug/pom-plugin-host.exe target/debug/examples/run_plugin.exe host/
-      - uses: actions/upload-artifact@v4
-        with: { name: host, path: host }
-  try:
-    needs: [host]
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        what: [node24, node27]
-    name: ${{ matrix.what }}
-    runs-on: windows-2022
-    timeout-minutes: 15
-    env: { OPEN: '1' }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { path: got }
       - name: run it
         shell: pwsh
-        timeout-minutes: 7
+        timeout-minutes: 4
+        env: { OPEN: '1' }
         run: |
-          $D="$env:USERPROFILE\pomtest"; mkdir "$D\install","$D\data","$D\host","$D\node" -Force | Out-Null
-          Copy-Item got\host\* "$D\host"; $h="$D\host\pom-plugin-host.exe"; $x="$D\host\run_plugin.exe"
-          npm install --no-save --prefix . ws 2>&1 | Out-Null
-          if ('${{ matrix.what }}' -like 'node2*') {
-            $v = @{ node24='24.24.0'; node27='27.0.0-alpha.0.6.0' }['${{ matrix.what }}']
-            curl.exe -sSfLo n.zip "https://nodejs.org/dist/v$v/node-v$v-win-x64.zip"; tar -xf n.zip; Copy-Item "node-v$v-win-x64\*" "$D\node" -Recurse
-            foreach ($k in 'pty','ptylocal') { mkdir "$D\node\$k" | Out-Null; npm install --prefix "$D\node\$k" node-pty 2>&1 | Out-Null }
-            $f = "$D\node\ptylocal\node_modules\node-pty\lib\windowsPtyAgent.js"
-            (Get-Content $f -Raw) -replace '"conpty-"','"LOCAL\\conpty-"' | Set-Content $f; Select-String -Path $f -Pattern 'conpty-' | Out-String
-            Copy-Item probe\inside.mjs "$D\node\"
-            'k' > "$D\data\pom.json"; 'k' > D:\secret-root.txt; 'k' > C:\ProgramData\pom-secret.txt; mkdir "$env:USERPROFILE\.ssh-test" | Out-Null; 'k' > "$env:USERPROFILE\.ssh-test\id"
-            $s = Start-Process ping -ArgumentList '-n','600','127.0.0.1' -PassThru -WindowStyle Hidden
-            & $x $h "$D\node\node.exe" exec "$D\data" "$D\node\inside.mjs" "$D\data" $s.Id
-            "npm:"; & $x $h "$D\node\node.exe" exec "$D\data" "$D\node\node_modules\npm\bin\npm-cli.js" install --prefix "$D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5" --omit=dev --ignore-scripts --no-audit --no-fund
-          } else {
-            $r = @{ harness='pom-plugin-harness'; deepseek_harness='pom-plugin-deepseek-harness'; code_server='pom-plugin-code-server' }['${{ matrix.what }}']
-            $c = @{ harness='terminal.mjs'; deepseek_harness='http.mjs'; code_server='http.mjs' }['${{ matrix.what }}']
-            Copy-Item "got\$r\plugin.dll" "$D\install\"
-            & $x $h "$D\install\plugin.dll" ${{ matrix.what }} "$D\data" "probe\$c"
-          }
+          $D="$env:USERPROFILE\pomtest"; mkdir "$D\data","$D\host","$D\py" -Force | Out-Null
+          Copy-Item target\debug\pom-plugin-host.exe,target\debug\examples\run_plugin.exe "$D\host"
+          curl.exe -sSfLo p.zip https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip; tar -xf p.zip -C "$D\py"
+          Copy-Item probe\pipes.py "$D\py\"
+          "== outside"; & "$D\py\python.exe" "$D\py\pipes.py" outside
+          "== inside"; & "$D\host\run_plugin.exe" "$D\host\pom-plugin-host.exe" "$D\py\python.exe" exec "$D\data" "$D\py\pipes.py"

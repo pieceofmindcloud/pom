@@ -50,8 +50,8 @@ pub unsafe extern "C" fn pom_base_plugin_v1() -> *const PluginApiV1 {
 /// `pom_probe_plugin_v1`: the same plugin with a `query` that tries what the
 /// request names and says what worked, so a test can check from inside a
 /// sandboxed host what the sandbox allows (`crates/plugin-host/tests/sandbox.rs`).
-/// Request: `{"read": [paths], "write": [paths], "pid": n, "connect":
-/// "127.0.0.1:port", "listen": true}`. On Windows `signal` is opening the
+/// Request: `{"read": [paths], "write": [paths], "stat": [paths], "list":
+/// [paths], "pid": n, "connect": "127.0.0.1:port", "listen": true}`. On Windows `signal` is opening the
 /// process to end it and `ptrace` opening it to read its memory. `listen`
 /// serves one line, `probe`, to every connection on a loopback port it names
 /// in `listening`, until the host exits.
@@ -77,6 +77,21 @@ unsafe extern "C" fn probe_query(_: PluginHandle, request: ByteSlice) -> ByteBuf
         reads.insert(path.into(), outcome(std::fs::read(path).map(|_| ())).into());
     }
     answer.insert("read".into(), reads.into());
+    type Look = fn(&str) -> std::io::Result<()>;
+    let looks: [(&str, Look); 2] = [
+        ("stat", |path| std::fs::symlink_metadata(path).map(|_| ())),
+        ("list", |path| std::fs::read_dir(path).map(|_| ())),
+    ];
+    for (name, look) in looks {
+        let looked: serde_json::Map<_, _> = request[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|value| value.as_str())
+            .map(|path| (path.to_owned(), outcome(look(path)).into()))
+            .collect();
+        answer.insert(name.into(), looked.into());
+    }
     let mut writes = serde_json::Map::new();
     for path in request["write"]
         .as_array()

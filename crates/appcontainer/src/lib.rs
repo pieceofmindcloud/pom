@@ -11,6 +11,12 @@
 //!   of a folder the first time; the record marks a grant finished only after
 //!   the walk, so a walk cut halfway is done again, and a finished one costs
 //!   one ACL read on later starts.
+//! - [`open_ancestor`] lets every plugin's AppContainer ask what the folders
+//!   above its own are (their attributes: never a listing, a read or anything
+//!   below), through a capability of POM's own ([`PATHS_CAPABILITY`]). Without
+//!   it a program that resolves its path from the drive down is refused at
+//!   `C:\\`: Node.js ends with `EPERM: lstat 'C:\\'` before its first line. The
+//!   drive and `C:\\Users` need an administrator, once per machine.
 //! - [`spawn`] starts a program inside the AppContainer with this process's
 //!   standard handles, and nothing else, inherited.
 //! - [`loopback_exempt`] and [`add_loopback_exemption`]: an AppContainer
@@ -33,7 +39,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// What a folder is opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,6 +94,43 @@ pub fn policy_grants(read_write: &[String], read_only: &[String], host: &Path) -
             Access::ReadOnly,
         )))
         .collect()
+}
+
+/// The capability every plugin's AppContainer carries so that one entry on a
+/// folder above the plugins' own serves them all: Windows' capability SID for
+/// the name `pieceOfMind.pluginPaths` (SHA-256 of the name in upper case).
+pub const PATHS_CAPABILITY: &str = "S-1-15-3-1024-3368003566-2232006867-1565970844-113581449-1657878882-1617626805-2593814329-3613948982";
+
+/// The folders above `paths` on a local drive, the drive first, each once.
+/// The paths themselves are left out: they have grants of their own.
+pub fn ancestors<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        let text = path.to_string_lossy();
+        let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+        let bytes = text.as_bytes();
+        if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+            continue;
+        }
+        let mut folder = format!("{}\\", &text[..2]);
+        let parts: Vec<&str> = text[2..]
+            .split(['\\', '/'])
+            .filter(|part| !part.is_empty())
+            .collect();
+        for (index, _) in parts.iter().enumerate() {
+            let known = found
+                .iter()
+                .any(|seen| seen.to_string_lossy().eq_ignore_ascii_case(&folder));
+            if !known {
+                found.push(PathBuf::from(&folder));
+            }
+            if index > 0 {
+                folder.push('\\');
+            }
+            folder.push_str(parts[index]);
+        }
+    }
+    found
 }
 
 /// The grants a record lists; an absent record lists none.
@@ -212,6 +255,52 @@ mod tests {
         assert_eq!(quoted(&["a \"b\""]), "\"a \\\"b\\\"\"");
         assert_eq!(quoted(&["C:\\with space\\"]), "\"C:\\with space\\\\\"");
         assert_eq!(quoted(&["x\\\\\"y z"]), "\"x\\\\\\\\\\\"y z\"");
+    }
+
+    #[test]
+    fn the_folders_above_a_path_are_listed_once_from_the_drive_down() {
+        let listed = |paths: &[&str]| -> Vec<String> {
+            ancestors(paths.iter().map(Path::new))
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(
+            listed(&[
+                r"C:\Users\ana\pom\harness",
+                r"\\?\c:\users\ana\pom\harness.sandbox",
+                r"D:\models",
+            ]),
+            [
+                r"C:\",
+                r"C:\Users",
+                r"C:\Users\ana",
+                r"C:\Users\ana\pom",
+                r"D:\"
+            ]
+        );
+        assert!(listed(&[
+            r"\\server\share\models",
+            r"\\?\UNC\server\share",
+            "/home/x",
+            r"C:\"
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn the_paths_capability_is_the_sid_windows_derives_from_its_name() {
+        use sha2::{Digest, Sha256};
+        let name: Vec<u8> = "PIECEOFMIND.PLUGINPATHS"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let sid = Sha256::digest(name)
+            .chunks(4)
+            .fold("S-1-15-3-1024".to_owned(), |sid, part| {
+                format!("{sid}-{}", u32::from_le_bytes(part.try_into().unwrap()))
+            });
+        assert_eq!(sid, PATHS_CAPABILITY);
     }
 
     #[test]

@@ -22,6 +22,13 @@ every system; the Win32 code (`src/imp.rs`) only on Windows, where
 `.github/workflows/plugin-sandbox-windows.yml` runs it through
 `crates/plugin-host/tests/sandbox.rs`.
 
+The folders above a plugin's own (the drive, `C:\Users`, the user's folder)
+answer what they are, and nothing else, to a capability of POM's own that every
+plugin's AppContainer carries (`ancestors`, `open_ancestor`, `PATHS_CAPABILITY`):
+Node.js resolves its script from the drive down and ended with `EPERM: lstat
+'C:\'`. The entry is written with `SetKernelObjectSecurity`, never
+`SetNamedSecurityInfoW`, which would walk the whole drive.
+
 ## Open items
 
 - CUDA inside an AppContainer is not proven yet (no GPU on the CI runner).
@@ -36,8 +43,8 @@ every system; the Win32 code (`src/imp.rs`) only on Windows, where
   derives from the SID (`inbound_loopback_filter_key`), so adding it twice is
   a no-op. A firewall rule for the package did not help; `CheckNetIsolation
   LoopbackExempt -is` lifts the block only while it runs.
-- The loopback exemption and the inbound permit stay after an uninstall:
-  removing them needs an administrator again.
+- The loopback exemption, the inbound permit and the entries on the folders
+  above stay after an uninstall: removing them needs an administrator again.
 
 ## Maintaining this file
 

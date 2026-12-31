@@ -393,6 +393,8 @@ export interface PluginStatus {
   engine_routes?: EngineRoutes | null;
   /** The isolation the running host reported. */
   sandbox_level?: "baseline" | "pid_namespace" | "app_container" | null;
+  /** The operator lets the plugin run without its sandbox on this machine. */
+  sandbox_off?: boolean;
 }
 
 /** The `engine_routes` section of a plugin's release manifest (`enterprise_protocol::engine_routes`). */

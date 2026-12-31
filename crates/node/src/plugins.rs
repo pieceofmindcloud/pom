@@ -69,6 +69,8 @@ const UI_MANIFEST_SETTING_PREFIX: &str = "plugin_ui_manifest:";
 /// The operator's choice of how a plugin loads on this machine (`on_demand`
 /// or `resident`), over the manifest's `lifecycle` (`set_lifecycle`).
 const LIFECYCLE_SETTING_PREFIX: &str = "plugin_lifecycle:";
+/// `true` for a plugin the operator lets run without its sandbox here.
+const UNSANDBOXED_SETTING_PREFIX: &str = "plugin_unsandboxed:";
 /// The last ACP agents a plugin announced, kept so the Chat can offer them
 /// (and wake the plugin) while its on-demand process is stopped.
 const ACP_AGENTS_SETTING_PREFIX: &str = "plugin_acp_agents:";
@@ -932,6 +934,9 @@ pub(crate) struct PluginStatus {
     /// The level the running host reported: `baseline` or `pid_namespace`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sandbox_level: Option<enterprise_protocol::SandboxLevel>,
+    /// The operator lets this plugin run without its sandbox on this machine.
+    #[serde(default)]
+    pub sandbox_off: bool,
     /// On-demand plugin on this machine: the operator's choice, else the
     /// manifest's `lifecycle: "on_demand"`.
     #[serde(default)]
@@ -977,6 +982,7 @@ impl PluginStatus {
             sandbox_enforced: false,
             engine_routes: None,
             sandbox_level: None,
+            sandbox_off: false,
             on_demand: false,
             lifecycle_default: None,
             lifecycle_override: None,
@@ -1035,6 +1041,8 @@ pub(crate) struct PluginRuntime {
     /// The operator's lifecycle for this machine: 0 none (the manifest
     /// decides), 1 on demand, 2 resident (`set_lifecycle`).
     lifecycle_override: std::sync::atomic::AtomicU8,
+    /// The operator's choice to run it without its sandbox (`set_sandbox_off`).
+    sandbox_off: std::sync::atomic::AtomicBool,
     /// A resident plugin the operator stopped (`close_on_demand`): neither the
     /// heartbeat nor an update brings its process back until it is opened
     /// again. In memory only, so the next start of POM starts it, as always on
@@ -1106,6 +1114,15 @@ impl PluginRuntime {
                 "resident" => 2,
                 _ => 0,
             });
+        let sandbox_off = database
+            .as_ref()
+            .and_then(|database| {
+                database
+                    .local_setting_json(&format!("{UNSANDBOXED_SETTING_PREFIX}{code}"))
+                    .ok()
+                    .flatten()
+            })
+            .is_some_and(|value| value == "true");
         Self {
             code: code.to_owned(),
             service,
@@ -1126,6 +1143,7 @@ impl PluginRuntime {
             shell_assets_kept: std::sync::atomic::AtomicBool::new(false),
             on_demand: std::sync::atomic::AtomicBool::new(on_demand),
             lifecycle_override: std::sync::atomic::AtomicU8::new(lifecycle_override),
+            sandbox_off: std::sync::atomic::AtomicBool::new(sandbox_off),
             operator_stopped: std::sync::atomic::AtomicBool::new(false),
             host_api_token: hex::encode(rand::random::<[u8; 32]>()),
             tools_changed: std::sync::OnceLock::new(),
@@ -1213,6 +1231,50 @@ impl PluginRuntime {
         Ok(())
     }
 
+    /// Whether the operator lets this plugin run without its sandbox here.
+    fn sandbox_off(&self) -> bool {
+        self.sandbox_off.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Lets this plugin run without its sandbox on this machine, or puts it
+    /// back in, kept in `pom.db`. A running process is restarted, and one that
+    /// failed to start is tried again, so the choice applies at once.
+    async fn set_sandbox_off(&self, off: bool) -> Result<(), String> {
+        if off == self.sandbox_off() {
+            return Ok(());
+        }
+        if let Some(database) = &self.database {
+            let key = format!("{UNSANDBOXED_SETTING_PREFIX}{}", self.code);
+            let saved = if off {
+                database.save_local_setting(&key, &true)
+            } else {
+                database.delete_local_setting(&key).map(|_| ())
+            };
+            saved.map_err(|error| format!("the choice could not be saved: {error}"))?;
+        }
+        self.sandbox_off
+            .store(off, std::sync::atomic::Ordering::Release);
+        let was_running = {
+            let _guard = self.update_lock.lock().await;
+            let mut running = self.host.lock().await;
+            match running.take() {
+                Some(host) => {
+                    if let Err(error) = host.stop().await {
+                        *running = Some(host);
+                        return Err(format!("the process could not be stopped: {error:#}"));
+                    }
+                    true
+                }
+                None => false,
+            }
+        };
+        if was_running {
+            self.start_installed_host().await
+        } else {
+            self.retry_failed_start().await
+        }
+    }
+
     /// Starts the plugin host and already hands it the node context, if any.
     fn plugin_database_path(&self) -> std::path::PathBuf {
         let database_path = self.database.as_ref().map(|database| database.path());
@@ -1238,7 +1300,7 @@ impl PluginRuntime {
     ) -> anyhow::Result<crate::plugin_host::PluginHost> {
         let database_path = self.plugin_database_path();
         let sandbox = match declared {
-            Some(sandbox) if !sandbox_switched_off() => {
+            Some(sandbox) if !sandbox_switched_off() && !self.sandbox_off() => {
                 let context = self
                     .host_context
                     .read()
@@ -1597,6 +1659,7 @@ impl PluginRuntime {
             .and_then(crate::plugin_host::PluginHost::sandbox_level);
         status.sandbox_enforced = status.sandbox.is_some() && level.is_some();
         status.sandbox_level = level;
+        status.sandbox_off = self.sandbox_off();
         status.github_repository = public_install
             .as_ref()
             .and_then(|installed| installed.repository_url.clone());
@@ -2726,6 +2789,46 @@ impl PluginRuntime {
         *self.host.lock().await = Some(host);
         self.clear_installation_failure().await;
         Ok(())
+    }
+
+    /// The card's "Try again" after `installation_error`: starts what is
+    /// already installed, or finishes an activation whose install failed. The
+    /// license is not asked for again.
+    async fn retry_failed_start(&self) -> Result<(), String> {
+        {
+            let status = self.status.read().await;
+            if status.active || status.installation_error.is_none() {
+                return Ok(());
+            }
+        }
+        let persisted = self.persisted.lock().await.clone();
+        if let Some(persisted) = persisted {
+            let _guard = self.update_lock.lock().await;
+            if persisted.plugin_path.is_some() {
+                self.ensure_host_running(&persisted).await;
+                if self.host.lock().await.is_some() {
+                    let started = self.persisted.lock().await.clone().unwrap_or(persisted);
+                    self.restore_ready(&started).await;
+                }
+            } else if self.pending.lock().await.is_some() {
+                if let Err(error) = self.install_pending_activation().await {
+                    self.record_installation_failure(error.to_string()).await;
+                }
+            }
+        } else if self.public_install.lock().await.is_some() {
+            self.restore_public_install().await;
+        } else {
+            self.restore_development_install().await;
+        }
+        self.notify_tools_changed();
+        let status = self.status.read().await;
+        if status.active {
+            return Ok(());
+        }
+        Err(status
+            .installation_error
+            .clone()
+            .unwrap_or_else(|| "the plugin did not start".into()))
     }
 
     /// Stops the plugin's process. The plugin stays installed and active, and
@@ -5056,6 +5159,22 @@ impl PluginManager {
         }
     }
 
+    /// See `PluginRuntime::retry_failed_start`.
+    pub(crate) async fn retry_failed_start(&self, code: &str) -> Result<(), String> {
+        match self.runtime_for(code) {
+            Some(runtime) => runtime.retry_failed_start().await,
+            None => Err("unknown plugin on this node".into()),
+        }
+    }
+
+    /// See `PluginRuntime::set_sandbox_off`.
+    pub(crate) async fn set_sandbox_off(&self, code: &str, off: bool) -> Result<(), String> {
+        match self.runtime_for(code) {
+            Some(runtime) => runtime.set_sandbox_off(off).await,
+            None => Err("unknown plugin on this node".into()),
+        }
+    }
+
     /// How a plugin loads on this machine (`PluginRuntime::set_lifecycle`).
     pub(crate) async fn set_lifecycle(
         &self,
@@ -5152,6 +5271,10 @@ impl PluginManager {
         self.note_bundled_uninstall(code).await;
         runtime.deactivate().await?;
         self.forget_acp_agents(code);
+        // Installed again, it starts in its sandbox.
+        runtime
+            .sandbox_off
+            .store(false, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 
@@ -5253,6 +5376,7 @@ pub(crate) fn adopt_installs(
         GITHUB_REPOSITORIES_SETTING,
         INFERENCE_SERVICES_SETTING_PREFIX,
         LIFECYCLE_SETTING_PREFIX,
+        UNSANDBOXED_SETTING_PREFIX,
     ] {
         for key in host.local_setting_keys_with_prefix(prefix)? {
             if let Some(text) = host.local_setting_json(&key)? {
@@ -5542,6 +5666,7 @@ impl PluginManager {
             let _ = database
                 .delete_local_setting(&format!("{INFERENCE_SERVICES_SETTING_PREFIX}{code}"));
             let _ = database.delete_local_setting(&format!("{LIFECYCLE_SETTING_PREFIX}{code}"));
+            let _ = database.delete_local_setting(&format!("{UNSANDBOXED_SETTING_PREFIX}{code}"));
         }
     }
 
@@ -6190,11 +6315,71 @@ pub(crate) struct LicenseActivationRequest {
     pub license_key: String,
 }
 
+/// The operator is at the interface asking for a plugin to start: Windows may
+/// ask for the sandbox's administrator permission again even if it was just
+/// declined (`plugin_sandbox_windows`).
+fn operator_asked_to_start() {
+    #[cfg(windows)]
+    crate::plugin_sandbox_windows::ask_again();
+}
+
+/// `POST /api/ui/plugins/:code/retry`: starts a plugin whose install or start
+/// failed. The reason of a new failure stays in `installation_error`.
+pub(crate) async fn retry_plugin(
+    _auth: crate::auth::ConnectionAuth,
+    axum::extract::State(state): axum::extract::State<crate::gateway::GatewayState>,
+    axum::extract::Path(code): axum::extract::Path<String>,
+) -> axum::response::Response {
+    operator_asked_to_start();
+    match state.plugins.retry_failed_start(&code).await {
+        Ok(()) => axum::Json(state.plugins.all_statuses().await).into_response(),
+        Err(error) => (
+            axum::http::StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({ "error": error })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct SandboxChoice {
+    /// `false` lets the plugin run without its sandbox on this machine.
+    pub enabled: bool,
+}
+
+/// `POST /api/ui/plugins/:code/sandbox`: the operator lets a plugin run without
+/// its sandbox, or puts it back in. It restarts the plugin.
+pub(crate) async fn set_plugin_sandbox(
+    _auth: crate::auth::ConnectionAuth,
+    axum::extract::State(state): axum::extract::State<crate::gateway::GatewayState>,
+    axum::extract::Path(code): axum::extract::Path<String>,
+    headers: axum::http::HeaderMap,
+    axum::Json(choice): axum::Json<SandboxChoice>,
+) -> axum::response::Response {
+    if !crate::plugin_proxy::same_origin(&headers) {
+        return (
+            axum::http::StatusCode::FORBIDDEN,
+            axum::Json(serde_json::json!({ "error": "cross-origin plugin call" })),
+        )
+            .into_response();
+    }
+    operator_asked_to_start();
+    match state.plugins.set_sandbox_off(&code, !choice.enabled).await {
+        Ok(()) => axum::Json(state.plugins.all_statuses().await).into_response(),
+        Err(error) => (
+            axum::http::StatusCode::BAD_GATEWAY,
+            axum::Json(serde_json::json!({ "error": error })),
+        )
+            .into_response(),
+    }
+}
+
 pub(crate) async fn activate_plugin(
     _auth: crate::auth::ConnectionAuth,
     axum::extract::State(state): axum::extract::State<crate::gateway::GatewayState>,
     axum::Json(request): axum::Json<LicenseActivationRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state.plugins.activate(&request.license_key).await {
         Ok(activated) => axum::Json(serde_json::json!({
             "activated": activated,
@@ -6252,6 +6437,7 @@ pub(crate) async fn apply_plugin_update(
     axum::extract::Path(code): axum::extract::Path<String>,
     axum::Json(request): axum::Json<PluginUpdateApplyRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state.plugins.apply_update(&code, &request.release_id).await {
         Ok(()) => axum::Json(state.plugins.all_statuses().await).into_response(),
         Err(error) => license_error_response(error),
@@ -6367,6 +6553,7 @@ pub(crate) async fn install_github_repository_release(
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Json(request): axum::Json<PluginUpdateApplyRequest>,
 ) -> axum::response::Response {
+    operator_asked_to_start();
     match state
         .plugins
         .install_github_repository_release(&id, &request.release_id)
@@ -7849,12 +8036,21 @@ pub(crate) mod tests {
         let lifecycle = format!("{LIFECYCLE_SETTING_PREFIX}vllm");
         host.save_local_setting(&lifecycle, &serde_json::json!("resident"))
             .unwrap();
+        let unsandboxed = format!("{UNSANDBOXED_SETTING_PREFIX}vllm");
+        host.save_local_setting(&unsandboxed, &true).unwrap();
 
         adopt_installs(&host, &instance, "instance-node").unwrap();
 
         assert_eq!(
             instance.local_setting_json(&lifecycle).unwrap().as_deref(),
             Some("\"resident\"")
+        );
+        assert_eq!(
+            instance
+                .local_setting_json(&unsandboxed)
+                .unwrap()
+                .as_deref(),
+            Some("true")
         );
 
         let adopted: serde_json::Value =
@@ -9874,6 +10070,47 @@ pub(crate) mod tests {
             .expect("read persisted state")
             .expect("persisted license state");
         assert!(persisted.contains("plugin refused the configuration"));
+
+        // "Try again" keeps the reason while the host still refuses, then
+        // finishes the same activation, with no license key.
+        let error = manager
+            .retry_failed_start("logs")
+            .await
+            .expect_err("still refused");
+        assert!(
+            error.contains("plugin refused the configuration"),
+            "{error}"
+        );
+        std::env::remove_var("POM_FAKE_HOST_READY_ERROR");
+        manager.retry_failed_start("logs").await.expect("retry");
+        let status = manager.status("logs").await.expect("status");
+        assert!(status.active, "{status:?}");
+        assert_eq!(status.installation_error, None);
+
+        // The operator's choice to leave the sandbox restarts the process, is
+        // kept in the database, and goes away with the plugin.
+        assert!(!status.sandbox_off);
+        manager
+            .set_sandbox_off("logs", true)
+            .await
+            .expect("sandbox off");
+        let status = manager.status("logs").await.expect("status");
+        assert!(status.sandbox_off && status.running, "{status:?}");
+        assert_eq!(
+            database
+                .local_setting_json("plugin_unsandboxed:logs")
+                .unwrap()
+                .as_deref(),
+            Some("true")
+        );
+        manager.deactivate("logs").await.expect("deactivate");
+        assert_eq!(
+            database
+                .local_setting_json("plugin_unsandboxed:logs")
+                .unwrap(),
+            None
+        );
+        assert!(!manager.status("logs").await.expect("status").sandbox_off);
     }
 
     /// The node context (`host.configure`) reaches the host on startup, on

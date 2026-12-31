@@ -3046,7 +3046,7 @@ plugins.githubUninstallConfirmTitle,Uninstall {name}?,Desinstalar {name}?
 plugins.githubUpdate,Update,Atualizar
 "plugins.githubUpdateConfirmTitle","Update {name}?","Atualizar {name}?"
 plugins.inactiveTitle,Available,Disponível
-plugins.installationFailed,"Plugin installation failed. The host is not ready. Resolve the error below and activate again.","Falha na instalação do plugin. O host não está pronto. Corrija o erro abaixo e tente ativar novamente."
+plugins.installationFailed,"The plugin could not start. See the reason below and try again.","O plugin não conseguiu iniciar. Veja o motivo abaixo e tente de novo."
 plugins.installedAt,Last installed,Última instalação
 plugins.keyPrivacy,The license key stays in this form only while activation is running.,A chave fica somente neste formulário durante a ativação.
 plugins.licenseExpires,License expires,Licença válida até
@@ -3098,6 +3098,7 @@ plugins.publishReview,Every submission goes through a review process before it i
 plugins.publishTitle,Publish your plugin on POM,Publique seu plugin no POM
 plugins.refresh,Refresh,Atualizar
 plugins.repository,Repository on GitHub,Repositório no GitHub
+plugins.sandboxChangeFailed,The sandbox choice did not apply,A escolha do sandbox não foi aplicada
 plugins.sandboxMcp,"Uses POM's tools and the other plugins' (MCP), with its own key","Usa as ferramentas do POM e dos outros plugins (MCP), com uma chave própria"
 plugins.sandboxAsks,This plugin asks for:,Este plugin pede:
 plugins.sandboxDeclared,Sandbox declared,Sandbox declarado
@@ -3111,7 +3112,12 @@ plugins.sandboxLevelPid,"Other processes are hidden from it, and its temporary f
 plugins.sandboxListenNetwork,Accepts connections from other machines,Aceita conexões de outras máquinas
 plugins.sandboxLoopback,Network: this machine only,Rede: só esta máquina
 plugins.sandboxNetworkOpen,"Network access is not isolated yet.","O acesso à rede ainda não é isolado."
+plugins.sandboxOffConfirm,Run without sandbox,Rodar sem sandbox
+plugins.sandboxOffDescription,"The plugin will reach every file and program your user can on this machine. Do this only if you trust it and it does not work inside the sandbox. The plugin restarts now.","O plugin vai alcançar todos os arquivos e programas que o seu usuário alcança nesta máquina. Faça isso só se você confia nele e ele não funciona dentro do sandbox. O plugin reinicia agora."
+plugins.sandboxOffHint,"You chose to run this plugin without its sandbox: it runs like any program of this machine.","Você escolheu rodar este plugin sem o sandbox: ele roda como qualquer programa desta máquina."
+plugins.sandboxOffTitle,Run without the sandbox?,Rodar sem o sandbox?
 plugins.sandboxReadPaths,Also reads: {paths},Também lê: {paths}
+plugins.sandboxSwitch,Run in its sandbox,Rodar no sandbox
 plugins.sandboxTmp,"Writes in the machine's temporary folder (/tmp), shared with other programs unless the system gives it its own","Escreve na pasta temporária da máquina (/tmp), compartilhada com outros programas quando o sistema não lhe dá uma própria"
 plugins.sandboxWidens,Asks for more permissions,Pede mais permissões
 plugins.sandboxWidensTitle,This update asks for more than the installed version:,Esta atualização pede mais que a versão instalada:

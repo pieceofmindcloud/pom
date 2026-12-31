@@ -318,6 +318,9 @@ type PluginCardProps = {
   targetOs: string | null;
   targetArch: string | null;
   onRefresh: (code: string) => void;
+  /** Starts again a plugin whose install or start failed. */
+  onRetry: (code: string) => void;
+  onSandbox: (code: string, enabled: boolean) => void;
   onDeactivate: (code: string) => void;
   onApplyUpdate: (code: string, releaseId: string) => void;
   onOpenPreferences: (code: string) => void;
@@ -356,6 +359,8 @@ function PluginCard({
   targetOs,
   targetArch,
   onRefresh,
+  onRetry,
+  onSandbox,
   onDeactivate,
   onApplyUpdate,
   onOpenPreferences,
@@ -519,8 +524,8 @@ function PluginCard({
             {fromGithub && <Badge tone="neutral">GitHub</Badge>}
             {status?.development_install && <Badge tone="neutral">{t("plugins.devInstalled")}</Badge>}
             {status && (status.active || status.plugin_version || status.development_install) && (
-              <span title={sandboxSummary(status.sandbox, status.sandbox_enforced === true, t, status.sandbox_level)} data-testid={`plugin-sandbox-${code}`}>
-                {!status.sandbox
+              <span title={status.sandbox && status.sandbox_off ? t("plugins.sandboxOffHint") : sandboxSummary(status.sandbox, status.sandbox_enforced === true, t, status.sandbox_level)} data-testid={`plugin-sandbox-${code}`}>
+                {!status.sandbox || status.sandbox_off
                   ? <Badge tone="amber">{t("plugins.unsandboxed")}</Badge>
                   : status.sandbox_enforced
                     ? <Badge tone="aqua">{t("plugins.sandboxed")}</Badge>
@@ -591,7 +596,24 @@ function PluginCard({
           <div role="alert" className="space-y-1 rounded-lg border border-rose/35 bg-rose/5 px-3 py-2 text-xs text-rose">
             <p className="font-medium">{t("plugins.installationFailed")}</p>
             <p className="break-words">{status.installation_error}</p>
+            {!active && !readOnly && (
+              <Button variant="outline" disabled={busyCode !== null} onClick={() => onRetry(code)}>
+                {t("common.retry")}
+              </Button>
+            )}
           </div>
+        )}
+        {status?.sandbox && !readOnly && (active || status.installation_error) && (
+          <label className="flex items-start gap-2 text-xs text-muted">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={status.sandbox_off !== true}
+              disabled={busyCode !== null}
+              onChange={(event) => onSandbox(code, event.target.checked)}
+            />
+            <span>{t("plugins.sandboxSwitch")}</span>
+          </label>
         )}
         <ScreenshotStrip name={name} screenshots={screenshots} />
 
@@ -955,6 +977,8 @@ export function Plugins() {
   const [preferencesCode, setPreferencesCode] = useState<string | null>(null);
   const [preferencesError, setPreferencesError] = useState<string | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<string | null>(null);
+  const [sandboxOffTarget, setSandboxOffTarget] = useState<string | null>(null);
+  const [sandboxError, setSandboxError] = useState<string | null>(null);
   const [deactivateFailedCode, setDeactivateFailedCode] = useState<string | null>(null);
   const updatesCheck = useUpdatesCheck();
 
@@ -995,6 +1019,32 @@ export function Plugins() {
     try {
       await api.post(`/api/ui/plugins/${encodeURIComponent(code)}/refresh`);
     } finally {
+      await refreshPluginData();
+      setBusyCode(null);
+    }
+  }
+
+  async function retryStart(code: string) {
+    setBusyCode(code);
+    try {
+      await api.post(`/api/ui/plugins/${encodeURIComponent(code)}/retry`);
+    } catch {
+      // The card shows the new reason (`installation_error`) after the refresh.
+    } finally {
+      await refreshPluginData();
+      setBusyCode(null);
+    }
+  }
+
+  async function setSandbox(code: string, enabled: boolean) {
+    setBusyCode(code);
+    setSandboxError(null);
+    try {
+      await api.post(`/api/ui/plugins/${encodeURIComponent(code)}/sandbox`, { enabled });
+    } catch (error) {
+      setSandboxError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSandboxOffTarget(null);
       await refreshPluginData();
       setBusyCode(null);
     }
@@ -1316,6 +1366,8 @@ export function Plugins() {
         targetOs={targetOs}
         targetArch={targetArch}
         onRefresh={(target) => void refresh(target)}
+        onRetry={(target) => void retryStart(target)}
+        onSandbox={(target, enabled) => enabled ? void setSandbox(target, true) : setSandboxOffTarget(target)}
         onDeactivate={(target) => {
           setDeactivateFailedCode(null);
           setDeactivateTarget(target);
@@ -1694,6 +1746,24 @@ export function Plugins() {
         onConfirm={() => deactivateTarget && void deactivate(deactivateTarget)}
         onCancel={() => setDeactivateTarget(null)}
       />
+      <Confirm
+        open={sandboxOffTarget !== null}
+        title={t("plugins.sandboxOffTitle")}
+        description={t("plugins.sandboxOffDescription")}
+        confirmLabel={t("plugins.sandboxOffConfirm")}
+        tone="danger"
+        busy={sandboxOffTarget !== null && busyCode === sandboxOffTarget}
+        onConfirm={() => sandboxOffTarget && void setSandbox(sandboxOffTarget, false)}
+        onCancel={() => setSandboxOffTarget(null)}
+      />
+      <Modal
+        open={sandboxError !== null}
+        title={t("plugins.sandboxChangeFailed")}
+        footer={<Button variant="ghost" onClick={() => setSandboxError(null)}>{t("common.close")}</Button>}
+        onClose={() => setSandboxError(null)}
+      >
+        <p className="break-words">{sandboxError}</p>
+      </Modal>
     </div>
   );
 }

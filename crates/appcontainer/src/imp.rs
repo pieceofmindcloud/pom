@@ -1,6 +1,8 @@
 //! The Win32 side of the crate; see the crate documentation.
 
-use super::{push_quoted, read_record, record_grant, recorded_as_applied, Access, Grant};
+use super::{
+    push_quoted, read_record, record_grant, recorded_as_applied, Access, Grant, PATHS_CAPABILITY,
+};
 use std::ffi::{c_void, OsStr, OsString};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -22,13 +24,18 @@ use windows::Win32::Security::Isolation::{
     CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
 };
 use windows::Win32::Security::{
-    EqualSid, FreeSid, GetAce, GetTokenInformation, TokenIsAppContainer, ACCESS_ALLOWED_ACE,
-    ACE_FLAGS, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, INHERITED_ACE, NO_INHERITANCE,
-    PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
+    EqualSid, FreeSid, GetAce, GetSecurityDescriptorControl, GetTokenInformation,
+    InitializeSecurityDescriptor, SetKernelObjectSecurity, SetSecurityDescriptorControl,
+    SetSecurityDescriptorDacl, TokenIsAppContainer, ACCESS_ALLOWED_ACE, ACE_FLAGS, ACE_HEADER, ACL,
+    DACL_SECURITY_INFORMATION, INHERITED_ACE, NO_INHERITANCE, PSECURITY_DESCRIPTOR, PSID,
+    SECURITY_CAPABILITIES, SECURITY_DESCRIPTOR, SECURITY_DESCRIPTOR_CONTROL,
+    SE_DACL_AUTO_INHERITED, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_PROTECTED, SID_AND_ATTRIBUTES,
     SUB_CONTAINERS_AND_OBJECTS_INHERIT, TOKEN_QUERY,
 };
 use windows::Win32::Storage::FileSystem::{
-    FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
+    CreateFileW, FILE_ALL_ACCESS, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_GENERIC_EXECUTE, FILE_GENERIC_READ, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, READ_CONTROL, SYNCHRONIZE, WRITE_DAC,
 };
 use windows::Win32::System::Console::{
     GetStdHandle, STD_ERROR_HANDLE, STD_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
@@ -43,9 +50,10 @@ use windows::Win32::System::Threading::{
 };
 
 /// The capabilities every plugin's AppContainer gets: `internetClient`,
-/// `internetClientServer` and `privateNetworkClientServer`. The network is
-/// not filtered yet, as on Linux and macOS.
-const CAPABILITIES: &[&str] = &["S-1-15-3-1", "S-1-15-3-2", "S-1-15-3-3"];
+/// `internetClientServer` and `privateNetworkClientServer` (the network is
+/// not filtered yet, as on Linux and macOS), and POM's own for the folders
+/// above the plugin's ([`open_ancestor`]).
+const CAPABILITIES: &[&str] = &["S-1-15-3-1", "S-1-15-3-2", "S-1-15-3-3", PATHS_CAPABILITY];
 
 fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value
@@ -309,6 +317,96 @@ pub fn revoke(path: &Path, sid: &Sid) -> io::Result<()> {
             Trustee: trustee(sid),
         },
     )
+}
+
+/// What [`open_ancestor`] gives: the folder's attributes, nothing else.
+const ATTRIBUTES: u32 = FILE_READ_ATTRIBUTES.0 | SYNCHRONIZE.0;
+
+/// Whether the plugins' AppContainers already may ask what `path` is.
+pub fn ancestor_open(path: &Path) -> io::Result<bool> {
+    let capability = Sid::from_string(PATHS_CAPABILITY)?;
+    let current = read_dacl(&wide(path))?;
+    Ok(has_entry(
+        current.dacl,
+        &capability,
+        ATTRIBUTES,
+        NO_INHERITANCE,
+    ))
+}
+
+/// Lets every plugin's AppContainer ask what the folder `path` is
+/// ([`PATHS_CAPABILITY`]): this folder's attributes alone, inherited by
+/// nothing. Needs the right to change the folder's ACL (an administrator for
+/// the drive and `C:\Users`).
+///
+/// Written on the open folder with `SetKernelObjectSecurity`:
+/// `SetNamedSecurityInfoW` would walk everything below, here the whole drive.
+pub fn open_ancestor(path: &Path) -> io::Result<()> {
+    let capability = Sid::from_string(PATHS_CAPABILITY)?;
+    let name = wide(path);
+    let current = read_dacl(&name)?;
+    if current.dacl.is_null() || has_entry(current.dacl, &capability, ATTRIBUTES, NO_INHERITANCE) {
+        // No DACL at all lets everyone in.
+        return Ok(());
+    }
+    let mut control = 0u16;
+    let mut revision = 0u32;
+    unsafe {
+        GetSecurityDescriptorControl(
+            PSECURITY_DESCRIPTOR(current._descriptor.0),
+            &mut control,
+            &mut revision,
+        )
+    }
+    .map_err(|error| failed("GetSecurityDescriptorControl", error))?;
+
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: ATTRIBUTES,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: NO_INHERITANCE,
+        Trustee: trustee(&capability),
+    };
+    let mut updated: *mut ACL = std::ptr::null_mut();
+    let status = unsafe { SetEntriesInAclW(Some(&[entry]), Some(current.dacl), &mut updated) };
+    check("SetEntriesInAclW", status)?;
+    let _free = Local(updated.cast());
+
+    // The entries keep their order and their inherited marks; the folder goes
+    // on inheriting (or not) from the one above it as before.
+    let keep = SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
+    let mut bits = SECURITY_DESCRIPTOR_CONTROL(control) & keep;
+    if bits.contains(SE_DACL_AUTO_INHERITED) {
+        bits |= SE_DACL_AUTO_INHERIT_REQ;
+    }
+    let mut descriptor = SECURITY_DESCRIPTOR::default();
+    let descriptor = PSECURITY_DESCRIPTOR(std::ptr::from_mut(&mut descriptor).cast());
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+    unsafe {
+        InitializeSecurityDescriptor(descriptor, SECURITY_DESCRIPTOR_REVISION)
+            .and_then(|()| SetSecurityDescriptorDacl(descriptor, true, Some(updated), false))
+            .and_then(|()| {
+                SetSecurityDescriptorControl(descriptor, keep | SE_DACL_AUTO_INHERIT_REQ, bits)
+            })
+    }
+    .map_err(|error| failed("build the folder's security descriptor", error))?;
+
+    let folder = unsafe {
+        CreateFileW(
+            PCWSTR(name.as_ptr()),
+            READ_CONTROL.0 | WRITE_DAC.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+            None,
+        )
+    }
+    .map_err(|error| failed("open the folder", error))?;
+    let written = unsafe { SetKernelObjectSecurity(folder, DACL_SECURITY_INFORMATION, descriptor) };
+    unsafe {
+        let _ = CloseHandle(folder);
+    }
+    written.map_err(|error| failed("SetKernelObjectSecurity", error))
 }
 
 /// Applies every grant the record does not list as finished, recording each

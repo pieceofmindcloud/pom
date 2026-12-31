@@ -185,7 +185,7 @@ The Compose files build with `POM_LLAMA_CPP_MODE=release` by default;
 same tag as `get-tag-name` in the workflow and passes the exact tag to Docker.
 It also accepts `POM_LLAMA_CPP_RELEASE_TAG` to pin an already chosen release.
 The fork's workflow must finish and publish the assets before this build: a
-tag without the CPU x64, CUDA 13.4 x64, Vulkan x64 packages and the source
+tag without the CPU x64, CUDA 13.5 x64, Vulkan x64 packages and the source
 archive fails with no fallback. The manual dispatch must use the
 `pom` branch; a push to that branch does not trigger the
 automatic rule, which is restricted to `master`.
@@ -463,7 +463,7 @@ loses offload on the first click.
   around the defect since commit `8dd48c3dd` of `pom-tensor-parallel` (a port of
   ggml-org/llama.cpp#28784, which upstream closed without merging), which
   protects any toolchain. In `release` mode the `libggml-cuda` module comes from
-  the fork's `cuda-13.4` package, built by its CI (`release.yml`, CUDA 13.4.1)
+  the fork's `cuda-13.5` package, built by its CI (`release-pom.yml`, CUDA 13.5.0)
   and not by this image's base; a fork tag without that package fails at
   download. To check, run `test-backend-ops test -o MUL_MAT -b CUDA0` and see
   that no `iq*_s` fails. Every cluster machine's release build uses the same

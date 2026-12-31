@@ -165,7 +165,9 @@ if os.name == "nt":
         try:
             return _create_pipe(attributes, size)
         except PermissionError as error:
-            refused = error
+            # the words only: the exception's traceback would keep the caller's frame alive, and with it the pipe end
+            # that must close for the child's output to end
+            refused, winerror = str(error), getattr(error, "winerror", None) or 5
         failures = []
         for method in METHODS:
             try:
@@ -178,7 +180,7 @@ if os.name == "nt":
                  + (f" (also refused: {'; '.join(failures)})" if failures else ""))
             return pair
         _say(f"Windows refused CreatePipe ({refused}) and every substitute: {'; '.join(failures)}")
-        raise refused
+        raise ctypes.WinError(winerror)
 
     def _get_devnull(self):
         """`Popen._get_devnull`, with an empty file that goes away when closed where the null device is refused."""

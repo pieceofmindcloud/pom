@@ -1,5 +1,6 @@
 """Each substitute pipe carries a child's stdin, stdout and end of file (Windows only)."""
 
+import faulthandler
 import os
 import subprocess
 import sys
@@ -9,6 +10,14 @@ import pom_winpipe as P
 
 ECHO = "import sys; d = sys.stdin.buffer.read(); sys.stdout.buffer.write(d[::-1]); sys.stderr.write('err')"
 LINES = "import sys\nfor line in sys.stdin: print('got ' + line.strip(), flush=True)"
+
+
+def setUpModule():
+    faulthandler.dump_traceback_later(240, exit=True)   # a pipe that never ends must not hold the build
+
+
+def tearDownModule():
+    faulthandler.cancel_dump_traceback_later()
 
 
 @unittest.skipUnless(os.name == "nt", "the substitutes are for Windows")

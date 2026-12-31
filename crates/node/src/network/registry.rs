@@ -301,6 +301,24 @@ impl NetworkRegistry {
         found
     }
 
+    /// The loopback port of the inference server a tunneled call is for. Each
+    /// worker membership serves on a port of its own, so the call goes to the
+    /// network it names or, without a header, to the one its caller belongs
+    /// to. `None` when it names a network this node is not in, or when that
+    /// network has no inference server here.
+    pub(crate) async fn inference_port_for_call(
+        &self,
+        named: Option<&str>,
+        caller: Option<&str>,
+    ) -> Option<u16> {
+        let named = match (named, caller) {
+            (Some(id), _) => Some(CallNetwork(NetworkId::new(id))),
+            (None, Some(caller)) => self.network_of_caller(caller).await.map(CallNetwork),
+            (None, None) => None,
+        };
+        self.for_call(named.as_ref())?.inference_port
+    }
+
     /// The same, read from a request's extensions.
     pub(crate) fn for_extensions(
         &self,
@@ -1044,6 +1062,35 @@ mod tests {
             Some(membership.network_id.clone())
         );
         assert_eq!(registry.network_of_caller("stranger").await, None);
+    }
+
+    /// A worker of another network serves it on a port of its own. A tunneled
+    /// inference call used to go to the own network's port whatever network
+    /// it was for, so a worker behind NAT looked dead to that network's admin
+    /// while its model was loaded.
+    #[tokio::test]
+    async fn a_tunneled_inference_call_reaches_its_own_networks_server() {
+        let own = Arc::new(network("own").await.attach_with_inference_port(Some(8181)));
+        let registry = NetworkRegistry::new(own.clone());
+        let chain = trust("b-net", 3);
+        let mut membership = membership_of(&chain);
+        membership.inference_port = Some(8182);
+        let config: crate::config::Config =
+            serde_json::from_value(serde_json::json!({"profile": "admin"})).unwrap();
+        let b = attach_with_trust(&own, &config, &membership, chain.clone()).unwrap();
+        registry.insert(membership.network_id.clone(), b);
+        let principal = chain.current_primary().node_id;
+        let id = membership.network_id.to_string();
+        // That network's admin, with no header and naming the network.
+        let port = registry.inference_port_for_call(None, Some(&principal));
+        assert_eq!(port.await, Some(8182));
+        let port = registry.inference_port_for_call(Some(&id), Some(&principal));
+        assert_eq!(port.await, Some(8182));
+        // Anyone else is the own network's, and an unknown network is nobody's.
+        let port = registry.inference_port_for_call(None, Some("stranger"));
+        assert_eq!(port.await, Some(8181));
+        let port = registry.inference_port_for_call(Some("elsewhere"), Some(&principal));
+        assert_eq!(port.await, None);
     }
 
     /// A member of this node's own network names it in the header: the

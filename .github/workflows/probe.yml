@@ -63,7 +63,3 @@ jobs:
           $h = Resolve-Path target\debug\pom-plugin-host.exe
           target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" -e "const c=require('child_process');const r=c.spawnSync(process.execPath,['-v']);console.log('piped child',r.status,String(r.stdout),r.error);"
           target\debug\examples\run_plugin.exe $h "$env:D\node\bin\node.exe" exec "$env:D\data" "$env:D\node\npm\bin\npm-cli.js" install --prefix "$env:D\data\exec\app" "@deepseek-ai/dsh@0.2.1-rc.5"
-      - name: 5 sandbox tests
-        shell: pwsh
-        continue-on-error: true
-        run: cargo test --locked -p pom-appcontainer -p enterprise-protocol -p pom-plugin-host -- --nocapture

@@ -103,7 +103,7 @@ fn main() {
             }
             break;
         }
-        if last.contains("fail") || last.contains("error") { break; }
+        if r["status"] == "error" { break; }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
     let _ = call("shutdown", Value::Null);

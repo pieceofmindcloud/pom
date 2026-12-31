@@ -24,11 +24,12 @@ jobs:
           $D="C:\pt"; mkdir "$D\host","$D\out" -Force | Out-Null
           Copy-Item target\debug\pom-plugin-host.exe,target\debug\examples\run_plugin.exe "$D\host"
           curl.exe -sSfLo p.tgz "https://github.com/astral-sh/python-build-standalone/releases/download/20261009/cpython-3.12.15%2B20261009-x86_64-pc-windows-msvc-install_only.tar.gz"
-          tar -xf p.tgz -C $D; Rename-Item "$D\python" py; Copy-Item probe\pipes.py "$D\py\"
+          tar -xf p.tgz -C $D; Rename-Item "$D\python" py; Copy-Item probe\*.py "$D\py\"
           foreach ($n in 'admin','task','logon') {
             mkdir "$D\$n" -Force | Out-Null
-            Set-Content "$D\$n.cmd" "@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\pipes.py > C:\pt\out\$n.txt 2>&1`r`n@echo finished > C:\pt\out\$n.done"
+            Set-Content "$D\$n.cmd" "@cd /d C:\pt`r`n@C:\pt\host\run_plugin.exe C:\pt\host\pom-plugin-host.exe C:\pt\py\python.exe exec C:\pt\$n C:\pt\py\test_pom_winpipe.py -v > C:\pt\out\$n.txt 2>&1`r`n@echo finished > C:\pt\out\$n.done"
           }
+          & "$D\py\python.exe" "$D\py\test_pom_winpipe.py" -v 2>&1 | ForEach-Object { "nobox> $_" }
           icacls $D /grant "*S-1-5-32-545:(OI)(CI)F" /T /Q | Out-Null
           cmd /c "$D\admin.cmd"
           $plain = "Aa1!" + [guid]::NewGuid(); $pw = ConvertTo-SecureString $plain -AsPlainText -Force

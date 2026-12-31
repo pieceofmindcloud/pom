@@ -1046,6 +1046,16 @@ the tunnel; the QUIC one used to try only the first announced address, without
 the tunnel, and repeated "could not talk to the principal" every 5 s with a
 principal behind an unreachable IPv6.
 
+**A tunneled inference call goes to the inference server of its own network.**
+A worker membership serves on a port of its own, not on the own network's, so
+`discovery.rs::tunnel_destination_for` asks
+`NetworkRegistry::inference_port_for_call`: the network the call names in its
+header or, without one, the network its caller belongs to
+(`network_of_caller`, the rule the gateway uses). An older release always used
+the own network's port: behind NAT, where the tunnel is the only way in, the
+worker announced a loaded model and every admission probe of the network's
+admin ended in `tunnel-miss`.
+
 **A request that comes out of the tunnel is never local, and the gateway's
 route list is closed - both are security invariants.** The forwarder
 (`infer_tunnel::serve_loopback`) hands the request to the gateway through

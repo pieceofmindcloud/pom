@@ -1745,9 +1745,24 @@ async fn tunnel_destination_for(
     // `gateway_path_is_allowed`, which explains why a tunnel open to the
     // gateway would be a privilege escalation.
     let target = match request.target {
-        infer_tunnel::TunnelTarget::Inference => network
-            .inference_port
-            .ok_or((503u16, "no inference server on this node".to_string())),
+        infer_tunnel::TunnelTarget::Inference => {
+            let port = match crate::registry::get() {
+                Some(registry) => {
+                    let header = crate::registry::network_header();
+                    let named = request
+                        .headers
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case(header))
+                        .map(|(_, id)| id.as_str());
+                    let caller = crate::serve::TransportPeer::from_endpoint_id(&peer.to_string());
+                    registry
+                        .inference_port_for_call(named, caller.as_ref().map(|c| c.node_id.as_str()))
+                        .await
+                }
+                None => network.inference_port,
+            };
+            port.ok_or((503u16, "no inference server on this node".to_string()))
+        }
         infer_tunnel::TunnelTarget::Gateway => {
             if infer_tunnel::is_transfer_data_path(&request.path)
                 && match connection {

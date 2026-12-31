@@ -174,6 +174,8 @@ dedicated or member, with iroh's hole punching), are in
   The call names its network with the `x-<slug>-network` header
   (`network_header`, `headers_for` on the sending side); `serve.rs` and
   `quic.rs` take it off the request into `CallNetwork` before any route runs.
+  `inference_port_for_call` gives `discovery.rs::tunnel_destination_for` the
+  loopback port of the network a tunneled inference call is for.
   A malformed value names no network of ours. On such a call
   `auth::internal_token_for_call` wants that membership's connection key,
   never the own one.

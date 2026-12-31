@@ -512,6 +512,12 @@ host reported a level (`PluginStatus.sandbox_enforced`, `sandbox_level`); the
 tooltip lists what it asks for, the level and that the network is not
 isolated yet.
 
+The operator may let one plugin run without its sandbox on this machine: the
+card's "Run in its sandbox" box (`POST /api/ui/plugins/:code/sandbox`
+`{"enabled": false}`, after a warning). The choice is a local setting
+(`plugin_unsandboxed:<code>`, `PluginStatus.sandbox_off`), restarts the plugin,
+or tries a failed start again, and goes away when the plugin is uninstalled.
+
 On Linux, macOS and Windows the node resolves the declaration into a policy
 (`plugins::sandbox_launch`) and `pom-plugin-host` applies it before loading the
 plugin (`crates/plugin-host/AGENTS.md`). On Windows that is an AppContainer of

@@ -320,6 +320,32 @@ describe("Plugins", () => {
     await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/plugins/logs/retry"));
   });
 
+  it("lets the operator run a plugin without its sandbox, after a warning, and put it back", async () => {
+    mocks.node.data = { profile: "admin", pom_dev_mode: false, system: { os: "linux", arch: "x86_64" } };
+    mocks.catalog.data = { plugins: [publicPlugin("boxed"), publicPlugin("free")] };
+    const sandbox = { network: "internet", listen: "loopback", gpu: false, read_paths: [] };
+    mocks.plugins.data = [
+      pluginStatus("boxed", { active: true, plugin_version: "1.0.0", sandbox, sandbox_enforced: true }),
+      pluginStatus("free", { active: true, plugin_version: "1.0.0", sandbox, sandbox_off: true }),
+    ];
+    renderPage();
+
+    const free = screen.getByTestId("plugin-sandbox-free");
+    expect(free.textContent).toBe("Sem sandbox");
+    expect(free.getAttribute("title")).toContain("Você escolheu");
+    const [boxed, off] = screen.getAllByRole("checkbox", { name: "Rodar no sandbox" }) as HTMLInputElement[];
+    expect([boxed.checked, off.checked]).toEqual([true, false]);
+
+    fireEvent.click(boxed);
+    expect(mocks.post).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Rodar sem sandbox" }));
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/plugins/boxed/sandbox", { enabled: false }));
+
+    await waitFor(() => expect(off.disabled).toBe(false));
+    fireEvent.click(off);
+    await waitFor(() => expect(mocks.post).toHaveBeenCalledWith("/api/ui/plugins/free/sandbox", { enabled: true }));
+  });
+
   it("lists several public plugins and shows the available metadata", () => {
     const purchasedCode = "alpha_beta";
     mocks.catalog.data = {

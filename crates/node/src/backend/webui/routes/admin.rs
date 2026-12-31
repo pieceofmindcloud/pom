@@ -119,6 +119,10 @@ pub(super) fn routes() -> Router<GatewayState> {
             post(crate::plugins::retry_plugin),
         )
         .route(
+            "/api/ui/plugins/:code/sandbox",
+            post(crate::plugins::set_plugin_sandbox),
+        )
+        .route(
             "/api/ui/plugins/:code/refresh",
             post(crate::plugins::refresh_plugin),
         )

@@ -8,9 +8,10 @@ first choice and, only when it is refused, tries in order:
 
 1. CreatePipe with a security descriptor that names this user and this
    AppContainer, instead of the token's default one;
-2. a named pipe under `\\\\.\\pipe\\LOCAL\\`, the names an AppContainer may use;
-3. a connected pair of loopback sockets, which a child reads and writes as a
-   file like any pipe.
+2. a named pipe under `\\\\.\\pipe\\LOCAL\\`, the names an AppContainer may use.
+
+(A connected pair of loopback sockets is no third choice: when the child ends,
+reading the last of its output fails instead of reaching the end of the file.)
 
 The first one that works is used from then on, and the choice is written to
 stderr (the Strata log) once. `subprocess.DEVNULL` gets the same care: where the
@@ -23,24 +24,23 @@ the runtime has it. Elsewhere nothing here runs.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import sys
 
-METHODS = ("dacl", "named", "socket")
+METHODS = ("dacl", "named")
 _chosen: str | None = None
 
 if os.name == "nt":
     import _winapi
     import ctypes
-    import socket
     import tempfile
     import uuid
     from ctypes import wintypes as w
 
     _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     _adv = ctypes.WinDLL("advapi32", use_last_error=True)
-    _ws2 = ctypes.WinDLL("ws2_32", use_last_error=True)
     _INVALID = ctypes.c_void_p(-1).value
 
     class _SecurityAttributes(ctypes.Structure):
@@ -59,8 +59,6 @@ if os.name == "nt":
     _adv.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
     _adv.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
         w.LPCWSTR, w.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
-    _ws2.WSASocketW.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, w.DWORD, w.DWORD]
-    _ws2.WSASocketW.restype = ctypes.c_void_p
 
     def _need(ok) -> None:
         if not ok:
@@ -122,33 +120,7 @@ if os.name == "nt":
                 raise ctypes.WinError(error)
         return read, write
 
-    def _plain_socket() -> socket.socket:
-        # no WSA_FLAG_OVERLAPPED (a child uses it with plain ReadFile/WriteFile); WSA_FLAG_NO_HANDLE_INHERIT
-        handle = _ws2.WSASocketW(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, None, 0, 0x80)
-        if handle in (None, _INVALID):
-            raise ctypes.WinError(ctypes.get_last_error())
-        return socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, fileno=handle)
-
-    def _socket(_size: int) -> tuple[int, int]:
-        with _plain_socket() as listener:
-            listener.bind(("127.0.0.1", 0))
-            listener.listen(1)
-            listener.settimeout(10)
-            write = _plain_socket()
-            try:
-                write.connect(listener.getsockname())
-                read, peer = listener.accept()
-                if peer != write.getsockname():
-                    read.close()
-                    raise ConnectionError("another program connected to the pipe's socket")
-            except BaseException:
-                write.close()
-                raise
-        read.setblocking(True)
-        write.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        return read.detach(), write.detach()
-
-    _MAKERS = {"dacl": _dacl, "named": _named, "socket": _socket}
+    _MAKERS = {"dacl": _dacl, "named": _named}
     _create_pipe = _winapi.CreatePipe
 
     def _say(text: str) -> None:
@@ -169,6 +141,8 @@ if os.name == "nt":
             # that must close for the child's output to end
             refused, winerror = str(error), getattr(error, "winerror", None) or 5
         failures = []
+        with contextlib.suppress(OSError):
+            refused += ", in an AppContainer" if _token_sid(31) else ", outside any AppContainer"
         for method in METHODS:
             try:
                 pair = _MAKERS[method](size)

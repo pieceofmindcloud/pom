@@ -551,7 +551,7 @@
             WholeRangeSelection { node_id: "a".into(), start_layer: 0, end_layer: 15, gpus: None },
             WholeRangeSelection { node_id: "b".into(), start_layer: 16, end_layer: 31, gpus: None },
         ];
-        let selection = super::add_whole_ranges(&mut machines, "model", &ranges, &options)
+        let selection = super::add_whole_ranges(&mut machines, "model", &ranges, &options, &Default::default())
             .expect("both machines hold the whole model");
         let plan = super::plan(
             "model",
@@ -581,6 +581,48 @@
             assert_eq!(target.peer_count, Some(2));
         }
         assert_eq!((targets[1].start_layer, targets[1].end_layer), (16, 31));
+    }
+
+    #[test]
+    fn a_ready_slice_is_not_served_by_an_engine_that_cuts_the_whole_file() {
+        let options = WholeLayerOptions {
+            source_node_id: "a".to_string(),
+            total_layers: 32,
+            cuts: vec![LayerCut { end_layer: 15, layers: 16, size_bytes: GIB, remainder_bytes: GIB, kv_bytes: None, remainder_kv_bytes: None, resident_bytes: None, remainder_resident_bytes: None }],
+            granularity: Some(1),
+            rule: "every layer".to_string(),
+            reason: None,
+        };
+        let ranges = [
+            WholeRangeSelection { node_id: "a".into(), start_layer: 0, end_layer: 15, gpus: None },
+            WholeRangeSelection { node_id: "b".into(), start_layer: 16, end_layer: 31, gpus: None },
+        ];
+        // each machine keeps the slice an earlier deployment cut, of exactly the range it serves now
+        let sources = |engine_cuts: &[&str]| {
+            let mut machines = build(vec![
+                m("a", 900_000, &[(0, 31), (0, 15)]),
+                m("b", 900_000, &[(0, 31), (16, 31)]),
+            ]);
+            for machine in &mut machines {
+                machine.held[0].path = "/whole.gguf".into();
+                machine.held[1].path = "/slice.gguf".into();
+            }
+            let engine_cuts = engine_cuts.iter().map(|id| id.to_string()).collect();
+            let selection =
+                super::add_whole_ranges(&mut machines, "model", &ranges, &options, &engine_cuts).unwrap();
+            let plan = super::plan("model", &machines, Some(&selection), &RuntimeParams::default(), false, DeployKind::Whole, None);
+            assert_eq!(plan.blocked, None);
+            super::launch_targets(&plan.steps, &machines, DeployKind::Whole, None, &[])
+                .unwrap()
+                .into_iter()
+                .map(|target| (target.source_model_path, target.skip_split))
+                .collect::<Vec<_>>()
+        };
+        let whole = ("/whole.gguf".to_string(), false);
+        let slice = ("/slice.gguf".to_string(), true);
+        assert_eq!(sources(&["a", "b"]), [whole.clone(), whole.clone()]);
+        assert_eq!(sources(&[]), [slice.clone(), slice.clone()]);
+        assert_eq!(sources(&["a"]), [whole, slice]);
     }
 
     #[test]
@@ -624,6 +666,7 @@
                 WholeRangeSelection { node_id: "whole".into(), start_layer: 0, end_layer: 47, gpus: None },
             ],
             &options,
+            &Default::default(),
         ).unwrap();
         let params = RuntimeParams {
             inference_service: Some("strata".into()),
@@ -670,7 +713,7 @@
                 machine.inference_capabilities = range_load
                     .then(|| vec![crate::pipeline::CAP_RANGE_LOAD.to_string()]);
             }
-            let selection = super::add_whole_ranges(&mut machines, "model", &ranges, &options).unwrap();
+            let selection = super::add_whole_ranges(&mut machines, "model", &ranges, &options, &Default::default()).unwrap();
             let plan = super::plan(
                 "model",
                 &machines,
@@ -711,6 +754,7 @@
                 WholeRangeSelection { node_id: "b".into(), start_layer: 16, end_layer: 31, gpus: None },
             ],
             &options,
+            &Default::default(),
         )
         .unwrap();
         let plan = super::plan("model", &machines, Some(&selection), &RuntimeParams::default(), false, DeployKind::Whole, None);
@@ -770,6 +814,7 @@
             "model",
             &[WholeRangeSelection { node_id: "b".into(), start_layer: 16, end_layer: 31, gpus: None }],
             &options,
+            &Default::default(),
         )
         .unwrap_err();
         assert!(error.contains("does not have the whole model"), "{error}");
@@ -778,6 +823,7 @@
             "model",
             &[WholeRangeSelection { node_id: "a".into(), start_layer: 0, end_layer: 9, gpus: None }],
             &options,
+            &Default::default(),
         )
         .unwrap_err();
         assert!(error.contains("L9"), "{error}");

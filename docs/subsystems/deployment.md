@@ -175,7 +175,12 @@ itself, so nothing is cut on another machine or copied. `add_whole_ranges`
 refuses by name a machine without the whole model and a cut the GGUF's rules
 do not allow (`model-layer-options`), sizes each range from the cut table, and
 turns the ranges into the selection when `selection` is absent; coverage and
-order are the planner's checks. On `/api/ui/deploy/plan`, a refused range is a
+order are the planner's checks. A machine that already has a slice of exactly
+its range (an earlier deployment cut it) serves that slice, except when its
+inference service names the architecture in `stage_ranges`
+(`machines_whose_engine_cuts`): that engine cuts the range from the whole file
+and may refuse the slice file (Strata with Qwen4-35B-A3B), so it gets the whole
+file. On `/api/ui/deploy/plan`, a refused range is a
 blocked plan (`auto: false`) that still carries `layer_options`, so the screen
 learns the valid cuts from its first guess; `/api/ui/deploy` refuses it
 outright. Such a step never gets the "over the network"

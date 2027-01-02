@@ -635,15 +635,19 @@ pub(crate) async fn run(
         ?gpus,
         "asking the plugin's inference service to load the model"
     );
-    let accepted = query(
-        &code,
-        "engine.load",
-        json!({ "params": load_params(&cfg, &gpus, &gpu_devices, link.as_ref()) }),
-    )
-    .await;
-    if accepted.is_none() {
+    let Some(plugins) = PLUGINS.get() else {
+        anyhow::bail!("the plugin manager is not available");
+    };
+    if let Err(reason) = plugins
+        .query_or_reason(
+            &code,
+            "engine.load",
+            json!({ "params": load_params(&cfg, &gpus, &gpu_devices, link.as_ref()) }),
+        )
+        .await
+    {
         anyhow::bail!(
-            "the plugin '{code}' is not active on this machine or refused to load {}",
+            "the plugin '{code}' did not load {}: {reason}",
             cfg.model_path
         );
     }

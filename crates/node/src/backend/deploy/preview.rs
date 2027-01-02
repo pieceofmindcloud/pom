@@ -37,6 +37,15 @@ pub(super) async fn plan_endpoint(
     // still carries `layer_options`, which is how the screen learns the valid
     // cuts after a first guess. The deploy itself refuses such a range.
     let mut range_refusal = None;
+    let engine_cuts = machines_whose_engine_cuts(
+        &state,
+        &req,
+        survey
+            .model_shape
+            .as_ref()
+            .and_then(|shape| shape.architecture.as_deref()),
+    )
+    .await;
     let range_selection = match (&req.whole_ranges, &layer_options) {
         (None, _) => None,
         (Some(_), None) => {
@@ -45,7 +54,7 @@ pub(super) async fn plan_endpoint(
             }))
         }
         (Some(ranges), Some(options)) => {
-            match add_whole_ranges(&mut machines, &req.group, ranges, options) {
+            match add_whole_ranges(&mut machines, &req.group, ranges, options, &engine_cuts) {
                 Ok(selection) => Some(selection),
                 Err(error) => {
                     range_refusal = Some(error);

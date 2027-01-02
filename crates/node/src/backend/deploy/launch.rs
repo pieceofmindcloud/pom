@@ -61,6 +61,15 @@ pub(super) async fn deploy_endpoint(
             return bad(json!({ "error": error }));
         }
     }
+    let engine_cuts = machines_whose_engine_cuts(
+        &state,
+        &req,
+        survey
+            .model_shape
+            .as_ref()
+            .and_then(|shape| shape.architecture.as_deref()),
+    )
+    .await;
     let range_selection = match (&req.whole_ranges, &layer_options) {
         (None, _) => None,
         (Some(_), None) => {
@@ -69,7 +78,7 @@ pub(super) async fn deploy_endpoint(
             }))
         }
         (Some(ranges), Some(options)) => {
-            match add_whole_ranges(&mut machines, &req.group, ranges, options) {
+            match add_whole_ranges(&mut machines, &req.group, ranges, options, &engine_cuts) {
                 Ok(selection) => Some(selection),
                 Err(error) => return bad(json!({ "error": error })),
             }
@@ -1168,15 +1177,53 @@ pub(super) fn add_virtual_whole_slices(
     Ok(())
 }
 
+/// The machines of `whole_ranges` whose inference service cuts a range of this
+/// model from the whole file itself (`plugin_engine::runs_ranges`). A machine
+/// that does not answer is left out: `deploy_block` refuses it by name.
+pub(super) async fn machines_whose_engine_cuts(
+    state: &GatewayState,
+    req: &DeployRequest,
+    architecture: Option<&str>,
+) -> std::collections::HashSet<String> {
+    let (Some(service), Some(ranges)) = (
+        req.params.inference_service.as_deref(),
+        req.whole_ranges.as_deref(),
+    ) else {
+        return Default::default();
+    };
+    let nodes: std::collections::HashSet<&String> =
+        ranges.iter().map(|range| &range.node_id).collect();
+    let answers = futures::future::join_all(nodes.into_iter().map(|node_id| async move {
+        let cuts = crate::plugin_engine::services_of(state, node_id)
+            .await
+            .is_some_and(|services| {
+                services.iter().any(|entry| {
+                    entry["plugin_code"] == service
+                        && entry["kind"] == "inference"
+                        && crate::plugin_engine::runs_ranges(entry, architecture)
+                })
+            });
+        cuts.then(|| node_id.clone())
+    }))
+    .await;
+    answers.into_iter().flatten().collect()
+}
+
 /// Adds each `whole_ranges` entry as a virtual range on the machine that will
 /// serve it, which must hold the whole model itself, and returns the matching
 /// selection. Cuts follow the GGUF's real rules (`options.cuts`); coverage and
 /// order are the planner's checks, like for any selection.
+///
+/// A slice of exactly that range already on the machine (an earlier deployment
+/// cut it) is served instead of cutting again, except on the machines in
+/// `engine_cuts`: their engine cuts the range from the whole file and may not
+/// run a slice file at all.
 pub(super) fn add_whole_ranges(
     machines: &mut [Machine],
     group: &str,
     ranges: &[WholeRangeSelection],
     options: &WholeLayerOptions,
+    engine_cuts: &std::collections::HashSet<String>,
 ) -> Result<Vec<SelectedSlice>, String> {
     if let Some(reason) = &options.reason {
         return Err(format!("cannot choose layers of {}: {}", group, reason));
@@ -1241,6 +1288,13 @@ pub(super) fn add_whole_ranges(
                     group
                 )
             })?;
+        let whole_range = range.start_layer == 0 && range.end_layer == last;
+        if !whole_range && engine_cuts.contains(&range.node_id) {
+            machine.held.retain(|shard| {
+                shard.virtual_slice
+                    || (shard.start_layer, shard.end_layer) != (range.start_layer, range.end_layer)
+            });
+        }
         if machine
             .holds_ready(range.start_layer, range.end_layer)
             .is_none()

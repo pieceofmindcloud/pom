@@ -2604,10 +2604,22 @@ impl PluginRuntime {
         query: serde_json::Value,
         timeout: Option<std::time::Duration>,
     ) -> Option<serde_json::Value> {
+        self.query_or_reason(operation, query, timeout).await.ok()
+    }
+
+    /// The plugin's answer, or why there is none: it is not running here, or
+    /// its own refusal.
+    async fn query_or_reason(
+        &self,
+        operation: &str,
+        query: serde_json::Value,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<serde_json::Value, String> {
+        const INACTIVE: &str = "the plugin is not active on this machine";
         if !self.status().await.active {
-            return None;
+            return Err(INACTIVE.into());
         }
-        let host = self.host.lock().await.clone()?;
+        let host = self.host.lock().await.clone().ok_or(INACTIVE)?;
         let mut payload = query;
         if let Some(object) = payload.as_object_mut() {
             object.insert(
@@ -2620,10 +2632,10 @@ impl PluginRuntime {
             None => host.query(payload).await,
         };
         match result {
-            Ok(result) => Some(result),
+            Ok(result) => Ok(result),
             Err(error) => {
                 tracing::warn!(plugin_code = %self.code, error = %error, "plugin query failed");
-                None
+                Err(error.to_string())
             }
         }
     }
@@ -5092,6 +5104,19 @@ impl PluginManager {
         query: serde_json::Value,
     ) -> Option<serde_json::Value> {
         self.runtime_for(code)?.query_audit(operation, query).await
+    }
+
+    /// [`Self::query_audit`] with the reason when the plugin does not answer.
+    pub(crate) async fn query_or_reason(
+        &self,
+        code: &str,
+        operation: &str,
+        query: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        self.runtime_for(code)
+            .ok_or("the plugin is not installed on this machine")?
+            .query_or_reason(operation, query, None)
+            .await
     }
 
     /// [`Self::query_audit`] with an explicit IPC timeout.
